@@ -4437,6 +4437,21 @@ test "texto" {
     assert(str_replace("aXbXc", "X", "XX") == "aXXbXXc", "replace")
     assert(str_ends_with("hola.rt", ".rt") and not str_ends_with("t", ".rt"), "ends")
 }
+test "separar por los bordes" {
+    assert(str_split(",a,", ",") == ["", "a", ""], "separador al principio y al final")
+    assert(str_split("aaa", "aa") == ["", "a"], "sin solapar")
+    assert(str_split("aab", "ab") == ["a", ""], "coincidencia a medias")
+    assert(str_split("a", "abc") == ["a"], "separador más largo")
+    assert(str_split("año→mes→", "→") == ["año", "mes", ""], "varios bytes")
+}
+// Copiar el resto del texto en cada parte agotaba los 512 MB con 60 KB de texto.
+test "separar un texto con 100 000 partes" {
+    let xs: [str] = []
+    while len(xs) < 100000 { push(xs, "ab,") }
+    let s = str_concat(xs)
+    assert(len(str_split(s, ",")) == 100001, "split")
+    assert(str_len(str_replace(s, ",", "--")) == 400000, "replace")
+}
 test "orden" {
     let ps = [P { n: 3, s: "a" }, P { n: 1, s: "b" }, P { n: 3, s: "c" }, P { n: 1, s: "d" }, P { n: 2, s: "e" }]
     let r = list_sort(ps, |a: P, b: P| a.n < b.n)
@@ -4476,7 +4491,7 @@ test "json grande" {
             ..TestOptions::default()
         };
         let summary = rtplus::project::run_tests(Some(&dir.join("t.rt")), &opts).unwrap();
-        assert_eq!(summary, TestSummary { passed: 9, failed: 0, broken: 0 }, "{:?}", target);
+        assert_eq!(summary, TestSummary { passed: 11, failed: 0, broken: 0 }, "{:?}", target);
     }
     // Fuera de las pruebas, lo que solo sirve para probar no llega al programa.
     let app = rtplus::compile_source(
