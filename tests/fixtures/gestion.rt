@@ -123,7 +123,7 @@ test "componentes y archivos" {
     file_read(r, |s: str| send(G::L(s)))
     let _c = file_send(api, "/subir", r, "archivo", [json_entry("de", Json::Str("A1"))], |p: int| send(G::P(p)), |x: Result<Json, ApiError>| send(G::L(match x { Ok(_) => "subido", Err(_) => "mal" })))
     test_wait(1)
-    assert(test_text(".bad") == "hola;subido;" and test_attr(".progress", "value") == "100" and test_sent_body() == "{\"de\":\"A1\"}", "subida")
+    assert(test_text(".rt-bad") == "hola;subido;" and test_attr(".rt-progress", "value") == "100" and test_sent_body() == "{\"de\":\"A1\"}", "subida")
     let c = file_send(api, "/subir", r, "archivo", [], |p: int| send(G::P(p)), |_x: Result<Json, ApiError>| send(G::L("no")))
-    api_cancel(c) test_wait(1) assert(test_text(".bad") == "hola;subido;", "cancelada")
+    api_cancel(c) test_wait(1) assert(test_text(".rt-bad") == "hola;subido;", "cancelada")
 }

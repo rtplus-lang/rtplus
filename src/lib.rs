@@ -66,6 +66,8 @@ pub struct CompileOutput {
     pub start_fn: Option<&'static str>,
     pub dts_text: String,
     pub source_map: Option<String>,
+    /// Avisos listos para mostrar; vacío si no hay ninguno.
+    pub warnings: String,
     pub stats: CompileStats,
 }
 
@@ -206,6 +208,7 @@ fn compile_loaded(
         start_fn,
         dts_text,
         source_map,
+        warnings: diags.render_all_files(&sources),
         stats,
     })
 }

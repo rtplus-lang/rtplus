@@ -206,11 +206,11 @@ fn vi(m: Mo, send: fn(Ms)) -> VNode {
 }
 test "pantalla" {
     let _s = app_run("#app", Mo { f: form_new("p", [form_field("n", ""), form_field("e", "")]), t: table_state("n", false, 2), open: false, sent: 0, on: false }, up, vi)
-    assert(test_count("tbody tr") == 2 and test_text(".table-range") == "1 a 2 de 5", "caso 87")
+    assert(test_count("tbody tr") == 2 and test_text(".rt-table-range") == "1 a 2 de 5", "caso 87")
     test_click("N") assert(test_text("tbody tr") == "9" and test_attr("thead th[aria-sort]", "aria-sort") == "descending", "caso 88")
-    test_click("Siguiente") assert(test_text(".table-range") == "3 a 4 de 5" and test_focused() == "Siguiente", "caso 89")
-    test_click("Siguiente") test_click("Siguiente") assert(test_text(".table-range") == "5 a 5 de 5", "caso 90")
-    test_click("Seleccionar 1") assert(test_value("Seleccionar la página") == "true" and test_count("tr.selected") == 1, "caso 91")
+    test_click("Siguiente") assert(test_text(".rt-table-range") == "3 a 4 de 5" and test_focused() == "Siguiente", "caso 89")
+    test_click("Siguiente") test_click("Siguiente") assert(test_text(".rt-table-range") == "5 a 5 de 5", "caso 90")
+    test_click("Seleccionar 1") assert(test_value("Seleccionar la página") == "true" and test_count("tr.rt-selected") == 1, "caso 91")
     test_click("Nuevo") assert(test_focused() == "#p-n", "caso 92")
     test_key("", "Tab") assert(test_focused() == "#p-e" and test_text("#p-n-error") == "falta", "caso 93")
     test_key("", "Tab") test_key("", "Tab") assert(test_focused() == "#p-n", "caso 94")

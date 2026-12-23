@@ -1,0 +1,145 @@
+# CSS y RT+
+
+RT+ dice **qué es** cada cosa y **en qué estado está**. CSS dice **cómo se ve**. Se tocan solo en tres puntos: nombres de clase, atributos de estado y variables.
+
+## Quién se encarga de qué
+
+| Asunto | RT+ | CSS |
+|---|---|---|
+| Estructura, textos y eventos | Sí | No |
+| Estado: seleccionado, con error, vencido | Lo declara con un atributo | Lo pinta |
+| Colores, espacios, letra y animaciones | No | Sí |
+| Móvil e impresión | No | Sí, con `@media` |
+| Tema claro u oscuro | Elige cuál, con `kit_theme` | Define los colores de cada uno |
+| Un valor calculado, como un 73 % | Lo entrega con `ui_var` | Decide para qué se usa |
+
+Prueba rápida: si cambiar el aspecto obliga a tocar un `.rt`, o cambiar la lógica obliga a tocar un `.css`, algo está en el lado equivocado.
+
+## Un ejemplo completo
+
+`gastos.rt` declara el estado y entrega el porcentaje. No menciona colores ni medidas:
+
+```rust
+module gastos
+
+import "std/app"
+import "std/kit"
+import "std/test"
+
+const LIMITE: int = 1000
+
+fn ver_gasto(total: int) -> VNode {
+    let estado = if total > LIMITE { "pasado" } else { "normal" }
+    let avance = if total > LIMITE { 100 } else { total * 100 / LIMITE }
+    ui_el("section", "rt-card", [
+        ui_el_attrs("p", "gastos-total", [ui_attr("data-estado", estado)], [ui_leaf("span", "", "Total: ${total}")]),
+        ui_var(ui_el("div", "gastos-barra", []), "--gastos-avance", "${avance}%"),
+    ])
+}
+
+fn view(total: int, send: fn(int)) -> VNode {
+    ui_el("main", "", [
+        kit_title("Mis gastos"),
+        ver_gasto(total),
+        kit_button(Kind::Primary, "Añadir 400", || send(total + 400)),
+    ])
+}
+
+export fn init() {
+    kit_start()
+    app_run("#app", 400, |_antes: int, total: int| -> int { total }, view)
+}
+
+test "avisa al pasar el límite" {
+    init()
+    assert(test_attr(".gastos-barra", "--gastos-avance") == "40%", "avance")
+    test_click("Añadir 400")
+    test_click("Añadir 400")
+    assert(test_attr(".gastos-total", "data-estado") == "pasado", "estado")
+}
+```
+
+`gastos.css` decide cómo se ve. Enlázalo en `index.html` con `<link rel="stylesheet" href="/gastos.css" />`:
+
+```css
+.gastos-total { font-size: 1.25rem; }
+.gastos-total[data-estado="pasado"] { color: var(--rt-bad); }
+.gastos-barra { height: .5rem; width: var(--gastos-avance, 0%); background: var(--rt-accent); }
+```
+
+Si mañana la barra pasa a ser vertical, solo cambia el CSS.
+
+## Cómo se llaman las cosas
+
+| Cosa | Forma | Ejemplo |
+|---|---|---|
+| Clase del kit | `rt-` y el nombre | `rt-btn`, `rt-card` |
+| Clase de tu app | nombre del archivo y la parte | `gastos-total`, `envios-tools` |
+| Estado | `aria-*` si hay uno adecuado; si no, `data-*` | `aria-selected="true"`, `data-estado="pasado"` |
+| Variable del kit | `--rt-` y el nombre | `--rt-accent` |
+| Variable de tu app | `--`, el nombre del archivo y la parte | `--gastos-avance` |
+
+- No empieces tus clases ni tus variables por `rt-`: son del kit.
+- El prefijo evita que un archivo afecte a otro. RT+ no cambia los nombres, así que en el navegador y en `test_text(".gastos-total")` ves lo que escribiste.
+- Pon el CSS de cada pantalla en un archivo con su nombre, al lado del `.rt`. En una app pequeña basta uno para todo, como [`envios.css`](../../examples/envios/envios.css).
+
+## Usar las clases del kit
+
+Usa primero las funciones `kit_*`. Cuando necesites el aspecto en un elemento tuyo, estas clases son públicas:
+
+| Clase | Qué da |
+|---|---|
+| `rt-btn`, con `rt-primary` o `rt-danger` | Aspecto de botón, por ejemplo en un `ui_link` |
+| `rt-buttons` | Fila de botones |
+| `rt-card` | Tarjeta |
+| `rt-field`, `rt-field-label`, `rt-field-input`, `rt-field-error` | Partes de un campo hecho a mano |
+| `rt-number` | Cifras alineadas a la derecha en una tabla. Va en `cls` de `TableColumn` |
+| `rt-no-print` | No sale al imprimir |
+
+Tu CSS normal gana a las reglas del kit, que van en `@layer rt`. La excepción es la impresión: el kit oculta los botones, la navegación y `rt-no-print` con `!important`, y dentro de una capa eso gana incluso a tu `!important`.
+
+## Temas
+
+Da tus colores a las variables del kit en un solo sitio, para claro y oscuro, y usa `var(--rt-…)` en el resto del CSS en vez de colores sueltos:
+
+```css
+:root { --rt-accent: #7a1f5c; --rt-on-accent: #fff; }
+:root[data-theme="dark"] { --rt-accent: #f0a6d6; --rt-on-accent: #2b0a20; }
+```
+
+La lista completa está al principio de [`kit.css`](../../src/std/kit.css).
+
+## Valores calculados
+
+`ui_var(nodo, "--nombre", valor)` devuelve el mismo elemento con esa variable puesta.
+
+- El nombre debe empezar por `--`. Con otro, el programa se detiene.
+- Cambia con la vista, como un atributo, y se quita si la vista deja de ponerla.
+- En las pruebas se lee con `test_attr(".gastos-barra", "--gastos-avance")`.
+- Un valor con `;` no es válido y el navegador lo descarta.
+
+No uses `ui_attr("style", ...)`. Mete el aspecto en el `.rt`, borra las variables de `ui_var` al cambiar y no funciona con una política de seguridad estricta.
+
+## Política de seguridad (CSP)
+
+La CSP es una cabecera de tu servidor que limita qué puede ejecutar o pintar la página. Este es un buen punto de partida si la API está en el mismo sitio:
+
+```text
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'
+```
+
+`'wasm-unsafe-eval'` permite cargar WebAssembly, no ejecutar textos como código. Con esta política funcionan tus archivos `.css`, `kit_start` y `ui_var`; el atributo `style` y los bloques `<style>` se bloquean.
+
+`rtplus prerender` escribe las variables en un atributo `style`. Con esta política, esos valores no se ven hasta que la aplicación arranca.
+
+## Pasar una app a las clases con prefijo
+
+Las clases del kit no llevaban prefijo. Para actualizar una app:
+
+1. Compila. Si usas `std/kit`, `rtplus` avisa de cada clase antigua que encuentre: `la clase 'card' ya no es del kit: ahora se llama 'rt-card'`.
+2. Busca en tu CSS y en tus pruebas las clases antiguas. Ahí no hay aviso. Afecta también a quien usa `std/form`, `std/table`, `std/file` o `ui_dialog` sin el kit, con CSS propio.
+3. Añade `rt-` delante. Los nombres no cambian en nada más: `btn primary` pasa a `rt-btn rt-primary`, y `tr.selected` a `tr.rt-selected`.
+
+El aviso solo mira las clases escritas entre comillas en la llamada, como `ui_el("div", "card", ...)`. No ve las que formas uniendo textos o guardas en una variable.
+
+Volver al [índice](README.md)

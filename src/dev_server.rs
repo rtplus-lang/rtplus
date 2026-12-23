@@ -105,6 +105,7 @@ fn rebuild(entry: &Path, out_dir: &Path) {
                 stem,
                 out.wasm_bytes.len()
             );
+            eprint!("{}", out.warnings);
         }
         Err(e) => {
             eprintln!("[rtplus dev] Error de compilación:\n{}", e);

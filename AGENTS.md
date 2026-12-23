@@ -77,7 +77,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (71 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (73 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -166,7 +166,7 @@ archivo.rt (y sus imports)
 27. **`effect` de `std/app`** solo ve el modelo nuevo: no puede saber si `sending` ya era `true`. Por eso `form_view` corta el segundo envío.
 28. **Archivos**: `FILES_BRIDGE` guarda los `File` en `files` y solo entra si el programa usa un import `file_*` que lo necesite. `evValue` los convierte en texto.
 29. **Valor de un campo**: `ui_patch` escribe `value` solo si cambia entre dos vistas. No lo fuerces siempre: borraría lo escrito en campos que el programa no guarda.
-30. **Variables CSS del kit**: con el prefijo `--rt-`, para no chocar con las de una app.
+30. **Clases y variables CSS del kit**: con los prefijos `rt-` y `--rt-`, para no chocar con las de una app. Son públicas: no las renombres sin avisar. `OLD_KIT_CLASSES` (`loader.rs`) solo guarda los nombres de antes del prefijo; no añadas clases nuevas ahí. `ui_var` guarda la variable en `VNode.attrs` con su nombre `--x`, y el puente la separa de los atributos en las operaciones 6 y 9.
 31. **Enteros que se desbordan**: en `wasm`, `+`, `-`, `*`, el signo e `i64 as int` se detienen (`emit_checked_arith`, `emit_narrow`). El código de `std` que lea números del usuario debe limitar las cifras antes de calcular, no después, y el plegado de `opt.rs` no pliega lo que desborda. Ese aviso no pide el import `__rt_trap`: un módulo de solo cuentas debe cargarse sin imports.
 32. **Textos largos**: no acumules con `+` en un bucle; guarda los trozos en una lista y usa `str_concat`. `__rt_str_new` y `__rt_str_put` solo se pueden usar desde `Checker::builtin`.
 33. **Fallos en `std/app`**: el modelo se guarda después del dibujo; no lo adelantes. `app_try` relanza el error, para que `std/report` y las pruebas lo vean. En `js_bridge.rs`, el código que entregue al programa el valor de un campo debe pasar por `edit`, que lo devuelve a su valor anterior si el programa falla.
@@ -179,7 +179,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 71 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 73 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

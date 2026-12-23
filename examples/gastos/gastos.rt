@@ -128,11 +128,11 @@ fn pagina_lista(m: Modelo, send: fn(Msg)) -> VNode {
     let t = tabla(send)
     let pagina = table_local(t, m.tabla, m.gastos, coincide)
     let total = list_fold(m.gastos, 0 as i64, |suma: i64, g: Gasto| suma + g.centavos)
-    let buscar = ui_input("buscar", "Buscar por concepto", m.tabla.query, |q: str| send(Msg::Tabla(TableMsg::Query(q))), |_tecla: str| {})
+    let buscar = ui_input("gastos-buscar", "Buscar por concepto", m.tabla.query, |q: str| send(Msg::Tabla(TableMsg::Query(q))), |_tecla: str| {})
     push(buscar.attrs, ui_attr("aria-label", "Buscar"))
     ui_el("section", "", [
         kit_title("Mis gastos"),
-        ui_leaf("p", "total", "Total: ${dinero(total)}"),
+        ui_leaf("p", "gastos-total", "Total: ${dinero(total)}"),
         ui_el("p", "", [ui_link("", "/nuevo", "Nuevo gasto", || send(Msg::Ir("/nuevo")))]),
         ui_el("p", "", [buscar]),
         table_view(t, m.tabla, pagina, |x: TableMsg| send(Msg::Tabla(x))),
@@ -240,12 +240,12 @@ test "añade y borra un gasto" {
     test_type("Importe", "1,250.50")
     test_click("Guardar")
     assert(test_path() == "/", "vuelve a la lista")
-    assert(test_text(".total") == "Total: $1,250.50", "total")
+    assert(test_text(".gastos-total") == "Total: $1,250.50", "total")
     assert(str_contains(storage_get("gastos"), "\"centavos\":125050"), "se guarda en centavos")
 
     test_click("Borrar")
     test_click("Sí, borrar")
-    assert(test_text(".total") == "Total: $0.00", "queda en cero")
+    assert(test_text(".gastos-total") == "Total: $0.00", "queda en cero")
 }
 
 test "busca y ordena" {

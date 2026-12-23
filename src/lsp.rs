@@ -3,7 +3,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use crate::ast::{Block, ExprKind, FuncDecl, Program, Stmt, TopLevel, TypeName};
-use crate::diagnostic::Diagnostics;
+use crate::diagnostic::{Diagnostics, Severity};
 use crate::dev_server::percent_decode;
 use crate::fmt;
 use crate::lexer;
@@ -157,11 +157,12 @@ fn compute_diagnostics_json(uri: &str, src: &str) -> String {
                 (0, 0, 1, format!("{}:{}: {}", fname, d.span.line, d.message))
             };
             format!(
-                "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"source\":\"rtplus\",\"message\":{}}}",
+                "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":{},\"source\":\"rtplus\",\"message\":{}}}",
                 line,
                 col,
                 line,
                 end_col,
+                if d.severity == Severity::Error { 1 } else { 2 },
                 json_str(&msg)
             )
         })

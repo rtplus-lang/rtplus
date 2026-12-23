@@ -19,10 +19,10 @@ import "std/text"
 fn view_login(m: Model, send: fn(Msg)) -> VNode {
     let t = texts_of(m)
     let field = |x: FormMsg| send(Msg::LoginField(x))
-    ui_el("main", "login", [
+    ui_el("main", "envios-login", [
         kit_title(t.log_in_title),
         kit_notice(Tone::Bad, m.problem),
-        form_view(m.login, "card", || send(Msg::Login), [
+        form_view(m.login, "rt-card", || send(Msg::Login), [
             form_input(m.login, "correo", t.email, [ui_attr("type", "email"), ui_attr("autocomplete", "username")], field),
             form_input(m.login, "clave", t.password, [ui_attr("type", "password"), ui_attr("autocomplete", "current-password")], field),
             kit_submit(if m.login.sending { t.saving } else { t.log_in }, m.login.sending),
@@ -54,7 +54,7 @@ fn shipment_table(t: Texts, send: fn(Msg), edit: bool) -> Table<Shipment> {
             table_col_remote<Shipment>("cliente", t.client, cell_text<Shipment>(|s: Shipment| s.client)),
             table_col_remote<Shipment>("ciudad", t.destination, cell_text<Shipment>(|s: Shipment| s.city)),
             table_col_remote<Shipment>("entrega", t.due, cell_text<Shipment>(|s: Shipment| day(t, s.due))),
-            TableColumn<Shipment> { ..table_col_remote<Shipment>("costo", t.cost, cell_text<Shipment>(|s: Shipment| money(t, s.cost))), cls: "number" },
+            TableColumn<Shipment> { ..table_col_remote<Shipment>("costo", t.cost, cell_text<Shipment>(|s: Shipment| money(t, s.cost))), cls: "rt-number" },
             table_col_remote<Shipment>("estado", t.state, |s: Shipment| state_badge(t, s.state)),
         ],
         row_key: |s: Shipment| s.id,
@@ -74,13 +74,13 @@ fn view_list(m: Model, send: fn(Msg)) -> [VNode] {
         if chosen > 0 {
             push(tools, ui_keyed("entregar", kit_button(Kind::Plain, text_fill(t.mark_delivered, [("n", "${chosen}")]), || send(Msg::Deliver))))
         }
-        push(tools, ui_keyed("nuevo", ui_link("btn primary", "/envios/nuevo", t.new_shipment, || send(Msg::Go("/envios/nuevo")))))
+        push(tools, ui_keyed("nuevo", ui_link("rt-btn rt-primary", "/envios/nuevo", t.new_shipment, || send(Msg::Go("/envios/nuevo")))))
     }
     push(tools, ui_keyed("csv", kit_button(Kind::Plain, t.export_csv, || send(Msg::Export))))
     [
         kit_title(t.shipments),
         kit_notice(Tone::Bad, m.problem),
-        ui_el("div", "tools", tools),
+        ui_el("div", "envios-tools", tools),
         view_remote<TablePage<Shipment>>(t, m.shipments, again, |page: TablePage<Shipment>| {
             table_view<Shipment>(shipment_table(t, send, edit), m.list, page, |x: TableMsg| send(Msg::List(x)))
         }),
@@ -99,7 +99,7 @@ fn view_facts(t: Texts, s: Shipment) -> VNode {
         push(rows, ui_leaf("dt", "", name))
         push(rows, ui_leaf("dd", "", if text == "" { t.no_notes } else { text }))
     }
-    ui_el("dl", "card facts", rows)
+    ui_el("dl", "rt-card envios-facts", rows)
 }
 
 fn view_shipment_form(m: Model, s: Shipment, send: fn(Msg)) -> VNode {
@@ -125,16 +125,16 @@ fn view_shipment_form(m: Model, s: Shipment, send: fn(Msg)) -> VNode {
     if s.id != "" and s.state != "cancelado" and s.state != "entregado" {
         push(buttons, kit_button(Kind::Danger, t.cancel_shipment, || send(Msg::AskCancel)))
     }
-    form_view(f, "card grid", || send(Msg::Save), [
+    form_view(f, "rt-card envios-grid", || send(Msg::Save), [
         form_select(f, "cliente_id", t.client, clients, field),
         form_input(f, "ciudad", t.city, [ui_attr("autocomplete", "off")], field),
         form_input(f, "peso", t.weight, [ui_attr("inputmode", "decimal")], field),
         form_input(f, "costo", t.cost_field, [ui_attr("inputmode", "decimal")], field),
         form_input(f, "entrega", t.due_field, [ui_attr("type", "date")], field),
         form_select(f, "estado", t.state, states, field),
-        ui_leaf("p", "wide hint", if form_locked(f, "costo") { t.cost_locked } else { "" }),
-        ui_el("div", "wide", [form_area(f, "notas", t.notes, [ui_attr("rows", "3")], field)]),
-        ui_el("div", "wide buttons", buttons),
+        ui_leaf("p", "envios-wide envios-hint", if form_locked(f, "costo") { t.cost_locked } else { "" }),
+        ui_el("div", "envios-wide", [form_area(f, "notas", t.notes, [ui_attr("rows", "3")], field)]),
+        ui_el("div", "envios-wide rt-buttons", buttons),
     ])
 }
 
@@ -147,7 +147,7 @@ fn view_shipment(m: Model, send: fn(Msg)) -> [VNode] {
         _ => "",
     }
     [
-        ui_link("back", "/envios", t.back_shipments, || send(Msg::Go("/envios"))),
+        ui_link("envios-back", "/envios", t.back_shipments, || send(Msg::Go("/envios"))),
         kit_title(title),
         kit_notice(Tone::Bad, m.problem),
         view_remote<Shipment>(t, m.shipment, again, |s: Shipment| if may(m, "envios.editar") { view_shipment_form(m, s, send) } else { view_facts(t, s) }),
@@ -185,7 +185,7 @@ fn view_clients(m: Model, send: fn(Msg)) -> [VNode] {
     }
     [
         kit_title(t.clients),
-        ui_el("div", "tools", tools),
+        ui_el("div", "envios-tools", tools),
         view_remote<[Client]>(t, m.clients, again, |list: [Client]| {
             let clients = client_columns(t)
             let page = table_local<Client>(clients, m.client_table, list, client_matches)
@@ -214,11 +214,11 @@ fn view_client_dialog(m: Model, send: fn(Msg)) -> VNode {
         if rows > 1 {
             push(row, kit_button(Kind::Plain, text_fill(t.drop_contact, [("n", "${at + 1}")]), || send(Msg::RemoveContact(at))))
         }
-        push(parts, ui_el("fieldset", "contact", row))
+        push(parts, ui_el("fieldset", "envios-contact", row))
         i = i + 1
     }
     push(parts, ui_keyed("mas", kit_button(Kind::Plain, t.add_contact, || send(Msg::AddContact))))
-    push(parts, ui_keyed("botones", ui_el("div", "buttons", [
+    push(parts, ui_keyed("botones", ui_el("div", "rt-buttons", [
         kit_submit(if f.sending { t.saving } else { t.create_client }, f.sending),
         kit_button(Kind::Plain, t.close, || send(Msg::CloseDialog)),
     ])))
@@ -249,10 +249,10 @@ fn view_top(m: Model, user: User, page: Page, send: fn(Msg)) -> VNode {
         push(links, nav_link("/usuarios", t.users, page == Page::Users, send))
     }
     push(links, nav_link("/ajustes", t.settings, page == Page::Settings, send))
-    ui_el("header", "top no-print", [
+    ui_el("header", "envios-top rt-no-print", [
         ui_leaf("strong", "", t.app),
         ui_el_attrs("nav", "", [ui_attr("aria-label", t.main_nav)], links),
-        ui_leaf("span", "user", user.name),
+        ui_leaf("span", "envios-user", user.name),
         kit_button(Kind::Plain, t.log_out, || send(if unsaved(m) { Msg::AskLogout } else { Msg::Logout })),
     ])
 }
@@ -269,8 +269,8 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
     let user = match user_of(m) {
         Some(u) => u,
         None => {
-            return ui_el("div", "app", [ui_keyed("fallo", crash), match m.session {
-                Session::Checking => ui_el("main", "login", [if m.boot_error == "" { kit_loading(t.loading) } else { kit_failed(m.boot_error, t.retry, || send(Msg::Start)) }]),
+            return ui_el("div", "envios-app", [ui_keyed("fallo", crash), match m.session {
+                Session::Checking => ui_el("main", "envios-login", [if m.boot_error == "" { kit_loading(t.loading) } else { kit_failed(m.boot_error, t.retry, || send(Msg::Start)) }]),
                 _ => ui_keyed("acceso", view_login(m, send)),
             }])
         },
@@ -292,7 +292,7 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
     }
     let parts = [
         view_top(m, user, page, send),
-        ui_keyed("avisos", ui_el("div", "notices", [crash, kit_notice(Tone::Good, m.notice)])),
+        ui_keyed("avisos", ui_el("div", "envios-notices", [crash, kit_notice(Tone::Good, m.notice)])),
         ui_keyed(key, ui_el("main", "", body)),
     ]
     let close = || send(Msg::CloseDialog)
@@ -306,5 +306,5 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
             }, t.cancel_no, close)),
         Dialog::NewClient => push(parts, view_client_dialog(m, send)),
     }
-    ui_el("div", "app", parts)
+    ui_el("div", "envios-app", parts)
 }

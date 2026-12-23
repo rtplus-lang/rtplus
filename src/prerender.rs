@@ -90,7 +90,11 @@ const makeEl = (tag) => {{
     get className() {{ return el.attrs["class"] ?? ""; }},
     set className(v) {{ el.setAttribute("class", v); }},
     attrs: {{}},
-    style: {{}},
+    style: Object.defineProperties({{}}, {{
+      // Como en el navegador, un valor con `;` no es válido.
+      setProperty: {{ value(k, v) {{ if (!v.includes(";")) this[k] = v; }} }},
+      removeProperty: {{ value(k) {{ delete this[k]; }} }},
+    }}),
     children: [],
     parent: null,
     classList: {{
@@ -147,7 +151,8 @@ const renderNode = (node) => {{
   }}
   const stylePairs = Object.entries(node.style).filter(([, v]) => v !== "" && v != null);
   if (stylePairs.length > 0) {{
-    attrs["style"] = stylePairs.map(([k, v]) => `${{k}}:${{v}}`).join(";");
+    const own = attrs["style"] ? [attrs["style"]] : [];
+    attrs["style"] = [...own, ...stylePairs.map(([k, v]) => `${{k}}:${{v}}`)].join(";");
   }}
   const attrStr = Object.entries(attrs)
     .map(([k, v]) => ` ${{k}}="${{escAttr(v)}}"`)

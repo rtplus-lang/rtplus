@@ -357,10 +357,10 @@ fn form_wire(f: Form, name: str, node: VNode, send: fn(FormMsg)) -> VNode {
 // Etiqueta, control y error, unidos para los lectores de pantalla.
 fn form_labeled(f: Form, name: str, label: str, control: VNode) -> VNode {
     let id = form_id(f, name)
-    ui_el("div", "field", [
-        ui_el_attrs("label", "field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
+    ui_el("div", "rt-field", [
+        ui_el_attrs("label", "rt-field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
         control,
-        VNode { ..ui_leaf("p", "field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
+        VNode { ..ui_leaf("p", "rt-field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
     ])
 }
 
@@ -373,11 +373,11 @@ fn form_view(f: Form, cls: str, on_submit: fn(), children: [VNode]) -> VNode {
 
 // `attrs` añade `type`, `autocomplete`, `inputmode`...
 fn form_input(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
-    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("input", "field-input", form_attrs(f, name, attrs, "readonly"), []), send))
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("input", "rt-field-input", form_attrs(f, name, attrs, "readonly"), []), send))
 }
 
 fn form_area(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
-    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("textarea", "field-input", form_attrs(f, name, attrs, "readonly"), []), send))
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("textarea", "rt-field-input", form_attrs(f, name, attrs, "readonly"), []), send))
 }
 
 struct FormOption {
@@ -390,7 +390,7 @@ fn form_select(f: Form, name: str, label: str, options: [FormOption], send: fn(F
     for o in options {
         push(items, VNode { ..ui_leaf("option", "", o.label), attrs: [ui_attr("value", o.value)] })
     }
-    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("select", "field-input", form_attrs(f, name, [], "disabled"), items), send))
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("select", "rt-field-input", form_attrs(f, name, [], "disabled"), items), send))
 }
 
 // Casilla. Su valor es "true" o "".
@@ -401,10 +401,10 @@ fn form_checkbox(f: Form, name: str, label: str, send: fn(FormMsg)) -> VNode {
     for a in form_attrs(f, name, [], "disabled") {
         push(box.attrs, a)
     }
-    ui_el("div", "field field-check", [
+    ui_el("div", "rt-field rt-field-check", [
         box,
-        ui_el_attrs("label", "field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
-        VNode { ..ui_leaf("p", "field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
+        ui_el_attrs("label", "rt-field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
+        VNode { ..ui_leaf("p", "rt-field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
     ])
 }
 

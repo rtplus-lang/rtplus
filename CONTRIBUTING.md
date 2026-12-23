@@ -44,7 +44,7 @@ La compilación debe terminar sin advertencias y todas las pruebas deben pasar. 
 |---|---|---|
 | Formularios, tablas, formatos, decimales, CSV, componentes | `src/std/*.rt` | No |
 | Listas, textos, JSON, `std/ui` y `std/app` | Constantes `STD_*_SRC` de `src/loader.rs`. Es código RT+ dentro de un archivo de Rust | Casi nada |
-| Aspecto de los componentes | `src/std/kit.css` | No |
+| Aspecto de los componentes | `src/std/kit.css`. Sus clases empiezan por `rt-` | No |
 | Manual y especificación | `docs/manual/` y `docs/spec.md` | No |
 | Ejemplos | `examples/` | No |
 | Colores en VS Code y Emacs | `editors/` | No |

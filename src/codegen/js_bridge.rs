@@ -391,11 +391,13 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         ));
     }
     if used.contains("dom_flush") {
+        // `--x` es una variable CSS (`ui_var`), no un atributo.
         // Un enlace `javascript:`, un `on...` o un `srcdoc` ejecutan lo que lleven dentro.
         let set_attr = if needs.set_attr {
             r#"        else if (op === 6) {
           const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
-          if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
+          if (k.startsWith("--")) el?.style?.setProperty(k, v);
+          else if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
           else el?.setAttribute?.(k, v);
           if (el && k === "checked") el.checked = true;
           off += 13;
@@ -426,14 +428,17 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
           off += 17;
         } else if (op === 9) {
           const k = readStr(m, dv.getInt32(off + 5, true));
-          el?.removeAttribute?.(k);
+          if (k.startsWith("--")) el?.style?.removeProperty(k);
+          else el?.removeAttribute?.(k);
           if (el && k === "checked") el.checked = false;
           off += 9;
         } else if (op === 10) {
           if (el) el.__rtVal = el.value = readStr(m, dv.getInt32(off + 5, true));
           off += 9;
         } else if (op === 11) {
-          if (el?.style) el.style[readStr(m, dv.getInt32(off + 5, true))] = readStr(m, dv.getInt32(off + 9, true));
+          const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
+          if (k.startsWith("--")) el?.style?.setProperty(k, v);
+          else if (el?.style) el.style[k] = v;
           off += 13;
         } else break;
       }

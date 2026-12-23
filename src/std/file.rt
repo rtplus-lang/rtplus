@@ -52,9 +52,9 @@ fn file_input(id: str, label: str, accept: str, multiple: bool, on_files: fn([Fi
             on_files(if multiple { files } else { [files[0]] })
         }
     }
-    let zone = ui_el("div", "field file-drop", [
-        ui_el_attrs("label", "field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
-        ui_on_change(ui_el_attrs("input", "file-input", attrs, []), take),
+    let zone = ui_el("div", "rt-field rt-file-drop", [
+        ui_el_attrs("label", "rt-field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
+        ui_on_change(ui_el_attrs("input", "rt-file-input", attrs, []), take),
     ])
     ui_event(ui_event(zone, "dragover", 1, |_v: str| {}), "drop", 1, take)
 }

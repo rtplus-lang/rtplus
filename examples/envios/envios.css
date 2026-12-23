@@ -1,0 +1,20 @@
+/* Los componentes traen sus estilos (`kit_start`). Aquí solo va lo propio de esta aplicación. */
+.envios-top { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: center; padding: .6rem 1rem; background: var(--rt-panel); border-bottom: 1px solid var(--rt-line); }
+.envios-top nav { display: flex; flex-wrap: wrap; gap: 0 1rem; flex: 1; }
+.envios-top nav a { padding: .4rem 0; text-decoration: none; }
+.envios-top nav a[aria-current] { border-bottom: 3px solid var(--rt-accent); font-weight: 600; }
+.envios-user, .envios-hint { color: var(--rt-soft); } .envios-hint { margin: 0 0 .9rem; } .envios-hint:empty { display: none; }
+.envios-notices { max-width: 72rem; margin: 0 auto; padding: 0 1rem; } .envios-notices .rt-notice:not(:empty) { margin: 1rem 0 0; }
+.envios-login { max-width: 26rem; padding-top: 4rem; }
+.envios-tools { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
+.envios-search { flex: 1 1 16rem; }
+.envios-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 1.25rem; }
+.envios-wide { grid-column: 1 / -1; }
+.envios-back { display: inline-block; margin-top: .5rem; }
+.envios-facts { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1.25rem; }
+.envios-facts dt { font-weight: 600; } .envios-facts dd { margin: 0; }
+.envios-contact { border: 1px solid var(--rt-line); border-radius: 6px; margin: 0 0 1rem; }
+form > .rt-btn { margin-bottom: 1rem; }
+.envios-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 0 1rem; }
+.envios-invoice { margin-bottom: 1rem; } .envios-invoice + .rt-btn { margin-bottom: 1rem; }
+@media (max-width: 40rem) { .envios-invoice tfoot tr { display: flex; justify-content: space-between; } .envios-invoice tfoot :is(th, td) { border: 0; padding: .25rem .75rem; } }

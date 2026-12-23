@@ -50,9 +50,10 @@ Incluye `std/dom`, así que no hace falta importar los dos.
 | `ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode` | Enlace. A otra página del mismo sitio llama a `on_click` sin recargar |
 | `ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode` | Casilla. Muestra siempre `checked` |
 | `ui_attr(name: str, val: str) -> Attr` | Atributo para `ui_el_attrs` |
+| `ui_var(node: VNode, name: str, val: str) -> VNode` | El mismo elemento, con una variable CSS como `"--gastos-avance"`. Mira [Valores calculados](11-css-y-rtplus.md#valores-calculados) |
 | `ui_keyed(key: str, node: VNode) -> VNode` | El mismo elemento, con una clave |
 
-`cls` es la clase CSS. Usa `""` si no hay ninguna. `on_input` recibe el texto completo del campo y `on_keydown` el nombre de la tecla, como `"Enter"` o `"Escape"`.
+`cls` es la clase CSS. Usa `""` si no hay ninguna. [CSS y RT+](11-css-y-rtplus.md) explica cómo nombrarlas. `on_input` recibe el texto completo del campo y `on_keydown` el nombre de la tecla, como `"Enter"` o `"Escape"`.
 
 También puedes crear SVG con `ui_el` y `ui_el_attrs`, empezando por la etiqueta `svg`. Para un `select`, copia el elemento y añade `value` y `on_input`:
 
@@ -172,7 +173,7 @@ fn vista() -> VNode {
         ui_leaf("h2", "titulo", "Hola, ${nombre}"),
         ui_el_attrs("div", "caja", [
             ui_attr("role", "status"),
-            ui_attr("style", "color: teal"),
+            ui_attr("data-estado", if avisos > 0 { "activo" } else { "vacio" }),
         ], [ui_leaf("span", "", "Avisos: ${avisos}")]),
         ui_form("datos", || {
             avisos = avisos + 1
@@ -343,7 +344,7 @@ Las funciones `cmd_*` agrupan varios cambios y los aplican juntos. No necesitan 
 | `cmd_add_class(h, clase)`, `cmd_remove_class(h, clase)` | Cambian las clases |
 | `cmd_set_attr(h, nombre, valor)`, `cmd_remove_attr(h, nombre)` | Cambian los atributos. No pone los que ejecutan código, como `onclick` o un enlace `javascript:` |
 | `cmd_set_prop_value(h, valor)` | Cambia el valor de un campo |
-| `cmd_set_style(h, propiedad, valor)` | Cambia un estilo |
+| `cmd_set_style(h, propiedad, valor)` | Cambia un estilo, o una variable CSS si `propiedad` empieza por `--` |
 | `cmd_clear(h)` | Vacía el elemento |
 | `cmd_create_append_text(padre, etiqueta, texto, clase)` | Crea un hijo con texto |
 

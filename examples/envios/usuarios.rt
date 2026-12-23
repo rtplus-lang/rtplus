@@ -84,7 +84,7 @@ fn accounts_view(m: Accounts, t: Texts, send: fn(AccountMsg), go: fn(str)) -> VN
         kit_notice(Tone::Good, m.notice),
         kit_notice(Tone::Bad, m.problem),
         view_remote<[Account]>(t, m.list, || go("/usuarios"), |rows: [Account]| {
-            ui_el("div", "people", list_map(rows, |a: Account| ui_keyed("${a.id}", kit_card(a.name, [
+            ui_el("div", "envios-people", list_map(rows, |a: Account| ui_keyed("${a.id}", kit_card(a.name, [
                 ui_leaf("p", "", a.email),
                 view_choice("rol-${a.id}", text_fill(t.role_of, [("name", a.name)]), roles, a.role, |x: str| send(AccountMsg::SetRole(a, x))),
             ]))))

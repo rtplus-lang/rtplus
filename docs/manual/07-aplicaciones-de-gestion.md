@@ -416,7 +416,7 @@ test "ordena y marca" {
 - **Pocos datos**: pide la lista entera y usa `table_local`.
 - **Muchos datos**: envía `table_to_query(s)` a tu servidor y construye `TablePage` con `rows`, `total` y `page`.
 
-Las claves de las filas marcadas están en `selected` y se conservan al cambiar de página. `table_view` no trae estilos; `examples/envios/style.css` sirve de punto de partida, también para el móvil.
+Las claves de las filas marcadas están en `selected` y se conservan al cambiar de página. `kit_start()`, de [`std/kit`](#stdkit), pone los estilos de la tabla, también para el móvil.
 
 ## Diálogos y foco
 
@@ -569,7 +569,7 @@ Componentes accesibles con estilos propios. Llama a `kit_start()` una vez, antes
 | `kit_confirm(id, title, text, yes, on_yes, no, on_no)` | Pregunta con el foco en la opción que no pierde nada |
 | `kit_progress(label, percent)` | Barra de 0 a 100 |
 | `kit_theme(theme)` | `light`, `dark` o `auto`, que sigue al sistema |
-| `kit_print()` | Imprime, sin botones ni navegación. La clase `no-print` oculta lo que tú digas |
+| `kit_print()` | Imprime, sin botones ni navegación. La clase `rt-no-print` oculta lo que tú digas |
 
 Cada pestaña es un `Tab`, y `panel` es el contenido de la que está abierta:
 
@@ -602,7 +602,8 @@ test "cambia de pestaña" {
 ```
 
 - Los estilos cubren también `std/form`, `std/table` y `std/file`, y dan formato a `body`, `main` y los enlaces.
-- Cualquier regla de tu CSS gana a las del kit. Para cambiar colores usa sus variables, como `--rt-accent`, `--rt-bg` o `--rt-panel`. Si cambias un color, cambia también el del tema oscuro, en `:root[data-theme="dark"]`.
+- Tu CSS normal gana al del kit, salvo lo que se oculta al imprimir. Las clases del kit empiezan por `rt-`; [CSS y RT+](11-css-y-rtplus.md) explica cuáles puedes usar y cómo nombrar las tuyas.
+- Para cambiar colores usa sus variables, como `--rt-accent`, `--rt-bg` o `--rt-panel`. Si cambias un color, cambia también el del tema oscuro, en `:root[data-theme="dark"]`.
 
 ## std/file
 
