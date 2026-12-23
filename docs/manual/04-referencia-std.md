@@ -287,6 +287,16 @@ test "sumar y reiniciar" {
 - Para avisar desde fuera de la vista, guarda lo que devuelve `app_run`: `let send = app_run(...)` y después `router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))`.
 - Si `selector` no existe, no se pinta nada.
 
+### Si algo falla
+
+Cuando falla `update` o `view`, ese mensaje se descarta: la pantalla y el modelo se quedan como estaban y la aplicación sigue respondiendo. El campo que se estaba editando vuelve a mostrar lo que guarda el modelo. El error aparece en la consola y llega a [`std/report`](07-aplicaciones-de-gestion.md#stdreport), que sirve para avisar a la persona.
+
+- Si el navegador rechaza un dibujo a medias, por ejemplo por un nombre de atributo no válido, RT+ vacía `selector` y dibuja otra vez el último modelo que se mostró bien. Se pierden el foco y el desplazamiento. No pongas otro contenido dentro de `selector`.
+- `effect` se ejecuta después de dibujar: si falla, el cambio ya está hecho y se conserva.
+- Si `update` cambia una lista del modelo con `push` o `set_at`, ese cambio no se puede deshacer. Por eso debe devolver un modelo nuevo.
+- Si falla el primer dibujo, no hay nada anterior que mostrar y la página queda vacía. Prueba la vista con el modelo inicial en un `test`.
+- Esto solo ocurre con `app_run` y `app_run_fx`. Si llamas tú a `ui_render`, el estado que hayas cambiado antes del fallo se queda cambiado.
+
 Hay una aplicación completa en [`examples/notes`](../../examples/notes/notes.rt).
 
 ## std/dom

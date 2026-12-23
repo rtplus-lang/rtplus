@@ -30,6 +30,17 @@ const FILES_BRIDGE: &str = r#"  const files = new Map();
   };
 "#;
 
+/// Si el programa falla al recibir lo escrito, el campo vuelve a mostrar lo último que aceptó.
+const EDIT_BRIDGE: &str = r#"  const edit = (e, go) => {
+    try { go(); e.__rtVal = e.value; } catch (err) {
+      const v = e.__rtVal ?? e.defaultValue;
+      if (e.type === "checkbox" || e.type === "radio") e.checked = e.hasAttribute("checked");
+      else if (v != null && e.type !== "file") e.value = v;
+      throw err;
+    }
+  };
+"#;
+
 const EVENTS_BRIDGE: &str = r##"  let moving = false;
   const still = (go) => { const was = moving; moving = true; try { return go(); } finally { moving = was; } };
   const evValue = (e, ev) => @FILES@ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
@@ -47,9 +58,10 @@ const EVENTS_BRIDGE: &str = r##"  let moving = false;
     if (s.flags & 2) { ev.stopPropagation?.(); return; }
     const i = getInstance();
     const v = evValue(e, ev);
-    i?.exports?.__rt_invoke_str(s.cb, writeStr(i, v));
+    const go = () => i?.exports?.__rt_invoke_str(s.cb, writeStr(i, v));
     // Si el modelo no cambió, la casilla vuelve a mostrar lo que dice la vista.
-    if (s.flags & 8) e.checked = e.hasAttribute("checked");
+    try { if (ev.type === "input" || ev.type === "change") edit(e, go); else go(); }
+    finally { if (s.flags & 8) e.checked = e.hasAttribute("checked"); }
   };
 "##;
 
@@ -230,6 +242,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         // Crear un formato de `Intl` es lento, así que se guardan.
         out.push_str("  const intl = new Map();\n  const fmt = (kind, locale, opts) => { const k = kind + locale + JSON.stringify(opts); let f = intl.get(k); if (!f) intl.set(k, f = new Intl[kind](locale || undefined, opts)); return f; };\n");
     }
+    if uses_events || used.contains("dom_set_input_fn") {
+        out.push_str(EDIT_BRIDGE);
+    }
     if uses_events {
         // Un archivo se queda en JavaScript; el programa recibe su ficha, con un número.
         let files = "ev.type === \"drop\" || e.type === \"file\" ? keepFiles(e, ev) : ";
@@ -266,6 +281,10 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     }
     if used.contains("dom_on_input") {
         out.push_str("    dom_on_input(id, h) { const e = byId(id), fnName = readStr(mem(), h); if (e) e.addEventListener(\"input\", () => getInstance()?.exports?.[fnName]?.()); },\n");
+    }
+    if used.contains("app_try") {
+        // `undo` rehace la pantalla; el fallo sigue su curso para que la consola y `std/report` lo vean.
+        out.push_str("    app_try(draw, undo) { const x = getInstance().exports; try { x.__rt_invoke_void(draw); } catch (e) { try { x.__rt_invoke_void(undo); } catch {} throw e; } },\n");
     }
     if used.contains("dom_query") {
         out.push_str("    dom_query(sel) { return doc ? reg(doc.querySelector(readStr(mem(), sel))) : 0; },\n");
@@ -305,7 +324,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    dom_set_click_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtClickCb = cb; if (!e.__rtClickBound) { e.__rtClickBound = true; e.addEventListener(\"click\", () => { if (e.__rtClickCb != null) getInstance()?.exports?.__rt_invoke_void(e.__rtClickCb); }); } },\n");
     }
     if used.contains("dom_set_input_fn") {
-        out.push_str("    dom_set_input_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtInputCb = cb; if (!e.__rtInputBound) { e.__rtInputBound = true; e.addEventListener(\"input\", () => { if (e.__rtInputCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtInputCb, writeStr(i, e.value ?? \"\")); }); } },\n");
+        out.push_str("    dom_set_input_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtInputCb = cb; if (!e.__rtInputBound) { e.__rtInputBound = true; e.addEventListener(\"input\", () => { if (e.__rtInputCb == null) return; const i = getInstance(); edit(e, () => i?.exports?.__rt_invoke_str(e.__rtInputCb, writeStr(i, e.value ?? \"\"))); }); } },\n");
     }
     if used.contains("dom_set_keydown_fn") {
         out.push_str("    dom_set_keydown_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtKeyCb = cb; if (!e.__rtKeyBound) { e.__rtKeyBound = true; e.addEventListener(\"keydown\", (ev) => { if (e.__rtKeyCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtKeyCb, writeStr(i, ev?.key ?? \"\")); }); } },\n");
@@ -411,7 +430,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
           if (el && k === "checked") el.checked = false;
           off += 9;
         } else if (op === 10) {
-          if (el) el.value = readStr(m, dv.getInt32(off + 5, true));
+          if (el) el.__rtVal = el.value = readStr(m, dv.getInt32(off + 5, true));
           off += 9;
         } else if (op === 11) {
           if (el?.style) el.style[readStr(m, dv.getInt32(off + 5, true))] = readStr(m, dv.getInt32(off + 9, true));

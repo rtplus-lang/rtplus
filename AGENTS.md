@@ -76,7 +76,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión TextMate para `.rt` (`package.json`, `language-configuration.json`, `rtplus.tmLanguage.json`) |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (68 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (69 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -168,6 +168,7 @@ archivo.rt (y sus imports)
 30. **Variables CSS del kit**: con el prefijo `--rt-`, para no chocar con las de una app.
 31. **Enteros que se desbordan**: en `wasm`, `+`, `-`, `*`, el signo e `i64 as int` se detienen (`emit_checked_arith`, `emit_narrow`). El código de `std` que lea números del usuario debe limitar las cifras antes de calcular, no después, y el plegado de `opt.rs` no pliega lo que desborda. Ese aviso no pide el import `__rt_trap`: un módulo de solo cuentas debe cargarse sin imports.
 32. **Textos largos**: no acumules con `+` en un bucle; guarda los trozos en una lista y usa `str_concat`. `__rt_str_new` y `__rt_str_put` solo se pueden usar desde `Checker::builtin`.
+33. **Fallos en `std/app`**: el modelo se guarda después del dibujo; no lo adelantes. `app_try` relanza el error, para que `std/report` y las pruebas lo vean. En `js_bridge.rs`, el código que entregue al programa el valor de un campo debe pasar por `edit`, que lo devuelve a su valor anterior si el programa falla.
 
 ---
 
@@ -177,7 +178,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 68 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 69 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

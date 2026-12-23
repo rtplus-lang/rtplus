@@ -53,6 +53,7 @@ impl RuntimeNeeds {
                     | "timer_timeout"
                     | "time_set_timeout"
                     | "time_set_interval"
+                    | "app_try"
                     | "raf_request" => {
                         needs.invoke_void = true;
                     }
@@ -644,10 +645,11 @@ pub fn body_cmd_flush(cmd_len_global: u32, dom_flush_import: u32) -> Vec<u8> {
     c.extend_from_slice(&[0x41, 0x10]); // ptr = 16
     c.push(0x23);
     write_u32(&mut c, cmd_len_global);
-    c.push(0x10);
-    write_u32(&mut c, dom_flush_import);
+    // Se vacía antes de enviar: si el navegador rechaza una orden, no se repite.
     c.extend_from_slice(&[0x41, 0x00, 0x24]);
     write_u32(&mut c, cmd_len_global);
+    c.push(0x10);
+    write_u32(&mut c, dom_flush_import);
     c.extend_from_slice(&[0x0B, 0x0B]);
     c
 }

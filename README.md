@@ -225,4 +225,4 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/envios/` — Herramienta de gestión: tres niveles de permisos, envíos, facturas con adjuntos, usuarios, dos idiomas, tema oscuro, CSV e impresión, con pruebas de pantalla
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 68 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 69 pruebas de integración validadas y ejecutadas en Node.js / V8

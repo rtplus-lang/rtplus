@@ -738,6 +738,7 @@ fn ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> Mounte
 
 const STD_APP_SRC: &str = r#"
 import "std/ui"
+import rt.app_try(draw: fn(), undo: fn())
 
 // Estado del runtime: listas de un elemento usadas como celdas mutables.
 // Es la única mutación; `update` y `view` del usuario pueden ser puras.
@@ -750,17 +751,52 @@ struct AppRt<M, G> {
     effect: fn(M, G, fn(G)),
 }
 
-fn app_draw<M, G>(rt_app: AppRt<M, G>, send: fn(G)) {
+// Si la vista falla, la pantalla no se ha tocado. Si falla el dibujo, `app_restore` la rehace.
+fn app_draw<M, G>(rt_app: AppRt<M, G>, model: M, send: fn(G)) {
     let view = rt_app.view
-    set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, rt_app.mounted[0], view(rt_app.model[0], send))))
+    let tree = view(model, send)
+    app_try(
+        || { set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, rt_app.mounted[0], tree))) },
+        || { app_restore<M, G>(rt_app, send) },
+    )
+}
+
+fn app_clear(root: int) {
+    cmd_begin()
+    cmd_clear(root)
+    cmd_flush()
+}
+
+// Un dibujo a medias mezcla datos nuevos y viejos: se quita y se vuelve a dibujar el último
+// modelo que se mostró bien.
+fn app_restore<M, G>(rt_app: AppRt<M, G>, send: fn(G)) {
+    let prev = rt_app.mounted[0]
+    let none: Option<MountedNode> = None
+    set_at(rt_app.mounted, 0, none)
+    app_clear(rt_app.root)
+    match prev {
+        Some(old) => {
+            ui_unmount(old)
+            let view = rt_app.view
+            set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, none, view(rt_app.model[0], send))))
+        },
+        None => {},
+    }
 }
 
 fn app_step<M, G>(rt_app: AppRt<M, G>, msg: G) {
     let update = rt_app.update
     let effect = rt_app.effect
     let send = |m: G| app_step<M, G>(rt_app, m)
-    set_at(rt_app.model, 0, update(rt_app.model[0], msg))
-    app_draw<M, G>(rt_app, send)
+    let next = update(rt_app.model[0], msg)
+    // Tampoco se pudo rehacer la pantalla la vez anterior: puede quedar algo a medias.
+    match rt_app.mounted[0] {
+        None => app_clear(rt_app.root),
+        Some(_) => {},
+    }
+    app_draw<M, G>(rt_app, next, send)
+    // El modelo nuevo solo se guarda si se ha podido mostrar.
+    set_at(rt_app.model, 0, next)
     effect(rt_app.model[0], msg, send)
 }
 
@@ -783,7 +819,7 @@ pub fn app_run_fx<M, G>(
         effect: effect,
     }
     let send = |m: G| app_step<M, G>(rt_app, m)
-    app_draw<M, G>(rt_app, send)
+    app_draw<M, G>(rt_app, init, send)
     send
 }
 

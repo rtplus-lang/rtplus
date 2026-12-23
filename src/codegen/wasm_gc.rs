@@ -59,6 +59,7 @@ impl GcNeeds {
                     | "timer_timeout"
                     | "time_set_timeout"
                     | "time_set_interval"
+                    | "app_try"
                     | "raf_request" => n.invoke_void = true,
                     "http_get" | "http_request" | "ws_connect" => {
                         n.invoke_void = true;

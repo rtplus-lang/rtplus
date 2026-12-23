@@ -695,9 +695,9 @@
     if
       i32.const 16
       global.get $g4
-      call $dom_flush
       i32.const 0
       global.set $g4
+      call $dom_flush
     end
   )
   (func $__rt_invoke_void (;36;) (type 4) (param i32)

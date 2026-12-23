@@ -4840,3 +4840,73 @@ console.log("ATTR_OK");
     assert_eq!(run_node(&script), "ATTR_OK");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Un fallo en `update`, la vista, el dibujo o un efecto no deja la aplicación inservible, y la
+/// pantalla sigue mostrando el último modelo que se pudo dibujar.
+#[test]
+fn e2e_app_keeps_working_after_a_failure() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let page = fs::read_to_string(format!("{root}/src/test_dom.js")).unwrap();
+    for target in [Target::Wasm, Target::WasmGc] {
+        for release in [false, true] {
+            if target == Target::WasmGc && release {
+                continue;
+            }
+            let opts = CompileOptions { target, release, ..CompileOptions::default() };
+            let out = rtplus::compile_file_with_options(std::path::Path::new(&format!("{root}/tests/fixtures/fallos.rt")), &opts).unwrap();
+            let dir = temp_dir("failures");
+            fs::write(dir.join("f.wasm"), &out.wasm_bytes).unwrap();
+            fs::write(dir.join("f.mjs"), &out.js_bridge).unwrap();
+            let script = format!(
+                r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+globalThis.location = {{ origin: "http://x", pathname: "/", search: "", hash: "" }};
+{page}
+const set = El.prototype.setAttribute;
+El.prototype.setAttribute = function (k, v) {{ if (/\s/.test(k)) throw new Error("nombre no válido"); set.call(this, k, v); }};
+const {{ loadRtModule }} = await import({mjs:?});
+const m = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, queueMicrotask: (f) => micro.push(f), console: {{ log() {{}}, error() {{}} }} }});
+m.exports.init(0);
+settle();
+const el = (id) => document.getElementById(id);
+const click = (id) => {{ el(id).fire("click"); settle(); }};
+const list = () => el("lista").all().map((e) => e.text()).join("|");
+const app = () => document.body.kids[0];
+const start = app().all().length;
+click("up");
+assert.equal(list(), "n=1 x=5|");
+for (const id of ["bad_update", "bad_view", "bad_attr"]) {{
+  const before = list();
+  for (let i = 0; i < 2; i++) {{
+    assert.throws(() => click(id), undefined, id);
+    assert.equal(list(), before, id);
+    assert.equal(app().all().length, start, id + " deja restos");
+  }}
+  click("up");
+  assert.equal(list(), before.replace(/\d+/, (n) => +n + 1), id);
+}}
+// El efecto va después de dibujar: ese cambio ya se ha mostrado y se conserva.
+assert.throws(() => click("bad_effect"));
+assert.equal(list(), "n=14 x=5|");
+const type = (v) => {{ el("texto").value = v; el("texto").fire("input"); settle(); }};
+type("abc");
+assert.throws(() => type("abcd"));
+assert.equal(el("texto").value, "abc", "el campo muestra lo que guarda el modelo");
+const box = app().all().find((e) => e.type === "checkbox");
+box.checked = true;
+assert.throws(() => box.fire("change"));
+assert.equal(box.checked, false);
+click("up");
+assert.equal(list(), "n=15 x=5|");
+assert.equal(el("texto").value, "abc");
+console.log("FAIL_OK");
+"#,
+                mjs = dir.join("f.mjs").to_string_lossy(),
+                wasm = dir.join("f.wasm").to_string_lossy(),
+            );
+            assert_eq!(run_node(&script), "FAIL_OK", "{:?} release={}", target, release);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}

@@ -83,7 +83,7 @@
 - `app_run<M, G>(selector: str, init: M, update: fn(M, G) -> M, view: fn(M, fn(G)) -> VNode) -> fn(G)`
 - `app_run_fx<M, G>(selector, init, update, view, effect: fn(M, G, fn(G))) -> fn(G)`
 
-`M` es el modelo y `G` el mensaje. Cada `send(msg)` llama a `update`, dibuja con `view` y después ejecuta `effect` con el modelo nuevo. El runtime guarda el estado, así que la app no necesita globales `mut`. La inmutabilidad del modelo es una convención: el compilador todavía permite `push` o `set_at` sobre sus listas.
+`M` es el modelo y `G` el mensaje. Cada `send(msg)` llama a `update`, dibuja con `view` y después ejecuta `effect` con el modelo nuevo. El modelo nuevo se guarda solo después de dibujarlo: si `update`, `view` o el dibujo fallan, se conservan el modelo y la pantalla anteriores, y el error sigue su curso. El dibujo va dentro de `rt.app_try(draw, undo)`; `undo` vacía la raíz y vuelve a dibujar el modelo anterior. Si falla el evento `input` o `change` de un campo, el puente le devuelve el último valor aceptado. El runtime guarda el estado, así que la app no necesita globales `mut`. La inmutabilidad del modelo es una convención: el compilador todavía permite `push` o `set_at` sobre sus listas.
 
 ## Ámbito de nombres
 

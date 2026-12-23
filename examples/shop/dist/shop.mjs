@@ -39,6 +39,14 @@ export function createRtImports(getInstance, env = {}, gc = null) {
   };
   const httpDone = async (go, okCb, errCb) => { const k = hold(okCb, errCb); let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } held.delete(k); const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };
   const httpAll = async (go, cb) => { const k = hold(cb); let raw; try { const r = await go(); let h = ""; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\n`; }); raw = `${r.status}\n${h || "\n"}\n${await r.text()}`; } catch { raw = "0\n\n\n"; } held.delete(k); const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };
+  const edit = (e, go) => {
+    try { go(); e.__rtVal = e.value; } catch (err) {
+      const v = e.__rtVal ?? e.defaultValue;
+      if (e.type === "checkbox" || e.type === "radio") e.checked = e.hasAttribute("checked");
+      else if (v != null && e.type !== "file") e.value = v;
+      throw err;
+    }
+  };
   let moving = false;
   const still = (go) => { const was = moving; moving = true; try { return go(); } finally { moving = was; } };
   const evValue = (e, ev) => ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
@@ -56,9 +64,10 @@ export function createRtImports(getInstance, env = {}, gc = null) {
     if (s.flags & 2) { ev.stopPropagation?.(); return; }
     const i = getInstance();
     const v = evValue(e, ev);
-    i?.exports?.__rt_invoke_str(s.cb, writeStr(i, v));
+    const go = () => i?.exports?.__rt_invoke_str(s.cb, writeStr(i, v));
     // Si el modelo no cambió, la casilla vuelve a mostrar lo que dice la vista.
-    if (s.flags & 8) e.checked = e.hasAttribute("checked");
+    try { if (ev.type === "input" || ev.type === "change") edit(e, go); else go(); }
+    finally { if (s.flags & 8) e.checked = e.hasAttribute("checked"); }
   };
   const rt = {
     dom_set_text(id, t) { const e = byId(id); if (e) e.textContent = readStr(mem(), t); },
@@ -77,7 +86,7 @@ export function createRtImports(getInstance, env = {}, gc = null) {
     dom_remove(h) { still(() => { const e = handles[h]; if (e?.open && e.localName === "dialog") e.close(); e?.remove?.(); }); for (const s of handles[h]?.__rtEv ?? []) s.cb = null; forget(handles[h]); handles[h] = null; },
     dom_on_click_fn(h, cb) { const k = hold(cb); handles[h]?.addEventListener("click", () => getInstance()?.exports?.__rt_invoke_void(cb)); },
     dom_set_click_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtClickCb = cb; if (!e.__rtClickBound) { e.__rtClickBound = true; e.addEventListener("click", () => { if (e.__rtClickCb != null) getInstance()?.exports?.__rt_invoke_void(e.__rtClickCb); }); } },
-    dom_set_input_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtInputCb = cb; if (!e.__rtInputBound) { e.__rtInputBound = true; e.addEventListener("input", () => { if (e.__rtInputCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtInputCb, writeStr(i, e.value ?? "")); }); } },
+    dom_set_input_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtInputCb = cb; if (!e.__rtInputBound) { e.__rtInputBound = true; e.addEventListener("input", () => { if (e.__rtInputCb == null) return; const i = getInstance(); edit(e, () => i?.exports?.__rt_invoke_str(e.__rtInputCb, writeStr(i, e.value ?? ""))); }); } },
     dom_set_keydown_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtKeyCb = cb; if (!e.__rtKeyBound) { e.__rtKeyBound = true; e.addEventListener("keydown", (ev) => { if (e.__rtKeyCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtKeyCb, writeStr(i, ev?.key ?? "")); }); } },
     dom_set_submit_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtSubCb = cb; if (!e.__rtSubBound) { e.__rtSubBound = true; e.addEventListener("submit", (ev) => { if (e.__rtSubCb == null) return; ev?.preventDefault?.(); getInstance()?.exports?.__rt_invoke_void(e.__rtSubCb); }); } },
     dom_clear_fn(h, k) { const e = handles[h]; if (e) e[["__rtClickCb", "__rtInputCb", "__rtKeyCb", "__rtSubCb"][k]] = null; },
@@ -124,7 +133,7 @@ export function createRtImports(getInstance, env = {}, gc = null) {
           if (el && k === "checked") el.checked = false;
           off += 9;
         } else if (op === 10) {
-          if (el) el.value = readStr(m, dv.getInt32(off + 5, true));
+          if (el) el.__rtVal = el.value = readStr(m, dv.getInt32(off + 5, true));
           off += 9;
         } else if (op === 11) {
           if (el?.style) el.style[readStr(m, dv.getInt32(off + 5, true))] = readStr(m, dv.getInt32(off + 9, true));

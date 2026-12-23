@@ -398,7 +398,7 @@ El campo admite elegir un archivo o soltarlo encima. Cada `FileRef` tiene `name`
 report_start("/api/fallos", "1.4.0", |_texto: str| send(Msg::Fallo))
 ```
 
-Envía con POST los fallos que nadie atendió: `message`, `path` sin parámetros, `version`, `agent` y `time`. Como mucho 10 por carga de la página, y sin repetir. La función del final sirve para avisar a la persona. `report_note(texto)` envía un aviso propio; no pongas datos personales.
+Envía con POST los fallos que nadie atendió: `message`, `path` sin parámetros, `version`, `agent` y `time`. Como mucho 10 por carga de la página, y sin repetir. La función del final sirve para avisar a la persona: con `std/app` puede llamar a `send`, porque la aplicación [sigue funcionando después de un fallo](04-referencia-std.md#si-algo-falla). `report_note(texto)` envía un aviso propio; no pongas datos personales.
 
 ## Repartir el estado
 

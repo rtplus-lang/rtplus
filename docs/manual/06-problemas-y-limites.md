@@ -110,7 +110,7 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
-**«rt+ trap at 12:5».** Falló un `assert`, se ejecutó un `panic` o se usó un índice fuera de la lista (`bounds/assert trap`) o un entero se salió de su rango (`integer overflow`). Los números son la línea y la columna. También ocurre con `--release`.
+**«rt+ trap at 12:5».** Falló un `assert`, se ejecutó un `panic` o se usó un índice fuera de la lista (`bounds/assert trap`) o un entero se salió de su rango (`integer overflow`). Los números son la línea y la columna. También ocurre con `--release`. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
 
 **«unreachable».** En un módulo que solo hace cuentas y no usa listas, `assert` ni `panic`, un entero que se sale de su rango da este error sin línea. Así el `.wasm` sigue cargándose sin el puente.
 

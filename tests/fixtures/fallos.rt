@@ -1,0 +1,55 @@
+module fallos
+import "std/app"
+import "std/report"
+
+struct M { n: int, xs: [int], text: str, on: bool, bad: str }
+enum Msg { Up, BadUpdate, BadView, BadAttr, BadEffect, Text(str), On(str), Notice }
+
+fn update(m: M, g: Msg) -> M {
+    match g {
+        Msg::Up => M { ..m, n: m.n + 1 },
+        Msg::BadUpdate => M { ..m, n: m.xs[9] },
+        Msg::BadView => M { ..m, n: 100, xs: [] },
+        Msg::BadAttr => M { ..m, n: 200, bad: "no vale" },
+        Msg::BadEffect => M { ..m, n: m.n + 10 },
+        Msg::Text(s) => M { ..m, text: s, xs: if str_len(s) > 3 { [] } else { m.xs } },
+        Msg::On(_) => M { ..m, on: true, xs: [] },
+        Msg::Notice => M { ..m, bad: "aviso" },
+    }
+}
+
+fn btn(id: str, on: fn()) -> VNode {
+    VNode { ..ui_btn("", id, on), attrs: [ui_attr("id", id)] }
+}
+
+fn view(m: M, send: fn(Msg)) -> VNode {
+    let rows: [VNode] = []
+    // Con `bad`, una fila nueva entra antes que la orden que el navegador rechaza.
+    if m.bad != "" { push(rows, ui_keyed("nueva", ui_leaf("li", "", "nueva"))) }
+    push(rows, ui_keyed("n", ui_leaf("li", "", "n=${m.n} x=${m.xs[0]}")))
+    push(rows, ui_keyed("mal", ui_el_attrs("li", "", if m.bad == "" { [] } else { [ui_attr(m.bad, "1")] }, [])))
+    ui_el("div", "", [
+        ui_el_attrs("ul", "", [ui_attr("id", "lista")], rows),
+        VNode { ..ui_input("", "", m.text, |s: str| send(Msg::Text(s)), |_k: str| {}), attrs: [ui_attr("id", "texto")] },
+        ui_checkbox("", m.on, |on: bool| send(Msg::On(if on { "si" } else { "no" }))),
+        btn("up", || send(Msg::Up)),
+        btn("bad_update", || send(Msg::BadUpdate)),
+        btn("bad_view", || send(Msg::BadView)),
+        btn("bad_attr", || send(Msg::BadAttr)),
+        btn("bad_effect", || send(Msg::BadEffect)),
+    ])
+}
+
+fn effect(m: M, g: Msg, _send: fn(Msg)) {
+    match g {
+        Msg::BadEffect => { let _x = m.xs[9] },
+        _ => {},
+    }
+}
+
+export fn init(report: int) {
+    let send = app_run_fx("#app", M { n: 0, xs: [5], text: "", on: false, bad: "" }, update, view, effect)
+    if report == 1 {
+        report_start("/fallos", "1", |_t: str| send(Msg::Notice))
+    }
+}
