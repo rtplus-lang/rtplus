@@ -14,7 +14,7 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
   const forget = (e) => { if (e) for (const k of CBS) if (e[k]) e[k] = null; };
   let queued = false;
   if (gc) getInstance = () => {
-    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect(); }); }
+    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect?.(); }); }
     return live();
   };
 "#;
@@ -509,6 +509,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     let uses_write_str = needs.alloc_str_export;
 
     let gc = needs.gc && options.target == Target::Wasm;
+    let gc_calls = gc && needs.gc_calls;
 
     // Con recolector, las funciones que JavaScript guarda para después son raíces.
     // `@Hx@` las anota, `@F@` y `@T@` las sueltan, `@K@` pasa la anotación a `timers`
@@ -1167,17 +1168,42 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
             pinned_exports.join(", ")
         )
     };
+    // Limpia al acabar la llamada de fuera: dentro de otra, la de fuera puede tener datos a medias que
+    // solo están en la pila. Por eso `live`, lo que usa el puente, también cuenta sus llamadas.
+    // `m.instance` da las funciones sin contar, así que desde que se pide no se limpia más.
+    let track = if gc_calls {
+        format!(
+            "let depth = 0;\n  const freeing = (f) => (...a) => {{ depth++; try {{ return f(...a); }} finally {{ if (!--depth) gc.collect?.(); }} }};\n  \
+             const raw = {live}.exports, keep = new Set([{}]);\n  \
+             live = {{ exports: Object.fromEntries(Object.entries(raw).map(([k, f]) => [k, typeof f !== \"function\" || k.startsWith(\"__rt_\") ? f : freeing(keep.has(k) ? (...a) => pin(f(...a)) : f)])) }};\n  \
+             const exports = {{ ...live.exports }};\n  if (raw.__rt_alloc_str) exports.__rt_alloc_str = (n) => pin(raw.__rt_alloc_str(n));\n  ",
+            pinned_exports.join(", ")
+        )
+    } else {
+        String::new()
+    };
+    let (live, pin, exports) = if gc_calls { ("live", track, "") } else { (live, pin, exports) };
+    let loader = if gc_calls {
+        loader.replace("return { instance, exports", "return { get instance() { gc.collect = null; return instance; }, exports")
+    } else {
+        loader.to_string()
+    };
     out.push_str(
         &loader
             .replace(
                 "@GC@",
-                match (gc, uses_write_str || !pinned_exports.is_empty()) {
+                match (gc, gc_calls || uses_write_str || !pinned_exports.is_empty()) {
                     (true, true) => "const gc = { pins: new Set() }, pin = (p) => { gc.pins.add(p); return p; };\n  ",
                     (true, false) => "const gc = { pins: new Set() };\n  ",
                     _ => "",
                 },
             )
-            .replace("@SAFE@", if deep { ", safe = null" } else { "" })
+            .replace("@SAFE@", match (deep, gc_calls) {
+                (true, true) => ", safe = null, live = null",
+                (true, false) => ", safe = null",
+                (false, true) => ", live = null",
+                _ => "",
+            })
             .replace("@GUARD@", if deep { "safe = { exports: guard(instance.exports, options.console ?? globalThis.console) };\n  " } else { "" })
             .replace("@TASKS@", if uses_tasks { "taskModules.set(@LIVE@, res.module);\n  " } else { "" })
             .replace("@GCARG@", if gc { ", gc" } else { "" })

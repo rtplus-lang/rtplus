@@ -4302,17 +4302,115 @@ assert.ok(app.cuantos() > 0, "el intervalo sigue vivo");
 "#;
     check_with_dom("gc_linear", src, Target::Wasm, env, checks);
 
-    // Sin eventos, o con arenas, el módulo no lleva recolector.
+    // Un módulo de cuentas, uno que comparte una lista en una global, o uno con arenas no lleva recolector.
     let names = |src: &str| {
         let out = rtplus::compile_source("m.rt", src).expect("compilar");
         (out.wat_text, out.js_bridge)
     };
-    let (wat, js) = names("module m\nexport fn f(n: int) -> str { \"n\" + int_to_str(n) }");
-    assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"));
+    for src in [
+        "module m\nexport fn f(n: int) -> int { n + 1 }",
+        "module m\nmut xs: [int] = []\nexport xs\nexport fn f(n: int) { push(xs, n) }",
+    ] {
+        let (wat, js) = names(src);
+        assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"), "{src}");
+    }
     let (wat, js) = names(
         "module m\nimport rt.raf_request(cb: fn())\nexport fn f(n: int) { let m = arena_mark() raf_request(|| { let _x = int_to_str(n) }) arena_reset(m) }",
     );
     assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"));
+}
+
+/// Un módulo sin eventos libera la memoria al acabar cada llamada de JavaScript, sin perder nada
+/// de lo que el programa o JavaScript siguen usando.
+#[test]
+fn e2e_modules_without_events_free_memory_after_each_call() {
+    let src = r##"
+module app
+import host.avisa(n: int, t: str) -> int
+import rt.dom_on_click(id: str, f: str)
+import rt.dom_set_text(id: str, t: str)
+mut notas: [str] = []
+export fn junta(n: int) -> int {
+    let mut t = ""
+    let mut i = 0
+    while i < n { t = t + "x" i = i + 1 }
+    str_len(t)
+}
+export fn apunta(s: str) { push(notas, s + "!") }
+export fn todas() -> str { str_concat(notas) }
+export fn lista(n: int) -> [str] { let xs: [str] = [] let mut i = 0 while i < n { push(xs, "e${i}") i = i + 1 } xs }
+export fn cuenta(xs: [str]) -> str { "${len(xs)} ${xs[len(xs) - 1]}" }
+// Datos que solo están en la pila mientras JavaScript vuelve a llamar al programa.
+export fn dentro(n: int) -> str {
+    let xs = lista(n)
+    let r = avisa(n, "hola ${n}")
+    "${r} ${str_concat(xs)}"
+}
+export fn falla(i: int) -> int { let xs = lista(3) str_len(xs[i]) }
+export fn escucha() { dom_on_click("boton", "clic") }
+export fn clic() { let xs = lista(4) let r = avisa(4, "clic") dom_set_text("boton", "${r} ${str_concat(xs)}") }
+"##;
+    let dir = temp_dir("sin_eventos");
+    for release in [false, true] {
+        let opts = CompileOptions { release, max_memory: 64, ..CompileOptions::default() };
+        let out = rtplus::compile_source_with_options("app.rt", src, &opts).unwrap();
+        fs::write(dir.join("app.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("app.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const boton = {{ addEventListener(_t, f) {{ this.fire = f; }} }}, recibido = [];
+let app;
+const host = {{ avisa(n, t) {{ recibido.push(t); for (let i = 0; i < 4; i++) app.junta(3000); return n; }} }};
+const carga = () => loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document: {{ getElementById: () => boton }}, console: {{ error() {{}} }}, extraImports: {{ host }} }});
+const m = await carga(), mb = () => m.memory.buffer.byteLength / 1048576;
+app = m.exports;
+// Todo ocurre seguido, sin dejar paso a ninguna microtarea. Sin limpiar, serían unos 900 MB.
+const xs = app.lista(200), antes = m.writeStr("uno");
+const suelto = app.__rt_alloc_str(3);
+for (let i = 0; i < 200; i++) {{
+  app.junta(3000);
+  if (i % 10 === 0) {{ app.apunta(antes); app.apunta(m.writeStr("dos")); }}
+}}
+assert.ok(mb() < 40, `memoria: ${{mb()}} MB`);
+assert.equal(m.readStr(app.todas()), "uno!dos!".repeat(20));
+assert.equal(m.readStr(app.cuenta(xs)), "200 e199");
+new Uint8Array(m.memory.buffer, suelto + 4, 3).set([97, 98, 99]);
+app.apunta(suelto);
+assert.ok(m.readStr(app.todas()).endsWith("abc!"));
+// JavaScript llama al programa a mitad de otra llamada, también desde un clic.
+const quedan = Array.from({{ length: 50 }}, () => app.dentro(5));
+for (const p of quedan) assert.equal(m.readStr(p), "5 e0e1e2e3e4");
+app.escucha();
+for (let i = 0; i < 100; i++) {{ boton.fire(); assert.equal(boton.textContent, "4 e0e1e2e3"); if (i % 5 === 0) await null; }}
+assert.ok(recibido.every((p, i) => m.readStr(p) === (i < 50 ? "hola 5" : "clic")));
+// Una llamada que falla no impide limpiar después.
+for (let i = 0; i < 20; i++) assert.throws(() => app.falla(9), /índice 9/);
+for (let i = 0; i < 100; i++) app.junta(3000);
+assert.throws(() => app.junta(30000), /sin memoria/);
+assert.equal(app.junta(3000), 3000);
+assert.ok(m.readStr(app.todas()).startsWith("uno!dos!"));
+
+// `m.instance` da las funciones sin preparar: lo que devuelven no se libera nunca.
+const s = await carga();
+const crudo = s.instance.exports.lista(10);
+for (let i = 0; i < 8; i++) s.exports.junta(2000);
+assert.equal(s.readStr(s.exports.cuenta(crudo)), "10 e9");
+console.log("OK");
+"#,
+            mjs = dir.join("app.mjs").to_string_lossy(),
+            wasm = dir.join("app.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+    }
+    // Sin imports, el módulo se carga también sin el puente.
+    let pure = rtplus::compile_source("p.rt", "module p\nexport fn f(n: int) -> int { str_len(\"n\" + int_to_str(n)) }\n").unwrap();
+    fs::write(dir.join("p.wasm"), &pure.wasm_bytes).unwrap();
+    let script = format!("import fs from 'node:fs'; console.log((await WebAssembly.instantiate(fs.readFileSync({:?}))).instance.exports.f(12))", dir.join("p.wasm").to_string_lossy());
+    assert_eq!(run_node(&script), "3");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
