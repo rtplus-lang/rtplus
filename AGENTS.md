@@ -74,7 +74,7 @@ archivo.rt (y sus imports)
 | `examples/envios/` | Herramienta de gestión con `std/api`, `std/auth`, `std/form`, `std/table`, facturas, usuarios, dos idiomas, servidor de demostración y pruebas de pantalla |
 | `examples/studio/` | SPA standalone v0.3 (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`) |
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
-| `editors/vscode/` | Extensión TextMate para `.rt` (`package.json`, `language-configuration.json`, `rtplus.tmLanguage.json`) |
+| `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
 | `tests/e2e_wasm.rs` | Suite E2E (69 pruebas) ejecutada en Node.js / V8 |
 

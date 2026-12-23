@@ -1,14 +1,23 @@
 {
   "name": "rtplus",
+  "publisher": "jorgehc1",
   "displayName": "rt+ (Rufus y Tito Mejorado)",
-  "description": "Soporte de sintaxis y LSP para el lenguaje rt+ (.rt)",
-  "version": "0.7.0",
+  "description": "Colores, errores, autocompletado, definiciones y formato para el lenguaje rt+ (.rt)",
+  "version": "0.8.0",
+  "private": true,
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Formatters"
   ],
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
   "contributes": {
     "languages": [
       {
@@ -29,6 +38,41 @@
         "scopeName": "source.rtplus",
         "path": "./syntaxes/rtplus.tmLanguage.json"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "rtplus.restartServer",
+        "title": "Reiniciar el servidor de lenguaje",
+        "category": "rt+"
+      }
+    ],
+    "configuration": {
+      "title": "rt+",
+      "properties": {
+        "rtplus.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Ruta completa del programa `rtplus`. Vacío: se busca en el `PATH`, en `~/.local/bin` y en `~/.cargo/bin`."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[rtplus]": {
+        "editor.defaultFormatter": "jorgehc1.rtplus",
+        "editor.formatOnSave": true
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild extension.js --bundle --platform=node --format=cjs --external:vscode --minify --outfile=dist/extension.js",
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --out rtplus.vsix",
+    "vscode:prepublish": "npm run build",
+    "test": "npm run build && node test/run.js"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "vscode-languageclient": "^12.0.0"
   }
 }

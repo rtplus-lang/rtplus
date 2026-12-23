@@ -216,7 +216,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `docs/spec.md` — Especificación formal del lenguaje y ABI
 - `AGENTS.md` — Guía técnica y contratos internos para mantenedores y agentes
 - `src/` — Compilador completo en Rust sin dependencias externas
-- `editors/vscode/` — Extensión TextMate para `.rt`
+- `editors/vscode/` — Extensión para VS Code: colores y conexión con `rtplus lsp`. Instalación en su [README](editors/vscode/README.md)
 - `editors/emacs/rt-mode.el` — Modo mayor Emacs `rt-mode` con soporte `eglot`
 - `examples/math/` — Módulo puro de cómputo WASM
 - `examples/counter/` — Demo web interactiva v0.1

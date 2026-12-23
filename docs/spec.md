@@ -177,7 +177,7 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 
 - **LSP Completo (`rtplus lsp`)**: `publishDiagnostics` multi-archivo, `hover`, `definition` (navegando entre módulos importados vía `Span.file_id`), `completion` (contexto `alias.` solo símbolos `pub`, campos de `struct`, locales y keywords) y `formatting`.
 - **Generador TypeScript `.d.mts` (`--dts`)**: `rtplus build ... --dts` emite `<modulo>.d.mts`, que es el que TypeScript busca para `<modulo>.mjs`, con `RtExports`, `RtEnvOptions`, `RtModule`, `loadRtModule`, `createRtImports` y `readStr` para integración directa en Astro, React, Angular, Next.js o Vite.
-- **Editores (`editors/`)**: extensión VS Code (`editors/vscode/`) y modo mayor Emacs (`editors/emacs/rt-mode.el` con `eglot`).
+- **Editores (`editors/`)**: extensión VS Code (`editors/vscode/`, colores y cliente de `rtplus lsp`) y modo mayor Emacs (`editors/emacs/rt-mode.el` con `eglot`).
 - **Pre-renderizado SSR (`rtplus prerender`)**: ejecuta una app `rt+` en Node.js sobre un DOM virtual serializable a HTML estático (`--entry`, `--root`, `--route`, `--template`, `-o`).
 - **Optimizaciones avanzadas (`opt.rs`)**: plegado extendido de constantes (`i64`, `f64`, `if true`/`if false`, simplificación `and`/`or`) e *inlining* de funciones privadas pequeñas antes del DCE.
 
