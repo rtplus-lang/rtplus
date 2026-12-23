@@ -57,7 +57,7 @@
 - **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`.
 - **Command Buffer DOM**: `cmd_begin()`, `cmd_set_text(h, s)`, `cmd_set_int(h, v)`, `cmd_set_html(h, s)`, `cmd_add_class(h, c)`, `cmd_remove_class(h, c)`, `cmd_set_attr(h, k, v)`, `cmd_clear(h)`, `cmd_create_append_text(p, tag, text, cls)`, `cmd_flush()`.
 - **Depuración y Optimización**:
-  - `assert(cond, "msg")` y `panic("msg")` con línea/columna (`rt.__rt_trap`), también con `--release`.
+  - `assert(cond, "msg")` y `panic("msg")` con archivo, línea y columna (`rt.__rt_trap`), también con `--release`.
   - Sección Custom `"name"` en modo debug; `--release` la omite y aplica tree-shaking estricto en `.mjs`.
   - `--source-map` genera Source Map v3 (`<modulo>.wasm.map`).
   - `--target wasm-gc` (experimental) emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
@@ -103,7 +103,11 @@ Con el target `wasm`, en debug y en `--release`:
 
 - `xs[i]` y `set_at` con un índice fuera de la lista detienen el programa.
 - `+`, `-`, `*` y el cambio de signo de `int` e `i64` se detienen si el resultado no cabe, igual que `i64 as int`. Los desplazamientos y las operaciones de bits no se comprueban.
-- El aviso pasa por `rt.__rt_trap(msg, línea, columna)`; `msg` es `-1` en un desbordamiento y `0` en un índice. El desbordamiento no añade ese import por sí solo: sin él, es un `unreachable`. `-2` es falta de memoria; el error de JavaScript lleva `rtMemory = true`.
+- `/` y `%` de enteros se detienen si el divisor es cero, `/` también si el resultado no cabe, y `as int` o `as i64` si el decimal no cabe o es `NaN`. Un divisor `0` escrito tal cual es un error de compilación.
+- El aviso pasa por `rt.__rt_trap(msg, línea, lugar)`. `lugar` lleva la columna en los 16 bits bajos y el número de archivo en los altos. `msg` es el puntero a un texto o un código: `-1` no cabe en `int`, `-2` falta de memoria, `-3` índice fuera de la lista, `-5` división entre cero, `-6` no cabe en `i64`, `-7` y `-8` decimal que no cabe en `int` o `i64`, y `0` índice en `wasm-gc`. Con `-4` no se detiene nada: `línea` y `lugar` son el índice y la lista del aviso `-3` que viene detrás.
+- El error de JavaScript lleva `rtWhy` (la causa), `rtAt` (`archivo:línea:columna`, o vacío), `rtLine` y `rtCol` (números) y `rtMemory`. Los nombres de archivo son relativos a la carpeta del principal.
+- Las cuentas no añaden ese import si el módulo no usa nada de `rt`: sin él, el error es el de WebAssembly.
+- La recursión sin fin conserva el `RangeError` del navegador, con el mensaje cambiado si se llama con `loadRtModule`.
 - En el inicializador de una global, un resultado que no cabe es un error de compilación.
 
 `wasm-gc` conserva el comportamiento anterior: los enteros dan la vuelta y `--release` quita estas comprobaciones.

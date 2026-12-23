@@ -1,3 +1,5 @@
+use std::path::Path;
+
 /// Posición exacta de un fragmento en el código fuente.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Span {
@@ -58,6 +60,32 @@ impl Span {
             }
         }
     }
+}
+
+/// Nombres de los archivos para los mensajes de ejecución: relativos a la carpeta del
+/// principal, para no publicar rutas del equipo donde se compila.
+pub fn display_names(sources: &[SourceFile]) -> Vec<String> {
+    let base = sources
+        .first()
+        .and_then(|s| Path::new(&s.name).parent())
+        .unwrap_or(Path::new(""));
+    sources
+        .iter()
+        .map(|s| {
+            let path = Path::new(&s.name);
+            if s.name.starts_with("std/") {
+                return s.name.clone();
+            }
+            let mut up = String::new();
+            for dir in base.ancestors() {
+                if let Ok(rest) = path.strip_prefix(dir) {
+                    return up + &rest.to_string_lossy().replace('\\', "/");
+                }
+                up.push_str("../");
+            }
+            path.file_name().unwrap_or_default().to_string_lossy().to_string()
+        })
+        .collect()
 }
 
 /// Representa un archivo fuente cargado en memoria para diagnósticos.

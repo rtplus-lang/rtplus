@@ -78,7 +78,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (87 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (88 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -175,6 +175,7 @@ archivo.rt (y sus imports)
 35. **Funciones con permiso**: `sema.rs` anota cada uso en `TypedModule.restricted` y quien compila llama a `security::check_permissions`. Un comando nuevo debe llamarla, con `ProjectConfig::compile_options`. Una función nueva que inserte HTML o ejecute texto va en `restrict_import`.
 36. **Filas visibles de `std/table`**: `ROWS_BRIDGE` mide tras cada dibujo y al desplazar, y `table_scrolled` decide si pide otras. Entra en el puente si el programa contiene el texto `rt-table-window`. `TABLE_NEAR` debe ser bastante menor que `TABLE_SPARE`, o la tabla se redibujaría en cada píxel. Todo lo que `table_view` haga por cada fila de la página, dibujada o no, se repite en cada dibujo: nada de recorrer listas dentro (usa `table_has`).
 37. **Tareas de `std/task`**: el Worker carga el mismo `.mjs` y crea otra instancia con el `WebAssembly.Module` ya compilado. Solo viajan los dos índices de `fn_table` de `task_job` y de `work`, por eso `check_task_work` (`sema.rs`) rechaza las capturas y el puente conoce la forma de la clausura de `task_job` (`taskCode`, `runRtTask`). Un import `rt` nuevo no funciona en una tarea salvo que esté en `TASK_SAFE`; añade solo los que no usen la página ni llamen a un callback. `rtplus test` usa un `Worker` simulado con el mismo `runRtTask`.
+38. **Errores de ejecución**: cada comprobación llama a `emit_trap` con el `Span` de la expresión; `trap_place` guarda ahí el archivo. Los textos están en `TRAP_BRIDGE`, y `rtplus test` usa ese mismo puente. Un código nuevo necesita su constante en `wasm_binary.rs`, su texto y su línea en `docs/spec.md`. `TypedModule.files` lo rellena quien carga el programa (`display_names`): nunca pongas ahí rutas absolutas, porque se publican. Las divisiones y conversiones solo se comprueban si el módulo ya importa `__rt_trap`.
 
 ---
 
@@ -184,7 +185,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 87 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 88 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

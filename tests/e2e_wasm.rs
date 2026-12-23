@@ -3028,7 +3028,7 @@ assert.equal(e.set_grow(), 9, "set_at tras reubicar la lista");
 assert.equal(e.lambdas(), 19, "tabla reindexada");
 assert.equal(e.void_tail(), 1, "valor descartado al integrar");
 assert.equal(e.diverge(), 1297, "ramas que terminan en return");
-if (!{release} || {tag:?} === "wasm") for (const i of [2, -1]) assert.throws(() => e.set_out(i), /trap/, "set_at " + i);
+if (!{release} || {tag:?} === "wasm") for (const i of [2, -1]) assert.throws(() => e.set_out(i), /se detuvo en fixes.rt:/, "set_at " + i);
 console.log("FIXES_OK");
 "#,
                 mjs = dir.join("f.mjs").to_string_lossy(),
@@ -4843,12 +4843,12 @@ const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ cons
 assert.equal(e.at(2), 30);
 assert.equal(e.put(2), 24);
 for (const i of [3, -1, 1e6]) {{
-  assert.throws(() => e.at(i), /trap at 2:\d+/);
-  assert.throws(() => e.put(i), /trap at 3:\d+/);
+  assert.throws(() => e.at(i), new RegExp(`en s.rt:2:\\d+: el índice ${{i}} está fuera de la lista, que tiene 3 elementos`));
+  assert.throws(() => e.put(i), /en s.rt:3:\d+: el índice/);
 }}
 assert.equal(e.positive(1), 1);
 assert.throws(() => e.positive(0), /debe ser positivo/);
-const over = /integer overflow/, [lo, hi] = [-(2 ** 31), 2 ** 31 - 1], [min, max] = [-(2n ** 63n), 2n ** 63n - 1n];
+const over = /el resultado no cabe en '(int|i64)'/, [lo, hi] = [-(2 ** 31), 2 ** 31 - 1], [min, max] = [-(2n ** 63n), 2n ** 63n - 1n];
 const same = [[e.add, hi - 1, 1, hi], [e.sub, lo + 1, 1, lo], [e.mul, 46340, 46340, 2147395600], [e.mul, lo, 1, lo],
   [e.add64, max - 1n, 1n, max], [e.sub64, -1n, max, min], [e.mul64, min, 1n, min], [e.mul64, 0n, min, 0n], [e.mul64, -1n, max, -max],
   [e.mul64, 3037000499n, 3037000499n, 9223372030926249001n]];
@@ -5599,6 +5599,107 @@ assert.deepEqual(avisos, []);
     assert!(js(src).contains("rowsDrawn") && !js(other).contains("rows") && !js(other).contains('@'));
 }
 
+/// Los errores de ejecución dicen archivo, línea, columna y causa, también con `--release`.
+#[test]
+fn e2e_runtime_errors_say_file_place_and_reason() {
+    let dir = temp_dir("errores");
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("util.rt"),
+        "module util\n\npub fn tercero(xs: [int]) -> int {\n    xs[2]\n}\n",
+    )
+    .unwrap();
+    let main = r#"module app
+import "../util.rt"
+import "std/decimal"
+import rt.dom_set_text(id: str, t: str)
+export fn otro(n: int) -> int { let mut xs: [int] = [] while len(xs) < n { push(xs, 1) } tercero(xs) }
+export fn div(a: int, b: int) -> int { a / b }
+export fn resto(a: int, b: int) -> int { a % b }
+export fn div64(a: i64, b: i64) -> i64 { a / b }
+export fn resto64(a: i64, b: i64) -> i64 { a % b }
+export fn menos(a: int) -> int { a / -1 }
+export fn tercio(a: int) -> int { a / 3 }
+export fn entero(x: float) -> int { x as int }
+export fn largo(x: float) -> i64 { x as i64 }
+export fn grande() -> str { dec_text(dec_add(dec(9223372036854775807, 0), dec_int(1))) }
+fn baja(n: int) -> int { if n < 0 { 0 } else { 1 + baja(n + 1) } }
+export fn hondo() -> int { baja(0) }
+export fn hola() { dom_set_text("a", "b") }
+"#;
+    fs::write(dir.join("app/app.rt"), main).unwrap();
+    for release in [false, true] {
+        let opts = CompileOptions { release, ..CompileOptions::default() };
+        let out = rtplus::compile_file_with_options(&dir.join("app/app.rt"), &opts).unwrap();
+        // La ruta del equipo donde se compila no llega a la página.
+        assert!(!out.js_bridge.contains(&*dir.to_string_lossy()), "{}", out.js_bridge);
+        fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("a.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const seen = [];
+const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error: (m) => seen.push(m), log() {{}} }} }})).exports;
+const lo = -(2 ** 31), min = -(2n ** 63n), INT = "no cabe en 'int' (de -2147483648 a 2147483647)", NAN = "o no es un número (NaN)";
+const bad = [
+  [() => e.otro(2), "../util.rt:4:5: el índice 2 está fuera de la lista, que tiene 2 elementos"],
+  [() => e.otro(1), "../util.rt:4:5: el índice 2 está fuera de la lista, que tiene 1 elemento"],
+  [() => e.otro(0), "../util.rt:4:5: el índice 2 está fuera de la lista, que está vacía"],
+  [() => e.div(1, 0), "app.rt:6:40: división entre cero"],
+  [() => e.div(lo, -1), "app.rt:6:40: el resultado " + INT],
+  [() => e.resto(1, 0), "app.rt:7:42: división entre cero"],
+  [() => e.div64(1n, 0n), "app.rt:8:42: división entre cero"],
+  [() => e.div64(min, -1n), "app.rt:8:42: el resultado no cabe en 'i64'"],
+  [() => e.resto64(1n, 0n), "app.rt:9:44: división entre cero"],
+  [() => e.menos(lo), "app.rt:10:34: el resultado " + INT],
+  ...[2147483648, -2147483649, NaN, Infinity].map((x) => [() => e.entero(x), "app.rt:12:37: el decimal no cabe en 'int' " + NAN]),
+  ...[2 ** 63, -(2 ** 63) - 2048, NaN, -Infinity].map((x) => [() => e.largo(x), "app.rt:13:36: el decimal no cabe en 'i64' " + NAN]),
+  [() => e.grande(), "std/decimal:48:9: el decimal es demasiado grande"],
+];
+for (const [f, text] of bad) {{
+  assert.throws(f, {{ message: "rt+ se detuvo en " + text }});
+  assert.equal(seen.pop(), "rt+ se detuvo en " + text);
+}}
+// Los valores del borde siguen siendo válidos.
+assert.deepEqual([e.otro(3), e.div(lo, 1), e.div(-7, 2), e.resto(lo, -1), e.resto(-7, 2), e.menos(5), e.tercio(lo)], [1, lo, -3, 0, -1, -5, -715827882]);
+assert.deepEqual([e.div64(min, 1n), e.resto64(min, -1n)], [min, 0n]);
+assert.deepEqual([e.entero(2147483647.9), e.entero(-2147483648.9), e.entero(-0.5)], [2147483647, lo, 0]);
+assert.deepEqual([e.largo(-(2 ** 63)), e.largo(2 ** 62)], [min, 2n ** 62n]);
+assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.message.startsWith("rt+ se detuvo: demasiadas llamadas anidadas")
+  && err.stack.includes(err.message) && ({release} || err.message.includes("'baja'")));
+assert.equal(seen.length, 1);
+console.log("OK");
+"#,
+            mjs = dir.join("a.mjs").to_string_lossy(),
+            wasm = dir.join("a.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+    }
+
+    // Una división no obliga a cargar el puente en un módulo que solo hace cuentas.
+    let pure = rtplus::compile_source("p.rt", "module p\nexport fn f(a: int, x: float) -> int { a / (x as int) }\n").unwrap();
+    assert!(!pure.wat_text.contains("(import"), "{}", pure.wat_text);
+    assert!(!pure.js_bridge.contains("se detuvo"), "{}", pure.js_bridge);
+
+    for bad in ["1 / 0", "a % 0", "(a as i64 / 0) as int"] {
+        let err = rtplus::compile_source("c.rt", &format!("module c\nexport fn f(a: int) -> int {{ {bad} }}\n")).err().unwrap();
+        assert_eq!(err.matches("error:").count(), 1, "{err}");
+        assert!(err.contains("c.rt:2:") && err.contains("división entre cero"), "{bad}:\n{err}");
+    }
+
+    // `rtplus test` da la misma causa y el mismo lugar.
+    let tests = dir.join("t.rt");
+    fs::write(&tests, "module t\nimport \"./util.rt\"\nfn baja(n: int) -> int { 1 + baja(n + 1) }\ntest \"lista\" { let _n = tercero([1]) }\ntest \"honda\" { let _n = baja(0) }\n").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(&tests).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("FAIL lista: el índice 2 está fuera de la lista, que tiene 1 elemento (util.rt:4:5)"), "{text}");
+    assert!(text.contains("FAIL honda: demasiadas llamadas anidadas; la última, a 'baja'"), "{text}");
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Web Worker sobre los hilos de Node.js: carga el mismo `.mjs` que cargaría el navegador.
 const NODE_WORKER: &str = r#"
 const { Worker: Hilo } = await import("node:worker_threads");
@@ -5690,12 +5791,12 @@ assert.equal(await haz("doble"), "ñandú|ñandú|8");
 assert.equal(await haz("vacio"), "");
 assert.equal(await haz("pasos"), "ya");
 assert.deepEqual(log().slice(-4), ["p0", "p50", "p100", "pasos: ya"]);
-assert.match(await haz("indice"), /^bounds\/assert trap @13:\d+$/);
-assert.match(await haz("desborda"), /^integer overflow @15:\d+$/);
+assert.match(await haz("indice"), /^el índice 3 está fuera de la lista, que tiene 1 elemento @13:\d+$/);
+assert.match(await haz("desborda"), /^el resultado no cabe en 'int'.* @15:\d+$/);
 assert.match(await haz("aborta"), /^sin\ndatos @16:\d+$/);
 assert.equal(await haz("llena"), "memoria");
 assert.match(await haz("pantalla"), /^'dom_set_text' no funciona dentro de una tarea.* @0:0$/);
-assert.match(await haz("pila"), /call stack.* @0:0$/);
+assert.match(await haz("pila"), /^demasiadas llamadas anidadas(; la última, a 'hondo')?\. .* @0:0$/);
 assert.match(await haz("archivo"), /^no: el archivo ya no/);
 // 8 MB de resultado, varias veces, con un tope de 32: la página libera los anteriores.
 for (let i = 0; i < 6; i++) { const n = log().length; app.haz(mod.writeStr("enorme")); await hasta(() => log().length > n); assert.equal(log().at(-1), "enorme: 8388608"); await turn(); }

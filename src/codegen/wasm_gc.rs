@@ -9,7 +9,7 @@ use crate::codegen::runtime_wasm::{
     body_str_index_of, body_str_slice, body_str_starts_with, body_str_to_int,
     body_str_trim,
 };
-use crate::codegen::wasm_binary::CompileOptions;
+use crate::codegen::wasm_binary::{trap_place, CompileOptions};
 use crate::sema::{
     ConstValue, ExportKind, GcPathStep, Intrinsic, TypedBlock, TypedExpr, TypedExprKind,
     TypedFunc, TypedMatchArm, TypedMatchCheck, TypedModule, TypedStmt, Type,
@@ -1919,14 +1919,14 @@ impl<'a> GcEmitter<'a> {
         }
     }
 
-    fn emit_trap(&mut self, msg_ptr: u32, line: u32, col: u32) {
+    fn emit_trap(&mut self, msg_ptr: u32, span: crate::span::Span) {
         if let Some(trap_fn) = self.layout.fn_trap {
             self.code.push(0x41);
             write_i32(self.code, msg_ptr as i32);
             self.code.push(0x41);
-            write_i32(self.code, line as i32);
+            write_i32(self.code, span.line as i32);
             self.code.push(0x41);
-            write_i32(self.code, col as i32);
+            write_i32(self.code, trap_place(span));
             self.code.push(0x10);
             write_u32(self.code, trap_fn);
         }
@@ -2144,7 +2144,7 @@ impl<'a> GcEmitter<'a> {
                     write_u32(self.code, box_tidx);
                     write_u32(self.code, 0);
                     self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]); // >= len, or, if
-                    self.emit_trap(0, expr.span.line, expr.span.col);
+                    self.emit_trap(0, expr.span);
                     self.code.push(0x0B);
                 }
 
@@ -2260,19 +2260,18 @@ impl<'a> GcEmitter<'a> {
             TypedExprKind::Assert {
                 cond,
                 msg_ptr,
-                line,
-                col,
+                ..
             } => {
                 if !self.release {
                     self.emit_expr(cond);
                     self.code.extend_from_slice(&[0x45, 0x04, 0x40]);
-                    self.emit_trap(*msg_ptr, *line, *col);
+                    self.emit_trap(*msg_ptr, expr.span);
                     self.code.push(0x0B);
                 }
             }
-            TypedExprKind::Panic { msg_ptr, line, col } => {
+            TypedExprKind::Panic { msg_ptr, .. } => {
                 if !self.release {
-                    self.emit_trap(*msg_ptr, *line, *col);
+                    self.emit_trap(*msg_ptr, expr.span);
                 } else {
                     self.code.push(0x00);
                 }
@@ -2643,7 +2642,7 @@ impl<'a> GcEmitter<'a> {
                         write_u32(self.code, box_tidx);
                         write_u32(self.code, 0);
                         self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]);
-                        self.emit_trap(0, span.line, span.col);
+                        self.emit_trap(0, span);
                         self.code.push(0x0B);
                     }
                     self.code.push(0x20);

@@ -399,7 +399,7 @@ fn eliminate_dead_code(module: &mut TypedModule) {
     }
 }
 
-fn collect_block_calls(block: &TypedBlock, fn_table: &[u32], out: &mut Vec<u32>) {
+pub fn collect_block_calls(block: &TypedBlock, fn_table: &[u32], out: &mut Vec<u32>) {
     for s in &block.stmts {
         match s {
             TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {

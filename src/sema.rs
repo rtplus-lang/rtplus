@@ -281,6 +281,8 @@ pub struct TypedModule {
     pub string_pool: StringPool,
     /// Usos de funciones que necesitan permiso en `rt.toml`.
     pub restricted: Vec<RestrictedUse>,
+    /// Nombre de cada archivo para los errores de ejecución, por `file_id`. Lo pone quien carga.
+    pub files: Vec<String>,
 }
 
 /// Permiso que el proyecto da en `[security] allow`.
@@ -801,6 +803,7 @@ pub fn check_with_tests(
             fn_table: checker.fn_table,
             string_pool: checker.string_pool,
             restricted: checker.restricted,
+            files: Vec::new(),
         },
         test_entries,
     )
@@ -5322,6 +5325,12 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
             BinaryOp::And | BinaryOp::Or => unreachable!(),
         };
+
+        if matches!(op, BinaryOp::Div | BinaryOp::Mod)
+            && matches!(r.kind, TypedExprKind::I32Const(0) | TypedExprKind::I64Const(0))
+        {
+            self.checker.diags.error("división entre cero: el divisor es siempre 0", span);
+        }
 
         TypedExpr {
             kind: TypedExprKind::Binary {

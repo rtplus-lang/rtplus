@@ -116,11 +116,23 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
-**«rt+ trap at 12:5».** Falló un `assert`, se ejecutó un `panic` o se usó un índice fuera de la lista (`bounds/assert trap`) o un entero se salió de su rango (`integer overflow`). Los números son la línea y la columna. También ocurre con `--release`. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
+**«rt+ se detuvo en pedidos.rt:12:5: ...».** El programa hizo algo que no está permitido y RT+ lo paró antes de dar un dato falso. El mensaje dice el archivo, la línea, la columna y la causa. También ocurre con `--release`. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
 
-**«rt+ sin memoria: el programa llegó a su tope».** El programa ocupó todo lo que permite `max_memory`. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
+| Causa | Qué pasó |
+|---|---|
+| El texto de tu `assert` o `panic` | No se cumplió el `assert` o se llegó al `panic` |
+| `el índice 5 está fuera de la lista, que tiene 3 elementos` | Leíste o escribiste una posición que no existe. La primera es la 0 |
+| `división entre cero` | `/` o `%` entre enteros con un 0 a la derecha. Si escribes el 0 tal cual, como `x / 0`, el error sale al compilar |
+| `el resultado no cabe en 'int'` o `en 'i64'` | Un [entero se salió de su rango](#json-y-números) |
+| `el decimal no cabe en 'int' o no es un número (NaN)` | Falló `x as int` o `x as i64` con un decimal |
 
-**«unreachable».** En un módulo que solo hace cuentas y no usa listas, `assert` ni `panic`, un entero que se sale de su rango o quedarse sin memoria da este error sin línea. Así el `.wasm` sigue cargándose sin el puente.
+Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revisa los datos que le pasaste. Las versiones anteriores escribían `rt+ trap at 12:5`; si buscas ese texto en tus avisos, cámbialo.
+
+**«rt+ se detuvo: demasiadas llamadas anidadas».** Una función se llama a sí misma sin parar, o demasiadas veces. Sin `--release`, el mensaje dice cuál fue la última. Mira [Recursión](#recursión).
+
+**«rt+ se detuvo: sin memoria».** El programa ocupó todo lo que permite `max_memory`. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
+
+**«unreachable» o «divide by zero», sin archivo ni línea.** En un módulo que solo hace cuentas, sin listas, `assert`, `panic` ni nada del navegador, el error es el de WebAssembly. Así el `.wasm` sigue cargándose sin el puente. También ocurre en algunos casos con `--target wasm-gc`.
 
 **«la clase 'card' ya no es del kit».** Es un aviso, no un error. Las clases de `std/kit` empiezan ahora por `rt-`. Mira [cómo actualizar una app](11-css-y-rtplus.md#pasar-una-app-a-las-clases-con-prefijo).
 
@@ -137,8 +149,6 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 **«no se pudo crear la tarea: la política de seguridad no lo permite».** Tu servidor envía `trusted-types 'none'`. Cámbialo por `trusted-types rt-task`. Mira [Política de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp).
 
 **La página se congela durante un cálculo.** Hazlo en segundo plano con [`std/task`](07-aplicaciones-de-gestion.md#stdtask).
-
-**«divide by zero».** Una división entera entre cero.
 
 **«no se pudo ejecutar node».** `test` y `prerender` necesitan Node.js en el `PATH`.
 
@@ -248,7 +258,7 @@ Las cajas de `std/ref` son la excepción: `==` pregunta si son la misma caja, si
 - Los archivos son más pequeños: faltan los nombres de las funciones, que solo sirven para depurar.
 - La opción `debug` del puente no hace nada.
 
-Los `assert`, los índices de las listas y los enteros se comprueban siempre, con mensaje y línea. Solo con `--target wasm-gc`, que es experimental, `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
+Los `assert`, los índices de las listas y los enteros se comprueban siempre, con archivo, línea y causa. Solo con `--target wasm-gc`, que es experimental, `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
 
 ### Otros
 
