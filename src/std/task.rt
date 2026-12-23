@@ -1,0 +1,62 @@
+import "std/file"
+import "std/text"
+
+import rt.task_start(key: str, work: fn(str), input: str, on_progress: fn(int), on_ok: fn(str), on_fail: fn(str))
+import rt.task_start_file(key: str, work: fn(str), file: int, on_progress: fn(int), on_ok: fn(str), on_fail: fn(str))
+import rt.task_cancel(key: str)
+import rt.task_progress(percent: int)
+import rt.task_result(text: str)
+
+enum TaskError {
+    // La función falló: causa, línea y columna. Son 0 si el navegador no dice dónde fue.
+    Failed(str, int, int),
+    // Llegó a `max_memory`, o el resultado no cabe en la memoria de la página.
+    OutOfMemory,
+    // El navegador no pudo crear la tarea. Lleva el motivo.
+    Unavailable(str),
+}
+
+// La tarea recibe esta función y no su resultado: así `work` se ejecuta allí. El puente
+// copia los dos números de función (`taskCode` en js_bridge.rs).
+fn task_job(work: fn(str) -> str) -> fn(str) {
+    |input: str| task_result(work(input))
+}
+
+fn task_failure(raw: str) -> TaskError {
+    // `tipo\nlínea\ncolumna\ncausa`; la causa puede tener varias líneas.
+    let p = str_split(raw, "\n")
+    let number = |s: str| -> int { match str_to_int(s) { Some(n) => n, None => 0 } }
+    let cause = str_slice(raw, str_len(p[0]) + str_len(p[1]) + str_len(p[2]) + 3, str_len(raw))
+    if p[0] == "memory" {
+        TaskError::OutOfMemory
+    } else if p[0] == "start" {
+        TaskError::Unavailable(cause)
+    } else {
+        TaskError::Failed(cause, number(p[1]), number(p[2]))
+    }
+}
+
+// Ejecuta `work(input)` en segundo plano y entrega el resultado en `on_done`. `work` debe ser
+// una función con nombre, o una lambda que no use variables de fuera: en la tarea solo existe
+// `input`. Si ya hay una tarea con la misma `key`, la cancela.
+fn task_run(key: str, work: fn(str) -> str, input: str, on_done: fn(Result<str, TaskError>)) {
+    task_start(key, task_job(work), input, |_p: int| {}, |text: str| on_done(Ok(text)), |raw: str| on_done(Err(task_failure(raw))))
+}
+
+// Como `task_run`. `on_progress` recibe lo que `work` anuncie con `task_progress`.
+fn task_run_progress(key: str, work: fn(str) -> str, input: str, on_progress: fn(int), on_done: fn(Result<str, TaskError>)) {
+    task_start(key, task_job(work), input, on_progress, |text: str| on_done(Ok(text)), |raw: str| on_done(Err(task_failure(raw))))
+}
+
+// Como `task_run_progress`, con el texto de un archivo. Se lee en la tarea: la página no lo carga.
+fn task_run_file(key: str, work: fn(str) -> str, f: FileRef, on_progress: fn(int), on_done: fn(Result<str, TaskError>)) {
+    task_start_file(key, task_job(work), f.id, on_progress, |text: str| on_done(Ok(text)), |raw: str| on_done(Err(task_failure(raw))))
+}
+
+fn task_error_text(e: TaskError) -> str {
+    match e {
+        TaskError::Failed(cause, line, _) => if line > 0 { "${cause} (línea ${line})" } else { cause },
+        TaskError::OutOfMemory => "la tarea se quedó sin memoria",
+        TaskError::Unavailable(cause) => "no se pudo crear la tarea: ${cause}",
+    }
+}

@@ -3812,6 +3812,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
             typed_args.push(ta);
         }
+        self.check_task_work(name, &typed_args);
         TypedExpr {
             kind: TypedExprKind::Call {
                 func_idx: sig.func_idx,
@@ -3820,6 +3821,27 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             ty: sig.ret,
             span,
         }
+    }
+
+    /// Una tarea de `std/task` corre con su propia memoria: allí no existen las variables que
+    /// capture una lambda, ni se sabe qué función guarda una variable.
+    fn check_task_work(&mut self, name: &str, args: &[TypedExpr]) {
+        if !matches!(source_name(name), "task_run" | "task_run_progress" | "task_run_file")
+            || !self.checker.imports.iter().any(|i| i.module == "rt" && i.field == "task_result")
+        {
+            return;
+        }
+        let Some(work) = args.get(1).filter(|a| matches!(a.ty, Type::Fn { .. })) else { return };
+        let why = match &work.kind {
+            TypedExprKind::ClosureNew { captures, .. } if captures.is_empty() => return,
+            TypedExprKind::ClosureNew { .. } => "la función de una tarea no puede usar variables de fuera",
+            _ => "la función de una tarea debe escribirse en la propia llamada",
+        };
+        self.checker.diags.error_with_hint(
+            why,
+            work.span,
+            "pon el nombre de una función y pásale los datos en el texto de entrada, por ejemplo como JSON",
+        );
     }
 
     fn check_intrinsic(

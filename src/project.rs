@@ -574,6 +574,17 @@ const fake = {
   test_sent_count: () => count,
   ...page,
 };
+let bridgeModule, wasmModule;
+// `std/task` crea aquí su Worker: la tarea corre con su propia memoria cuando avanza el reloj.
+class Worker {
+  terminate() { cancel(this.id); }
+  postMessage({ code, input, file }) {
+    this.id = later(() => {
+      const go = (bytes) => this.onmessage({ data: bridgeModule.runRtTask({ module: wasmModule, code, input: bytes }, (p) => this.onmessage({ data: { p } }), env) });
+      if (file) file.text().then((s) => go(new TextEncoder().encode(s))); else go(input);
+    }, 0);
+  }
+}
 const env = {
   Date: class extends RealDate { static now() { return now; } },
   performance: { now: () => now - START },
@@ -582,7 +593,7 @@ const env = {
   localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
   // La salida normal es el resultado de las pruebas.
   console: { log: console.error, warn: console.error, error: console.error },
-  location, document, navigator: { languages: ["es-MX", "es"] }, queueMicrotask: (f) => micro.push(f),
+  Worker, location, document, navigator: { languages: ["es-MX", "es"] }, queueMicrotask: (f) => micro.push(f),
   window: { addEventListener: (t, f) => winOn.push([t, f]) },
   history: { pushState: (_s, _t, p) => go(p, false), replaceState: (_s, _t, p) => go(p, false) },
 };
@@ -594,9 +605,10 @@ delete globalThis.WebSocket;
 // llegue aunque la siguiente prueba no acabe nunca.
 const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
 (async () => {
-  const bridge = (await import(BRIDGE)).createRtImports(() => instance, env).rt;
+  bridgeModule = await import(BRIDGE);
+  const bridge = bridgeModule.createRtImports(() => instance, env).rt;
   const rt = new Proxy({ ...bridge, ...fake }, { get: (t, k) => t[k] ?? (() => 0) });
-  ({ instance } = await WebAssembly.instantiate(fs.readFileSync(WASM), { rt, ...OTHER }));
+  ({ instance, module: wasmModule } = await WebAssembly.instantiate(fs.readFileSync(WASM), { rt, ...OTHER }));
   for (const exp of TESTS.slice(Number(process.argv[1]))) {
     reset();
     try {
@@ -618,6 +630,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     let (mut tmod, tests) = sema::check_with_tests(&prog, true, &mut diags);
     let base = options_for(file)?;
     security::check_permissions(&tmod, &base, &mut diags);
+    crate::check_target(&tmod, opts.target, &mut diags);
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }

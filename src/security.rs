@@ -37,7 +37,8 @@ const BASE_POLICY: &[(&str, &str)] = &[
     ("form-action", "'self'"),
     ("frame-ancestors", "'none'"),
     ("require-trusted-types-for", "'script'"),
-    ("trusted-types", "'none'"),
+    // Solo la usa el puente, para crear las tareas de `std/task` desde su propio archivo.
+    ("trusted-types", "rt-task"),
 ];
 
 impl SecurityConfig {
@@ -159,11 +160,11 @@ mod tests {
     fn policy_merges_extra_sources() {
         let mut cfg = SecurityConfig { csp: CspMode::Strict, ..Default::default() };
         assert!(cfg.policy().contains("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "));
-        assert!(cfg.policy().ends_with("trusted-types 'none'"));
+        assert!(cfg.policy().ends_with("trusted-types rt-task"));
         cfg.set("csp_add", "connect-src https://a.com 'self'; frame-src https://b.com; trusted-types x").unwrap();
         let policy = cfg.policy();
         assert!(policy.contains("connect-src 'self' https://a.com;"), "{}", policy);
-        assert!(policy.ends_with("trusted-types x; frame-src https://b.com"), "{}", policy);
+        assert!(policy.ends_with("trusted-types rt-task x; frame-src https://b.com"), "{}", policy);
         cfg.set("allow", "[\"html\"]").unwrap();
         assert!(!cfg.policy().contains("require-trusted-types-for"));
         for bad in ["connect-src", "x\r\nSet-Cookie: a", "a b, c", "Script-Src x"] {

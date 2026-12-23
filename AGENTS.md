@@ -44,7 +44,7 @@ archivo.rt (y sus imports)
 | `src/parser.rs` | Parser Pratt, desazucarado de `\|>` con `_`, `allow_struct_lit` para `if`/`while`/`match` |
 | `src/json_derive.rs` | Conversiones de `json struct` y `json enum`: escribe código RT+ y lo devuelve como tokens con el `Span` del campo |
 | `src/std/kit.css` | Estilos de `std/kit`, en `@layer rt`. `loader.rs` los pone en lugar de `KIT_CSS` |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task` |
 | `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
 | `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, teclado, diálogos y selectores sencillos |
 | `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
@@ -78,7 +78,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (85 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (87 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -174,6 +174,7 @@ archivo.rt (y sus imports)
 34. **Falta de memoria**: toda reserva pasa por `emit_grow` o `gc_linear.rs`, que avisan con `OOM_MSG` (`-2`). El recolector no puede reservar: usa el cuarto del tope que deja libre `top_limit`. `__rt_trap` pide una limpieza en ese caso; si no, el siguiente clic volvería a fallar.
 35. **Funciones con permiso**: `sema.rs` anota cada uso en `TypedModule.restricted` y quien compila llama a `security::check_permissions`. Un comando nuevo debe llamarla, con `ProjectConfig::compile_options`. Una función nueva que inserte HTML o ejecute texto va en `restrict_import`.
 36. **Filas visibles de `std/table`**: `ROWS_BRIDGE` mide tras cada dibujo y al desplazar, y `table_scrolled` decide si pide otras. Entra en el puente si el programa contiene el texto `rt-table-window`. `TABLE_NEAR` debe ser bastante menor que `TABLE_SPARE`, o la tabla se redibujaría en cada píxel. Todo lo que `table_view` haga por cada fila de la página, dibujada o no, se repite en cada dibujo: nada de recorrer listas dentro (usa `table_has`).
+37. **Tareas de `std/task`**: el Worker carga el mismo `.mjs` y crea otra instancia con el `WebAssembly.Module` ya compilado. Solo viajan los dos índices de `fn_table` de `task_job` y de `work`, por eso `check_task_work` (`sema.rs`) rechaza las capturas y el puente conoce la forma de la clausura de `task_job` (`taskCode`, `runRtTask`). Un import `rt` nuevo no funciona en una tarea salvo que esté en `TASK_SAFE`; añade solo los que no usen la página ni llamen a un callback. `rtplus test` usa un `Worker` simulado con el mismo `runRtTask`.
 
 ---
 
@@ -183,7 +184,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 85 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 87 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

@@ -83,7 +83,7 @@ impl RuntimeNeeds {
                         needs.alloc_str_export = true;
                         needs.arena = true;
                     }
-                    "file_upload" => {
+                    "file_upload" | "task_start" | "task_start_file" => {
                         needs.invoke_i32 = true;
                         needs.invoke_str = true;
                         needs.alloc_str_export = true;

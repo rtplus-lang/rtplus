@@ -25,7 +25,7 @@ use diagnostic::Diagnostics;
 use lexer::Token;
 use opt::OptimizeStats;
 use sema::TypedModule;
-use span::SourceFile;
+use span::{SourceFile, Span};
 
 /// Ejecuta `f` con pila de sobra para programas muy anidados: el parser admite miles de
 /// niveles y cada fase recorre el árbol de forma recursiva. La memoria solo se ocupa
@@ -153,6 +153,13 @@ pub fn compile_file_with_options(
     })
 }
 
+/// Rechaza lo que solo sabe hacer el target `wasm`.
+fn check_target(module: &TypedModule, target: Target, diags: &mut Diagnostics) {
+    if target == Target::WasmGc && module.imports.iter().any(|i| i.module == "rt" && i.field == "task_result") {
+        diags.error("std/task no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
+    }
+}
+
 fn compile_loaded(
     prog: Program,
     sources: Vec<SourceFile>,
@@ -162,6 +169,7 @@ fn compile_loaded(
 ) -> Result<CompileOutput, String> {
     let mut tmod = sema::check(&prog, &mut diags);
     security::check_permissions(&tmod, options, &mut diags);
+    check_target(&tmod, options.target, &mut diags);
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }

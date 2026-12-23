@@ -134,6 +134,10 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 **Una petición a `/api/...` da 404 o 502 con `rtplus dev`.** Con 404, falta indicar tu servidor en `rt.toml`. Con 502, tu servidor no responde. Mira [Conectar con tu API](05-comandos.md#conectar-con-tu-api).
 
+**«no se pudo crear la tarea: la política de seguridad no lo permite».** Tu servidor envía `trusted-types 'none'`. Cámbialo por `trusted-types rt-task`. Mira [Política de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp).
+
+**La página se congela durante un cálculo.** Hazlo en segundo plano con [`std/task`](07-aplicaciones-de-gestion.md#stdtask).
+
 **«divide by zero».** Una división entera entre cero.
 
 **«no se pudo ejecutar node».** `test` y `prerender` necesitan Node.js en el `PATH`.
