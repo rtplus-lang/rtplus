@@ -187,7 +187,18 @@ El texto del target `wasm` se ensambla con `wat2wasm` (WABT 1.0.42) y da el mism
 
 ## Llamadas de cola
 
-Las llamadas directas e indirectas en posición de cola se emiten como `return_call` (`0x12`) y `return_call_indirect` (`0x13`) en ambos targets. En `wasm`, las llamadas a un import son siempre `call`. Están activas por defecto; `--no-tail-calls` (`CompileOptions::tail_calls`) vuelve a `call`. Los módulos que las usan requieren un motor con la propuesta *tail call*, así que ya no son WebAssembly 1.0 estricto. Tampoco lo son los que copian textos o listas: usan `memory.copy` y, con recolector, `memory.fill`, sin alternativa.
+Las llamadas directas e indirectas en posición de cola se emiten como `return_call` (`0x12`) y `return_call_indirect` (`0x13`) en ambos targets. En `wasm`, las llamadas a un import son siempre `call`. Están activas por defecto; `--no-tail-calls` (`CompileOptions::tail_calls`) vuelve a `call`. Los módulos que las usan requieren un motor con la propuesta *tail call*, así que ya no son WebAssembly 1.0 estricto. Tampoco lo son los que copian textos o listas: usan `memory.copy` y, con recolector, `memory.fill`, salvo con `--no-bulk-memory`.
+
+## Características opcionales
+
+`CompileOptions::features` decide qué instrucciones puede usar el código auxiliar (`src/codegen/text_ops.rs`) en los dos targets. Apagadas, no aparecen en el módulo.
+
+| Característica | Por defecto | Efecto |
+|---|---|---|
+| `bulk_memory` | Sí | `memory.copy` y `memory.fill`. Sin ella, bucles de 8 bytes, o de 16 con `simd` |
+| `simd` | No | `v128` en `__rt_str_eq`, `__rt_str_starts_with` y `__rt_str_index_of`. No lee fuera del texto |
+
+Junto con el target (`wasm_gc`), se eligen en `[build]` de `rt.toml` y con `--[no-]bulk-memory`, `--[no-]simd` y `--[no-]wasm-gc`. `WasmFlags` aplica la línea de comandos sobre `rt.toml`.
 
 ## Extensiones v0.6 (Ola 3)
 

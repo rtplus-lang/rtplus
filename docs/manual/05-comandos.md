@@ -36,6 +36,19 @@ max_memory = 256
 
 Mira [qué ocurre al llegar al tope](06-problemas-y-limites.md#memoria).
 
+### Instrucciones de WebAssembly
+
+Estas claves son opcionales. Se muestran con su valor por defecto:
+
+```toml
+[build]
+simd = false
+bulk_memory = true
+wasm_gc = false
+```
+
+Mira [qué hace cada una y qué navegadores pide](10-webassembly.md#elegir-las-instrucciones).
+
 ### Seguridad
 
 | Clave de `[security]` | Efecto |
@@ -123,7 +136,11 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | `--source-map` | Mapa con tu código fuente, para depurar. Mira [Qué se publica](#qué-se-publica) |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
 | `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
-| `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
+| `--simd` | Compara y busca textos más rápido. Mira [Elegir las instrucciones](10-webassembly.md#elegir-las-instrucciones) |
+| `--no-bulk-memory` | Sin `memory.copy` ni `memory.fill`, para motores muy antiguos |
+| `--wasm-gc` o `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
+
+`--simd`, `--no-bulk-memory` y `--wasm-gc` también sirven en `dev`, `test`, `emit-wat`, `stats` y `prerender`. Si `rt.toml` las activa, las contrarias son `--no-simd`, `--bulk-memory` y `--no-wasm-gc`.
 
 Las comprobaciones de `assert`, de los índices de listas y de los enteros siguen activas en los archivos que publicas. Consulta [Diferencias con `--debug`](06-problemas-y-limites.md#diferencias-con---debug).
 
@@ -244,7 +261,7 @@ Resumen: 1 pasaron, 1 fallaron
 | Opción | Por defecto |
 |---|---|
 | `--timeout <segundos>` | 30. Un test que tarda más falla y se sigue con el siguiente |
-| `--target wasm-gc` | `wasm`. Ejecuta los tests en ese modo, que es experimental |
+| `--wasm-gc` o `--target wasm-gc` | El de `rt.toml`, o `wasm`. Ejecuta los tests en ese modo, que es experimental |
 
 Un archivo que no compila se muestra como error y no impide probar los demás.
 

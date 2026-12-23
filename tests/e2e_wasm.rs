@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rtplus::project::{TestOptions, TestSummary};
-use rtplus::{CompileOptions, Target};
+use rtplus::{CompileOptions, Features, Target, WasmFlags};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -2119,7 +2119,7 @@ fn e2e_v07_prerender_ssr_shop_spa_to_html() {
         entry_fn: "init".to_string(),
         root_selector: "#shop-root".to_string(),
         route: "/productos".to_string(),
-        target: Target::Wasm,
+        ..Default::default()
     };
     let html = rtplus::prerender::prerender_file(&shop_path, &opts)
         .expect("prerender de shop.rt debe funcionar");
@@ -3363,32 +3363,38 @@ console.log("ALIAS_OK");
 /// Compila `src` en los dos targets y ejecuta `checks` con `e` (exports), `m` (módulo),
 /// `str` (lee un texto) y `assert` disponibles. `env` son las opciones de `loadRtModule`.
 fn check_in_both_targets(tag: &str, src: &str, env: &str, checks: &str) {
-    let dir = temp_dir(tag);
     for target in [Target::Wasm, Target::WasmGc] {
-        let opts = CompileOptions {
-            target,
-            ..CompileOptions::default()
-        };
-        let out = rtplus::compile_source_with_options("m.rt", src, &opts)
-            .unwrap_or_else(|e| panic!("compilar {} ({:?}): {}", tag, target, e));
-        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
-        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
-        let script = format!(
-            r#"
+        check_with_options(tag, src, &CompileOptions { target, ..CompileOptions::default() }, env, checks);
+    }
+}
+
+fn check_with_options(tag: &str, src: &str, opts: &CompileOptions, env: &str, checks: &str) {
+    let dir = temp_dir(tag);
+    let out = rtplus::compile_source_with_options("m.rt", src, opts)
+        .unwrap_or_else(|e| panic!("compilar {} ({:?}): {}", tag, opts, e));
+    fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+    fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+    // Publicado, el puente no carga rutas de archivo.
+    let wasm = dir.join("m.wasm");
+    let source = if opts.release {
+        format!("(await import(\"node:fs\")).readFileSync({:?})", wasm.to_string_lossy())
+    } else {
+        format!("{:?}", wasm.to_string_lossy())
+    };
+    let script = format!(
+        r#"
 import assert from "node:assert/strict";
 import {{ loadRtModule }} from {mjs:?};
 {env}
-const m = await loadRtModule({wasm:?}, env);
+const m = await loadRtModule({source}, env);
 const e = m.exports, str = (p) => m.readStr(p);
 {checks}
 console.log("OK");
 process.exit(0);
 "#,
-            mjs = dir.join("m.mjs").to_string_lossy(),
-            wasm = dir.join("m.wasm").to_string_lossy(),
-        );
-        assert_eq!(run_node(&script), "OK", "{} ({:?})", tag, target);
-    }
+        mjs = dir.join("m.mjs").to_string_lossy(),
+    );
+    assert_eq!(run_node(&script), "OK", "{} ({:?})", tag, opts);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -4760,7 +4766,7 @@ test "json grande" {
     fs::write(dir.join("t.rt"), src).unwrap();
     for target in [Target::Wasm, Target::WasmGc] {
         let opts = TestOptions {
-            target,
+            wasm: WasmFlags { target: Some(target), ..WasmFlags::default() },
             ..TestOptions::default()
         };
         let summary = rtplus::project::run_tests(Some(&dir.join("t.rt")), &opts).unwrap();
@@ -6545,4 +6551,183 @@ fn e2e_match_errors_name_the_missing_cases() {
         assert_eq!(err.matches(": error: ").count(), 1, "{body}: {err}");
     }
     assert_eq!(falta("x: Result<Option<bool>, Color>", "Ok(Some(true)) => 1, Ok(_) => 2, Err(_) => 1"), "");
+}
+
+/// Las cuatro combinaciones de `bulk_memory` y `simd`.
+fn all_features() -> impl Iterator<Item = Features> {
+    [(true, false), (true, true), (false, false), (false, true)]
+        .into_iter()
+        .map(|(bulk_memory, simd)| Features { bulk_memory, simd })
+}
+
+/// Cada característica apagada no deja ninguna instrucción suya en el módulo. El texto sale del
+/// binario, y «sin traducir» avisaría de una instrucción que no conoce.
+#[test]
+fn e2e_disabled_wasm_features_leave_no_instructions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let dir = temp_dir("caracteristicas");
+    let mut count = 0;
+    for name in ["math", "counter", "tasks", "studio", "shop", "notes", "envios", "gastos"] {
+        for target in [Target::Wasm, Target::WasmGc] {
+            for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
+                let opts = CompileOptions { target, features, release, ..CompileOptions::default() };
+                let out = rtplus::compile_file_with_options(&root.join(name).join(format!("{}.rt", name)), &opts).unwrap();
+                let tag = format!("{} {:?} {:?} release: {}", name, target, features, release);
+                let has = |words: &[&str]| {
+                    out.wat_text.lines().map(str::trim_start).any(|l| words.iter().any(|w| l.starts_with(w)))
+                };
+                assert!(!has(&[";; instrucción"]), "{}", tag);
+                let (bulk, simd) = (has(&["memory.copy", "memory.fill"]), out.wat_text.contains("v128"));
+                assert!(features.bulk_memory || !bulk, "{}", tag);
+                assert!(features.simd || !simd, "{}", tag);
+                // Este ejemplo usa las dos cosas en cuanto se le permite.
+                if name == "envios" {
+                    assert_eq!((bulk, simd), (features.bulk_memory, features.simd), "{}", tag);
+                }
+                let gc = has(&["struct.new", "array.new", "ref.cast"]);
+                assert!(target == Target::WasmGc || !gc, "{}", tag);
+                fs::write(dir.join(format!("{}.wasm", count)), &out.wasm_bytes).unwrap();
+                count += 1;
+            }
+        }
+    }
+    let script = format!(
+        "import fs from \"node:fs\";\nfor (let i = 0; i < {}; i++) if (!WebAssembly.validate(fs.readFileSync({:?} + `/${{i}}.wasm`))) throw new Error(`módulo ${{i}}`);\nconsole.log(\"OK\");",
+        count,
+        dir.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Con y sin cada característica, comparar, buscar, cortar y quitar dan lo mismo que JavaScript:
+/// en todos los tamaños alrededor de 16 y con el texto pegado al final de la memoria.
+#[test]
+fn e2e_wasm_features_do_not_change_results() {
+    let src = r#"module m
+export fn igual(a: str, b: str) -> bool { a == b }
+export fn empieza(a: str, b: str) -> bool { str_starts_with(a, b) }
+export fn busca(a: str, b: str) -> int { str_index_of(a, b) }
+export fn corta(a: str, i: int, j: int) -> str { str_slice(a, i, j) }
+// Usar arenas quita el recolector: las comprobaciones escriben en la memoria a mano.
+export fn marca() -> int { arena_mark() }
+export fn quita(n: int, i: int) -> str {
+    let xs: [int] = []
+    let ys: [float] = []
+    let mut k = 0
+    while k < n { push(xs, k) push(ys, k as float) k = k + 1 }
+    remove_at(xs, i)
+    remove_at(ys, i)
+    let mut t = ""
+    for x in xs { t = t + "${x}," }
+    for y in ys { t = t + "${y}," }
+    t
+}
+"#;
+    let checks = r#"
+const mem = () => m.instance.exports.memory.buffer;
+// Un texto que acaba en el último byte de la memoria: leer uno más detiene el programa.
+const alFinal = (t) => {
+  const p = m.writeStr(""), sitio = mem().byteLength - (p + 8) - 4;
+  if (sitio < t.length) { m.writeStr("x".repeat(sitio + 65536 - (sitio % 65536))); return alFinal(t); }
+  const q = m.writeStr("-".repeat(sitio - t.length) + t);
+  assert.equal(q + 4 + sitio, mem().byteLength);
+  // La longitud va delante: se escribe donde empieza `t`, que queda alineado o no.
+  const ini = mem().byteLength - t.length - 4;
+  new DataView(mem()).setUint32(ini, t.length, true);
+  return ini;
+};
+const s = (n) => "abcdefghijklmnopqrstuvwxyz0123456789".repeat(3).slice(0, n);
+for (let n = 0; n <= 70; n++) {
+  const t = s(n), a = m.writeStr(t), b = alFinal(t);
+  assert.ok(e.igual(a, b) && e.igual(b, a) && e.empieza(a, b) && e.empieza(b, a), `iguales ${n}`);
+  assert.equal(e.busca(b, a), 0);
+  const mas = m.writeStr(t + "!");
+  assert.ok(!e.igual(mas, b) && e.empieza(mas, b) && !e.empieza(b, mas), `prefijo ${n}`);
+  assert.equal(e.busca(b, mas), -1);
+  assert.equal(e.busca(alFinal(t + "!"), m.writeStr("!")), n);
+  for (let i = 0; i < n; i++) {
+    const otro = m.writeStr(t.slice(0, i) + "?" + t.slice(i + 1));
+    assert.ok(!e.igual(otro, b) && !e.empieza(b, otro) && e.busca(b, otro) === -1, `distintos ${n} ${i}`);
+  }
+}
+// Un alfabeto corto da muchas coincidencias parciales.
+let semilla = 7;
+const azar = (n) => (semilla = (semilla * 1103515245 + 12345) % 2147483648) % n;
+const letras = (n) => Array.from({ length: n }, () => "ab"[azar(8) ? 0 : 1]).join("");
+for (let k = 0; k < 3000; k++) {
+  const h = letras(azar(90)), i = azar(90), x = azar(3) ? h.slice(i, i + azar(40)) : letras(1 + azar(20));
+  const ph = m.writeStr(h), px = m.writeStr(x);
+  assert.equal(e.busca(ph, px), h.indexOf(x), `${x} en ${h}`);
+  assert.equal(Boolean(e.empieza(ph, px)), h.startsWith(x));
+  assert.equal(str(e.corta(ph, i, i + 20)), h.slice(i, i + 20));
+}
+for (const n of [1, 2, 3, 4, 5, 9, 17, 40]) for (let i = 0; i <= n; i++) {
+  const l = Array.from({ length: n }, (_, k) => k).filter((k) => k !== i).map((k) => `${k},`).join("");
+  assert.equal(str(e.quita(n, i)), l + l);
+}
+const enie = m.writeStr("ñandú y cigüeña"), g = m.writeStr("güeña");
+assert.equal(e.busca(enie, g), Buffer.from("ñandú y ci").length);
+"#;
+    for target in [Target::Wasm, Target::WasmGc] {
+        for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
+            let opts = CompileOptions { target, features, release, ..CompileOptions::default() };
+            check_with_options("resultados", src, &opts, "const env = {};", checks);
+        }
+    }
+}
+
+/// `rt.toml` elige las instrucciones y la línea de comandos manda sobre él.
+#[test]
+fn e2e_wasm_features_from_toml_and_flags() {
+    let dir = temp_dir("opciones_wasm");
+    fs::write(
+        dir.join("m.rt"),
+        "module m\nexport fn f(a: str, b: str) -> str { if a == b { a + b } else { str_concat([a, b]) } }\nstruct P { x: int }\nexport fn g(n: int) -> int { let p = P { x: n } p.x }\ntest \"f\" { assert(f(\"a\", \"b\") == \"ab\", \"ab\") }\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    // (memoria en bloque, SIMD, GC)
+    let uses = |args: &[&str]| {
+        let (ok, wat) = run(&[&["emit-wat"], args].concat());
+        assert!(ok, "{:?}: {}", args, wat);
+        (wat.contains("memory.copy"), wat.contains("v128"), wat.contains("struct.new"))
+    };
+    let toml = |lines: &str| fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"m.rt\"\n{}", lines)).unwrap();
+
+    toml("");
+    assert_eq!(uses(&[]), (true, false, false));
+    assert_eq!(uses(&["--simd", "--no-bulk-memory", "--wasm-gc"]), (false, true, true));
+    assert_eq!(uses(&["--simd", "--no-simd"]), (true, false, false), "vale la última");
+    assert_eq!(uses(&["--wasm-gc", "--target", "wasm"]), (true, false, false));
+    assert_eq!(run(&["emit-wat", "--wasm-gc"]), run(&["emit-wat", "--target", "wasm-gc"]));
+
+    toml("simd = true\nbulk_memory = false\nwasm_gc = true\n");
+    assert_eq!(uses(&[]), (false, true, true));
+    assert_eq!(uses(&["--no-simd", "--bulk-memory", "--no-wasm-gc"]), (true, false, false));
+    assert_eq!(uses(&["--target", "wasm"]), (false, true, false));
+    // `build`, `test`, `stats` y `prerender` leen lo mismo.
+    assert!(run(&["build", "--wat"]).0);
+    let wat = fs::read_to_string(dir.join("dist/m.wat")).unwrap();
+    assert!(!wat.contains("memory.copy") && wat.contains("v128") && wat.contains("struct.new"));
+    for args in [&["test"][..], &["test", "--no-simd", "--target", "wasm"], &["stats", "--simd"], &["prerender", "--entry", "g"]] {
+        let (ok, text) = run(args);
+        assert!(ok, "{:?}: {}", args, text);
+    }
+
+    toml("simd = 1\n");
+    let (ok, text) = run(&["check"]);
+    assert!(!ok && text.contains("rt.toml:3: booleano inválido '1'"), "{}", text);
+    toml("");
+    for (args, error) in [
+        (&["check", "--simd"][..], "opción desconocida '--simd' en 'check'"),
+        (&["build", "--target", "gc"], "target desconocido 'gc'"),
+    ] {
+        let (ok, text) = run(args);
+        assert!(!ok && text.contains(error), "{}", text);
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
