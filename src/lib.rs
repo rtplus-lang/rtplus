@@ -208,7 +208,7 @@ fn compile_loaded(
             }
             let sm = options
                 .source_map
-                .then(|| codegen::sourcemap::generate_v3(wasm_filename, &sources, &out.source_map));
+                .then(|| codegen::sourcemap::generate_v3(wasm_filename, &sources, &tmod.files, &out.source_map));
             (out, sm)
         }
         Target::WasmGc => {

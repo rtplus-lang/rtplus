@@ -50,9 +50,11 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+/// `names` son los nombres que se escriben en el mapa: los de `sources` llevan la ruta del equipo.
 pub fn generate_v3(
     wasm_file: &str,
     sources: &[SourceFile],
+    names: &[String],
     entries: &[SourceMapEntry],
 ) -> String {
     let mut mappings = String::new();
@@ -89,7 +91,7 @@ pub fn generate_v3(
     let src_names: Vec<String> = if sources.is_empty() {
         vec![json_escape("main.rt")]
     } else {
-        sources.iter().map(|s| json_escape(&s.name)).collect()
+        names.iter().map(|n| json_escape(n)).collect()
     };
     let src_contents: Vec<String> = if sources.is_empty() {
         vec![json_escape("")]

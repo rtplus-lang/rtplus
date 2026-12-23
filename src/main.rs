@@ -38,10 +38,12 @@ OPCIONES DE COMPILACIÓN (build):
   --js                       Emitir también el micro-puente <modulo>.mjs y
                              <modulo>.start.js, que carga la página
   --dts                      Emitir también definiciones TypeScript <modulo>.d.mts
-  --release                  Omite sección 'name', traps debug y usa JS mínimo
+  --debug                    Con datos de depuración, que revelan tu código. No lo publiques
+  --release                  Sin datos de depuración. Es lo normal con --target wasm
   --no-dce                   Desactiva Dead Code Elimination
   --no-tail-calls            No emitir return_call (para navegadores antiguos)
-  --source-map               Emite Source Map v3 (<modulo>.wasm.map)
+  --source-map               Emite Source Map v3 (<modulo>.wasm.map). Sin --debug va a
+                             <salida>-privado, porque contiene tu código fuente
   --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc (experimental)
                              (también en emit-wat, test y prerender)
   --port <num>               Puerto para 'dev' (por defecto 8080)
@@ -80,6 +82,7 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--wat",
             "--js",
             "--dts",
+            "--debug",
             "--release",
             "--no-dce",
             "--no-tail-calls",
@@ -171,6 +174,26 @@ fn write_output(path: &Path, data: &[u8]) {
     if let Err(e) = fs::write(path, data) {
         eprintln!("error: no se pudo escribir '{}': {}", path.display(), e);
         process::exit(1);
+    }
+}
+
+/// Carpeta para lo que no se debe publicar: `dist-privado` si la salida es `dist`.
+fn private_dir(out_dir: &Path) -> PathBuf {
+    let name = match out_dir.file_name() {
+        Some(name) => format!("{}-privado", name.to_string_lossy()),
+        None => "privado".to_string(),
+    };
+    out_dir.with_file_name(name)
+}
+
+/// `dev` y `build --debug` dejan el mapa, con todo el código fuente, junto al `.wasm`.
+fn remove_public_map(path: &Path) {
+    if !path.is_file() {
+        return;
+    }
+    match fs::remove_file(path) {
+        Ok(()) => println!("Borrado {}: contenía tu código fuente", path.display()),
+        Err(e) => fail(format!("no se pudo borrar '{}', que contiene tu código fuente: {}", path.display(), e)),
     }
 }
 
@@ -486,12 +509,23 @@ fn run() {
         "build" => {
             let out_file = option(rest, "-o").map(PathBuf::from);
             let flag = |name: &str| rest.iter().any(|a| a == name);
+            let target = target_option(rest);
+            if flag("--debug") && flag("--release") {
+                fail("usa '--debug' o '--release', no las dos");
+            }
+            let configured = project.as_ref().and_then(|(c, _)| c.release);
+            // En `wasm-gc`, `--release` quita comprobaciones: allí hay que pedirlo.
+            let release = !flag("--debug")
+                && (flag("--release") || configured == Some(true) || target == Target::Wasm);
+            if release && configured == Some(false) && !flag("--release") {
+                eprintln!("Aviso: 'release = false' de rt.toml ya no cambia 'build'. Bórralo, y usa '--debug' si necesitas datos de depuración");
+            }
             let opts = CompileOptions {
-                release: flag("--release") || project.as_ref().is_some_and(|(c, _)| c.release),
+                release,
                 dce: !flag("--no-dce"),
                 tail_calls: !flag("--no-tail-calls"),
                 source_map: flag("--source-map"),
-                target: target_option(rest),
+                target,
                 ..config.compile_options()
             };
             let (emit_wat, emit_js, emit_dts) = (flag("--wat"), flag("--js"), flag("--dts"));
@@ -558,8 +592,13 @@ fn run() {
                         write_output(&dts_path, out.dts_text.as_bytes());
                         println!("DTS:  {}", dts_path.display());
                     }
+                    let map_name = format!("{}.wasm.map", stem);
+                    if release {
+                        remove_public_map(&base_dir.join(&map_name));
+                    }
                     if let Some(sm) = &out.source_map {
-                        let map_path = base_dir.join(format!("{}.wasm.map", stem));
+                        let map_dir = if release { private_dir(&base_dir) } else { base_dir.clone() };
+                        let map_path = map_dir.join(map_name);
                         write_output(&map_path, sm.as_bytes());
                         println!("MAP:  {}", map_path.display());
                     }

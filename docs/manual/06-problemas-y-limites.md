@@ -122,7 +122,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
-**«rt+ se detuvo en pedidos.rt:12:5: ...».** El programa hizo algo que no está permitido y RT+ lo paró antes de dar un dato falso. El mensaje dice el archivo, la línea, la columna y la causa. También ocurre con `--release`. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
+**«rt+ se detuvo en pedidos.rt:12:5: ...».** El programa hizo algo que no está permitido y RT+ lo paró antes de dar un dato falso. El mensaje dice el archivo, la línea, la columna y la causa. También ocurre en la versión publicada. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
 
 | Causa | Qué pasó |
 |---|---|
@@ -134,7 +134,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 
 Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revisa los datos que le pasaste. Las versiones anteriores escribían `rt+ trap at 12:5`; si buscas ese texto en tus avisos, cámbialo.
 
-**«rt+ se detuvo en pedidos.rt:12: demasiadas llamadas anidadas; la última, a 'total'».** Una función se llama a sí misma sin parar, o demasiadas veces. El mensaje dice cuál y la línea desde la que se llamó. También con `--release`. En Safari, la línea es la de la función. Mira [Recursión](#recursión).
+**«rt+ se detuvo en pedidos.rt:12: demasiadas llamadas anidadas; la última, a 'total'».** Una función se llama a sí misma sin parar, o demasiadas veces. El mensaje dice la línea desde la que se llamó y, con `rtplus dev` o `--debug`, qué función fue. En Safari, la línea es la de la función. Mira [Recursión](#recursión).
 
 **«rt+ se detuvo en pedidos.rt:12: sin memoria».** El programa ocupó todo lo que permite `max_memory`. La línea es donde se agotó; el gasto puede estar en otra parte. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
 
@@ -160,7 +160,7 @@ Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revis
 
 **«no se pudo iniciar servidor».** El puerto está ocupado. Usa `--port` con otro número.
 
-**No sé qué está pasando.** Pasa `debug` al cargar el programa y la consola mostrará cada llamada al navegador. No funciona con `--release`:
+**No sé qué está pasando.** Pasa `debug` al cargar el programa y la consola mostrará cada llamada al navegador. Solo funciona con `rtplus dev` o `build --debug`:
 
 ```js
 const { exports: app } = await loadRtModule("./dist/app.wasm", { debug: true });
@@ -260,12 +260,15 @@ Una lista larga se recorre entera, así que comparar cuesta más cuantos más da
 
 Las cajas de `std/ref` son la excepción: `==` pregunta si son la misma caja, sin mirar lo que guardan.
 
-### Diferencias con `--release`
+### Diferencias con `--debug`
 
-- Los archivos son más pequeños: faltan los nombres de las funciones, que solo sirven para depurar.
-- La opción `debug` del puente no hace nada.
+`rtplus dev` y `build --debug` añaden lo que falta en los archivos que publicas:
 
-Los `assert`, los índices de las listas y los enteros se comprueban siempre, con archivo, línea y causa. Solo con `--target wasm-gc`, que es experimental, `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
+- Los nombres de las funciones y variables, que hacen los archivos más grandes.
+- La opción `debug` del puente.
+- Cargar el programa en Node.js con la ruta de un archivo. Sin `--debug`, pasa los bytes: `loadRtModule(fs.readFileSync("app.wasm"))`.
+
+Los `assert`, los índices de las listas y los enteros se comprueban siempre, con archivo, línea y causa. Solo con `--target wasm-gc`, que es experimental, `build` usa la versión de depuración y `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
 
 ### Otros
 

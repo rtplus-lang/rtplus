@@ -2281,6 +2281,73 @@ console.log("ok");
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Lo que `build` deja en la carpeta de salida no revela el código, salvo con `--debug`.
+#[test]
+fn e2e_build_publishes_no_debug_data() {
+    let dir = temp_dir("publicar");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let toml = "[build]\nentry = \"src/app.rt\"\nout_dir = \"dist\"\n";
+    fs::write(dir.join("rt.toml"), toml).unwrap();
+    fs::write(
+        dir.join("src/app.rt"),
+        "module app\nimport rt.console_log(m: str)\nfn total_secreto(n: int) -> int {\n    if n < 2 { n } else { total_secreto(n - 1) + total_secreto(n - 2) }\n}\nexport fn init() { console_log(\"${total_secreto(9)}\") }\n",
+    )
+    .unwrap();
+    let build = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("build").args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    // Todo el contenido de una carpeta, como texto.
+    let all = |folder: &str| -> String {
+        let files = fs::read_dir(dir.join(folder)).unwrap();
+        files.map(|f| String::from_utf8_lossy(&fs::read(f.unwrap().path()).unwrap()).into_owned()).collect()
+    };
+    let here = dir.to_string_lossy().into_owned();
+
+    assert!(build(&["--js", "--debug", "--source-map"]).0);
+    let debug = all("dist");
+    assert!(debug.contains("total_secreto") && debug.contains("sourceMappingURL") && debug.contains("sourcesContent"));
+    assert!(!debug.contains(&here), "el mapa no lleva la ruta del equipo");
+
+    // El mapa que dejó la compilación anterior también se va.
+    assert_eq!(build(&["--js", "--source-map"]), (true, String::new()));
+    let public = all("dist");
+    for secret in ["total_secreto", "sourceMappingURL", "sourcesContent", &here] {
+        assert!(!public.contains(secret), "{secret}");
+    }
+    let map = fs::read_to_string(dir.join("dist-privado/app.wasm.map")).unwrap();
+    assert!(map.contains("total_secreto") && !map.contains(&here));
+
+    fs::write(dir.join("rt.toml"), format!("{toml}release = false\n")).unwrap();
+    let (ok, warning) = build(&["--js"]);
+    assert!(ok && warning.contains("release = false"), "{warning}");
+    assert!(!all("dist").contains("total_secreto"));
+    assert!(!build(&["--debug", "--release"]).0);
+
+    // Sin el tipo `application/wasm` también carga, y un archivo que falta dice cuál es.
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import {{ pathToFileURL }} from "node:url";
+const {{ loadRtModule }} = await import(pathToFileURL({mjs:?}).href);
+const bytes = fs.readFileSync({wasm:?});
+const out = [];
+for (const type of ["application/wasm", "application/octet-stream", null]) {{
+  globalThis.fetch = async () => new Response(bytes, {{ headers: type ? {{ "Content-Type": type }} : {{}} }});
+  const m = await loadRtModule("app.wasm", {{ console: {{ log: (t) => out.push(t) }} }});
+  m.exports.init();
+}}
+globalThis.fetch = async () => new Response("", {{ status: 404 }});
+await loadRtModule("app.wasm").catch((e) => out.push(e.message));
+console.log(out.join("|"));
+"#,
+        mjs = dir.join("dist/app.mjs"),
+        wasm = dir.join("dist/app.wasm"),
+    );
+    assert_eq!(run_node(&script), "34|34|34|rt+: no se pudo descargar app.wasm (404)");
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn e2e_build_writes_the_start_script() {
     let dir = temp_dir("start_script");
@@ -2288,7 +2355,7 @@ fn e2e_build_writes_the_start_script() {
         fs::write(dir.join(name), format!("module m\nimport rt.console_log(m: str)\n{}", body)).unwrap()
     };
     let build = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("build").args(args).current_dir(&dir).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["build", "--debug"]).args(args).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
@@ -5766,12 +5833,14 @@ assert.deepEqual([e.div64(min, 1n), e.resto64(min, -1n)], [min, 0n]);
 assert.deepEqual([e.entero(2147483647.9), e.entero(-2147483648.9), e.entero(-0.5)], [2147483647, lo, 0]);
 assert.deepEqual([e.largo(-(2 ** 63)), e.largo(2 ** 62)], [min, 2n ** 62n]);
 assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.stack.includes(err.message)
-  && err.message.startsWith("rt+ se detuvo en app.rt:15: demasiadas llamadas anidadas; la última, a 'baja'."));
+  && err.message.startsWith("rt+ se detuvo en app.rt:15: demasiadas llamadas anidadas{baja}."));
 assert.equal(seen.length, 1);
 console.log("OK");
 "#,
             mjs = dir.join("a.mjs").to_string_lossy(),
             wasm = dir.join("a.wasm").to_string_lossy(),
+            // La versión para publicar no dice cómo se llaman las funciones.
+            baja = if release { "" } else { "; la última, a 'baja'" },
         );
         assert_eq!(run_node(&script), "OK", "release={}", release);
     }
@@ -5799,8 +5868,8 @@ console.log("OK");
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// La recursión sin fin y la memoria agotada dicen archivo, línea y función del programa, también
-/// con `--release` y aunque ocurran dentro de `std`.
+/// La recursión sin fin y la memoria agotada dicen archivo y línea del programa, también con
+/// `--release` y aunque ocurran dentro de `std`. El nombre de la función, solo sin `--release`.
 #[test]
 fn e2e_deep_recursion_and_memory_say_where() {
     let dir = temp_dir("lugares");
@@ -5853,8 +5922,8 @@ import assert from "node:assert/strict";
 const {{ loadRtModule, explain }} = await import({mjs:?});
 const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, warn() {{}}, log() {{}} }} }});
 const deja = Error.stackTraceLimit;
-assert.throws(e.cruzada, (x) => /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./.test(x.message) && x.rtCol === 0);
-assert.throws(e.en_std, /^RangeError: rt\+ se detuvo en app\.rt:6: demasiadas llamadas anidadas; la última, a /);
+assert.throws(e.cruzada, (x) => /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas{sube}\./.test(x.message) && x.rtCol === 0);
+assert.throws(e.en_std, /^RangeError: rt\+ se detuvo en app\.rt:6: demasiadas llamadas anidadas{alguna}/);
 for (const [f, line] of [["propia", 15], ["de_std", 23]]) {{
   const {{ exports }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }});
   assert.throws(exports[f], {{ message: `rt+ se detuvo en app.rt:${{line}}: sin memoria, el programa llegó a su tope de 16 MB (max_memory en rt.toml). Ahí se agotó, pero lo que la ocupa puede estar en otra parte` }});
@@ -5868,16 +5937,19 @@ const marcos = [...real.matchAll(/wasm-function\[(\d+)\]:(0x[\da-f]+)/g)];
 assert.ok(marcos.length > 2);
 const con = (message, stack) => explain(Object.assign(new Error(message), {{ stack }})).message;
 const firefox = con("too much recursion", marcos.map((m) => `sube@http://localhost/a.wasm:${{m[0]}}`).join("\n"));
-assert.match(firefox, /^rt\+ se detuvo en otro\.rt:[26]: .* a '(sube|baja)'\./);
+assert.match(firefox, /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas{sube}\./);
 const safari = con("Maximum call stack size exceeded.", marcos.map((m) => `<?>.wasm-function[${{m[1]}}]@[wasm code]`).join("\n"));
-assert.match(safari, /^rt\+ se detuvo en otro\.rt:[23]: .* a '(sube|baja)'\./);
-assert.match(con("Maximum call stack size exceeded.", "<?>.wasm-function[m1__baja]@[wasm code]\n".repeat(3)), /en otro\.rt:3: .* a 'baja'\./);
+assert.match(safari, /^rt\+ se detuvo en otro\.rt:[23]: demasiadas llamadas anidadas{sube}\./);
+// Con los nombres dentro del `.wasm`, Safari da el nombre en vez del número.
+if (!{release}) assert.match(con("Maximum call stack size exceeded.", "<?>.wasm-function[m1__baja]@[wasm code]\n".repeat(3)), /en otro\.rt:3: .* a 'baja'\./);
 for (const rara of ["", "nada", undefined, "wasm-function[999]:0x1", "wasm-function[zz]"])
   assert.equal(con("too much recursion", rara), "rt+ se detuvo: demasiadas llamadas anidadas. Revisa que ninguna función se llame a sí misma sin parar");
 console.log("OK");
 "#,
             mjs = dir.join("a.mjs").to_string_lossy(),
             wasm = dir.join("a.wasm").to_string_lossy(),
+            sube = if release { "" } else { "; la última, a '(sube|baja)'" },
+            alguna = if release { "\\." } else { "; la última, a " },
         );
         assert_eq!(run_node(&script), "OK", "release={}", release);
     }
@@ -6129,7 +6201,7 @@ assert.match(await haz("desborda"), /^el resultado no cabe en 'int'.* @15:\d+$/)
 assert.match(await haz("aborta"), /^sin\ndatos @16:\d+$/);
 assert.equal(await haz("llena"), "memoria");
 assert.match(await haz("pantalla"), /^'dom_set_text' no funciona dentro de una tarea.* @0:0$/);
-assert.match(await haz("pila"), /^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/);
+assert.match(await haz("pila"), RELEASE ? /^demasiadas llamadas anidadas\. .* @21:0$/ : /^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/);
 assert.match(await haz("archivo"), /^no: el archivo ya no/);
 // 8 MB de resultado, varias veces, con un tope de 32: la página libera los anteriores.
 for (let i = 0; i < 6; i++) { const n = log().length; app.haz(mod.writeStr("enorme")); await hasta(() => log().length > n); assert.equal(log().at(-1), "enorme: 8388608"); await turn(); }
@@ -6157,6 +6229,7 @@ assert.match(log().at(-1), /^misma: no: este navegador/);
 "#);
     for release in [false, true] {
         let options = CompileOptions { release, max_memory: 32, ..CompileOptions::default() };
+        let checks = format!("const RELEASE = {release};\n{checks}");
         check_with_dom_options("tareas", &src, &options, "console: { error() {}, log() {} }", &checks);
     }
 

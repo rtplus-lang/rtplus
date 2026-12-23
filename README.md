@@ -71,7 +71,7 @@ cargo test
 
 ```bash
 # Compilar con WAT, puente JS, definiciones TypeScript (.d.mts) y Source Map
-cargo run -- build examples/tasks/tasks.rt --out-dir examples/tasks/dist --wat --js --dts --source-map
+cargo run -- build examples/tasks/tasks.rt --out-dir examples/tasks/dist --wat --js --dts --source-map --debug
 
 # Iniciar el servidor de desarrollo con hot-reload automático (SSE)
 cargo run -- dev examples/tasks/tasks.rt --port 8080
@@ -196,10 +196,11 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `--wat`: emite también `<modulo>.wat`, el texto del mismo módulo
 - `--js`: emite el micro-puente `<modulo>.mjs` con tree-shaking y `<modulo>.start.js`, que carga el programa y llama a `init()`. La página solo necesita `<script type="module" src="./dist/<modulo>.start.js"></script>`
 - `--dts`: emite definiciones TypeScript `<modulo>.d.mts` (`RtExports`, `RtModule`, `loadRtModule`)
-- `--release`: omite sección `"name"`, conserva las comprobaciones de índices, `assert` y enteros, y genera puente JS mínimo de navegador
+- `--debug`: añade la sección `"name"` y las ayudas de depuración del puente. No publiques el resultado
+- `--release` (por defecto con `wasm`; en `wasm-gc` hay que pedirlo): omite sección `"name"`, conserva las comprobaciones de índices, `assert` y enteros, y genera puente JS mínimo de navegador
 - `--no-dce`: desactiva *inlining* y Dead Code Elimination
 - `--no-tail-calls`: no emite llamadas de cola (ver abajo)
-- `--source-map`: genera Source Map v3 multi-archivo (`<modulo>.wasm.map`)
+- `--source-map`: genera Source Map v3 multi-archivo (`<modulo>.wasm.map`). Contiene el código fuente: sin `--debug` se escribe en `<salida>-privado/`
 - `--target wasm|wasm-gc`: selecciona el backend: `wasm` (por defecto) o `wasm-gc` (experimental)
 
 ### Opciones de `prerender`

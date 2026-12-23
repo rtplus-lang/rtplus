@@ -476,7 +476,7 @@ Los tests de un archivo comparten las variables globales. Por eso cada uno empie
 Genera la versión final:
 
 ```bash
-rtplus build tareas/app.rt --out-dir tareas/dist --js --release
+rtplus build tareas/app.rt --out-dir tareas/dist --js
 ```
 
 Sube `index.html` y la carpeta `dist` a cualquier servidor web estático. No funciona abriendo `index.html` con doble clic: el navegador necesita recibirlo por HTTP.

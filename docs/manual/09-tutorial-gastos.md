@@ -352,7 +352,7 @@ Resumen: 2 pasaron, 0 fallaron
 ## Publicarla
 
 ```bash
-rtplus build --js --release
+rtplus build --js
 ```
 
 Sube `index.html` y `dist`. Tu servidor debe devolver `index.html` en cualquier ruta, como `/nuevo`.

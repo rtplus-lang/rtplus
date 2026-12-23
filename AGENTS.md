@@ -78,7 +78,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (95 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (96 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -179,6 +179,7 @@ archivo.rt (y sus imports)
 39. **Líneas desde la pila**: `mark_call` (`wasm_binary.rs`) anota la posición de cada llamada y `call_table` (`js_bridge.rs`) la guarda en el `.mjs`. Una instrucción nueva que llame a una función debe llamar antes a `mark_call`, o el error señalará la línea de la llamada anterior. El puente se genera después del `.wasm` (`generate_with_calls`). Chrome solo guarda diez marcos: usa `withFrames` al entrar en el programa desde un sitio nuevo.
 40. **Tipos con error**: tras un error, `sema.rs` devuelve `Type::Unknown`, y `Diagnostics::push` descarta los mensajes que lo contienen. No inventes un tipo como `i32` para seguir: daría un segundo error falso.
 41. **`env.simulated`**: lo ponen `rtplus test` y `prerender`. Un aviso nuevo sobre el contenido de la página debe callarse ahí.
+42. **Nada privado en la carpeta de salida**: `build` compila en `release` salvo con `--debug` (`wasm-gc` al revés, porque su `release` quita comprobaciones). Lo que revele el código va a `private_dir` (`main.rs`), y los nombres de archivo salen de `TypedModule.files`, nunca de `SourceFile.name`.
 
 ---
 
@@ -188,7 +189,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 95 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 96 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños
@@ -196,7 +197,7 @@ cargo run -- stats examples/counter/counter.rt
 
 # Build producción tree-shaken y builds con WAT + JS + Source Map + .d.mts + WasmGC
 cargo run -- build examples/counter/counter.rt --out-dir examples/counter/dist --js --release
-cargo run -- build examples/tasks/tasks.rt --out-dir examples/tasks/dist --wat --js --dts --source-map
+cargo run -- build examples/tasks/tasks.rt --out-dir examples/tasks/dist --wat --js --dts --source-map --debug
 cargo run -- build examples/math/math.rt --target wasm-gc --out-dir /tmp/rtplus_gc_check
 
 # Tests nativos y SSR estático
