@@ -146,6 +146,10 @@ Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revis
 
 **Una petición a `/api/...` da 404 o 502 con `rtplus dev`.** Con 404, falta indicar tu servidor en `rt.toml`. Con 502, tu servidor no responde. Mira [Conectar con tu API](05-comandos.md#conectar-con-tu-api).
 
+**«no se pudo crear la tarea: la política de seguridad no lo permite».** Tu servidor envía `trusted-types 'none'`. Cámbialo por `trusted-types rt-task`. Mira [Política de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp).
+
+**La página se congela durante un cálculo.** Hazlo en segundo plano con [`std/task`](07-aplicaciones-de-gestion.md#stdtask).
+
 **«no se pudo ejecutar node».** `test` y `prerender` necesitan Node.js en el `PATH`.
 
 **«no se pudo iniciar servidor».** El puerto está ocupado. Usa `--port` con otro número.

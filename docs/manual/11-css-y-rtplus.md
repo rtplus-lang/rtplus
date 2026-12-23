@@ -125,7 +125,7 @@ No uses `ui_attr("style", ...)`. Mete el aspecto en el `.rt`, borra las variable
 La CSP es una cabecera que limita qué puede ejecutar o pintar la página y a qué sitios se conecta. `rtplus dev` la envía, junto a otras tres. **En producción debe enviarlas tu servidor**, con estos valores si la API está en el mismo sitio:
 
 ```text
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types rt-task
 X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 Cross-Origin-Opener-Policy: same-origin-allow-popups
@@ -134,6 +134,7 @@ Cross-Origin-Opener-Policy: same-origin-allow-popups
 - `'wasm-unsafe-eval'` permite cargar WebAssembly, no ejecutar textos como código.
 - Funcionan tus archivos `.css`, `kit_start` y `ui_var`. Se bloquean el atributo `style`, los bloques `<style>` y los scripts escritos en la página: pásalos a un archivo.
 - `frame-ancestors 'none'` impide que otra web muestre la tuya dentro de un marco.
+- `trusted-types rt-task` deja crear las tareas de [`std/task`](07-aplicaciones-de-gestion.md#stdtask), y nada más. Si tu servidor aún envía `trusted-types 'none'`, todo lo demás sigue funcionando.
 - `require-trusted-types-for` impide insertar HTML sin filtrar, también desde otras bibliotecas. Con `allow = ["html"]`, `rtplus dev` quita las dos reglas de Trusted Types; quítalas también en tu servidor.
 
 `csp` elige en `rt.toml` [si la política bloquea o solo avisa](05-comandos.md#seguridad). Con `csp_add` permites otros sitios:

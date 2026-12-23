@@ -27,6 +27,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/kit`](07-aplicaciones-de-gestion.md#stdkit) | Componentes con estilos, tema claro y oscuro e impresión |
 | [`std/file`](07-aplicaciones-de-gestion.md#stdfile) | Elegir, subir y leer archivos |
 | [`std/csv`](07-aplicaciones-de-gestion.md#stdcsv) | Crear, descargar y leer CSV |
+| [`std/task`](07-aplicaciones-de-gestion.md#stdtask) | Cálculos largos en segundo plano, sin congelar la página |
 | [`std/report`](07-aplicaciones-de-gestion.md#stdreport) | Enviar los fallos a tu servidor |
 | [`std/format`](07-aplicaciones-de-gestion.md#stdformat) | Fechas, números y moneda |
 | [`std/test`](#stdtest) | Simular la página, la red y el reloj en las pruebas |

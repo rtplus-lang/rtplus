@@ -105,7 +105,7 @@ Con el target `wasm`, en debug y en `--release`:
 - `+`, `-`, `*` y el cambio de signo de `int` e `i64` se detienen si el resultado no cabe, igual que `i64 as int`. Los desplazamientos y las operaciones de bits no se comprueban.
 - `/` y `%` de enteros se detienen si el divisor es cero, `/` también si el resultado no cabe, y `as int` o `as i64` si el decimal no cabe o es `NaN`. Un divisor `0` escrito tal cual es un error de compilación.
 - El aviso pasa por `rt.__rt_trap(msg, línea, lugar)`. `lugar` lleva la columna en los 16 bits bajos y el número de archivo en los altos. `msg` es el puntero a un texto o un código: `-1` no cabe en `int`, `-2` falta de memoria, `-3` índice fuera de la lista, `-5` división entre cero, `-6` no cabe en `i64`, `-7` y `-8` decimal que no cabe en `int` o `i64`, y `0` índice en `wasm-gc`. Con `-4` no se detiene nada: `línea` y `lugar` son el índice y la lista del aviso `-3` que viene detrás.
-- El error de JavaScript lleva `rtWhy` (la causa), `rtAt` (`archivo:línea:columna`, o vacío) y `rtMemory`. Los nombres de archivo son relativos a la carpeta del principal.
+- El error de JavaScript lleva `rtWhy` (la causa), `rtAt` (`archivo:línea:columna`, o vacío), `rtLine` y `rtCol` (números) y `rtMemory`. Los nombres de archivo son relativos a la carpeta del principal.
 - Las cuentas no añaden ese import si el módulo no usa nada de `rt`: sin él, el error es el de WebAssembly.
 - La recursión sin fin conserva el `RangeError` del navegador, con el mensaje cambiado si se llama con `loadRtModule`.
 - En el inicializador de una global, un resultado que no cabe es un error de compilación.
@@ -216,6 +216,7 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 ## Extensiones v0.9
 
 - **Módulos nuevos**: `std/api`, `std/auth`, `std/form`, `std/table` y `std/format`. `std/router` añade `route_match`, `route_param`, `route_is`, `route_guard`, `route_back`, `router_query`, `router_replace`, `url_encode` y `url_decode`. `std/json` añade `json_str`, `json_int`, `json_float`, `json_bool`, `json_list` y `json_entry`.
+- **`std/task`**: `task_run`, `task_run_progress` y `task_run_file` ejecutan una función `fn(str) -> str` sin capturas en un Web Worker, con otra instancia del módulo. La entrada y la salida se copian como bytes UTF-8; no hay memoria compartida. En una tarea solo existen los imports `rt` que calculan (`TASK_SAFE` en `js_bridge.rs`); los demás lanzan un error. La directiva `trusted-types` de la política de seguridad permite `rt-task`, que solo da la dirección del propio `.mjs`.
 - **`ui_dialog`** crea un `<dialog>` y lo abre con `showModal()` al terminar el dibujo (`flags` `16` en `UiEvent`). Al quitarlo de la vista se llama antes a `close()`, que devuelve el foco.
 - **Imports `rt` nuevos**: `http_start(method, url, headers, body, timeout_ms, cb) -> int` y `http_abort(id)`; el estado es `-1` si se agota el tiempo, y una petición cancelada no llama a `cb`. `fmt_number`, `fmt_money` y `fmt_date` usan `Intl`. `dom_focus`, `page_title`, `page_warn`, `router_replace`, `text_url_encode`, `text_url_decode` y `text_query_decode`.
 - Los imports `test_*`, `text_*`, `fmt_*`, `page_*`, `router_replace`, `http_start`, `http_abort` y `dom_focus` que no se usan no llegan al `.wasm`.

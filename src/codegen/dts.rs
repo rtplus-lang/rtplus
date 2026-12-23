@@ -99,6 +99,7 @@ pub fn generate(module: &TypedModule, options: &CompileOptions) -> String {
   fetch?: typeof fetch;
   localStorage?: Storage;
   WebSocket?: typeof WebSocket;
+  Worker?: typeof Worker;
   console?: Console;
   performance?: Performance;
   Date?: DateConstructor;

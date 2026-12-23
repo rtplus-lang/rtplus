@@ -36,7 +36,7 @@ const TRAP_BRIDGE: &str = r#"    __rt_trap(msgPtr, line, at) {
         why = `el índice ${noted[0]} está fuera de la lista, que ${n ? `tiene ${n} elemento${n === 1 ? "" : "s"}` : "está vacía"}`;
       }
       const place = line ? `${FILES[at >>> 16] ?? "?"}:${line}:${at & 65535}` : "";
-      const err = Object.assign(new Error(halted(why, place)), { rtWhy: why, rtAt: place, rtMemory: memory });
+      const err = Object.assign(new Error(halted(why, place)), { rtWhy: why, rtAt: place, rtMemory: memory, rtLine: line, rtCol: at & 65535, rtFile: at >>> 16 });
       con?.error(err.message);
       throw err;
     },
@@ -148,6 +148,120 @@ const EVENTS_BRIDGE: &str = r##"@ROWS@  let moving = false;
     finally { if (s.flags & 8) e.checked = e.hasAttribute("checked"); }
   };
 "##;
+
+/// Lo que comparten la página y las tareas de `std/task`. Una tarea carga este mismo archivo en un
+/// Web Worker, con el programa ya compilado, y solo dispone de los imports de `TASK_SAFE`.
+/// Trusted Types exige una política para la dirección de un Worker; esta solo da la propia.
+const TASK_MODULE: &str = r#"const taskModules = new WeakMap();
+const TASK_SAFE = /^(__rt_trap|console_.*|math_.*|text_.*|fmt_.*|perf_now|time_now_ms|time_format_iso|task_progress|task_result)$/;
+let taskPolicy;
+const taskUrl = () => {
+  const url = import.meta.url;
+  try { taskPolicy ??= globalThis.trustedTypes?.createPolicy("rt-task", { createScriptURL: () => url }); } catch { /* Lo dirá `new Worker`. */ }
+  return taskPolicy?.createScriptURL("") ?? url;
+};
+const writeBytes = (i, buf) => {
+  const p = i.exports.__rt_alloc_str(buf.byteLength);
+  new Uint8Array(i.exports.memory.buffer, p + 4, buf.byteLength).set(new Uint8Array(buf));
+  return p;
+};
+// Ejecuta una tarea con una memoria nueva y devuelve el mensaje para la página. No guarda nada.
+export function runRtTask({ module, code, input }, onProgress, env = {}) {
+  let instance = null, ok = null, last = -1;
+  const { rt } = createRtImports(() => instance, {
+    ...env,
+    taskResult: (bytes) => { ok = bytes; },
+    taskProgress: (n) => { const p = Math.max(0, Math.min(100, n)); if (p !== last) onProgress(last = p); },
+  });
+  const imports = {};
+  for (const { module: m, name } of WebAssembly.Module.imports(module)) {
+    (imports[m] ??= {})[name] = m === "rt" && TASK_SAFE.test(name) ? rt[name] : () => { throw new Error(`'${name}' no funciona dentro de una tarea: solo puede calcular con su texto de entrada`); };
+  }
+  try { instance = new WebAssembly.Instance(module, imports); }
+  catch (e) { return { err: [e instanceof RangeError ? "memory" : "start", 0, 0, e.message] }; }
+  try {
+    const x = instance.exports, text = writeBytes(instance, input), p = x.__rt_alloc_str(12);
+    // La función de `task_job`, que lleva dentro la de la persona.
+    const dv = new DataView(x.memory.buffer);
+    dv.setInt32(p + 4, code[0], true);
+    dv.setInt32(p + 8, p + 12, true);
+    dv.setInt32(p + 12, code[1], true);
+    x.__rt_invoke_str(p + 4, text);
+    return { ok };
+  } catch (e) {
+    @EXPLAIN@// La línea se entiende sola si es del archivo principal; si no, hace falta decir cuál es.
+    const cause = (e.rtWhy ?? e.message) + (e.rtFile ? ` (${FILES[e.rtFile]})` : "");
+    return { err: [e.rtMemory ? "memory" : "fail", e.rtLine ?? 0, e.rtCol ?? 0, cause] };
+  }
+}
+"#;
+
+/// Lado de la página. Cada tarea usa un Worker propio, que se cierra al terminar o al cancelarla:
+/// así devuelve toda su memoria. `held` conserva sus funciones hasta entonces.
+const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
+  const TASK_MAX = Math.max(1, Math.min(4, ((env.navigator ?? globalThis.navigator)?.hardwareConcurrency ?? 2) - 1));
+  let running = 0;
+  const bytesAt = (p) => { const b = mem().buffer; return b.slice(p + 4, p + 4 + new DataView(b).getUint32(p, true)); };
+  const taskCode = (p) => { const dv = new DataView(mem().buffer); return [dv.getInt32(p, true), dv.getInt32(dv.getInt32(p + 4, true), true)]; };
+  const taskDrop = (t) => {
+    if (t.over) return false;
+    t.over = true;
+    t.job = null;
+    if (tasks.get(t.key) === t) tasks.delete(t.key);
+    if (t.worker) { t.worker.terminate(); t.worker = null; running--; }
+    else if (waiting.includes(t)) waiting.splice(waiting.indexOf(t), 1);
+    @T@taskNext();
+    return true;
+  };
+  const taskFail = (t, kind, line, col, cause) => { if (taskDrop(t)) { const i = getInstance(); i.exports.__rt_invoke_str(t.fail, writeStr(i, `${kind}\n${line}\n${col}\n${cause}`)); } };
+  const taskDone = (t, bytes) => {
+    const i = getInstance();
+    let p;
+    // Aquí no hay ninguna función a medias: si no cabe, se limpia la memoria y se repite.
+    try { p = writeBytes(i, bytes); } catch (e) {
+      if (!e.rtMemory) throw e;
+      @C@try { p = writeBytes(i, bytes); } catch (e2) { if (!e2.rtMemory) throw e2; @C@return taskFail(t, "memory", 0, 0, ""); }
+    }
+    taskDrop(t);
+    i.exports.__rt_invoke_str(t.ok, p);
+  };
+  const taskOpen = (t) => {
+    try {
+      const W = env.Worker ?? globalThis.Worker, module = taskModules.get(getInstance());
+      if (!W) throw new Error("este navegador no tiene Web Workers");
+      if (!module && !env.Worker) throw new Error("hay que cargar el programa con loadRtModule");
+      if (!t.job.input && !t.job.file) throw new Error("el archivo ya no está disponible");
+      const w = t.worker = new W(taskUrl(), { type: "module", name: "rt-task" });
+      running++;
+      w.onmessage = ({ data: m }) => { if (t.over) return; if (m.p != null) getInstance().exports.__rt_invoke_i32(t.prog, m.p); else if (m.err) taskFail(t, ...m.err); else taskDone(t, m.ok); };
+      w.onerror = (e) => { e.preventDefault?.(); taskFail(t, "start", 0, 0, e.message || "el navegador no pudo cargar el archivo .mjs en un Worker"); };
+      w.postMessage({ module, ...t.job }, t.job.input ? [t.job.input] : []);
+      t.job = null;
+    } catch (e) {
+      const why = /TrustedScriptURL/.test(e.message) ? "la política de seguridad no lo permite; añade `rt-task` a su directiva trusted-types" : e.message;
+      (env.queueMicrotask ?? queueMicrotask)(() => taskFail(t, "start", 0, 0, why));
+    }
+  };
+  const taskNext = () => { while (running < TASK_MAX && waiting.length) taskOpen(waiting.shift()); };
+  const taskPut = (key, job, prog, ok, fail) => {
+    if (tasks.has(key)) taskDrop(tasks.get(key));
+    @Hprog, ok, fail@const t = { key, job, prog, ok, fail, worker: null, over: false@K@ };
+    tasks.set(key, t);
+    waiting.push(t);
+    taskNext();
+  };
+"#;
+
+/// Al final del archivo, para cuando se carga en el Worker de una tarea.
+const TASK_WORKER: &str = r#"if (globalThis.WorkerGlobalScope && globalThis.name === "rt-task") globalThis.onmessage = async ({ data: job }) => {
+  let out;
+  try {
+    if (job.file) job.input = enc.encode(await job.file.text());
+    out = runRtTask(job, (p) => globalThis.postMessage({ p }));
+  } catch (e) { out = { err: ["fail", 0, 0, e.message] }; }
+  globalThis.postMessage(out, out.ok ? [out.ok] : []);
+};
+"#;
 
 /// Tablas que solo dibujan las filas visibles (`table_view`, con `flags` 32). El programa recibe
 /// lo desplazado, el alto visible y el alto medio de una fila en milésimas de píxel. También se mide tras cada dibujo,
@@ -304,6 +418,11 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         );
     }
 
+    let uses_tasks = used.contains("task_start") || used.contains("task_start_file");
+    if uses_tasks {
+        out.push_str(&TASK_MODULE.replace("@EXPLAIN@", if deep { "explain(e);\n    " } else { "" }));
+    }
+
     out.push_str(if gc {
         "export function createRtImports(getInstance, env = {}, gc = null) {\n"
     } else {
@@ -352,7 +471,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     let uses_events = used.contains("dom_set_event_fn");
     // La clase solo está en el programa si usa `table_view`.
     let uses_rows = module.string_pool.bytes.windows(15).any(|w| w == b"rt-table-window");
-    let uses_files = ["file_upload", "file_text", "file_url", "file_release"].iter().any(|f| used.contains(*f));
+    let uses_files = ["file_upload", "file_text", "file_url", "file_release", "task_start_file"].iter().any(|f| used.contains(*f));
     if used.contains("http_exchange") {
         // Entrega `código\ncabeceras\n\ncuerpo`; `0` si no hubo respuesta completa.
         out.push_str(&hold(
@@ -364,6 +483,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     }
     if uses_files {
         out.push_str(FILES_BRIDGE);
+    }
+    if uses_tasks {
+        out.push_str(&hold(TASK_BRIDGE));
     }
     if used.contains("http_start") {
         // Como `http_exchange`, con límite de tiempo (`-1`) y sin aviso si se cancela.
@@ -630,6 +752,24 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
             "    page_report(uPtr, vPtr, cb) { @Hcb@const m = mem(), url = readStr(m, uPtr), version = readStr(m, vPtr), w = env.window ?? globalThis.window, seen = new Set(); let busy = false; note = (message) => { if (seen.size >= 10 || seen.has(message)) return false; seen.add(message); const l = env.location ?? globalThis.location; (env.fetch ?? globalThis.fetch)(url, { method: \"POST\", keepalive: true, headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ message: message.slice(0, 500), path: l?.pathname ?? \"\", version, agent: globalThis.navigator?.userAgent ?? \"\", time: new Date().toISOString() }) }).catch(() => {}); return true; }; const fail = (e) => { const text = String(e?.message ?? e); if (!note(text) || busy) return; setTimeout(() => { busy = true; try { const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, text)); } finally { busy = false; } }, 0); }; w?.addEventListener?.(\"error\", (e) => fail(e.error ?? e.message)); w?.addEventListener?.(\"unhandledrejection\", (e) => fail(e.reason)); },\n",
         ));
     }
+    if uses_tasks {
+        out.push_str("    task_start(kp, w, ip, prog, ok, fail) { taskPut(readStr(mem(), kp), { code: taskCode(w), input: bytesAt(ip) }, prog, ok, fail); },\n");
+        if used.contains("task_start_file") {
+            out.push_str("    task_start_file(kp, w, id, prog, ok, fail) { taskPut(readStr(mem(), kp), { code: taskCode(w), file: files.get(id) }, prog, ok, fail); },\n");
+        }
+        out.push_str("    task_result(p) { env.taskResult?.(bytesAt(p)); },\n");
+    }
+    if used.contains("task_cancel") {
+        out.push_str(if uses_tasks {
+            "    task_cancel(kp) { const t = tasks.get(readStr(mem(), kp)); if (t) taskDrop(t); },\n"
+        } else {
+            "    task_cancel() {},\n"
+        });
+    }
+    if used.contains("task_progress") {
+        // Fuera de una tarea no hay a quién avisar.
+        out.push_str("    task_progress(n) { env.taskProgress?.(n); },\n");
+    }
     for (field, js) in [
         ("page_report_note", "page_report_note(p) { note(readStr(mem(), p)); }"),
         ("file_url", "file_url(id) { const f = files.get(id); if (f && !f.__rtUrl) f.__rtUrl = URL.createObjectURL(f); return writeStr(getInstance(), f?.__rtUrl ?? \"\"); }"),
@@ -812,7 +952,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     ? await WebAssembly.instantiate(src, imports)
     : await WebAssembly.instantiateStreaming(fetch(src), imports);
   instance = res.instance;
-  @GUARD@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+  @GUARD@@TASKS@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
 }
 "#
     } else {
@@ -832,7 +972,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports);
   }
   instance = res.instance;
-  @GUARD@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+  @GUARD@@TASKS@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
 }
 "#
     };
@@ -863,6 +1003,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
             )
             .replace("@SAFE@", if deep { ", safe = null" } else { "" })
             .replace("@GUARD@", if deep { "safe = { exports: guard(instance.exports, options.console ?? globalThis.console) };\n  " } else { "" })
+            .replace("@TASKS@", if uses_tasks { "taskModules.set(@LIVE@, res.module);\n  " } else { "" })
             .replace("@GCARG@", if gc { ", gc" } else { "" })
             .replace("@PIN@", &pin)
             .replace("@EXP@", exports)
@@ -876,6 +1017,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
             )
             .replace("@LIVE@", live),
     );
+    if uses_tasks {
+        out.push_str(TASK_WORKER);
+    }
 
     out
 }
