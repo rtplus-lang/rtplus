@@ -21,6 +21,7 @@ use std::path::Path;
 use ast::Program;
 use codegen::runtime_wasm::RuntimeNeeds;
 pub use codegen::wasm_binary::{CompileOptions, Target};
+use codegen::wasm_binary::WasmOutput;
 use diagnostic::Diagnostics;
 use lexer::Token;
 use opt::OptimizeStats;
@@ -160,6 +161,11 @@ fn check_target(module: &TypedModule, target: Target, diags: &mut Diagnostics) {
     }
 }
 
+/// Genera el `.wasm`.
+fn emit_wasm(module: &TypedModule, options: &CompileOptions, _diags: &mut Diagnostics) -> WasmOutput {
+    codegen::wasm_binary::emit_with_options(module, options)
+}
+
 fn compile_loaded(
     prog: Program,
     sources: Vec<SourceFile>,
@@ -177,30 +183,31 @@ fn compile_loaded(
     tmod.files = span::display_names(&sources);
     let opt_stats = opt::optimize_module(&mut tmod, options.dce);
     let needs = RuntimeNeeds::analyze(&tmod);
-    let js_bridge = codegen::js_bridge::generate_with_options(&tmod, options);
     let start_fn = codegen::js_bridge::start_function(&tmod);
     let dts_text = codegen::dts::generate(&tmod, options);
 
-    let (wasm_bytes, source_map) = match options.target {
+    let (wasm, source_map) = match options.target {
         Target::Wasm => {
             let mut opts = options.clone();
             if opts.source_map && opts.source_map_url.is_none() {
                 opts.source_map_url = Some(format!("{}.map", wasm_filename));
             }
-            let (bytes, entries) = codegen::wasm_binary::emit_with_options(&tmod, &opts);
-            let sm = if options.source_map {
-                Some(codegen::sourcemap::generate_v3(
-                    wasm_filename,
-                    &sources,
-                    &entries,
-                ))
-            } else {
-                None
-            };
-            (bytes, sm)
+            let out = emit_wasm(&tmod, &opts, &mut diags);
+            if diags.has_errors() {
+                return Err(diags.render_all_files(&sources));
+            }
+            let sm = options
+                .source_map
+                .then(|| codegen::sourcemap::generate_v3(wasm_filename, &sources, &out.source_map));
+            (out, sm)
         }
-        Target::WasmGc => (codegen::wasm_gc::emit(&tmod, options), None),
+        Target::WasmGc => {
+            let bytes = codegen::wasm_gc::emit(&tmod, options);
+            (WasmOutput { bytes, ..WasmOutput::default() }, None)
+        }
     };
+    let js_bridge = codegen::js_bridge::generate_with_calls(&tmod, options, &wasm.calls);
+    let wasm_bytes = wasm.bytes;
 
     let wat_text = codegen::wat::emit(&wasm_bytes, &tmod);
     let stats = CompileStats {

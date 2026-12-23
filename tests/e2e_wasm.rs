@@ -5667,8 +5667,8 @@ assert.deepEqual([e.otro(3), e.div(lo, 1), e.div(-7, 2), e.resto(lo, -1), e.rest
 assert.deepEqual([e.div64(min, 1n), e.resto64(min, -1n)], [min, 0n]);
 assert.deepEqual([e.entero(2147483647.9), e.entero(-2147483648.9), e.entero(-0.5)], [2147483647, lo, 0]);
 assert.deepEqual([e.largo(-(2 ** 63)), e.largo(2 ** 62)], [min, 2n ** 62n]);
-assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.message.startsWith("rt+ se detuvo: demasiadas llamadas anidadas")
-  && err.stack.includes(err.message) && ({release} || err.message.includes("'baja'")));
+assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.stack.includes(err.message)
+  && err.message.startsWith("rt+ se detuvo en app.rt:15: demasiadas llamadas anidadas; la última, a 'baja'."));
 assert.equal(seen.length, 1);
 console.log("OK");
 "#,
@@ -5696,7 +5696,96 @@ console.log("OK");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("FAIL lista: el índice 2 está fuera de la lista, que tiene 1 elemento (util.rt:4:5)"), "{text}");
     assert!(text.contains("FAIL honda: demasiadas llamadas anidadas; la última, a 'baja'"), "{text}");
+    assert!(text.contains("sin parar (t.rt:3)"), "{text}");
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// La recursión sin fin y la memoria agotada dicen archivo, línea y función del programa, también
+/// con `--release` y aunque ocurran dentro de `std`.
+#[test]
+fn e2e_deep_recursion_and_memory_say_where() {
+    let dir = temp_dir("lugares");
+    fs::write(dir.join("otro.rt"), r#"module otro
+fn sube(n: int) -> int { 1 + baja(n) }
+pub fn baja(n: int) -> int {
+    let m = n * 0
+
+    1 + sube(m)
+}
+"#).unwrap();
+    let main = r#"module app
+import "./otro.rt"
+import "std/list"
+import rt.dom_set_text(id: str, t: str)
+fn arbol(xs: [int]) -> int {
+    let n = list_filter(xs, |x: int| x >= arbol(xs))
+    len(n)
+}
+export fn cruzada() -> int { baja(0) }
+export fn en_std() -> int { arbol([1]) }
+export fn propia() -> int {
+    let mut xs: [str] = []
+    let mut i = 0
+    while i >= 0 {
+        push(xs, int_to_str(i))
+        i = i + 1
+    }
+    i
+}
+export fn de_std() -> int {
+    let mut xs: [[int]] = []
+    while len(xs) >= 0 {
+        push(xs, list_map([1, 2, 3, 4], |x: int| x + 1))
+    }
+    0
+}
+export fn hola() { dom_set_text("a", "b") }
+"#;
+    fs::write(dir.join("app.rt"), main).unwrap();
+    for release in [false, true] {
+        let opts = CompileOptions { release, max_memory: 16, ..CompileOptions::default() };
+        let out = rtplus::compile_file_with_options(&dir.join("app.rt"), &opts).unwrap();
+        fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("a.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule, explain }} = await import({mjs:?});
+const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, warn() {{}}, log() {{}} }} }});
+const deja = Error.stackTraceLimit;
+assert.throws(e.cruzada, (x) => /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./.test(x.message) && x.rtCol === 0);
+assert.throws(e.en_std, /^RangeError: rt\+ se detuvo en app\.rt:6: demasiadas llamadas anidadas; la última, a /);
+for (const [f, line] of [["propia", 15], ["de_std", 23]]) {{
+  const {{ exports }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }});
+  assert.throws(exports[f], {{ message: `rt+ se detuvo en app.rt:${{line}}: sin memoria, el programa llegó a su tope de 16 MB (max_memory en rt.toml). Ahí se agotó, pero lo que la ocupa puede estar en otra parte` }});
+}}
+assert.equal(Error.stackTraceLimit, deja);
+
+// Los mismos errores con la pila que escriben Firefox y Safari, y con una que no se entiende.
+let real;
+try {{ (await WebAssembly.instantiate(fs.readFileSync({wasm:?}), {{ rt: new Proxy({{}}, {{ get: () => () => {{}} }}) }})).instance.exports.cruzada(); }} catch (x) {{ real = x.stack; }}
+const marcos = [...real.matchAll(/wasm-function\[(\d+)\]:(0x[\da-f]+)/g)];
+assert.ok(marcos.length > 2);
+const con = (message, stack) => explain(Object.assign(new Error(message), {{ stack }})).message;
+const firefox = con("too much recursion", marcos.map((m) => `sube@http://localhost/a.wasm:${{m[0]}}`).join("\n"));
+assert.match(firefox, /^rt\+ se detuvo en otro\.rt:[26]: .* a '(sube|baja)'\./);
+const safari = con("Maximum call stack size exceeded.", marcos.map((m) => `<?>.wasm-function[${{m[1]}}]@[wasm code]`).join("\n"));
+assert.match(safari, /^rt\+ se detuvo en otro\.rt:[23]: .* a '(sube|baja)'\./);
+assert.match(con("Maximum call stack size exceeded.", "<?>.wasm-function[m1__baja]@[wasm code]\n".repeat(3)), /en otro\.rt:3: .* a 'baja'\./);
+for (const rara of ["", "nada", undefined, "wasm-function[999]:0x1", "wasm-function[zz]"])
+  assert.equal(con("too much recursion", rara), "rt+ se detuvo: demasiadas llamadas anidadas. Revisa que ninguna función se llame a sí misma sin parar");
+console.log("OK");
+"#,
+            mjs = dir.join("a.mjs").to_string_lossy(),
+            wasm = dir.join("a.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+    }
+    // Un módulo que solo hace cuentas y no se llama a sí mismo no lleva la tabla.
+    let pure = rtplus::compile_source("p.rt", "module p\nfn g(a: int) -> int { a + 1 }\nexport fn f(a: int) -> int { g(g(a)) }\n").unwrap();
+    assert!(!pure.js_bridge.contains("CALLS"), "{}", pure.js_bridge);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -5796,7 +5885,7 @@ assert.match(await haz("desborda"), /^el resultado no cabe en 'int'.* @15:\d+$/)
 assert.match(await haz("aborta"), /^sin\ndatos @16:\d+$/);
 assert.equal(await haz("llena"), "memoria");
 assert.match(await haz("pantalla"), /^'dom_set_text' no funciona dentro de una tarea.* @0:0$/);
-assert.match(await haz("pila"), /^demasiadas llamadas anidadas(; la última, a 'hondo')?\. .* @0:0$/);
+assert.match(await haz("pila"), /^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/);
 assert.match(await haz("archivo"), /^no: el archivo ya no/);
 // 8 MB de resultado, varias veces, con un tope de 32: la página libera los anteriores.
 for (let i = 0; i < 6; i++) { const n = log().length; app.haz(mod.writeStr("enorme")); await hasta(() => log().length > n); assert.equal(log().at(-1), "enorme: 8388608"); await turn(); }

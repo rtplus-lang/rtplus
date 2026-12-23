@@ -332,6 +332,8 @@ pub struct TypedGlobal {
 #[derive(Debug, Clone)]
 pub struct TypedFunc {
     pub name: String,
+    /// Dónde está escrita; línea 0 si la añade el compilador.
+    pub span: Span,
     pub param_names: Vec<String>,
     pub params: Vec<Type>,
     pub local_names: Vec<String>,
@@ -1413,6 +1415,7 @@ impl<'a> Checker<'a> {
         self.mono_func_cache.insert(key, (func_idx, sig.clone()));
         self.extra_funcs.push(TypedFunc {
             name: mangled.clone(),
+            span: decl.span,
             param_names: Vec::new(),
             params: params.clone(),
             local_names: Vec::new(),
@@ -1742,6 +1745,7 @@ impl<'a> Checker<'a> {
 
         TypedFunc {
             name: f.name.clone(),
+            span: f.span,
             param_names,
             params,
             local_names: fctx.local_names,
@@ -1939,6 +1943,7 @@ impl<'a> Checker<'a> {
         };
         self.extra_funcs.push(TypedFunc {
             name: format!("__rt_wrap_{}", sig.func_idx),
+            span: Span::nowhere(),
             param_names,
             params,
             local_names: Vec::new(),
@@ -2138,6 +2143,7 @@ impl Checker<'_> {
         self.eq_func_cache.insert(ty.clone(), func_idx);
         let func = |locals: Vec<Type>, stmts: Vec<TypedStmt>, tail: TypedExpr| TypedFunc {
             name: format!("__rt_eq_{}", mangle_one_type(ty)),
+            span: Span::nowhere(),
             param_names: vec!["a".to_string(), "b".to_string()],
             params: vec![ty.clone(), ty.clone()],
             local_names: (0..locals.len()).map(|i| format!("__eq{}", i)).collect(),
@@ -2383,6 +2389,12 @@ pub fn source_name(name: &str) -> &str {
         .and_then(|rest| rest.split_once("__"))
         .filter(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
         .map_or(name, |(_, original)| original)
+}
+
+/// Nombre de una función para un mensaje: sin prefijo de archivo ni tipos de un genérico.
+pub fn display_name(name: &str) -> &str {
+    let name = source_name(name);
+    name.get(1..).and_then(|rest| rest.find("__")).map_or(name, |i| &name[..=i])
 }
 
 fn mangle_types(tys: &[Type]) -> String {
@@ -5134,6 +5146,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let slot = self.checker.extra_funcs.len();
         self.checker.extra_funcs.push(TypedFunc {
             name: format!("__rt_lambda_{}", lambda_idx),
+            span,
             param_names: Vec::new(),
             params: Vec::new(),
             local_names: Vec::new(),
@@ -5187,6 +5200,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let closure_env_types: Vec<Type> = captures.iter().map(|(_, _, ty, _)| ty.clone()).collect();
         self.checker.extra_funcs[slot] = TypedFunc {
             name: format!("__rt_lambda_{}", lambda_idx),
+            span,
             param_names: lambda_param_names,
             params: lambda_params,
             local_names: lctx.local_names,
