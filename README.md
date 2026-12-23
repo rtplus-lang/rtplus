@@ -1,6 +1,6 @@
 # `rt+` (Rufus y Tito Mejorado)
 
-**`rt+`** es un lenguaje funcional tipado estáticamente, diseñado para ser tan claro y fácil de aprender como Python, con la disciplina funcional de Gleam/Elm y un compilador autocontenido en **Rust 2024 sin dependencias externas** que genera **WebAssembly nativo** (`.wasm` y `--target wasm-gc`), texto `.wat`, Source Maps v3, definiciones TypeScript `.d.mts`, SSR estático (`rtplus prerender`) y un micro-puente `.mjs` tree-shaken para la web.
+**`rt+`** es un lenguaje funcional tipado estáticamente, diseñado para ser tan claro y fácil de aprender como Python, con la disciplina funcional de Gleam/Elm y un compilador autocontenido en **Rust 2024 sin dependencias externas** que genera **WebAssembly nativo** (`.wasm`, y `--target wasm-gc` como experimental), texto `.wat`, Source Maps v3, definiciones TypeScript `.d.mts`, SSR estático (`rtplus prerender`) y un micro-puente `.mjs` tree-shaken para la web.
 
 ---
 
@@ -37,7 +37,7 @@ RT+ toma ideas de tres lenguajes:
 - **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`). En las aplicaciones web, un recolector propio libera la memoria entre eventos.
 - **DOM de alto rendimiento**: handles numéricos (`dom_query`, `dom_create`, `dom_on_click_fn`) y **Command Buffer** en memoria lineal (`cmd_begin` ... `cmd_flush`) para actualizar el DOM en un solo cruce WASM ↔ JS.
 - **Depuración y optimización**: plegado extendido de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`), *inlining* de funciones pequeñas, **Dead Code Elimination (DCE)**, sección Custom `"name"`, `assert`/`panic` con línea y columna, **Source Map v3** (`--source-map`), definiciones TypeScript (`--dts`), tree-shaking automático del puente `.mjs` y modo `--release`.
-- **Backend dual `--target wasm-gc` completo**: `struct` (`0x5F`), `array` (`0x5E`), grupos `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para structs recursivos, enums/`Option`/`Result`, listas dinámicas y clausuras recolectadas por el GC nativo de V8 sin fugas de memoria lineal.
+- **Backend experimental `--target wasm-gc`** (congelado; usa `wasm`): `struct` (`0x5F`), `array` (`0x5E`), grupos `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para structs recursivos, enums/`Option`/`Result`, listas dinámicas y clausuras recolectadas por el GC nativo de V8. Los textos no se liberan.
 - **Herramientas integradas**: `rt.toml`, `rtplus new <nombre> [--template app|lib]`, `rtplus test [ruta]` (bloques `test "..." { ... }` en V8), `rtplus prerender` (SSR estático a HTML), `fmt`, `stats`, servidor de desarrollo `dev` con recarga en vivo (SSE), servidor `lsp` completo (`hover`, `definition`, `completion`, `formatting`) y gramáticas para **VS Code** y **Emacs** (`editors/`).
 
 ---
@@ -198,7 +198,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `--no-dce`: desactiva *inlining* y Dead Code Elimination
 - `--no-tail-calls`: no emite llamadas de cola (ver abajo)
 - `--source-map`: genera Source Map v3 multi-archivo (`<modulo>.wasm.map`)
-- `--target wasm|wasm-gc`: selecciona backend WebAssembly 1.0 MVP o WasmGC completo
+- `--target wasm|wasm-gc`: selecciona el backend: `wasm` (por defecto) o `wasm-gc` (experimental)
 
 ### Opciones de `prerender`
 - `--entry <fn>`: función exportada a ejecutar (por defecto `init`)
@@ -206,7 +206,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `--route <ruta>`: ruta inicial simulada (por defecto `/`)
 - `--template <archivo.html>`: inyecta el HTML en `<!--rt-ssr-->` o en el contenedor `id="..."`
 - `-o <salida.html>`: escribe el HTML resultante en archivo
-- `--target wasm|wasm-gc`: backend a utilizar para el SSR
+- `--target wasm|wasm-gc`: backend a utilizar para el SSR (`wasm-gc` es experimental)
 
 ---
 

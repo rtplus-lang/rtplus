@@ -24,7 +24,7 @@ archivo.rt (y sus imports)
                     └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
                           └─► opt.rs  (plegado extendido + inlining + DCE BFS + reindexación)
                                 ├─► codegen/wasm_binary.rs  (--target wasm + runtime_wasm.rs + "name")
-                                ├─► codegen/wasm_gc.rs      (--target wasm-gc: rec/sub/0x5F/0x5E)
+                                ├─► codegen/wasm_gc.rs      (--target wasm-gc, experimental: rec/sub/0x5F/0x5E)
                                 │     └─► codegen/wat.rs    (texto .wat, a partir del binario)
                                 ├─► codegen/sourcemap.rs    (Source Map v3 multi-archivo VLQ)
                                 ├─► codegen/dts.rs          (definiciones TypeScript .d.mts)
@@ -53,7 +53,7 @@ archivo.rt (y sus imports)
 | `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
 | `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con un ensamblador mínimo |
 | `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
-| `src/codegen/wasm_gc.rs` | Backend completo `--target wasm-gc` con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
+| `src/codegen/wasm_gc.rs` | Backend experimental `--target wasm-gc` (congelado, ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
 | `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
 | `src/codegen/dts.rs` | Generador TypeScript `.d.mts` (`--dts`) para integración en Astro/React/Angular/Vite |
@@ -114,7 +114,10 @@ archivo.rt (y sus imports)
 - **Listas `[T]`**: cabecera de 12 bytes `[u32 len][u32 cap][u32 data_ptr]`; `push` duplica capacidad (`max(4, cap * 2)`).
 - **Clausuras `fn(...) -> ...`**: `[u32 table_idx][capturas...]`. Toda función en `fn_table` recibe `env_ptr: i32` como parámetro `0` (tanto lambdas lifted `__rt_lambda_*` como wrappers de funciones nombradas `__rt_wrap_*`).
 
-### 3.3 Modelo Híbrido WasmGC (`--target wasm-gc`)
+### 3.3 Modelo Híbrido WasmGC (`--target wasm-gc`, experimental)
+
+`wasm` es el target oficial. `wasm-gc` está congelado desde el 2026-12-23: las mejoras nuevas se hacen solo en `wasm`, y las pruebas actuales de `wasm-gc` deben seguir pasando.
+
 - **Heap GC nativo (grupo `rec` `0x4E` + subtipado `0x50`/`0x4F`)**: todos los `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`$list_T = (struct (mut i32) (mut (ref null $arr_T)))`) y entornos de clausura (`$EnvBase` + subtipos finales) viven en el heap GC de V8.
 - **Memoria lineal compartida**: `StringPool`, cadenas dinámicas `str` y el Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con `js_bridge.rs` y `dom_flush`.
 

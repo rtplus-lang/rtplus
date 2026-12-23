@@ -58,7 +58,7 @@
   - `assert(cond, "msg")` y `panic("msg")` con línea/columna en modo debug (`rt.__rt_trap`).
   - Sección Custom `"name"` en modo debug; `--release` la omite y aplica tree-shaking estricto en `.mjs`.
   - `--source-map` genera Source Map v3 (`<modulo>.wasm.map`).
-  - `--target wasm-gc` emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
+  - `--target wasm-gc` (experimental) emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
 
 ## Extensiones v0.5
 
@@ -149,8 +149,8 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 
 ## Extensiones v0.6 (Ola 3)
 
-- **Backend `--target wasm-gc` completo**:
-  - Grupo `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`push`, `pop`, `remove_at`, `clear_list`, `set_at` con `array.new_default` / `array.copy`) y entornos de clausura (`$EnvBase` + `call_indirect` + `__rt_invoke_*`), recolectados automáticamente por V8 sin crecimiento de memoria lineal.
+- **Backend `--target wasm-gc`** (experimental y congelado desde el 2026-12-23; el target oficial es `wasm`):
+  - Grupo `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`push`, `pop`, `remove_at`, `clear_list`, `set_at` con `array.new_default` / `array.copy`) y entornos de clausura (`$EnvBase` + `call_indirect` + `__rt_invoke_*`), recolectados automáticamente por V8. Los textos creados al ejecutar quedan en memoria lineal y no se liberan.
   - Modelo híbrido: `StringPool`, cadenas dinámicas `str` y Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con el puente `.mjs`.
 - **Reconciliación *keyed* real en `std/ui`**: `dom_insert_before(parent, child, ref_child)` en `std/dom` y el puente `.mjs`; `ui_patch` detecta hijos con `key != ""` y reutiliza/mueve nodos DOM existentes conservando su identidad y estado interno. Los nodos que ya están en orden no se mueven, y si se mueve el que tiene el foco, el puente se lo devuelve. Cada hijo nuevo toma el primer nodo libre con su misma clave y etiqueta; si no es el primero libre, se busca en un índice por *hash*, así que el coste crece en proporción al número de hijos.
 - **Nuevos módulos estándar web**:

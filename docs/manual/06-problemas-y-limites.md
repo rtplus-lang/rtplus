@@ -165,6 +165,8 @@ Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores
 
 ### WasmGC
 
+**`--target wasm-gc` es experimental y no recibe mejoras. Para tus aplicaciones usa `wasm`, el modo por defecto.**
+
 Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas y estructuras. Los textos creados mientras la aplicación corre siguen ocupando memoria: los mismos 6000 clics con 1000 filas ocuparon 184 MB. Si la aplicación va a estar abierta muchas horas, usa el modo normal.
 
 Es el modo más reciente. Con la versión actual del código, los ejemplos del repositorio son válidos y la aplicación del tutorial funciona en Chrome. Si lo usas, prueba tu aplicación completa en ese modo. Hace falta un navegador con WebAssembly GC.

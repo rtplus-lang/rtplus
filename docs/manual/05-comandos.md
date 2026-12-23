@@ -94,7 +94,7 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js --release
 | `--source-map` | Mapa para depurar en el navegador |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
 | `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
-| `--target wasm-gc` | Usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
+| `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
 
 `--release` quita las comprobaciones de `assert` y de los índices de listas. Prueba siempre antes sin esa opción. Consulta [Diferencias con `--release`](06-problemas-y-limites.md#diferencias-con---release).
 
@@ -152,7 +152,7 @@ Resumen: 1 pasaron, 1 fallaron
 | Opción | Por defecto |
 |---|---|
 | `--timeout <segundos>` | 30. Un test que tarda más falla y se sigue con el siguiente |
-| `--target wasm-gc` | `wasm`. Ejecuta los tests en ese modo |
+| `--target wasm-gc` | `wasm`. Ejecuta los tests en ese modo, que es experimental |
 
 Un archivo que no compila se muestra como error y no impide probar los demás.
 

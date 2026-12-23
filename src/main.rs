@@ -40,7 +40,7 @@ OPCIONES DE COMPILACIÓN (build):
   --no-dce                   Desactiva Dead Code Elimination
   --no-tail-calls            No emitir return_call (para navegadores antiguos)
   --source-map               Emite Source Map v3 (<modulo>.wasm.map)
-  --target wasm|wasm-gc      Elige backend WebAssembly 1.0 o WasmGC
+  --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc (experimental)
                              (también en emit-wat, test y prerender)
   --port <num>               Puerto para 'dev' (por defecto 8080)
   --timeout <segundos>       Tiempo máximo de cada bloque en 'test' (por defecto 30)
