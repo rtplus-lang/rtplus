@@ -1,5 +1,6 @@
 use crate::codegen::gc_linear::{out_of_memory, GcLayout};
 use crate::codegen::leb128::*;
+use crate::codegen::text_ops;
 use crate::ast::BinaryOp;
 use crate::sema::{
     ExportKind, Intrinsic, TypedBlock, TypedExpr, TypedExprKind, TypedModule, TypedStmt, Type,
@@ -493,17 +494,6 @@ pub fn body_alloc(heap_global: u32, trap: Option<u32>) -> Vec<u8> {
     c
 }
 
-/// `memory.copy`, con destino, origen y longitud ya en la pila. Admite tramos que se pisan.
-const MEMORY_COPY: [u8; 4] = [0xFC, 0x0A, 0x00, 0x00];
-
-/// Emite el cuerpo de `__rt_memcpy(dst: i32, src: i32, len: i32)`.
-pub fn body_memcpy() -> Vec<u8> {
-    let mut c = vec![0x00, 0x20, 0x00, 0x20, 0x01, 0x20, 0x02];
-    c.extend_from_slice(&MEMORY_COPY);
-    c.push(0x0B);
-    c
-}
-
 /// Emite el cuerpo de `__rt_str_concat(a: i32, b: i32) -> i32`.
 pub fn body_str_concat(fn_alloc: u32, fn_memcpy: u32) -> Vec<u8> {
     // params: 0=a, 1=b; locals: 2=la, 3=lb, 4=ptr
@@ -536,7 +526,10 @@ pub fn body_str_concat(fn_alloc: u32, fn_memcpy: u32) -> Vec<u8> {
 }
 
 /// Emite el cuerpo de `__rt_str_eq(a: i32, b: i32) -> i32`.
-pub fn body_str_eq() -> Vec<u8> {
+pub fn body_str_eq(simd: bool) -> Vec<u8> {
+    if simd {
+        return text_ops::body_str_eq();
+    }
     // params: 0=a, 1=b; locals: 2=len, 3=i
     let mut c = Vec::new();
     write_u32(&mut c, 1);
@@ -827,7 +820,10 @@ pub fn body_str_slice(fn_alloc: u32, fn_memcpy: u32) -> Vec<u8> {
 }
 
 /// Emite `__rt_str_starts_with(s: i32, pre: i32) -> i32`.
-pub fn body_str_starts_with() -> Vec<u8> {
+pub fn body_str_starts_with(simd: bool) -> Vec<u8> {
+    if simd {
+        return text_ops::body_str_starts_with();
+    }
     // params: 0=s, 1=pre; locals: 2=slen, 3=plen, 4=i
     let mut c = Vec::new();
     write_u32(&mut c, 1);
@@ -849,7 +845,10 @@ pub fn body_str_starts_with() -> Vec<u8> {
 }
 
 /// Emite `__rt_str_index_of(hay: i32, needle: i32) -> i32`.
-pub fn body_str_index_of() -> Vec<u8> {
+pub fn body_str_index_of(simd: bool) -> Vec<u8> {
+    if simd {
+        return text_ops::body_str_index_of();
+    }
     // params: 0=hay, 1=needle; locals: 2=hlen, 3=nlen, 4=limit, 5=i, 6=j, 7=ok
     let mut c = Vec::new();
     write_u32(&mut c, 1);
@@ -1056,33 +1055,6 @@ pub fn body_list_pop(elem_bytes: u32, fn_alloc: u32, none_ptr: u32) -> Vec<u8> {
         c.extend_from_slice(&[0x28, 0x02, 0x00, 0x36, 0x02, 0x08]);
     }
     c.extend_from_slice(&[0x20, 0x03, 0x0B]);
-    c
-}
-
-/// Emite `__rt_list_remove_4` o `__rt_list_remove_8`.
-pub fn body_list_remove(elem_bytes: u32) -> Vec<u8> {
-    // params: 0=list, 1=idx; locals: 2=len, 3=dst
-    let mut c = Vec::new();
-    write_u32(&mut c, 1);
-    write_u32(&mut c, 2);
-    c.push(0x7F);
-    c.extend_from_slice(&[0x20, 0x00, 0x28, 0x02, 0x00, 0x21, 0x02]); // len
-    // if idx >= len (unsigned) return
-    c.extend_from_slice(&[0x20, 0x01, 0x20, 0x02, 0x4F, 0x04, 0x40, 0x0F, 0x0B]);
-    // dst = data + idx * elem_bytes
-    c.extend_from_slice(&[0x20, 0x00, 0x28, 0x02, 0x08, 0x20, 0x01, 0x41]);
-    write_i32(&mut c, elem_bytes as i32);
-    c.extend_from_slice(&[0x6C, 0x6A, 0x21, 0x03]);
-    c.extend_from_slice(&[0x20, 0x02, 0x41, 0x01, 0x6B, 0x21, 0x02]); // len -= 1
-    // memory.copy(dst, dst + elem_bytes, (len - idx) * elem_bytes)
-    c.extend_from_slice(&[0x20, 0x03, 0x20, 0x03, 0x41]);
-    write_i32(&mut c, elem_bytes as i32);
-    c.extend_from_slice(&[0x6A, 0x20, 0x02, 0x20, 0x01, 0x6B, 0x41]);
-    write_i32(&mut c, elem_bytes as i32);
-    c.push(0x6C);
-    c.extend_from_slice(&MEMORY_COPY);
-    // store(list, len)
-    c.extend_from_slice(&[0x20, 0x00, 0x20, 0x02, 0x36, 0x02, 0x00, 0x0B]);
     c
 }
 

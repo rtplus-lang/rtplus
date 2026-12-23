@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::codegen::wasm_binary::{CompileOptions, Target};
+use crate::codegen::wasm_binary::WasmFlags;
 use crate::compile_file_with_options;
 
 #[derive(Debug, Clone)]
@@ -10,7 +10,7 @@ pub struct PrerenderOptions {
     pub entry_fn: String,
     pub root_selector: String,
     pub route: String,
-    pub target: Target,
+    pub wasm: WasmFlags,
 }
 
 impl Default for PrerenderOptions {
@@ -19,17 +19,14 @@ impl Default for PrerenderOptions {
             entry_fn: "init".to_string(),
             root_selector: "#app".to_string(),
             route: "/".to_string(),
-            target: Target::Wasm,
+            wasm: WasmFlags::default(),
         }
     }
 }
 
 /// Compila un archivo `.rt` y ejecuta su función de entrada sobre un DOM virtual serializable en Node.js.
 pub fn prerender_file(path: &Path, opts: &PrerenderOptions) -> Result<String, String> {
-    let compile_opts = CompileOptions {
-        target: opts.target,
-        ..crate::project::options_for(path)?
-    };
+    let compile_opts = opts.wasm.apply(crate::project::options_for(path)?);
     let compiled = compile_file_with_options(path, &compile_opts)?;
 
     let pid = std::process::id();

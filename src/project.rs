@@ -7,7 +7,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use crate::codegen::js_bridge;
-use crate::codegen::wasm_binary::{self, CompileOptions, Target, WasmOutput};
+use crate::codegen::text_ops::Features;
+use crate::codegen::wasm_binary::{self, CompileOptions, Target, WasmFlags, WasmOutput};
 use crate::codegen::wasm_gc;
 use crate::diagnostic::Diagnostics;
 use crate::lexer::{self, TokenKind};
@@ -66,6 +67,10 @@ pub struct ProjectConfig {
     pub proxy: Vec<ProxyRule>,
     /// Tope de memoria del programa, en MB.
     pub max_memory: u32,
+    /// `bulk_memory` y `simd`.
+    pub features: Features,
+    /// `wasm-gc` en lugar de `wasm`.
+    pub wasm_gc: bool,
     pub security: SecurityConfig,
 }
 
@@ -81,6 +86,8 @@ impl Default for ProjectConfig {
             release: None,
             proxy: Vec::new(),
             max_memory: wasm_binary::DEFAULT_MAX_MEMORY,
+            features: Features::default(),
+            wasm_gc: false,
             security: SecurityConfig::default(),
         }
     }
@@ -203,18 +210,18 @@ impl ProjectConfig {
                         .ok_or_else(|| at_line(format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", val)))?;
                 }
                 ("security", _) => cfg.security.set(key, unquoted).map_err(at_line)?,
-                ("build", "release") => {
-                    cfg.release = match unquoted {
-                        "true" => Some(true),
-                        "false" => Some(false),
-                        _ => {
-                            return Err(format!(
-                                "rt.toml:{}: booleano inválido '{}'",
-                                idx + 1,
-                                val
-                            ));
-                        }
+                ("build", "bulk_memory" | "simd" | "wasm_gc" | "release") => {
+                    let on = match unquoted {
+                        "true" => true,
+                        "false" => false,
+                        _ => return Err(at_line(format!("booleano inválido '{}'", val))),
                     };
+                    match key {
+                        "bulk_memory" => cfg.features.bulk_memory = on,
+                        "simd" => cfg.features.simd = on,
+                        "wasm_gc" => cfg.wasm_gc = on,
+                        _ => cfg.release = Some(on),
+                    }
                 }
                 _ => {}
             }
@@ -225,6 +232,8 @@ impl ProjectConfig {
     /// Lo que `rt.toml` decide sobre el programa. `release` lo aplica solo `build`.
     pub fn compile_options(&self) -> CompileOptions {
         CompileOptions {
+            target: if self.wasm_gc { Target::WasmGc } else { Target::Wasm },
+            features: self.features,
             max_memory: self.max_memory,
             allow_html: self.security.allow_html,
             allow_memory: self.security.allow_memory,
@@ -416,7 +425,7 @@ fn collect_rt_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[derive(Debug, Clone)]
 pub struct TestOptions {
-    pub target: Target,
+    pub wasm: WasmFlags,
     /// Tiempo máximo de cada bloque `test`.
     pub timeout: Duration,
 }
@@ -424,7 +433,7 @@ pub struct TestOptions {
 impl Default for TestOptions {
     fn default() -> Self {
         Self {
-            target: Target::Wasm,
+            wasm: WasmFlags::default(),
             timeout: Duration::from_secs(30),
         }
     }
@@ -641,9 +650,9 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
         return Err(diags.render_all_files(&sources));
     }
     let (mut tmod, tests) = sema::check_with_tests(&prog, true, &mut diags);
-    let base = options_for(file)?;
-    security::check_permissions(&tmod, &base, &mut diags);
-    crate::check_target(&tmod, opts.target, &mut diags);
+    let compile_opts = opts.wasm.apply(options_for(file)?);
+    security::check_permissions(&tmod, &compile_opts, &mut diags);
+    crate::check_target(&tmod, compile_opts.target, &mut diags);
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }
@@ -660,11 +669,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     tmod.files = display_names(&sources);
     tmod.place_messages();
     opt::optimize_module(&mut tmod, true);
-    let compile_opts = CompileOptions {
-        target: opts.target,
-        ..base
-    };
-    let mut wasm = match opts.target {
+    let mut wasm = match compile_opts.target {
         Target::Wasm => crate::emit_wasm(&tmod, &compile_opts, &mut diags),
         Target::WasmGc => WasmOutput { bytes: wasm_gc::emit(&tmod, &compile_opts), ..WasmOutput::default() },
     };

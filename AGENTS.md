@@ -54,9 +54,11 @@ archivo.rt (y sus imports)
 | `src/opt.rs` | Plegado de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`) + *inlining* de funciones pequeñas + DCE BFS desde `exports` |
 | `src/codegen/mod.rs` | Agregador de submódulos de generación de código |
 | `src/codegen/leb128.rs` | Codificadores `u32`, `i32`, `i64` LEB128, `f32`/`f64` IEEE 754 LE y `write_name` |
+| `src/codegen/asm.rs` | Ensamblador mínimo (`Asm`) para escribir código auxiliar |
+| `src/codegen/text_ops.rs` | `Features` y las funciones que dependen de ellas: copiar, comparar y buscar bytes con `memory.copy`, SIMD o bucles |
 | `src/codegen/runtime_wasm.rs` | `RuntimeNeeds::analyze` y cuerpos WASM de `__rt_alloc`, `__rt_memcpy`, `__rt_str_*`, `__rt_int_to_str`, `__rt_char_to_str`, `__rt_list_push_{4,8}`, `__rt_cmd_flush`, `__rt_invoke_*`, `__rt_alloc_str` |
 | `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
-| `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con un ensamblador mínimo |
+| `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con `Asm` |
 | `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + `memory.copy`/`memory.fill` + llamadas de cola (`return_call`) + máximo de memoria + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
 | `src/codegen/wasm_gc.rs` | Backend experimental `--target wasm-gc` (congelado, ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
@@ -82,7 +84,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (96 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (99 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
 
 ---
@@ -192,6 +194,7 @@ archivo.rt (y sus imports)
 45. **Llamadas de cola a JavaScript**: un import se llama siempre con `call`, aunque esté en posición de cola. Con `return_call`, la función que llama desaparece de la pila y los avisos pierden su línea.
 46. **Política de seguridad**: `BASE_POLICY` (`security.rs`) y la cabecera del capítulo 11 del manual deben decir lo mismo: la gente la copia en su servidor. El puente no puede usar `eval`, scripts en línea ni el atributo `style`; `ui_var` funciona porque escribe con `setProperty`.
 47. **Importes grandes**: `format_money` no pasa por un decimal desde 10^15 (`fmt_money_big`). No conviertas un `i64` a `float` para mostrarlo: pierde céntimos.
+48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
 
 ---
 
@@ -201,7 +204,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 96 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 99 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

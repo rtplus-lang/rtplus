@@ -3,9 +3,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{BinaryOp, UnaryOp};
 use crate::codegen::leb128::*;
+use crate::codegen::text_ops::body_memcpy;
 use crate::codegen::runtime_wasm::{
     body_alloc, body_alloc_dual, body_alloc_str, body_char_to_str, body_cmd_flush,
-    emit_int_eq, exports_take_str, body_float_to_str, body_int_to_str, body_memcpy, body_str_concat, body_str_eq,
+    emit_int_eq, exports_take_str, body_float_to_str, body_int_to_str, body_str_concat, body_str_eq,
     body_str_index_of, body_str_slice, body_str_starts_with, body_str_to_int,
     body_str_trim,
 };
@@ -1073,7 +1074,7 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         }
     }
     if needs.memcpy {
-        runtime_bodies.push(body_memcpy());
+        runtime_bodies.push(body_memcpy(options.features));
     }
     if needs.str_concat {
         runtime_bodies.push(body_str_concat(
@@ -1082,7 +1083,7 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         ));
     }
     if needs.str_eq {
-        runtime_bodies.push(body_str_eq());
+        runtime_bodies.push(body_str_eq(options.features.simd));
     }
     if needs.str_slice {
         runtime_bodies.push(body_str_slice(
@@ -1091,10 +1092,10 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         ));
     }
     if needs.str_index_of {
-        runtime_bodies.push(body_str_index_of());
+        runtime_bodies.push(body_str_index_of(options.features.simd));
     }
     if needs.str_starts_with {
-        runtime_bodies.push(body_str_starts_with());
+        runtime_bodies.push(body_str_starts_with(options.features.simd));
     }
     if needs.str_trim {
         runtime_bodies.push(body_str_trim(layout.fn_str_slice.unwrap()));

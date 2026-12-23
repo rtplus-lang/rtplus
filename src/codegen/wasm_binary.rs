@@ -7,12 +7,13 @@ use crate::codegen::leb128::*;
 use crate::codegen::runtime_wasm::{
     body_alloc, body_alloc_dual, body_alloc_str, body_char_to_str, body_cmd_flush,
     emit_int_eq, body_float_to_str, body_int_to_str, body_invoke, body_list_pop, body_list_push,
-    body_list_remove, body_memcpy, body_str_concat, body_str_eq, body_str_index_of, body_str_slice,
+    body_str_concat, body_str_eq, body_str_index_of, body_str_slice,
     body_str_starts_with, body_str_to_int, body_str_trim, checked_arith, checked_cast, checked_div, GcFuncs,
     RuntimeLayout, RuntimeNeeds,
 };
 use crate::codegen::sourcemap::SourceMapEntry;
 use crate::codegen::stops::{self, Reason, Sites};
+use crate::codegen::text_ops::{body_list_remove, body_memcpy, Features};
 use crate::sema::{
     ConstValue, ExportKind, Intrinsic, TypedBlock, TypedExpr, TypedExprKind, TypedFunc,
     TypedMatchCheck, TypedModule, TypedStmt, Type,
@@ -46,6 +47,23 @@ pub enum Target {
     WasmGc,
 }
 
+/// Lo que la línea de comandos cambia de `rt.toml`; `None` lo deja igual.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WasmFlags {
+    pub target: Option<Target>,
+    pub bulk_memory: Option<bool>,
+    pub simd: Option<bool>,
+}
+
+impl WasmFlags {
+    pub fn apply(self, mut options: CompileOptions) -> CompileOptions {
+        options.target = self.target.unwrap_or(options.target);
+        options.features.bulk_memory = self.bulk_memory.unwrap_or(options.features.bulk_memory);
+        options.features.simd = self.simd.unwrap_or(options.features.simd);
+        options
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CompileOptions {
     pub release: bool,
@@ -55,6 +73,8 @@ pub struct CompileOptions {
     pub target: Target,
     /// `return_call` en posición de cola (desactivable con `--no-tail-calls`).
     pub tail_calls: bool,
+    /// Instrucciones opcionales del código auxiliar (`--simd`, `--no-bulk-memory`).
+    pub features: Features,
     /// Tope de memoria en MB, de 16 a 4095. Solo en `wasm`.
     pub max_memory: u32,
     /// Permite `dom_set_html` y `cmd_set_html`.
@@ -72,6 +92,7 @@ impl Default for CompileOptions {
             source_map_url: None,
             target: Target::Wasm,
             tail_calls: true,
+            features: Features::default(),
             max_memory: DEFAULT_MAX_MEMORY,
             allow_html: false,
             allow_memory: false,
@@ -352,6 +373,7 @@ pub fn emit_with_options(
                 start: main_heap_start as i32,
                 max: max_pages * 65536,
                 trap: layout.trap_import_idx,
+                bulk_memory: options.features.bulk_memory,
             },
             ensure: next_func_idx,
             due: next_func_idx + 1,
@@ -422,7 +444,7 @@ pub fn emit_with_options(
             &[Type::I32, Type::I32, Type::I32],
             &Type::Void,
         ));
-        runtime_bodies.push(body_memcpy());
+        runtime_bodies.push(body_memcpy(options.features));
     }
     if needs.str_concat {
         func_type_indices.push(intern_sig(&[Type::I32, Type::I32], &Type::I32));
@@ -433,7 +455,7 @@ pub fn emit_with_options(
     }
     if needs.str_eq {
         func_type_indices.push(intern_sig(&[Type::I32, Type::I32], &Type::I32));
-        runtime_bodies.push(body_str_eq());
+        runtime_bodies.push(body_str_eq(options.features.simd));
     }
     if needs.str_slice {
         func_type_indices.push(intern_sig(
@@ -447,11 +469,11 @@ pub fn emit_with_options(
     }
     if needs.str_index_of {
         func_type_indices.push(intern_sig(&[Type::I32, Type::I32], &Type::I32));
-        runtime_bodies.push(body_str_index_of());
+        runtime_bodies.push(body_str_index_of(options.features.simd));
     }
     if needs.str_starts_with {
         func_type_indices.push(intern_sig(&[Type::I32, Type::I32], &Type::I32));
-        runtime_bodies.push(body_str_starts_with());
+        runtime_bodies.push(body_str_starts_with(options.features.simd));
     }
     if needs.str_trim {
         func_type_indices.push(intern_sig(&[Type::I32], &Type::I32));
@@ -482,11 +504,11 @@ pub fn emit_with_options(
     }
     if needs.list_remove_4 {
         func_type_indices.push(intern_sig(&[Type::I32, Type::I32], &Type::Void));
-        runtime_bodies.push(body_list_remove(4));
+        runtime_bodies.push(body_list_remove(4, options.features));
     }
     if needs.list_remove_8 {
         func_type_indices.push(intern_sig(&[Type::I32, Type::I32], &Type::Void));
-        runtime_bodies.push(body_list_remove(8));
+        runtime_bodies.push(body_list_remove(8, options.features));
     }
     if needs.int_to_str {
         func_type_indices.push(intern_sig(&[Type::I32], &Type::I32));
