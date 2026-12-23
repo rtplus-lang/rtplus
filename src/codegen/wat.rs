@@ -406,6 +406,17 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
             format!("f64.const {}", float(v, format!("{:?}", v)))
         }
         0x45..=0xC4 => NUMERIC_OPS[usize::from(op - 0x45)].to_string(),
+        0xFC => match r.u32() {
+            0x0A => {
+                r.take(2); // siempre la memoria 0
+                "memory.copy".to_string()
+            }
+            0x0B => {
+                r.byte();
+                "memory.fill".to_string()
+            }
+            _ => return None,
+        },
         0xD0 => format!("ref.null {}", r.heap_type()),
         0xD1 => "ref.is_null".to_string(),
         0xD3 => "ref.eq".to_string(),

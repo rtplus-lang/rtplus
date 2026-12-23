@@ -17,6 +17,8 @@ use crate::codegen::wasm_binary::OOM_MSG;
 const BIG_RUN: i32 = 8192;
 /// Desde este tamaño, una reserva busca solo entre los tramos grandes.
 const BIG_ALLOC: i32 = 1024;
+/// Desde este tamaño compensa `memory.fill`, que es una llamada al navegador.
+const FILL_FROM: i32 = 128;
 /// Memoria nueva mínima entre dos limpiezas.
 const MIN_LIMIT: i32 = 4 << 20;
 
@@ -176,13 +178,16 @@ impl Asm {
         self.op(0x45)
     }
 
-    /// Pone a cero, de 8 en 8 bytes, desde `from` (que avanza) hasta `to`.
+    /// Pone a cero desde `from`, que puede avanzar, hasta `to`. En los bloques pequeños, que son
+    /// casi todos, el bucle tarda menos que `memory.fill`.
     fn zero(&mut self, from: u32, to: u32) -> &mut Self {
-        self.block().loop_();
+        self.get(to).get(from).sub().num(FILL_FROM).gt().if_();
+        self.get(from).num(0).get(to).get(from).sub().op(0xFC).op(0x0B).op(0x00);
+        self.else_().block().loop_();
         self.get(from).get(to).ge().br_if(1);
         self.get(from).op(0x42).op(0x00).mem(0x37, 0);
         self.get(from).num(8).add().set(from).br(0);
-        self.end().end()
+        self.end().end().end()
     }
 
     /// Detiene el programa por falta de memoria. La próxima limpieza será obligatoria.

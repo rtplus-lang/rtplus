@@ -458,23 +458,14 @@ pub fn body_alloc(heap_global: u32, trap: Option<u32>) -> Vec<u8> {
     c
 }
 
+/// `memory.copy`, con destino, origen y longitud ya en la pila. Admite tramos que se pisan.
+const MEMORY_COPY: [u8; 4] = [0xFC, 0x0A, 0x00, 0x00];
+
 /// Emite el cuerpo de `__rt_memcpy(dst: i32, src: i32, len: i32)`.
 pub fn body_memcpy() -> Vec<u8> {
-    // params: 0=dst, 1=src, 2=len; local 3=i
-    let mut c = Vec::new();
-    write_u32(&mut c, 1);
-    write_u32(&mut c, 1);
-    c.push(0x7F);
-    c.extend_from_slice(&[0x41, 0x00, 0x21, 0x03]); // i = 0
-    c.extend_from_slice(&[0x02, 0x40, 0x03, 0x40]); // block, loop
-    c.extend_from_slice(&[0x20, 0x03, 0x20, 0x02, 0x4F, 0x0D, 0x01]); // i >= len -> br_if 1
-    // dst[i] = src[i]
-    c.extend_from_slice(&[0x20, 0x00, 0x20, 0x03, 0x6A]); // dst + i
-    c.extend_from_slice(&[0x20, 0x01, 0x20, 0x03, 0x6A]); // src + i
-    c.extend_from_slice(&[0x2D, 0x00, 0x00]); // i32.load8_u
-    c.extend_from_slice(&[0x3A, 0x00, 0x00]); // i32.store8
-    c.extend_from_slice(&[0x20, 0x03, 0x41, 0x01, 0x6A, 0x21, 0x03]); // i += 1
-    c.extend_from_slice(&[0x0C, 0x00, 0x0B, 0x0B, 0x0B]); // br 0, end, end, end fn
+    let mut c = vec![0x00, 0x20, 0x00, 0x20, 0x01, 0x20, 0x02];
+    c.extend_from_slice(&MEMORY_COPY);
+    c.push(0x0B);
     c
 }
 
@@ -1035,34 +1026,26 @@ pub fn body_list_pop(elem_bytes: u32, fn_alloc: u32, none_ptr: u32) -> Vec<u8> {
 
 /// Emite `__rt_list_remove_4` o `__rt_list_remove_8`.
 pub fn body_list_remove(elem_bytes: u32) -> Vec<u8> {
-    // params: 0=list, 1=idx; locals: 2=len, 3=data, 4=i
+    // params: 0=list, 1=idx; locals: 2=len, 3=dst
     let mut c = Vec::new();
     write_u32(&mut c, 1);
-    write_u32(&mut c, 3);
+    write_u32(&mut c, 2);
     c.push(0x7F);
     c.extend_from_slice(&[0x20, 0x00, 0x28, 0x02, 0x00, 0x21, 0x02]); // len
     // if idx >= len (unsigned) return
     c.extend_from_slice(&[0x20, 0x01, 0x20, 0x02, 0x4F, 0x04, 0x40, 0x0F, 0x0B]);
-    c.extend_from_slice(&[0x20, 0x00, 0x28, 0x02, 0x08, 0x21, 0x03]); // data
-    c.extend_from_slice(&[0x20, 0x01, 0x21, 0x04]); // i = idx
+    // dst = data + idx * elem_bytes
+    c.extend_from_slice(&[0x20, 0x00, 0x28, 0x02, 0x08, 0x20, 0x01, 0x41]);
+    write_i32(&mut c, elem_bytes as i32);
+    c.extend_from_slice(&[0x6C, 0x6A, 0x21, 0x03]);
     c.extend_from_slice(&[0x20, 0x02, 0x41, 0x01, 0x6B, 0x21, 0x02]); // len -= 1
-    // while i < len
-    c.extend_from_slice(&[0x02, 0x40, 0x03, 0x40]);
-    c.extend_from_slice(&[0x20, 0x04, 0x20, 0x02, 0x4E, 0x0D, 0x01]);
-    // dst = data + i * elem_bytes
-    c.extend_from_slice(&[0x20, 0x03, 0x20, 0x04, 0x41]);
+    // memory.copy(dst, dst + elem_bytes, (len - idx) * elem_bytes)
+    c.extend_from_slice(&[0x20, 0x03, 0x20, 0x03, 0x41]);
     write_i32(&mut c, elem_bytes as i32);
-    c.extend_from_slice(&[0x6C, 0x6A]);
-    // src = data + (i + 1) * elem_bytes
-    c.extend_from_slice(&[0x20, 0x03, 0x20, 0x04, 0x41, 0x01, 0x6A, 0x41]);
+    c.extend_from_slice(&[0x6A, 0x20, 0x02, 0x20, 0x01, 0x6B, 0x41]);
     write_i32(&mut c, elem_bytes as i32);
-    c.extend_from_slice(&[0x6C, 0x6A]);
-    if elem_bytes == 8 {
-        c.extend_from_slice(&[0x29, 0x03, 0x00, 0x37, 0x03, 0x00]);
-    } else {
-        c.extend_from_slice(&[0x28, 0x02, 0x00, 0x36, 0x02, 0x00]);
-    }
-    c.extend_from_slice(&[0x20, 0x04, 0x41, 0x01, 0x6A, 0x21, 0x04, 0x0C, 0x00, 0x0B, 0x0B]);
+    c.push(0x6C);
+    c.extend_from_slice(&MEMORY_COPY);
     // store(list, len)
     c.extend_from_slice(&[0x20, 0x00, 0x20, 0x02, 0x36, 0x02, 0x00, 0x0B]);
     c

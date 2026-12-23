@@ -178,7 +178,7 @@ El texto del target `wasm` se ensambla con `wat2wasm` (WABT 1.0.42) y da el mism
 
 ## Llamadas de cola
 
-Las llamadas directas e indirectas en posición de cola se emiten como `return_call` (`0x12`) y `return_call_indirect` (`0x13`) en ambos targets. Están activas por defecto; `--no-tail-calls` (`CompileOptions::tail_calls`) vuelve a `call`. Los módulos que las usan requieren un motor con la propuesta *tail call*, así que ya no son WebAssembly 1.0 estricto.
+Las llamadas directas e indirectas en posición de cola se emiten como `return_call` (`0x12`) y `return_call_indirect` (`0x13`) en ambos targets. Están activas por defecto; `--no-tail-calls` (`CompileOptions::tail_calls`) vuelve a `call`. Los módulos que las usan requieren un motor con la propuesta *tail call*, así que ya no son WebAssembly 1.0 estricto. Tampoco lo son los que copian textos o listas: usan `memory.copy` y, con recolector, `memory.fill`, sin alternativa.
 
 ## Extensiones v0.6 (Ola 3)
 
@@ -201,7 +201,7 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 
 ## Extensiones v0.8
 
-- **Eventos de `std/ui`**: `VNode.events: Option<[UiEvent]>`. Cada `UiEvent` tiene `spec` (tipo de evento y, tras saltos de línea, las teclas que atiende), `flags` (`1` cancela la acción del navegador, `2` detiene la propagación, `4` navegación de `ui_link`, `8` casilla de `ui_checkbox`) y `cb: fn(str)`. El puente guarda un evento por posición de la lista. El texto es el valor del campo en `change` e `input` (`"true"`/`"false"` en casillas y botones de opción), la tecla en `key*`, `scrollTop` en `scroll` y vacío en el resto.
+- **Eventos de `std/ui`**: `VNode.events: Option<[UiEvent]>`. Cada `UiEvent` tiene `spec` (tipo de evento y, tras saltos de línea, las teclas que atiende), `flags` (`1` cancela la acción del navegador, `2` detiene la propagación, `4` navegación de `ui_link`, `8` casilla de `ui_checkbox`, `16` diálogo, `32` filas visibles de `table_view`) y `cb: fn(str)`. El puente guarda un evento por posición de la lista. El texto es el valor del campo en `change` e `input` (`"true"`/`"false"` en casillas y botones de opción), la tecla en `key*`, `scrollTop` en `scroll` y vacío en el resto.
 - Un evento que el navegador dispara porque el dibujo quita o mueve un elemento no llama al programa.
 - **`ui_link`** cancela la navegación solo en un clic normal, sin teclas, a una dirección del mismo origen que no empiece por `#` y sin otro `target`. Con teclas o el botón central no llama a `on_click`.
 - **Atributo `checked`**: `cmd_set_attr` y `cmd_remove_attr` cambian también la propiedad.

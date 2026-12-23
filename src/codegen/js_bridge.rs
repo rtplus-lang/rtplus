@@ -58,9 +58,9 @@ const APP_TRY: &str = r#"const x = getInstance().exports, from = handles.length;
 const SAFE_TAG: &str = r#"  const safeTag = (t) => /^(.*:)?(script|base)$/i.test(t) ? (con?.error(`rt+: etiqueta ${t} no permitida: puede ejecutar código`), "template") : t;
 "#;
 
-const EVENTS_BRIDGE: &str = r##"  let moving = false;
+const EVENTS_BRIDGE: &str = r##"@ROWS@  let moving = false;
   const still = (go) => { const was = moving; moving = true; try { return go(); } finally { moving = was; } };
-  const evValue = (e, ev) => @FILES@ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
+  const evValue = (e, ev@SARG@) => @FILES@@SIZE@ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
   // El diálogo se abre cuando el dibujo ha terminado, porque mueve el foco.
   const showModal = (e) => (env.queueMicrotask ?? queueMicrotask)(() => { if (e.isConnected && !e.open) e.showModal?.(); });
   // Un enlace `#...`, a otro sitio o abierto con Ctrl, Mayús... sigue su curso normal.
@@ -74,13 +74,40 @@ const EVENTS_BRIDGE: &str = r##"  let moving = false;
     if (s.flags & 1) ev.preventDefault?.();
     if (s.flags & 2) { ev.stopPropagation?.(); return; }
     const i = getInstance();
-    const v = evValue(e, ev);
+    const v = evValue(e, ev@SVAL@);
     const go = () => i?.exports?.__rt_invoke_str(s.cb, writeStr(i, v));
     // Si el modelo no cambió, la casilla vuelve a mostrar lo que dice la vista.
-    try { if (ev.type === "input" || ev.type === "change") edit(e, go); else go(); }
+    try { if (ev.type === "input" || ev.type === "change") edit(e, go); @FOCUS@else go(); }
     finally { if (s.flags & 8) e.checked = e.hasAttribute("checked"); }
   };
 "##;
+
+/// Tablas que solo dibujan las filas visibles (`table_view`, con `flags` 32). El programa recibe
+/// lo desplazado, el alto visible y el alto medio de una fila en milésimas de píxel. También se mide tras cada dibujo,
+/// porque pueden cambiar las filas o el tamaño de la ventana; `rowsBusy` evita que esa medida
+/// se llame a sí misma. Si se quita la fila que tenía el foco, el foco pasa a la tabla.
+const ROWS_BRIDGE: &str = r#"  let rowsBusy = false;
+  const rowsSize = (e) => {
+    const r = e.querySelectorAll?.("tbody tr[aria-rowindex]") ?? [], n = r.length;
+    return `${Math.round(e.scrollTop)} ${e.clientHeight} ${n ? Math.round((r[n - 1].getBoundingClientRect().bottom - r[0].getBoundingClientRect().top) * 1000 / n) : 0}`;
+  };
+  const rowsKeepFocus = (e, go) => {
+    const had = e.contains?.(doc.activeElement);
+    go();
+    if (had && !e.contains(doc.activeElement)) e.focus({ preventScroll: true });
+  };
+  const rowsDrawn = (e, s, top) => {
+    if (s.top != null && s.top !== top) e.scrollTop = 0;
+    s.top = top;
+    if (rowsBusy || s.due) return;
+    s.due = true;
+    (env.queueMicrotask ?? queueMicrotask)(() => {
+      s.due = false;
+      rowsBusy = true;
+      try { if (e.isConnected) s.fn({ type: "scroll" }); } finally { rowsBusy = false; }
+    });
+  };
+"#;
 
 pub fn generate(module: &TypedModule) -> String {
     generate_with_options(module, &CompileOptions::default())
@@ -240,6 +267,8 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     }
 
     let uses_events = used.contains("dom_set_event_fn");
+    // La clase solo está en el programa si usa `table_view`.
+    let uses_rows = module.string_pool.bytes.windows(15).any(|w| w == b"rt-table-window");
     let uses_files = ["file_upload", "file_text", "file_url", "file_release"].iter().any(|f| used.contains(*f));
     if used.contains("http_exchange") {
         // Entrega `código\ncabeceras\n\ncuerpo`; `0` si no hubo respuesta completa.
@@ -269,7 +298,17 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     if uses_events {
         // Un archivo se queda en JavaScript; el programa recibe su ficha, con un número.
         let files = "ev.type === \"drop\" || e.type === \"file\" ? keepFiles(e, ev) : ";
-        out.push_str(&EVENTS_BRIDGE.replace("@FILES@", if uses_files { files } else { "" }));
+        let mut src = EVENTS_BRIDGE.replace("@FILES@", if uses_files { files } else { "" });
+        for (mark, code) in [
+            ("@ROWS@", ROWS_BRIDGE),
+            ("@SARG@", ", s"),
+            ("@SVAL@", ", s"),
+            ("@SIZE@", "s.flags & 32 ? rowsSize(e) : "),
+            ("@FOCUS@", "else if (s.flags & 32) rowsKeepFocus(e, go); "),
+        ] {
+            src = src.replace(mark, if uses_rows { code } else { "" });
+        }
+        out.push_str(&src);
     }
 
     if used.contains("page_report") || used.contains("page_report_note") {
@@ -357,7 +396,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    dom_clear_fn(h, k) { const e = handles[h]; if (e) e[[\"__rtClickCb\", \"__rtInputCb\", \"__rtKeyCb\", \"__rtSubCb\"][k]] = null; },\n");
     }
     if uses_events {
-        out.push_str("    dom_set_event_fn(h, i, spec, flags, cb) { const e = handles[h]; if (!e) return; const [type, ...keys] = readStr(mem(), spec).split(\"\\n\"), evs = e.__rtEv ??= [], old = evs[i]; if (old?.type === type) { Object.assign(old, { keys, flags, cb }); return; } if (old) e.removeEventListener(old.type, old.fn); const s = evs[i] = { type, keys, flags, cb }; s.fn = (ev) => onEvent(e, s, ev ?? { type }); e.addEventListener?.(type, s.fn); if (flags & 16) showModal(e); },\n");
+        out.push_str(&"    dom_set_event_fn(h, i, spec, flags, cb) { const e = handles[h]; if (!e) return; const [type, ...keys] = readStr(mem(), spec).split(\"\\n\"), evs = e.__rtEv ??= [], old = evs[i]; if (old?.type === type) { Object.assign(old, { keys, flags, cb });@OLD@ return; } if (old) e.removeEventListener(old.type, old.fn); const s = evs[i] = { type, keys, flags, cb }; s.fn = (ev) => onEvent(e, s, ev ?? { type }); e.addEventListener?.(type, s.fn); if (flags & 16) showModal(e);@NEW@ },\n"
+            .replace("@OLD@", if uses_rows { " if (flags & 32) rowsDrawn(e, old, keys.splice(0).join(\"\\n\"));" } else { "" })
+            .replace("@NEW@", if uses_rows { " if (flags & 32) rowsDrawn(e, s, keys.splice(0).join(\"\\n\"));" } else { "" }));
     }
     if used.contains("dom_clear_events") {
         out.push_str("    dom_clear_events(h, from) { const e = handles[h]; for (const s of e?.__rtEv?.splice(from) ?? []) e.removeEventListener?.(s.type, s.fn); },\n");
