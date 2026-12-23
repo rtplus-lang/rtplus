@@ -90,10 +90,12 @@ const framesOf = (err) => {
   return out;
 };
 // `go` con sitio en los errores para más llamadas que las diez de Chrome.
+const canFrames = Error.stackTraceLimit < 100 && Reflect.set(Error, "stackTraceLimit", Error.stackTraceLimit);
 const withFrames = (go) => {
   const was = Error.stackTraceLimit;
-  Reflect.set(Error, "stackTraceLimit", 100);
-  try { return go(); } finally { Reflect.set(Error, "stackTraceLimit", was); }
+  if (!canFrames || was >= 100) return go();
+  Error.stackTraceLimit = 100;
+  try { return go(); } finally { Error.stackTraceLimit = was; }
 };
 // Línea del programa que se está ejecutando, si se sabe.
 const whereNow = () => withFrames(() => framesOf(new Error())).find((o) => !o.f.std);
