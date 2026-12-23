@@ -98,7 +98,7 @@ fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions) {
             let _ = fs::create_dir_all(out_dir);
             let _ = fs::write(out_dir.join(format!("{}.wasm", stem)), &out.wasm_bytes);
             let _ = fs::write(out_dir.join(format!("{}.mjs", stem)), &out.js_bridge);
-            let start = start_script(stem, &format!("{}.wasm", stem), out.start_fn);
+            let start = start_script(stem, &format!("{}.wasm", stem), out.start_fn, None);
             let _ = fs::write(out_dir.join(format!("{}.start.js", stem)), start);
             if let Some(sm) = &out.source_map {
                 let _ = fs::write(out_dir.join(format!("{}.wasm.map", stem)), sm);

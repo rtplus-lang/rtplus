@@ -22,7 +22,7 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
 
 /// El navegador solo compila mientras descarga si el servidor dice que es `application/wasm`.
 const DOWNLOAD: &str = r#"async function download(src, imports) {
-  const r = await fetch(src);
+  const r = await (src instanceof Promise ? src : fetch(src));
   if (!r.ok) throw new Error(`rt+: no se pudo descargar ${r.url || src} (${r.status})`);
   return /^application\/wasm$/i.test(r.headers.get("Content-Type") ?? "")
     ? WebAssembly.instantiateStreaming(r, imports)
@@ -1343,10 +1343,21 @@ pub fn start_function(module: &TypedModule) -> Option<&'static str> {
 
 /// Contenido de `<stem>.start.js`, que carga el programa y llama a `start`. Es lo único que
 /// necesita la página. Sin función de arranque, explica en la consola qué falta.
-pub fn start_script(stem: &str, wasm_file: &str, start: Option<&str>) -> String {
+///
+/// Con `version`, la de publicar, pide a la vez el `.mjs` y el `.wasm`, y su dirección cambia con
+/// el contenido: el navegador puede guardarlos sin volver a preguntar por ellos.
+pub fn start_script(stem: &str, wasm_file: &str, start: Option<&str>, version: Option<&str>) -> String {
     let Some(start) = start else {
         return "// Generado por rtplus: no lo edites.\nthrow new Error(\"rt+: falta una función 'export fn init()' sin parámetros para arrancar la aplicación\");\n".to_string();
     };
+    if let Some(v) = version {
+        return format!(
+            "// Generado por rtplus: no lo edites.\nconst wasm = fetch(new URL(\"./{}?v={v}\", import.meta.url));\nwasm.catch(() => {{}}); // El fallo lo dice loadRtModule.\nconst {{ loadRtModule }} = await import(\"./{}.mjs?v={v}\");\nconst {{ exports }} = await loadRtModule(wasm);\nexports.{}();\n",
+            url_encode(wasm_file),
+            url_encode(stem),
+            start
+        );
+    }
     format!(
         "// Generado por rtplus: no lo edites.\nimport {{ loadRtModule }} from \"./{}.mjs\";\nconst {{ exports }} = await loadRtModule(new URL(\"./{}\", import.meta.url));\nexports.{}();\n",
         url_encode(stem),
