@@ -5598,3 +5598,205 @@ assert.deepEqual(avisos, []);
     let other = "module m\nimport \"std/app\"\nfn v(_m: int, s: fn(int)) -> VNode { ui_on_focus(ui_btn(\"\", \"\", || s(1)), || {}) }\nexport fn init() { let _s = app_run(\"#app\", 0, |a: int, _g: int| a, v) }";
     assert!(js(src).contains("rowsDrawn") && !js(other).contains("rows") && !js(other).contains('@'));
 }
+
+/// Web Worker sobre los hilos de Node.js: carga el mismo `.mjs` que cargaría el navegador.
+const NODE_WORKER: &str = r#"
+const { Worker: Hilo } = await import("node:worker_threads");
+let vivos = 0, masVivos = 0;
+globalThis.Worker = class {
+  constructor(url, { name }) {
+    masVivos = Math.max(masVivos, ++vivos);
+    this.hilo = new Hilo(`const { parentPort, workerData: d } = require("node:worker_threads");
+      globalThis.WorkerGlobalScope = class {}; globalThis.name = d.name; globalThis.postMessage = (m, t) => parentPort.postMessage(m, t);
+      console.error = () => {};
+      import(d.url).then(() => parentPort.on("message", (data) => globalThis.onmessage({ data })));`, { eval: true, execArgv: [], workerData: { url, name } });
+    this.hilo.on("message", (data) => this.onmessage({ data }));
+    this.hilo.on("error", (e) => this.onerror({ message: e.message }));
+  }
+  postMessage(m, t) { this.hilo.postMessage(m, t); }
+  terminate() { vivos--; this.hilo.terminate(); }
+};
+const hasta = async (f) => { for (let i = 0; i < 1000 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(f(), "no llegó a tiempo"); };
+"#;
+
+/// Las tareas entregan resultado, avances y fallos con su línea; se cancelan y no comparten nada.
+#[test]
+fn e2e_tasks_run_in_a_worker_and_report_everything() {
+    let src = r##"module app
+import "std/app"
+import "std/task"
+
+struct M { log: [str] }
+enum G { Dice(str) }
+mut visto: int = 7
+
+fn doble(s: str) -> str { visto = visto + 1 "${s}|${s}|${visto}" }
+fn pasos(s: str) -> str { let mut i = -5 while i <= 210 { task_progress(i / 2) i = i + 1 } s }
+fn indice(_s: str) -> str {
+    let xs = [1]
+    "${xs[3]}"
+}
+fn desborda(_s: str) -> str { let mut n = 2147483647 n = n + 1 "${n}" }
+fn aborta(_s: str) -> str { panic("sin\ndatos") }
+fn llena(_s: str) -> str { let xs: [str] = [] let mut i = 0 while true { push(xs, "texto ${i}") i = i + 1 } "" }
+fn enorme(_s: str) -> str { let mut t = "0123456789abcdef" let mut i = 0 while i < 19 { t = t + t i = i + 1 } t }
+fn pantalla(_s: str) -> str { dom_set_text("x", "y") "" }
+fn eterna(_s: str) -> str { while true {} "" }
+fn hondo(n: int) -> int { if n < 0 { 0 } else { 1 + hondo(n + 1) } }
+fn pila(_s: str) -> str { "${hondo(0)}" }
+
+mut envia: Option<fn(G)> = None
+fn di(t: str) { match envia { Some(s) => s(G::Dice(t)), None => {} } }
+fn fin(k: str) -> fn(Result<str, TaskError>) {
+    |r: Result<str, TaskError>| di(k + ": " + match r {
+        Ok(t) => if str_len(t) > 100 { "${str_len(t)}" } else { t },
+        Err(TaskError::OutOfMemory) => "memoria",
+        Err(TaskError::Unavailable(c)) => "no: " + c,
+        Err(TaskError::Failed(c, l, col)) => "${c} @${l}:${col}",
+    })
+}
+fn update(m: M, g: G) -> M { match g { G::Dice(t) => { let xs: [str] = [] for x in m.log { push(xs, x) } push(xs, t) M { log: xs } } } }
+fn view(m: M, _s: fn(G)) -> VNode { let ps: [VNode] = [] for x in m.log { push(ps, ui_leaf("p", "", x)) } ui_el("div", "", ps) }
+export fn init() { envia = Some(app_run("#app", M { log: [] }, update, view)) }
+export fn haz(k: str) {
+    let d = fin(k)
+    if k == "doble" { task_run(k, doble, "ñandú", d) }
+    if k == "vacio" { task_run(k, |s: str| s, "", d) }
+    if k == "pasos" { task_run_progress(k, pasos, "ya", |p: int| { if p == 0 or p == 50 or p == 100 { di("p${p}") } }, d) }
+    if k == "indice" { task_run(k, indice, "", d) }
+    if k == "desborda" { task_run(k, desborda, "", d) }
+    if k == "aborta" { task_run(k, aborta, "", d) }
+    if k == "llena" { task_run(k, llena, "", d) }
+    if k == "enorme" { task_run(k, enorme, "", d) }
+    if k == "pantalla" { task_run(k, pantalla, "", d) }
+    if k == "pila" { task_run(k, pila, "", d) }
+    if k == "archivo" { task_run_file(k, doble, FileRef { id: 99, name: "", size: 0.0, mime: "" }, |_p: int| {}, d) }
+}
+export fn repite(n: int) { task_run("misma", if false { doble } else { doble }, "${n}", fin("misma")) }
+export fn eternas(n: int) { let mut i = 0 while i < n { task_run("e${i}", eterna, "", fin("e")) i = i + 1 } }
+export fn cancela(n: int) { let mut i = 0 while i < n { task_cancel("e${i}") i = i + 1 } task_cancel("no existe") }
+"##;
+    // Una función elegida con `if` no se sabe cuál es.
+    let err = rtplus::compile_source("m.rt", src).err().expect("debe fallar");
+    assert!(err.contains("debe escribirse en la propia llamada"), "{}", err);
+    let src = src.replace("if false { doble } else { doble }", "doble");
+
+    let checks = format!("{NODE_WORKER}{}", r#"
+app.init();
+const log = () => root.kids[0].kids.map((k) => k.textContent);
+const haz = async (k) => { const n = log().length; app.haz(mod.writeStr(k)); assert.equal(log().length, n, "nunca responde dentro de la llamada"); await hasta(() => log().some((t) => t.startsWith(k + ": "))); return log().find((t) => t.startsWith(k + ": ")).slice(k.length + 2); };
+// Cada tarea empieza con las variables globales en su valor inicial.
+assert.equal(await haz("doble"), "ñandú|ñandú|8");
+assert.equal(await haz("vacio"), "");
+assert.equal(await haz("pasos"), "ya");
+assert.deepEqual(log().slice(-4), ["p0", "p50", "p100", "pasos: ya"]);
+assert.match(await haz("indice"), /^bounds\/assert trap @13:\d+$/);
+assert.match(await haz("desborda"), /^integer overflow @15:\d+$/);
+assert.match(await haz("aborta"), /^sin\ndatos @16:\d+$/);
+assert.equal(await haz("llena"), "memoria");
+assert.match(await haz("pantalla"), /^'dom_set_text' no funciona dentro de una tarea.* @0:0$/);
+assert.match(await haz("pila"), /call stack.* @0:0$/);
+assert.match(await haz("archivo"), /^no: el archivo ya no/);
+// 8 MB de resultado, varias veces, con un tope de 32: la página libera los anteriores.
+for (let i = 0; i < 6; i++) { const n = log().length; app.haz(mod.writeStr("enorme")); await hasta(() => log().length > n); assert.equal(log().at(-1), "enorme: 8388608"); await turn(); }
+assert.ok(mb() <= 32, `${mb()} MB`);
+// La misma clave cancela la anterior: solo llega la última.
+let n = log().length;
+for (let i = 1; i <= 5; i++) app.repite(i);
+await hasta(() => log().length > n);
+await new Promise((r) => setTimeout(r, 100));
+assert.deepEqual(log().slice(n), ["misma: 5|5|8"]);
+// Un bucle sin fin no bloquea la página, las demás esperan su turno y cancelar las corta.
+n = log().length; masVivos = 0;
+app.eternas(9);
+await new Promise((r) => setTimeout(r, 100));
+assert.ok(masVivos >= 1 && masVivos <= 4 && vivos === masVivos, `${vivos} ${masVivos}`);
+app.cancela(9);
+assert.equal(vivos, 0);
+assert.equal(await haz("vacio"), "");
+assert.equal(log().length, n);
+// Sin Workers se dice, no se congela la página.
+globalThis.Worker = undefined;
+n = log().length; app.repite(1);
+await hasta(() => log().length > n);
+assert.match(log().at(-1), /^misma: no: este navegador/);
+"#);
+    for release in [false, true] {
+        let options = CompileOptions { release, max_memory: 32, ..CompileOptions::default() };
+        check_with_dom_options("tareas", &src, &options, "console: { error() {}, log() {} }", &checks);
+    }
+
+    let js = |src: &str| rtplus::compile_source("m.rt", src).unwrap().js_bridge;
+    let other = "module m\nimport \"std/app\"\nimport \"std/task\"\nexport fn init() { let _s = app_run(\"#app\", 0, |a: int, _g: int| a, |_m: int, _s: fn(int)| ui_el(\"p\", \"\", [])) }";
+    assert!(js(&src).contains("runRtTask") && !js(other).contains("rt-task") && !js(other).contains("taskPut") && !js(&src).contains('@'));
+    let gc = CompileOptions { target: Target::WasmGc, ..CompileOptions::default() };
+    assert!(rtplus::compile_source_with_options("m.rt", &src, &gc).err().unwrap().contains("wasm-gc"));
+    let captura = "module m\nimport \"std/task\"\nexport fn f(n: int) { task_run(\"a\", |s: str| \"${n}${s}\", \"\", |_r: Result<str, TaskError>| {}) }";
+    let err = rtplus::compile_source("m.rt", captura).err().unwrap();
+    assert!(err.contains("no puede usar variables de fuera") && err.contains("3:"), "{}", err);
+}
+
+/// En `rtplus test` una tarea corre con su propia memoria cuando avanza el reloj.
+#[test]
+fn e2e_tasks_work_in_rtplus_test() {
+    let dir = temp_dir("tareas_test");
+    fs::write(dir.join("app.rt"), r##"module app
+import "std/app"
+import "std/task"
+import "std/test"
+
+struct M { texto: str, avance: int }
+enum G { Cuenta, Archivo(FileRef), Para, Avance(int), Listo(Result<str, TaskError>) }
+mut veces: int = 0
+
+fn cuenta(s: str) -> str {
+    veces = veces + 1
+    task_progress(40)
+    assert(s != "malo", "falla")
+    "${len(str_split(s, ","))} ${veces}"
+}
+fn update(m: M, g: G) -> M {
+    match g {
+        G::Avance(p) => M { ..m, avance: p },
+        G::Listo(Ok(t)) => M { ..m, texto: t },
+        G::Listo(Err(e)) => M { ..m, texto: task_error_text(e) },
+        _ => M { ..m, texto: "contando" },
+    }
+}
+fn efecto(_m: M, g: G, send: fn(G)) {
+    match g {
+        G::Cuenta => task_run("cuenta", cuenta, "malo", |r: Result<str, TaskError>| send(G::Listo(r))),
+        G::Archivo(f) => task_run_file("cuenta", cuenta, f, |p: int| send(G::Avance(p)), |r: Result<str, TaskError>| send(G::Listo(r))),
+        G::Para => task_cancel("cuenta"),
+        _ => {},
+    }
+}
+fn view(m: M, send: fn(G)) -> VNode {
+    ui_el("main", "", [
+        ui_btn("", "Contar", || send(G::Cuenta)), ui_btn("", "Parar", || send(G::Para)),
+        file_input("f", "Archivo", ".csv", false, |fs: [FileRef]| send(G::Archivo(fs[0]))),
+        ui_el_attrs("p", "", [ui_attr("id", "r")], [ui_leaf("span", "", "${m.texto} ${m.avance}")]),
+    ])
+}
+export fn init() { let _s = app_run_fx("#app", M { texto: "", avance: 0 }, update, view, efecto) }
+test "archivo, fallo y cancelación" {
+    init()
+    test_file("Archivo", "a.csv", "text/csv", "a,ñ,c")
+    assert(test_text("#r") == "contando 0", "falla")
+    test_wait(1)
+    assert(test_text("#r") == "3 1 40", "falla")
+    assert(veces == 0, "falla")
+    test_click("Contar")
+    test_wait(1)
+    assert(test_text("#r") == "falla (línea 13) 40", "falla")
+    test_click("Contar")
+    test_click("Parar")
+    test_wait(1)
+    assert(test_text("#r") == "contando 40", "falla")
+}
+"##).unwrap();
+    let opts = TestOptions::default();
+    let s = rtplus::project::run_tests(Some(&dir), &opts).unwrap();
+    assert_eq!((s.passed, s.failed, s.broken), (1, 0, 0));
+    let _ = fs::remove_dir_all(&dir);
+}

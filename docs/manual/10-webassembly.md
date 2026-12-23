@@ -15,6 +15,7 @@ RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, u
 
 - Con `--no-tail-calls`, el límite lo pone el JavaScript que genera RT+, no WebAssembly: el arranque `.start.js` usa `await` fuera de una función. El módulo `.wasm` por sí solo pide Chrome 75, Firefox 79 o Safari 15.1, por la memoria en bloque.
 - Si usas `std/kit`, su hoja de estilos necesita `@layer`: Chrome 99, Firefox 97 y Safari 15.4. Esto solo cambia la fila de `wasm` con `--no-tail-calls`.
+- [`std/task`](07-aplicaciones-de-gestion.md#stdtask) necesita Firefox 114. Esto solo cambia la fila de `wasm` con `--no-tail-calls`.
 - `--no-tail-calls` solo existe en `rtplus build`. `rtplus dev`, `test` y `prerender` siempre usan llamadas de cola.
 - En Node.js, `wasm` funciona desde la versión 20 y `wasm-gc` desde la 22.
 

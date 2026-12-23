@@ -1608,6 +1608,7 @@ const STD_DECIMAL_SRC: &str = include_str!("std/decimal.rt");
 const STD_I18N_SRC: &str = include_str!("std/i18n.rt");
 const STD_CSV_SRC: &str = include_str!("std/csv.rt");
 const STD_FILE_SRC: &str = include_str!("std/file.rt");
+const STD_TASK_SRC: &str = include_str!("std/task.rt");
 const STD_REPORT_SRC: &str = include_str!("std/report.rt");
 const STD_REF_SRC: &str = include_str!("std/ref.rt");
 const STD_KIT_SRC: &str = include_str!("std/kit.rt");
@@ -1814,6 +1815,7 @@ impl<'a> Loader<'a> {
             "std/i18n" => STD_I18N_SRC,
             "std/csv" => STD_CSV_SRC,
             "std/file" => STD_FILE_SRC,
+            "std/task" => STD_TASK_SRC,
             "std/report" => STD_REPORT_SRC,
             "std/ref" => STD_REF_SRC,
             "std/kit" => &kit,

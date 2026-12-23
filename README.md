@@ -25,7 +25,7 @@ RT+ toma ideas de tres lenguajes:
   - `import "std/text"`: Mayúsculas y minúsculas Unicode, `str_split`, `str_join`, `str_replace` y `str_ends_with`.
   - `import "std/test"`: Página, red y reloj simulados para los bloques `test` (`test_click`, `test_type`, `test_text`, `test_http`, `test_wait`...).
   - `import "std/api"`, `"std/auth"`, `"std/form"`, `"std/table"` y `"std/format"`: Cliente de API, sesión, formularios, tablas y formatos para [aplicaciones de gestión](docs/manual/07-aplicaciones-de-gestion.md).
-  - `import "std/kit"`, `"std/i18n"`, `"std/decimal"`, `"std/csv"`, `"std/file"` y `"std/report"`: Componentes con temas, idiomas, decimales exactos, CSV, archivos y avisos de fallos. `json struct` crea la conversión a JSON
+  - `import "std/kit"`, `"std/i18n"`, `"std/decimal"`, `"std/csv"`, `"std/file"`, `"std/report"` y `"std/task"`: Componentes con temas, idiomas, decimales exactos, CSV, archivos, avisos de fallos y cálculos en segundo plano. `json struct` crea la conversión a JSON
   - `import "std/app"`: arquitectura **modelo, update, vista** sobre `std/ui` (`app_run`, `app_run_fx`), sin variables globales en la app.
   - `import "std/ui"`: **UI declarativa con diffing y reconciliación *keyed* real en WASM** (`VNode`, `MountedNode`, `ui_input`, `ui_checkbox`, `ui_form`, `ui_link`, `ui_on_*`, `ui_stop`, `ui_keyed`, `ui_attr`, `ui_render`, `ui_patch`, `dom_insert_before`) sobre el Command Buffer.
   - `import "std/json"`: **Parser y serializador JSON 100% en WASM** (`json_parse`, `json_stringify`, `json_get`, `Json::Big`, `Json::Float`, `json_as_i64`, `json_as_float`).
@@ -227,4 +227,4 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 85 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 87 pruebas de integración validadas y ejecutadas en Node.js / V8

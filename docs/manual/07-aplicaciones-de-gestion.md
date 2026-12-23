@@ -663,6 +663,121 @@ El campo admite elegir un archivo o soltarlo encima. Cada `FileRef` tiene `name`
 - Un texto que empieza por `=`, `+`, `-` o `@` recibe un apóstrofo delante, para que la hoja no lo ejecute como fórmula. Los números no cambian.
 - Escribe los importes sin símbolo ni miles, con `dec_text` o `money_input`, para que la hoja pueda sumarlos.
 
+## std/task
+
+Un cálculo largo congela la página: mientras dura, no responde a clics ni se redibuja. `std/task` lo ejecuta en segundo plano, en un Web Worker. Este ejemplo importa un archivo CSV, muestra el avance y se puede cancelar:
+
+```rust
+module importar
+
+import "std/app"
+import "std/csv"
+import "std/task"
+import "std/test"
+
+struct Modelo { estado: str, avance: int }
+
+enum Msg {
+    Elegido(FileRef),
+    Avance(int),
+    Listo(Result<str, TaskError>),
+    Cancelar,
+}
+
+// Se ejecuta en segundo plano: solo ve el texto que recibe.
+fn sumar(texto: str) -> str {
+    let filas = csv_parse(texto, ";")
+    let mut total = 0.0
+    let mut i = 1
+    while i < len(filas) {
+        match str_to_float(filas[i][1]) {
+            Some(x) => { total = total + x },
+            None => {},
+        }
+        task_progress(i * 100 / len(filas))
+        i = i + 1
+    }
+    "${len(filas) - 1} filas, total ${total}"
+}
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Elegido(_) => Modelo { estado: "Importando", avance: 0 },
+        Msg::Avance(p) => Modelo { ..m, avance: p },
+        Msg::Listo(Ok(texto)) => Modelo { estado: texto, avance: 100 },
+        Msg::Listo(Err(e)) => Modelo { ..m, estado: "No se pudo importar: " + task_error_text(e) },
+        Msg::Cancelar => Modelo { ..m, estado: "Cancelado" },
+    }
+}
+
+fn efecto(_m: Modelo, msg: Msg, send: fn(Msg)) {
+    match msg {
+        Msg::Elegido(f) => task_run_file("importar", sumar, f,
+            |p: int| send(Msg::Avance(p)),
+            |r: Result<str, TaskError>| send(Msg::Listo(r))),
+        Msg::Cancelar => task_cancel("importar"),
+        _ => {},
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        file_input("csv", "Archivo CSV", ".csv", false, |fs: [FileRef]| send(Msg::Elegido(fs[0]))),
+        ui_btn("", "Cancelar", || send(Msg::Cancelar)),
+        ui_leaf("p", "estado", "${m.estado} (${m.avance} %)"),
+    ])
+}
+
+export fn init() {
+    let _send = app_run_fx("#app", Modelo { estado: "Elige un archivo", avance: 0 }, update, view, efecto)
+}
+
+test "importa un archivo" {
+    init()
+    test_file("Archivo CSV", "a.csv", "text/csv", "ciudad;importe\nLima;10.5\nQuito;4.5")
+    test_wait(1)
+    assert(test_text(".estado") == "2 filas, total 15 (100 %)", "debe mostrar el total")
+}
+```
+
+Con un CSV de 7,6 MB y 300 000 filas, la página estuvo congelada unos 460 ms sin `std/task`. Con él, ninguna pausa pasó de 40 ms, y el resultado tardó unos 80 ms más en llegar.
+
+| Función | Qué hace |
+|---|---|
+| `task_run(key, work, input, on_done)` | Ejecuta `work(input)` y entrega un `Result<str, TaskError>` |
+| `task_run_progress(key, work, input, on_progress, on_done)` | Lo mismo, con avisos de avance |
+| `task_run_file(key, work, f, on_progress, on_done)` | Lo mismo, con el texto de un `FileRef`. El archivo se lee en la tarea |
+| `task_progress(percent)` | Dentro de `work`, anuncia el avance, de 0 a 100. Repetir el mismo número no cuesta casi nada |
+| `task_cancel(key)` | La corta en el acto, aunque esté en un bucle. `on_done` ya no se llama |
+| `task_error_text(e) -> str` | Texto del error, en español |
+
+`key` es un nombre que eliges tú. Empezar otra tarea con la misma `key` cancela la anterior: así, al buscar mientras se escribe, solo llega el último resultado.
+
+**Qué puede hacer una tarea.** Tiene su propia memoria y no comparte nada con la página:
+
+- `work` es una función con nombre o una lambda que no use variables de fuera. Si las usa, el compilador da un error.
+- **Las variables globales tienen su valor inicial**, no el que tengan en la página. Los cambios que haga la tarea se pierden. Pásale en `input` todo lo que necesite.
+- Entra y sale un texto, que se copia. Para enviar datos con estructura, usa [`json struct`](#json-desde-un-tipo) y conviértelos a cada lado.
+- No puede tocar la pantalla, la red, los temporizadores, el almacenamiento ni tus funciones de JavaScript. Si lo intenta, falla con el nombre de la función. Sí funcionan los cálculos, el texto, los formatos, el reloj y `console_log`.
+
+**Errores.** `TaskError` tiene tres casos, y en ninguno se detiene la página:
+
+- `Failed(causa, línea, columna)`: falló la función. La línea es `0` si el navegador no la dice, como al dividir entre cero.
+- `OutOfMemory`: la tarea llegó a su tope, o el resultado no cabe en la página.
+- `Unavailable(motivo)`: el navegador no pudo crear la tarea.
+
+**Límites:**
+
+- **Memoria:** cada tarea tiene su propio tope, el mismo [`max_memory`](05-comandos.md#memoria-máxima) que la página, y la devuelve entera al terminar. No se limpia mientras calcula: con 512 MB, `csv_parse` pudo con 23 MB de CSV y no con 30.
+- **A la vez** corren como mucho 4, o menos si el equipo tiene pocos núcleos. Las demás esperan su turno.
+- **Arrancar** una tarea cuesta unos 20 ms. No compensa para cálculos más cortos.
+- **Navegadores:** Chrome 80, Firefox 114 o Safari 15. El modo normal ya pide versiones más nuevas; solo cambia Firefox con `--no-tail-calls`.
+- **Seguridad:** funciona con la política estricta si la cabecera de tu servidor dice `trusted-types rt-task`. Mira [Política de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp). No necesita COOP ni COEP.
+- **Archivos:** el Worker carga el mismo `.mjs` de tu aplicación. Sírvelo como un archivo aparte, sin unirlo a otros con un empaquetador, y carga el programa con `loadRtModule` o `.start.js`.
+- No funciona con `--target wasm-gc`.
+
+En `rtplus test`, la tarea se ejecuta cuando avanza el reloj con `test_wait`.
+
 ## std/report
 
 ```rust

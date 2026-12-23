@@ -85,6 +85,12 @@ impl GcNeeds {
                         n.alloc_str_export = true;
                         n.arena = true;
                     }
+                    "task_start" | "task_start_file" => {
+                        n.invoke_i32 = true;
+                        n.invoke_str = true;
+                        n.alloc_str_export = true;
+                        n.arena = true;
+                    }
                     f if f.starts_with("text_") || f.starts_with("fmt_") => {
                         n.alloc_str_export = true;
                         n.arena = true;
