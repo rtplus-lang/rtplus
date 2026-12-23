@@ -187,6 +187,8 @@ impl GcNeeds {
             TypedExprKind::IntrinsicCall { intrinsic, args } => {
                 match intrinsic {
                     Intrinsic::StrSlice => n.str_slice = true,
+                    Intrinsic::StrNew => n.arena = true,
+                    Intrinsic::StrPut => n.memcpy = true,
                     Intrinsic::StrIndexOf | Intrinsic::StrContains => n.str_index_of = true,
                     Intrinsic::StrStartsWith => n.str_starts_with = true,
                     Intrinsic::StrTrim => n.str_trim = true,
@@ -2391,6 +2393,34 @@ impl<'a> GcEmitter<'a> {
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_str_slice.unwrap());
             }
+            Intrinsic::StrNew => {
+                let (n, p) = (self.alloc_scratch(Type::I32), self.alloc_scratch(Type::I32));
+                self.emit_expr(&args[0]);
+                self.code.push(0x22);
+                write_u32(self.code, n);
+                self.code.extend_from_slice(&[0x41, 0x04, 0x6A, 0x10]);
+                write_u32(self.code, self.layout.fn_alloc.unwrap());
+                self.code.push(0x22);
+                write_u32(self.code, p);
+                self.code.push(0x20);
+                write_u32(self.code, n);
+                self.code.extend_from_slice(&[0x36, 0x02, 0x00, 0x20]);
+                write_u32(self.code, p);
+            }
+            Intrinsic::StrPut => {
+                let src = self.alloc_scratch(Type::I32);
+                self.emit_expr(&args[0]);
+                self.emit_expr(&args[1]);
+                self.code.extend_from_slice(&[0x6A, 0x41, 0x04, 0x6A]);
+                self.emit_expr(&args[2]);
+                self.code.push(0x22);
+                write_u32(self.code, src);
+                self.code.extend_from_slice(&[0x41, 0x04, 0x6A, 0x20]);
+                write_u32(self.code, src);
+                self.code.extend_from_slice(&[0x28, 0x02, 0x00, 0x10]);
+                write_u32(self.code, self.layout.fn_memcpy.unwrap());
+            }
+            Intrinsic::StrConcat => unreachable!("sema.rs lo baja a una función"),
             Intrinsic::StrIndexOf => {
                 for a in args {
                     self.emit_expr(a);

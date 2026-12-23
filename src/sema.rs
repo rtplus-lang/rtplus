@@ -61,6 +61,12 @@ pub enum Intrinsic {
     StrByte,
     StrSlice,
     StrIndexOf,
+    /// Se baja a `STR_CONCAT`; no llega a los backends.
+    StrConcat,
+    /// Texto de `n` bytes sin rellenar, solo para `STR_CONCAT`.
+    StrNew,
+    /// Copia un texto dentro de otro a partir de un byte, solo para `STR_CONCAT`.
+    StrPut,
     StrContains,
     StrStartsWith,
     StrTrim,
@@ -117,6 +123,9 @@ impl Intrinsic {
             "str_byte" => Some(Self::StrByte),
             "str_slice" => Some(Self::StrSlice),
             "str_index_of" => Some(Self::StrIndexOf),
+            "str_concat" => Some(Self::StrConcat),
+            "__rt_str_new" => Some(Self::StrNew),
+            "__rt_str_put" => Some(Self::StrPut),
             "str_contains" => Some(Self::StrContains),
             "str_starts_with" => Some(Self::StrStartsWith),
             "str_trim" => Some(Self::StrTrim),
@@ -821,6 +830,19 @@ const I64_TO_STR: &str = r#"fn __rt_i64_to_str(n: i64) -> str {
     }
 }"#;
 
+/// Une todos los textos con una sola reserva de memoria. Con `+` cada paso copia lo anterior.
+const STR_CONCAT: &str = r#"fn __rt_str_concat(parts: [str]) -> str {
+    let mut n = 0
+    for p in parts { n = n + str_len(p) }
+    let out = __rt_str_new(n)
+    let mut at = 0
+    for p in parts {
+        __rt_str_put(out, at, p)
+        at = at + str_len(p)
+    }
+    out
+}"#;
+
 /// Orden de dos textos por sus bytes, que en UTF-8 es el de sus caracteres.
 const STR_CMP: &str = r#"fn __rt_str_cmp(a: str, b: str) -> int {
     let mut i = 0
@@ -1416,6 +1438,10 @@ impl<'a> Checker<'a> {
         use ConstValue::{F32, F64, I32, I64};
         let fail = |message: &str| Err((message.to_string(), e.span));
         let num = |v: ConstValue| Ok(Const::Num(v));
+        let whole = |v: Option<ConstValue>| match v {
+            Some(v) => num(v),
+            None => fail("el resultado se sale del rango"),
+        };
         let flag = |b: bool| Ok(Const::Num(I32(i32::from(b))));
         match &e.kind {
             TypedExprKind::I32Const(_) if !matches!(e.ty, Type::I32 | Type::Bool) => {
@@ -1436,8 +1462,8 @@ impl<'a> Checker<'a> {
                 },
             },
             TypedExprKind::Unary { op, expr } => match (op, self.eval_const(expr)?) {
-                (UnaryOp::Neg, Const::Num(I32(v))) => num(I32(v.wrapping_neg())),
-                (UnaryOp::Neg, Const::Num(I64(v))) => num(I64(v.wrapping_neg())),
+                (UnaryOp::Neg, Const::Num(I32(v))) => whole(v.checked_neg().map(I32)),
+                (UnaryOp::Neg, Const::Num(I64(v))) => whole(v.checked_neg().map(I64)),
                 (UnaryOp::Neg, Const::Num(F32(v))) => num(F32(-v)),
                 (UnaryOp::Neg, Const::Num(F64(v))) => num(F64(-v)),
                 (UnaryOp::Not, Const::Num(I32(v))) => flag(v == 0),
@@ -1447,8 +1473,7 @@ impl<'a> Checker<'a> {
                 let Const::Num(v) = self.eval_const(expr)? else {
                     return fail("se requiere una expresión constante");
                 };
-                // `int` y `i64` pierden los bits altos; de decimal a entero se trunca y,
-                // como en ejecución, no puede salirse del rango.
+                // De decimal a entero se trunca. Como en ejecución, no puede salirse del rango.
                 let (int, float) = match v {
                     I32(v) => (Some(i64::from(v)), f64::from(v)),
                     I64(v) => (Some(v), v as f64),
@@ -1457,7 +1482,7 @@ impl<'a> Checker<'a> {
                 };
                 let whole = float.trunc();
                 match (to, int) {
-                    (Type::I32, Some(v)) => num(I32(v as i32)),
+                    (Type::I32, Some(v)) if i32::try_from(v).is_ok() => num(I32(v as i32)),
                     (Type::Bool, Some(v)) => flag(v != 0),
                     (Type::I64, Some(v)) => num(I64(v)),
                     (Type::I32, None) if (-2147483648.0..2147483648.0).contains(&whole) => {
@@ -1500,9 +1525,9 @@ impl<'a> Checker<'a> {
                         fail("el resultado se sale del rango")
                     }
                     (I32(a), I32(b)) => num(match op {
-                        BinaryOp::Add => I32(a.wrapping_add(b)),
-                        BinaryOp::Sub => I32(a.wrapping_sub(b)),
-                        BinaryOp::Mul => I32(a.wrapping_mul(b)),
+                        BinaryOp::Add => return whole(a.checked_add(b).map(I32)),
+                        BinaryOp::Sub => return whole(a.checked_sub(b).map(I32)),
+                        BinaryOp::Mul => return whole(a.checked_mul(b).map(I32)),
                         BinaryOp::Div => I32(a.wrapping_div(b)),
                         BinaryOp::Mod => I32(a.wrapping_rem(b)),
                         BinaryOp::BitAnd | BinaryOp::And => I32(a & b),
@@ -1513,9 +1538,9 @@ impl<'a> Checker<'a> {
                         _ => return flag(ordered(*op, a.partial_cmp(&b))),
                     }),
                     (I64(a), I64(b)) => num(match op {
-                        BinaryOp::Add => I64(a.wrapping_add(b)),
-                        BinaryOp::Sub => I64(a.wrapping_sub(b)),
-                        BinaryOp::Mul => I64(a.wrapping_mul(b)),
+                        BinaryOp::Add => return whole(a.checked_add(b).map(I64)),
+                        BinaryOp::Sub => return whole(a.checked_sub(b).map(I64)),
+                        BinaryOp::Mul => return whole(a.checked_mul(b).map(I64)),
                         BinaryOp::Div => I64(a.wrapping_div(b)),
                         BinaryOp::Mod => I64(a.wrapping_rem(b)),
                         BinaryOp::BitAnd => I64(a & b),
@@ -3589,7 +3614,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 };
             }
 
-            if let Some(intr) = Intrinsic::from_name(&name) {
+            if let Some(intr) = Intrinsic::from_name(&name).filter(|_| !name.starts_with("__rt_")) {
                 return self.check_intrinsic(intr, &name, args, span);
             }
         }
@@ -3934,6 +3959,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             Intrinsic::StrByte => (&[Type::Str, Type::I32], Type::I32),
             Intrinsic::StrSlice => (&[Type::Str, Type::I32, Type::I32], Type::Str),
             Intrinsic::StrIndexOf => (&[Type::Str, Type::Str], Type::I32),
+            Intrinsic::StrConcat => (&[Type::List(Box::new(Type::Str))], Type::Str),
+            Intrinsic::StrNew => (&[Type::I32], Type::Str),
+            Intrinsic::StrPut => (&[Type::Str, Type::I32, Type::Str], Type::Void),
             Intrinsic::StrContains => (&[Type::Str, Type::Str], Type::Bool),
             Intrinsic::StrStartsWith => (&[Type::Str, Type::Str], Type::Bool),
             Intrinsic::StrTrim => (&[Type::Str], Type::Str),
@@ -4018,10 +4046,15 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
             typed_args.push(ta);
         }
-        if intr == Intrinsic::StrToFloat {
+        let lowered = match intr {
+            Intrinsic::StrToFloat => Some(STR_TO_FLOAT),
+            Intrinsic::StrConcat => Some(STR_CONCAT),
+            _ => None,
+        };
+        if let Some(src) = lowered {
             return TypedExpr {
                 kind: TypedExprKind::Call {
-                    func_idx: self.checker.builtin(STR_TO_FLOAT).func_idx,
+                    func_idx: self.checker.builtin(src).func_idx,
                     args: typed_args,
                 },
                 ty: ret_ty,

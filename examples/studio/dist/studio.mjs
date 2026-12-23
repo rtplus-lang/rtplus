@@ -108,7 +108,13 @@ export function createRtImports(getInstance, env = {}, gc = null) {
         else if (op === 3) { if (el) el.innerHTML = readStr(m, dv.getInt32(off + 5, true)); off += 9; }
         else if (op === 4) { el?.classList?.add(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
         else if (op === 5) { el?.classList?.remove(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
-        else if (op === 6) { const k = readStr(m, dv.getInt32(off + 5, true)); el?.setAttribute?.(k, readStr(m, dv.getInt32(off + 9, true))); if (el && k === "checked") el.checked = true; off += 13; }
+        else if (op === 6) {
+          const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
+          if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
+          else el?.setAttribute?.(k, v);
+          if (el && k === "checked") el.checked = true;
+          off += 13;
+        }
         else if (op === 7) { if (el) el.textContent = ""; off += 5; }
         else if (op === 8) {
           if (doc && el) {
@@ -136,11 +142,13 @@ export function createRtImports(getInstance, env = {}, gc = null) {
     http_get(urlPtr, okCb, errCb) { const url = readStr(mem(), urlPtr), fn = env.fetch ?? globalThis.fetch; httpDone(() => fn(url), okCb, errCb); },
     http_request(mPtr, urlPtr, hdrPtr, bodyPtr, okCb, errCb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdrRaw = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; const headers = hdrRaw ? JSON.parse(hdrRaw) : {}; httpDone(() => fn(url, { method, headers, body: body || undefined }), okCb, errCb); },
     http_exchange(mPtr, urlPtr, hdrPtr, bodyPtr, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdr = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, headers = hdr ? JSON.parse(hdr) : {}; httpAll(() => fn(url, { method, headers, body: body || undefined }), cb); },
+    text_float(x) { return writeStr(getInstance(), String(x)); },
+    text_to_float(s) { return Number(readStr(mem(), s)); },
     storage_get(k) { let v; try { v = (env.localStorage ?? globalThis.localStorage)?.getItem(readStr(mem(), k)); } catch (e) { con?.warn?.(`storage_get: ${e.message}`); } return writeStr(getInstance(), v ?? ""); },
     storage_set(k, v) { try { (env.localStorage ?? globalThis.localStorage)?.setItem(readStr(mem(), k), readStr(mem(), v)); } catch (e) { con?.warn?.(`storage_set: ${e.message}`); } },
     timer_timeout(ms, cb) { const k = hold(cb); setTimeout(() => { held.delete(k); getInstance()?.exports?.__rt_invoke_void(cb); }, ms); },
     raf_request(cb) { const k = hold(cb); requestAnimationFrame(() => { held.delete(k); getInstance()?.exports?.__rt_invoke_void(cb); }); },
-    __rt_trap(msgPtr, line, col) { const m = msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },
+    __rt_trap(msgPtr, line, col) { const m = msgPtr === -1 ? "integer overflow" : msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },
   };
   if (env.debug) {
     for (const k of Object.keys(rt)) {

@@ -59,7 +59,7 @@ pub fn generate(module: &TypedModule) -> String {
 
 /// Genera un micro-puente ES Module (`.mjs`) con tree-shaking estricto por imports reales.
 pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> String {
-    let needs = RuntimeNeeds::analyze(module, options.release);
+    let needs = RuntimeNeeds::analyze(module);
     let mut used: HashSet<String> = module
         .imports
         .iter()
@@ -372,8 +372,20 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         ));
     }
     if used.contains("dom_flush") {
-        out.push_str(
-            r#"    dom_flush(ptr, len) {
+        // Un enlace `javascript:`, un `on...` o un `srcdoc` ejecutan lo que lleven dentro.
+        let set_attr = if needs.set_attr {
+            r#"        else if (op === 6) {
+          const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
+          if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
+          else el?.setAttribute?.(k, v);
+          if (el && k === "checked") el.checked = true;
+          off += 13;
+        }
+"#
+        } else {
+            ""
+        };
+        out.push_str(&r#"    dom_flush(ptr, len) {
       const m = mem(), dv = new DataView(m.buffer);
       let off = ptr, end = ptr + len;
       while (off < end) {
@@ -383,8 +395,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         else if (op === 3) { if (el) el.innerHTML = readStr(m, dv.getInt32(off + 5, true)); off += 9; }
         else if (op === 4) { el?.classList?.add(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
         else if (op === 5) { el?.classList?.remove(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
-        else if (op === 6) { const k = readStr(m, dv.getInt32(off + 5, true)); el?.setAttribute?.(k, readStr(m, dv.getInt32(off + 9, true))); if (el && k === "checked") el.checked = true; off += 13; }
-        else if (op === 7) { if (el) el.textContent = ""; off += 5; }
+@ATTR@        else if (op === 7) { if (el) el.textContent = ""; off += 5; }
         else if (op === 8) {
           if (doc && el) {
             const c = doc.createElement(readStr(m, dv.getInt32(off + 5, true)));
@@ -408,8 +419,8 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         } else break;
       }
     },
-"#,
-        );
+"#
+        .replace("@ATTR@", set_attr));
     }
     if used.contains("http_get") {
         out.push_str(
@@ -471,6 +482,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         ("page_warn", "page_warn(on) { const w = env.window ?? globalThis.window; if (w) w.onbeforeunload = on ? (ev) => { ev.preventDefault(); return \"\"; } : null; }"),
         ("dom_focus", "dom_focus(id) { const k = readStr(mem(), id); (env.queueMicrotask ?? queueMicrotask)(() => doc?.getElementById(k)?.focus()); }"),
         ("router_replace", "router_replace(p) { const path = readStr(mem(), p); (env.history ?? globalThis.history)?.replaceState?.({}, \"\", path); }"),
+        // `String` da las cifras justas para que `Number` devuelva el mismo decimal.
+        ("text_float", "text_float(x) { return writeStr(getInstance(), String(x)); }"),
+        ("text_to_float", "text_to_float(s) { return Number(readStr(mem(), s)); }"),
         ("text_url_encode", "text_url_encode(s) { return writeStr(getInstance(), encodeURIComponent(readStr(mem(), s))); }"),
         ("text_url_decode", "text_url_decode(s) { let t = readStr(mem(), s); try { t = decodeURIComponent(t); } catch {} return writeStr(getInstance(), t); }"),
         ("text_query_decode", "text_query_decode(s) { let t = readStr(mem(), s).replace(/\\+/g, \" \"); try { t = decodeURIComponent(t); } catch {} return writeStr(getInstance(), t); }"),
@@ -577,7 +591,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    ws_ready_state(h) { return handles[h]?.readyState ?? 3; },\n");
     }
     if used.contains("__rt_trap") {
-        out.push_str("    __rt_trap(msgPtr, line, col) { const m = msgPtr ? readStr(mem(), msgPtr) : \"bounds/assert trap\"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },\n");
+        out.push_str("    __rt_trap(msgPtr, line, col) { const m = msgPtr === -1 ? \"integer overflow\" : msgPtr ? readStr(mem(), msgPtr) : \"bounds/assert trap\"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },\n");
     }
     out.push_str("  };\n");
 

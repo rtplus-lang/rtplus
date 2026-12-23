@@ -75,7 +75,6 @@ export function createRtImports(getInstance, env = {}) {
         else if (op === 3) { if (el) el.innerHTML = readStr(m, dv.getInt32(off + 5, true)); off += 9; }
         else if (op === 4) { el?.classList?.add(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
         else if (op === 5) { el?.classList?.remove(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
-        else if (op === 6) { const k = readStr(m, dv.getInt32(off + 5, true)); el?.setAttribute?.(k, readStr(m, dv.getInt32(off + 9, true))); if (el && k === "checked") el.checked = true; off += 13; }
         else if (op === 7) { if (el) el.textContent = ""; off += 5; }
         else if (op === 8) {
           if (doc && el) {
@@ -100,7 +99,7 @@ export function createRtImports(getInstance, env = {}) {
         } else break;
       }
     },
-    __rt_trap(msgPtr, line, col) { const m = msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },
+    __rt_trap(msgPtr, line, col) { const m = msgPtr === -1 ? "integer overflow" : msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },
   };
   if (env.debug) {
     for (const k of Object.keys(rt)) {

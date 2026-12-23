@@ -35,7 +35,7 @@ RT+ toma ideas de tres lenguajes:
   - `import "std/canvas"`: Gráficos 2D nativos (`canvas_fill_rect`, `canvas_fill_circle`, `canvas_fill_text`).
   - `import "std/router"`: Enrutado SPA por hash y History API (`router_push`, `router_get_path`, `router_on_popstate`, `router_query_param`).
   - `import "std/dom"` y `import "std/http"`: DOM handles, Command Buffer, `http_get`, `http_request`, `http_send`, `http_post_json`, `http_post_auth`, `localStorage` y timers.
-- **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`). En las aplicaciones web, un recolector propio libera la memoria entre eventos.
+- **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `str_concat`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`). En las aplicaciones web, un recolector propio libera la memoria entre eventos.
 - **DOM de alto rendimiento**: handles numéricos (`dom_query`, `dom_create`, `dom_on_click_fn`) y **Command Buffer** en memoria lineal (`cmd_begin` ... `cmd_flush`) para actualizar el DOM en un solo cruce WASM ↔ JS.
 - **Depuración y optimización**: plegado extendido de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`), *inlining* de funciones pequeñas, **Dead Code Elimination (DCE)**, sección Custom `"name"`, `assert`/`panic` con línea y columna, **Source Map v3** (`--source-map`), definiciones TypeScript (`--dts`), tree-shaking automático del puente `.mjs` y modo `--release`.
 - **Backend experimental `--target wasm-gc`** (congelado; usa `wasm`): `struct` (`0x5F`), `array` (`0x5E`), grupos `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para structs recursivos, enums/`Option`/`Result`, listas dinámicas y clausuras recolectadas por el GC nativo de V8. Los textos no se liberan.
@@ -47,9 +47,9 @@ RT+ toma ideas de tres lenguajes:
 
 | Ejemplo | Modo | `.wasm` | `.mjs` (puente) |
 |---|---|---:|---:|
-| `examples/counter/counter.rt` | Debug | 535 B | 2,124 B |
-| `examples/counter/counter.rt` | `--release` | **415 B** | **1,461 B** |
-| `examples/tasks/tasks.rt` (multi-archivo + Command Buffer + ADTs + listas + clausura) | Debug + `"name"` | **2,886 B** | tree-shaken |
+| `examples/counter/counter.rt` | Debug | 601 B | 2,145 B |
+| `examples/counter/counter.rt` | `--release` | **481 B** | **1,482 B** |
+| `examples/tasks/tasks.rt` (multi-archivo + Command Buffer + ADTs + listas + clausura) | Debug + `"name"` | **3,049 B** | tree-shaken |
 
 ---
 
@@ -195,7 +195,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `--wat`: emite también `<modulo>.wat`, el texto del mismo módulo
 - `--js`: emite el micro-puente `<modulo>.mjs` con tree-shaking
 - `--dts`: emite definiciones TypeScript `<modulo>.d.mts` (`RtExports`, `RtModule`, `loadRtModule`)
-- `--release`: omite sección `"name"`, elimina traps de debug y genera puente JS mínimo de navegador
+- `--release`: omite sección `"name"`, conserva las comprobaciones de índices, `assert` y enteros, y genera puente JS mínimo de navegador
 - `--no-dce`: desactiva *inlining* y Dead Code Elimination
 - `--no-tail-calls`: no emite llamadas de cola (ver abajo)
 - `--source-map`: genera Source Map v3 multi-archivo (`<modulo>.wasm.map`)
@@ -225,4 +225,4 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/envios/` — Herramienta de gestión: tres niveles de permisos, envíos, facturas con adjuntos, usuarios, dos idiomas, tema oscuro, CSV e impresión, con pruebas de pantalla
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 65 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 68 pruebas de integración validadas y ejecutadas en Node.js / V8

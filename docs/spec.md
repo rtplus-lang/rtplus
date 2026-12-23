@@ -51,11 +51,11 @@
   - **Se omite** si el módulo no tiene callbacks, si usa `arena_*`, `mem_load_*` o `mem_store_*`, y en `wasm-gc`. No se activa sin `loadRtModule` ni con `extraImports.rt`.
   - Un puntero obtenido de `instance.exports` solo es válido hasta el final del evento.
   - `dom_remove(h)` suelta los eventos de ese elemento, que dejan de dispararse.
-- **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `int_to_str`, `float_to_str`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`.
+- **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `int_to_str`, `float_to_str`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`, `str_concat([str])`.
 - **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`.
 - **Command Buffer DOM**: `cmd_begin()`, `cmd_set_text(h, s)`, `cmd_set_int(h, v)`, `cmd_set_html(h, s)`, `cmd_add_class(h, c)`, `cmd_remove_class(h, c)`, `cmd_set_attr(h, k, v)`, `cmd_clear(h)`, `cmd_create_append_text(p, tag, text, cls)`, `cmd_flush()`.
 - **Depuración y Optimización**:
-  - `assert(cond, "msg")` y `panic("msg")` con línea/columna en modo debug (`rt.__rt_trap`).
+  - `assert(cond, "msg")` y `panic("msg")` con línea/columna (`rt.__rt_trap`), también con `--release`.
   - Sección Custom `"name"` en modo debug; `--release` la omite y aplica tree-shaking estricto en `.mjs`.
   - `--source-map` genera Source Map v3 (`<modulo>.wasm.map`).
   - `--target wasm-gc` (experimental) emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
@@ -92,6 +92,21 @@ Un nombre local (parámetro, `let`, variable de `for`, patrón de `match` o par�
 ## Límites de `int` y listas globales
 
 `str_to_int` devuelve `None` si el texto no cabe en `int` (i32), y `json_parse` lo lee como `Json::Big(i64)`, y solo devuelve `Err("entero fuera de rango")` si tampoco cabe en `i64`. Un literal fuera de rango es un error de compilación, también en patrones de `match`. Cada variable global inicializada con `[]` tiene su propia lista.
+
+## Comprobaciones en ejecución
+
+Con el target `wasm`, en debug y en `--release`:
+
+- `xs[i]` y `set_at` con un índice fuera de la lista detienen el programa.
+- `+`, `-`, `*` y el cambio de signo de `int` e `i64` se detienen si el resultado no cabe, igual que `i64 as int`. Los desplazamientos y las operaciones de bits no se comprueban.
+- El aviso pasa por `rt.__rt_trap(msg, línea, columna)`; `msg` es `-1` en un desbordamiento y `0` en un índice. El desbordamiento no añade ese import por sí solo: sin él, es un `unreachable`.
+- En el inicializador de una global, un resultado que no cabe es un error de compilación.
+
+`wasm-gc` conserva el comportamiento anterior: los enteros dan la vuelta y `--release` quita estas comprobaciones.
+
+El puente no pone atributos que empiecen por `on`, `srcdoc` ni valores `javascript:`; quita el atributo y escribe un error en la consola. `cmd_set_html` no filtra nada.
+
+`std/json` escribe y lee los decimales con `rt.text_float` y `rt.text_to_float`, que conservan el valor exacto.
 
 ## Patrones de `match`
 

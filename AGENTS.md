@@ -76,7 +76,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión TextMate para `.rt` (`package.json`, `language-configuration.json`, `rtplus.tmLanguage.json`) |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (65 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (68 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -166,6 +166,8 @@ archivo.rt (y sus imports)
 28. **Archivos**: `FILES_BRIDGE` guarda los `File` en `files` y solo entra si el programa usa un import `file_*` que lo necesite. `evValue` los convierte en texto.
 29. **Valor de un campo**: `ui_patch` escribe `value` solo si cambia entre dos vistas. No lo fuerces siempre: borraría lo escrito en campos que el programa no guarda.
 30. **Variables CSS del kit**: con el prefijo `--rt-`, para no chocar con las de una app.
+31. **Enteros que se desbordan**: en `wasm`, `+`, `-`, `*`, el signo e `i64 as int` se detienen (`emit_checked_arith`, `emit_narrow`). El código de `std` que lea números del usuario debe limitar las cifras antes de calcular, no después, y el plegado de `opt.rs` no pliega lo que desborda. Ese aviso no pide el import `__rt_trap`: un módulo de solo cuentas debe cargarse sin imports.
+32. **Textos largos**: no acumules con `+` en un bucle; guarda los trozos en una lista y usa `str_concat`. `__rt_str_new` y `__rt_str_put` solo se pueden usar desde `Checker::builtin`.
 
 ---
 
@@ -175,7 +177,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 65 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 68 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

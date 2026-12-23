@@ -8,7 +8,7 @@ use crate::codegen::runtime_wasm::{
     body_alloc, body_alloc_dual, body_alloc_str, body_char_to_str, body_cmd_flush,
     emit_int_eq, body_float_to_str, body_int_to_str, body_invoke, body_list_pop, body_list_push,
     body_list_remove, body_memcpy, body_str_concat, body_str_eq, body_str_index_of, body_str_slice,
-    body_str_starts_with, body_str_to_int, body_str_trim, GcFuncs, RuntimeLayout,
+    body_str_starts_with, body_str_to_int, body_str_trim, checked_arith, GcFuncs, RuntimeLayout,
     RuntimeNeeds,
 };
 use crate::codegen::sourcemap::SourceMapEntry;
@@ -16,6 +16,9 @@ use crate::sema::{
     ConstValue, ExportKind, Intrinsic, TypedBlock, TypedExpr, TypedExprKind, TypedFunc,
     TypedMatchCheck, TypedModule, TypedStmt, Type,
 };
+
+/// Valor de `msg_ptr` con el que el puente sabe que un entero se ha desbordado.
+const OVERFLOW_MSG: u32 = u32::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -55,7 +58,7 @@ pub fn emit_with_options(
     module: &TypedModule,
     options: &CompileOptions,
 ) -> (Vec<u8>, Vec<SourceMapEntry>) {
-    let needs = RuntimeNeeds::analyze(module, options.release);
+    let needs = RuntimeNeeds::analyze(module);
     let mut out = Vec::new();
     out.extend_from_slice(b"\0asm");
     out.extend_from_slice(&[0x01, 0x00, 0x00, 0x00]);
@@ -731,7 +734,6 @@ pub fn emit_with_options(
                 import_shift,
                 &layout,
                 &indirect_sig_map,
-                options.release,
                 options.tail_calls,
                 &mut local_entries,
             );
@@ -1015,7 +1017,6 @@ fn emit_func_body(
     import_shift: u32,
     layout: &RuntimeLayout,
     indirect_sig_map: &HashMap<(Vec<u8>, Vec<u8>), u32>,
-    release: bool,
     tail_calls: bool,
     sm_entries: &mut Vec<SourceMapEntry>,
 ) -> Vec<u8> {
@@ -1030,7 +1031,6 @@ fn emit_func_body(
         import_shift,
         layout,
         indirect_sig_map,
-        release,
         base_local_idx,
         extra_locals: &mut extra_locals,
         sm_entries,
@@ -1080,7 +1080,6 @@ struct FuncEmitter<'a> {
     import_shift: u32,
     layout: &'a RuntimeLayout,
     indirect_sig_map: &'a HashMap<(Vec<u8>, Vec<u8>), u32>,
-    release: bool,
     base_local_idx: u32,
     extra_locals: &'a mut Vec<Type>,
     sm_entries: &'a mut Vec<SourceMapEntry>,
@@ -1279,12 +1278,102 @@ impl<'a> FuncEmitter<'a> {
         write_u32(self.code, 2);
         write_u32(self.code, 0);
         self.code.push(0x4F); // i32.ge_u
+        self.emit_trap_if(0, span.line, span.col);
+    }
+
+    /// Consume la condición de la pila y se detiene si es cierta.
+    fn emit_trap_if(&mut self, msg_ptr: u32, line: u32, col: u32) {
         self.code.push(0x04);
         self.code.push(0x40);
         self.control_stack.push(ControlFrame::If);
-        self.emit_trap(0, span.line, span.col);
+        self.emit_trap(msg_ptr, line, col);
         self.code.push(0x0B);
         self.control_stack.pop();
+    }
+
+    fn local_op(&mut self, op: u8, idx: u32) {
+        self.code.push(op);
+        write_u32(self.code, idx);
+    }
+
+    /// Consume un `i64` y deja el `i32` que vale lo mismo, o se detiene si no cabe.
+    fn emit_narrow(&mut self, span: crate::span::Span) {
+        let wide = self.alloc_scratch(Type::I64);
+        self.local_op(0x22, wide);
+        self.local_op(0x20, wide);
+        // i32.wrap_i64, i64.extend_i32_s, i64.ne
+        self.code.extend_from_slice(&[0xA7, 0xAC, 0x52]);
+        self.emit_trap_if(OVERFLOW_MSG, span.line, span.col);
+        self.local_op(0x20, wide);
+        self.code.push(0xA7);
+    }
+
+    /// Operando de una cuenta de `int`, que se hace en 64 bits.
+    fn emit_widened(&mut self, e: &TypedExpr) {
+        if let TypedExprKind::I32Const(v) = e.kind {
+            self.code.push(0x42);
+            write_i64(self.code, i64::from(v));
+        } else {
+            self.emit_expr(e);
+            self.code.push(0xAC);
+        }
+    }
+
+    /// `+`, `-` y `*` de enteros, que se detienen si el resultado no cabe. Sin `lhs` es `0 - rhs`.
+    fn emit_checked_arith(&mut self, op: BinaryOp, ty: &Type, lhs: Option<&TypedExpr>, rhs: &TypedExpr, span: crate::span::Span) {
+        if *ty == Type::I32 {
+            match lhs {
+                Some(l) => self.emit_widened(l),
+                None => self.code.extend_from_slice(&[0x42, 0x00]),
+            }
+            self.emit_widened(rhs);
+            self.emit_binary_opcode(op, &Type::I64);
+            self.emit_narrow(span);
+            return;
+        }
+        let (a, b, r) = (
+            self.alloc_scratch(Type::I64),
+            self.alloc_scratch(Type::I64),
+            self.alloc_scratch(Type::I64),
+        );
+        match lhs {
+            Some(l) => self.emit_expr(l),
+            None => self.code.extend_from_slice(&[0x42, 0x00]),
+        }
+        self.local_op(0x21, a);
+        self.emit_expr(rhs);
+        self.local_op(0x21, b);
+        self.local_op(0x20, a);
+        self.local_op(0x20, b);
+        self.emit_binary_opcode(op, ty);
+        self.local_op(0x21, r);
+        if op == BinaryOp::Mul {
+            // `a == 0` no desborda; `-1 * min` se mira aparte porque `min / -1` se detiene.
+            self.local_op(0x20, a);
+            self.code.extend_from_slice(&[0x50, 0x04, 0x7F, 0x41, 0x00, 0x05]);
+            self.local_op(0x20, a);
+            self.code.extend_from_slice(&[0x42, 0x7F, 0x51, 0x04, 0x7F]);
+            self.local_op(0x20, b);
+            self.code.push(0x42);
+            write_i64(self.code, i64::MIN);
+            self.code.extend_from_slice(&[0x51, 0x05]);
+            self.local_op(0x20, r);
+            self.local_op(0x20, a);
+            self.code.push(0x7F); // i64.div_s
+            self.local_op(0x20, b);
+            self.code.extend_from_slice(&[0x52, 0x0B, 0x0B]);
+        } else {
+            // Desborda si el signo del resultado no es posible con los de `a` y `b`:
+            // `(a ^ r) & (b ^ r) < 0` al sumar y `(a ^ r) & (a ^ b) < 0` al restar.
+            self.local_op(0x20, a);
+            self.local_op(0x20, r);
+            self.code.push(0x85); // i64.xor
+            self.local_op(0x20, if op == BinaryOp::Add { r } else { a });
+            self.local_op(0x20, b);
+            self.code.extend_from_slice(&[0x85, 0x83, 0x42, 0x00, 0x53]);
+        }
+        self.emit_trap_if(OVERFLOW_MSG, span.line, span.col);
+        self.local_op(0x20, r);
     }
 
     fn emit_expr(&mut self, expr: &TypedExpr) {
@@ -1333,18 +1422,7 @@ impl<'a> FuncEmitter<'a> {
                     self.code.push(0x45);
                 }
                 UnaryOp::Neg => match inner.ty {
-                    Type::I32 => {
-                        self.code.push(0x41);
-                        write_i32(self.code, 0);
-                        self.emit_expr(inner);
-                        self.code.push(0x6B);
-                    }
-                    Type::I64 => {
-                        self.code.push(0x42);
-                        write_i64(self.code, 0);
-                        self.emit_expr(inner);
-                        self.code.push(0x7D);
-                    }
+                    Type::I32 | Type::I64 => self.emit_checked_arith(BinaryOp::Sub, &inner.ty, None, inner, expr.span),
                     Type::F32 => {
                         self.emit_expr(inner);
                         self.code.push(0x8C);
@@ -1388,6 +1466,10 @@ impl<'a> FuncEmitter<'a> {
                     self.control_stack.pop();
                     return;
                 }
+                if checked_arith(*op, operand_ty) {
+                    self.emit_checked_arith(*op, operand_ty, Some(lhs), rhs, expr.span);
+                    return;
+                }
                 self.emit_expr(lhs);
                 self.emit_expr(rhs);
                 self.emit_binary_opcode(*op, operand_ty);
@@ -1413,7 +1495,11 @@ impl<'a> FuncEmitter<'a> {
                 to,
             } => {
                 self.emit_expr(inner);
-                self.emit_cast_opcode(from, to);
+                if (from, to) == (&Type::I64, &Type::I32) {
+                    self.emit_narrow(expr.span);
+                } else {
+                    self.emit_cast_opcode(from, to);
+                }
             }
             TypedExprKind::Call { func_idx, args } => {
                 for a in args {
@@ -1559,9 +1645,7 @@ impl<'a> FuncEmitter<'a> {
                 self.code.push(0x21);
                 write_u32(self.code, idx_loc);
 
-                if !self.release {
-                    self.emit_bounds_check(list_loc, idx_loc, expr.span);
-                }
+                self.emit_bounds_check(list_loc, idx_loc, expr.span);
 
                 let elem_bytes = if elem_ty.is_64bit() { 8i32 } else { 4i32 };
                 // addr = data_ptr + idx * elem_bytes
@@ -1625,16 +1709,9 @@ impl<'a> FuncEmitter<'a> {
                 line,
                 col,
             } => {
-                if !self.release {
-                    self.emit_expr(cond);
-                    self.code.push(0x45); // i32.eqz
-                    self.code.push(0x04);
-                    self.code.push(0x40);
-                    self.control_stack.push(ControlFrame::If);
-                    self.emit_trap(*msg_ptr, *line, *col);
-                    self.code.push(0x0B);
-                    self.control_stack.pop();
-                }
+                self.emit_expr(cond);
+                self.code.push(0x45); // i32.eqz
+                self.emit_trap_if(*msg_ptr, *line, *col);
             }
             TypedExprKind::Panic { msg_ptr, line, col } => {
                 self.emit_trap(*msg_ptr, *line, *col);
@@ -1950,6 +2027,34 @@ impl<'a> FuncEmitter<'a> {
                 write_i32(self.code, -1);
                 self.code.push(0x47); // i32.ne
             }
+            Intrinsic::StrNew => {
+                let (n, p) = (self.alloc_scratch(Type::I32), self.alloc_scratch(Type::I32));
+                self.emit_expr(&args[0]);
+                self.code.push(0x22);
+                write_u32(self.code, n);
+                self.code.extend_from_slice(&[0x41, 0x04, 0x6A, 0x10]);
+                write_u32(self.code, self.layout.fn_alloc.unwrap());
+                self.code.push(0x22);
+                write_u32(self.code, p);
+                self.code.push(0x20);
+                write_u32(self.code, n);
+                self.code.extend_from_slice(&[0x36, 0x02, 0x00, 0x20]);
+                write_u32(self.code, p);
+            }
+            Intrinsic::StrPut => {
+                let src = self.alloc_scratch(Type::I32);
+                self.emit_expr(&args[0]);
+                self.emit_expr(&args[1]);
+                self.code.extend_from_slice(&[0x6A, 0x41, 0x04, 0x6A]);
+                self.emit_expr(&args[2]);
+                self.code.push(0x22);
+                write_u32(self.code, src);
+                self.code.extend_from_slice(&[0x41, 0x04, 0x6A, 0x20]);
+                write_u32(self.code, src);
+                self.code.extend_from_slice(&[0x28, 0x02, 0x00, 0x10]);
+                write_u32(self.code, self.layout.fn_memcpy.unwrap());
+            }
+            Intrinsic::StrConcat => unreachable!("sema.rs lo baja a una función"),
             Intrinsic::StrStartsWith => {
                 self.emit_expr(&args[0]);
                 self.emit_expr(&args[1]);
@@ -2153,9 +2258,7 @@ impl<'a> FuncEmitter<'a> {
                 self.emit_expr(&args[2]);
                 self.code.push(0x21);
                 write_u32(self.code, val_loc);
-                if !self.release {
-                    self.emit_bounds_check(list_loc, idx_loc, span);
-                }
+                self.emit_bounds_check(list_loc, idx_loc, span);
                 let elem_bytes = if elem_ty.is_64bit() { 8i32 } else { 4i32 };
                 // addr = data_ptr + idx * elem_bytes
                 self.code.push(0x20);

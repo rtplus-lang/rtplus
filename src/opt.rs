@@ -85,12 +85,12 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
         TypedExprKind::Unary { op, expr: inner } => {
             count += fold_expr(inner);
             match (*op, &inner.kind) {
-                (UnaryOp::Neg, TypedExprKind::I32Const(v)) => {
-                    expr.kind = TypedExprKind::I32Const(v.wrapping_neg());
+                (UnaryOp::Neg, TypedExprKind::I32Const(v)) if *v != i32::MIN => {
+                    expr.kind = TypedExprKind::I32Const(-*v);
                     count += 1;
                 }
-                (UnaryOp::Neg, TypedExprKind::I64Const(v)) => {
-                    expr.kind = TypedExprKind::I64Const(v.wrapping_neg());
+                (UnaryOp::Neg, TypedExprKind::I64Const(v)) if *v != i64::MIN => {
+                    expr.kind = TypedExprKind::I64Const(-*v);
                     count += 1;
                 }
                 (UnaryOp::Neg, TypedExprKind::F64Const(v)) => {
@@ -117,10 +117,10 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
                     (&lhs.kind, &rhs.kind)
                 {
                     let res = match op {
-                        BinaryOp::Add => Some(a.wrapping_add(*b)),
-                        BinaryOp::Sub => Some(a.wrapping_sub(*b)),
-                        BinaryOp::Mul => Some(a.wrapping_mul(*b)),
-                        BinaryOp::Div if *b != 0 => Some(a.wrapping_div(*b)),
+                        BinaryOp::Add => a.checked_add(*b),
+                        BinaryOp::Sub => a.checked_sub(*b),
+                        BinaryOp::Mul => a.checked_mul(*b),
+                        BinaryOp::Div => a.checked_div(*b),
                         BinaryOp::Mod if *b != 0 => Some(a.wrapping_rem(*b)),
                         BinaryOp::Eq => Some(i32::from(a == b)),
                         BinaryOp::NotEq => Some(i32::from(a != b)),
@@ -179,10 +179,10 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
                     (&lhs.kind, &rhs.kind)
                 {
                     match op {
-                        BinaryOp::Add => { expr.kind = TypedExprKind::I64Const(a.wrapping_add(*b)); count += 1; }
-                        BinaryOp::Sub => { expr.kind = TypedExprKind::I64Const(a.wrapping_sub(*b)); count += 1; }
-                        BinaryOp::Mul => { expr.kind = TypedExprKind::I64Const(a.wrapping_mul(*b)); count += 1; }
-                        BinaryOp::Div if *b != 0 => { expr.kind = TypedExprKind::I64Const(a.wrapping_div(*b)); count += 1; }
+                        BinaryOp::Add => if let Some(v) = a.checked_add(*b) { expr.kind = TypedExprKind::I64Const(v); count += 1; }
+                        BinaryOp::Sub => if let Some(v) = a.checked_sub(*b) { expr.kind = TypedExprKind::I64Const(v); count += 1; }
+                        BinaryOp::Mul => if let Some(v) = a.checked_mul(*b) { expr.kind = TypedExprKind::I64Const(v); count += 1; }
+                        BinaryOp::Div => if let Some(v) = a.checked_div(*b) { expr.kind = TypedExprKind::I64Const(v); count += 1; }
                         BinaryOp::Mod if *b != 0 => { expr.kind = TypedExprKind::I64Const(a.wrapping_rem(*b)); count += 1; }
                         BinaryOp::BitAnd => { expr.kind = TypedExprKind::I64Const(a & b); count += 1; }
                         BinaryOp::BitOr => { expr.kind = TypedExprKind::I64Const(a | b); count += 1; }

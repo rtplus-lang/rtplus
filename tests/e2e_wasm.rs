@@ -2966,7 +2966,7 @@ assert.equal(e.set_grow(), 9, "set_at tras reubicar la lista");
 assert.equal(e.lambdas(), 19, "tabla reindexada");
 assert.equal(e.void_tail(), 1, "valor descartado al integrar");
 assert.equal(e.diverge(), 1297, "ramas que terminan en return");
-if (!{release}) for (const i of [2, -1]) assert.throws(() => e.set_out(i), /trap/, "set_at " + i);
+if (!{release} || {tag:?} === "wasm") for (const i of [2, -1]) assert.throws(() => e.set_out(i), /trap/, "set_at " + i);
 console.log("FIXES_OK");
 "#,
                 mjs = dir.join("f.mjs").to_string_lossy(),
@@ -4683,4 +4683,160 @@ fn e2e_unused_business_modules_add_no_bridge_code() {
     for name in ["file_upload", "keepFiles", "page_style", "page_report", "PluralRules"] {
         assert!(!js.contains(name), "{name}");
     }
+}
+
+#[test]
+fn e2e_silent_failures_stop_the_program_also_in_release() {
+    let src = r#"module s
+export fn at(i: int) -> int { let xs = [10, 20, 30] xs[i] }
+export fn put(i: int) -> int { let xs = [1, 2, 3] let ys = [7, 8, 9] set_at(xs, i, 0) ys[0] + ys[1] + ys[2] }
+export fn positive(x: int) -> int { assert(x > 0, "debe ser positivo") x }
+export fn add(a: int, b: int) -> int { a + b }
+export fn sub(a: int, b: int) -> int { a - b }
+export fn mul(a: int, b: int) -> int { a * b }
+export fn neg(a: int) -> int { -a }
+export fn folded() -> int { 2147483647 + 1 }
+export fn add64(a: i64, b: i64) -> i64 { a + b }
+export fn sub64(a: i64, b: i64) -> i64 { a - b }
+export fn mul64(a: i64, b: i64) -> i64 { a * b }
+export fn neg64(a: i64) -> i64 { -a }
+export fn narrow(a: i64) -> int { a as int }
+"#;
+    for release in [false, true] {
+        let opts = CompileOptions { release, ..CompileOptions::default() };
+        let out = rtplus::compile_source_with_options("s.rt", src, &opts).unwrap();
+        let dir = temp_dir("silent");
+        fs::write(dir.join("s.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("s.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports;
+assert.equal(e.at(2), 30);
+assert.equal(e.put(2), 24);
+for (const i of [3, -1, 1e6]) {{
+  assert.throws(() => e.at(i), /trap at 2:\d+/);
+  assert.throws(() => e.put(i), /trap at 3:\d+/);
+}}
+assert.equal(e.positive(1), 1);
+assert.throws(() => e.positive(0), /debe ser positivo/);
+const over = /integer overflow/, [lo, hi] = [-(2 ** 31), 2 ** 31 - 1], [min, max] = [-(2n ** 63n), 2n ** 63n - 1n];
+const same = [[e.add, hi - 1, 1, hi], [e.sub, lo + 1, 1, lo], [e.mul, 46340, 46340, 2147395600], [e.mul, lo, 1, lo],
+  [e.add64, max - 1n, 1n, max], [e.sub64, -1n, max, min], [e.mul64, min, 1n, min], [e.mul64, 0n, min, 0n], [e.mul64, -1n, max, -max],
+  [e.mul64, 3037000499n, 3037000499n, 9223372030926249001n]];
+for (const [f, a, b, r] of same) assert.equal(f(a, b), r);
+const stops = [[e.add, hi, 1], [e.add, lo, -1], [e.sub, lo, 1], [e.sub, 0, lo], [e.mul, 46341, 46341], [e.mul, lo, -1], [e.neg, lo], [e.folded],
+  [e.add64, max, 1n], [e.add64, min, -1n], [e.sub64, min, 1n], [e.sub64, 0n, min], [e.mul64, -1n, min], [e.mul64, min, -1n],
+  [e.mul64, 3037000500n, 3037000500n], [e.neg64, min], [e.narrow, 2n ** 31n], [e.narrow, 2n ** 32n], [e.narrow, -(2n ** 31n) - 1n]];
+stops.forEach(([f, ...a], i) => assert.throws(() => f(...a), over, `caso ${{i}}`));
+assert.equal(e.neg(5), -5);
+assert.equal(e.neg64(max), -max);
+assert.equal(e.narrow(-(2n ** 31n)), lo);
+console.log("STOP_OK");
+"#,
+            mjs = dir.join("s.mjs").to_string_lossy(),
+            wasm = dir.join("s.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "STOP_OK", "release={}", release);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Un módulo que solo hace cuentas sigue cargándose sin imports.
+    let pure = rtplus::compile_source("p.rt", "module p\nexport fn f(a: int) -> int { a * 3 }\n").unwrap();
+    assert!(!pure.wat_text.contains("(import"), "{}", pure.wat_text);
+
+    for bad in ["const A: int = 2147483647 + 1", "const A: int = 65536 * 65536", "const B: i64 = 4294967296\nconst A: int = B as int"] {
+        let err = rtplus::compile_source("c.rt", &format!("module c\n{bad}\nexport fn f() -> int {{ A }}\n")).err().unwrap();
+        assert!(err.contains("se sale del rango"), "{bad}:\n{err}");
+    }
+}
+
+#[test]
+fn e2e_json_keeps_decimals_and_writes_in_linear_memory() {
+    let src = r#"module j
+import "std/json"
+import "std/text"
+export fn back(s: str) -> str { match json_parse(s) { Ok(j) => json_stringify(j), Err(e) => "ERR " + e, } }
+export fn join(n: int) -> str {
+    let xs: [str] = []
+    let mut i = 0
+    while i < n { push(xs, "${i}") i = i + 1 }
+    str_join(xs, ", ") + "|" + str_concat(xs) + "|" + str_concat([])
+}
+"#;
+    for target in [Target::Wasm, Target::WasmGc] {
+        let dir = temp_dir("json_exact");
+        let path = dir.join("j.rt");
+        fs::write(&path, src).unwrap();
+        let opts = CompileOptions { target, ..CompileOptions::default() };
+        let out = rtplus::compile_file_with_options(&path, &opts).unwrap();
+        fs::write(dir.join("j.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("j.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const m = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})));
+const back = (s) => m.readStr(m.exports.back(m.writeStr(s)));
+for (const x of [0.00004, 19.4326077, -99.1332083, 0.1, 1e-7, 1.5e300, 5e-324, 123456789.123456789, -0.5]) {{
+  assert.equal(back(JSON.stringify([x])), JSON.stringify([x]));
+}}
+for (const v of ["", "a\"b\\c\n\t\r\u0001ñ😀", "\n", {{ "": [], b: {{}}, "c\"": [null, true, false, -1, 9007199254740993] }}]) {{
+  assert.equal(back(JSON.stringify(v)), JSON.stringify(v));
+}}
+assert.equal(m.readStr(m.exports.join(3)), "0, 1, 2|012|");
+assert.equal(m.readStr(m.exports.join(0)), "||");
+const rows = JSON.stringify(Array.from({{ length: 20000 }}, (_, id) => ({{ id, cliente: `Cliente ${{id}}`, peso: 1.25 }})));
+assert.equal(back(rows), rows);
+const mb = m.memory.buffer.byteLength / 2 ** 20;
+assert.ok(mb < 100, `${{mb}} MB`);
+console.log("JSON_OK");
+"#,
+            mjs = dir.join("j.mjs").to_string_lossy(),
+            wasm = dir.join("j.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "JSON_OK", "{:?}", target);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn e2e_attributes_that_run_code_are_refused() {
+    let src = r#"module a
+import rt.dom_create(tag: str) -> int
+export fn set(k: str, v: str) { let h = dom_create("a") cmd_set_attr(h, k, v) cmd_flush() }
+"#;
+    let dir = temp_dir("attrs");
+    let out = rtplus::compile_source("a.rt", src).unwrap();
+    fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
+    fs::write(dir.join("a.mjs"), &out.js_bridge).unwrap();
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+let last, errors = 0;
+const document = {{ createElement: () => (last = {{ attrs: {{}}, setAttribute(k, v) {{ this.attrs[k] = v; }}, removeAttribute(k) {{ delete this.attrs[k]; }} }}) }};
+const m = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, console: {{ log() {{}}, error() {{ errors++; }} }} }});
+const set = (k, v) => {{ m.exports.set(m.writeStr(k), m.writeStr(v)); return last.attrs[k]; }};
+for (const [k, v] of [["href", "javascript:alert(1)"], ["href", " \u0001JaVa\n\tScript:alert(1)"], ["formaction", "javascript:x"],
+  ["onclick", "x()"], ["ONERROR", "x()"], ["srcdoc", "<script>x()</script>"]]) {{
+  assert.equal(set(k, v), undefined, k + "=" + v);
+}}
+assert.equal(errors, 6);
+for (const [k, v] of [["href", "/ventas?q=javascript:"], ["href", "https://a.mx"], ["href", "mailto:a@b.mx"], ["href", "data:text/csv,a"],
+  ["title", "Curso de JavaScript: nivel 1"], ["data-on", "1"], ["src", "data:image/png;base64,AA"]]) {{
+  assert.equal(set(k, v), v);
+}}
+assert.equal(errors, 6);
+console.log("ATTR_OK");
+"#,
+        mjs = dir.join("a.mjs").to_string_lossy(),
+        wasm = dir.join("a.wasm").to_string_lossy(),
+    );
+    assert_eq!(run_node(&script), "ATTR_OK");
+    let _ = fs::remove_dir_all(&dir);
 }

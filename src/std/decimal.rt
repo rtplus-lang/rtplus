@@ -19,12 +19,12 @@ fn dec_int(n: int) -> Decimal {
 }
 
 fn dec_times(a: i64, b: i64) -> i64 {
-    let r = a * b
-    let min: i64 = -9223372036854775807 - 1
-    if a != 0 and ((a == -1 and b == min) or (b == -1 and a == min) or r / a != b) {
+    let max: i64 = 9223372036854775807
+    let min = -max - 1
+    if (b > 0 and (a > max / b or a < min / b)) or (b < -1 and (a < max / b or a > min / b)) or (b == -1 and a == min) {
         panic("el decimal es demasiado grande")
     }
-    r
+    a * b
 }
 
 fn dec_pow10(n: int) -> i64 {
@@ -43,11 +43,11 @@ fn dec_widen(a: Decimal, scale: int) -> Decimal {
 }
 
 fn dec_plus(a: i64, b: i64) -> i64 {
-    let r = a + b
-    if (a > 0 and b > 0 and r <= 0) or (a < 0 and b < 0 and r >= 0) {
+    let max: i64 = 9223372036854775807
+    if (b > 0 and a > max - b) or (b < 0 and a < -max - 1 - b) {
         panic("el decimal es demasiado grande")
     }
-    r
+    a + b
 }
 
 fn dec_add(a: Decimal, b: Decimal) -> Decimal {

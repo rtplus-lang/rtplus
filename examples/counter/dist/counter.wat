@@ -13,6 +13,7 @@
   (export "on_reset" (func $on_reset))
   (export "init" (func $init))
   (func $fib (;3;) (type 1) (param $n i32) (result i32)
+    (local i64) (local i64) (local i64)
     local.get $n
     i32.const 1
     i32.le_s
@@ -21,14 +22,48 @@
     else
       block (result i32)
         local.get $n
-        i32.const 1
-        i32.sub
+        i64.extend_i32_s
+        i64.const 1
+        i64.sub
+        local.tee 1
+        local.get 1
+        i32.wrap_i64
+        i64.extend_i32_s
+        i64.ne
+        if
+          unreachable
+        end
+        local.get 1
+        i32.wrap_i64
         call $fib
+        i64.extend_i32_s
         local.get $n
-        i32.const 2
-        i32.sub
+        i64.extend_i32_s
+        i64.const 2
+        i64.sub
+        local.tee 2
+        local.get 2
+        i32.wrap_i64
+        i64.extend_i32_s
+        i64.ne
+        if
+          unreachable
+        end
+        local.get 2
+        i32.wrap_i64
         call $fib
-        i32.add
+        i64.extend_i32_s
+        i64.add
+        local.tee 3
+        local.get 3
+        i32.wrap_i64
+        i64.extend_i32_s
+        i64.ne
+        if
+          unreachable
+        end
+        local.get 3
+        i32.wrap_i64
       end
     end
   )
@@ -42,9 +77,21 @@
     return_call $dom_set_int
   )
   (func $on_increment (;5;) (type 2)
+    (local i64)
     global.get $count
-    i32.const 1
-    i32.add
+    i64.extend_i32_s
+    i64.const 1
+    i64.add
+    local.tee 0
+    local.get 0
+    i32.wrap_i64
+    i64.extend_i32_s
+    i64.ne
+    if
+      unreachable
+    end
+    local.get 0
+    i32.wrap_i64
     global.set $count
     return_call $render
   )

@@ -106,7 +106,7 @@ fn api_try(api: Api, method: str, path: str, body: str, left: int, wait: int, ca
         if busy and left > 0 {
             let _t = time_set_timeout(wait, || {
                 if not call.dead[0] {
-                    api_try(api, method, path, body, left - 1, wait * 2, call, on_done)
+                    api_try(api, method, path, body, left - 1, if wait > 60000 { wait } else { wait * 2 }, call, on_done)
                 }
             })
         } else {

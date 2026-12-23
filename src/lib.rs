@@ -161,7 +161,7 @@ fn compile_loaded(
     }
 
     let opt_stats = opt::optimize_module(&mut tmod, options.dce);
-    let needs = RuntimeNeeds::analyze(&tmod, options.release);
+    let needs = RuntimeNeeds::analyze(&tmod);
     let js_bridge = codegen::js_bridge::generate_with_options(&tmod, options);
     let dts_text = codegen::dts::generate(&tmod, options);
 

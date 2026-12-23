@@ -110,7 +110,11 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
-**«rt+ trap at 12:5».** Falló un `assert`, se ejecutó un `panic` o se usó un índice fuera de la lista (`bounds/assert trap`). Los números son la línea y la columna.
+**«rt+ trap at 12:5».** Falló un `assert`, se ejecutó un `panic` o se usó un índice fuera de la lista (`bounds/assert trap`) o un entero se salió de su rango (`integer overflow`). Los números son la línea y la columna. También ocurre con `--release`.
+
+**«unreachable».** En un módulo que solo hace cuentas y no usa listas, `assert` ni `panic`, un entero que se sale de su rango da este error sin línea. Así el `.wasm` sigue cargándose sin el puente.
+
+**«atributo href no permitido».** Un enlace `javascript:`, un atributo que empieza por `on` o un `srcdoc` ejecutarían código, así que RT+ no los pone. Usa `ui_btn` o las funciones `ui_on_*`.
 
 **Una petición a `/api/...` da 404 o 502 con `rtplus dev`.** Con 404, falta indicar tu servidor en `rt.toml`. Con 502, tu servidor no responde. Mira [Conectar con tu API](05-comandos.md#conectar-con-tu-api).
 
@@ -174,10 +178,12 @@ Es el modo más reciente. Con la versión actual del código, los ejemplos del r
 ### JSON y números
 
 - `int` va de -2 147 483 648 a 2 147 483 647. Fuera de ese rango, `str_to_int` devuelve `None`. `json_parse` lee esos enteros como `Json::Big`, con `json_as_i64`; `json_as_int` devuelve `None`. Más allá de unos 9,2 × 10¹⁸, da `Err` para todo el documento: envía esos números como texto.
-- Al convertir un decimal en texto se conservan cuatro decimales. Afecta a `float_to_str`, a `"${x}"` y a `json_stringify`. A partir de unos 9,2 × 10¹⁸ se escribe con exponente, como `1.5e+20`.
+- Si `+`, `-`, `*` o el cambio de signo se salen del rango de `int` o de `i64`, el programa se detiene. Lo mismo ocurre con `n as int` si `n` es un `i64` que no cabe. Para sumas grandes usa `i64`; para mezclar bits, calcula en `i64` y recorta con `%` o `&`. En una constante, es un error de compilación.
+- Al convertir un decimal en texto con `float_to_str` o `"${x}"` se conservan cuatro decimales. A partir de unos 9,2 × 10¹⁸ se escribe con exponente, como `1.5e+20`.
 - Un decimal que no es un número se escribe `NaN`, y uno infinito, `Infinity`. En JSON los dos se escriben `null`.
+- `json_stringify` escribe todas las cifras del decimal y `json_parse` las recupera iguales. Un decimal sin parte fraccionaria, como `3.0`, se escribe `3` y se lee como entero; `json_as_float` acepta los dos.
 - `json_parse` lee `1e5` como decimal. Los números que JSON no admite, como `007` o `1.`, dan `Err`.
-- Leer un decimal de más de 15 cifras o con un exponente muy grande puede variar en la última cifra.
+- Con `str_to_float`, leer un decimal de más de 15 cifras o con un exponente muy grande puede variar en la última cifra.
 - `json_parse` devuelve `Err` si un texto lleva un escape que JSON no admite, como `\x`.
 
 ### Texto
@@ -203,9 +209,10 @@ Una lista larga se recorre entera, así que comparar cuesta más cuantos más da
 
 ### Diferencias con `--release`
 
-- Los `assert` no se comprueban.
-- Un índice fuera de una lista no detiene el programa: `xs[i]` devuelve un valor incorrecto y `set_at` puede estropear otros datos. Comprueba `i < len(xs)` si el índice puede no existir.
-- Un `panic` detiene el programa, pero sin mensaje ni línea.
+- Los archivos son más pequeños: faltan los nombres de las funciones, que solo sirven para depurar.
+- La opción `debug` del puente no hace nada.
+
+Los `assert`, los índices de las listas y los enteros se comprueban siempre, con mensaje y línea. Solo con `--target wasm-gc`, que es experimental, `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
 
 ### Otros
 

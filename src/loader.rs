@@ -798,6 +798,9 @@ pub fn app_run<M, G>(
 "#;
 
 const STD_JSON_SRC: &str = r#"
+import rt.text_float(x: float) -> str
+import rt.text_to_float(s: str) -> float
+
 struct JsonEntry {
     key: str,
     val: Json,
@@ -851,58 +854,68 @@ fn json_hex4(s: str, pos: int) -> int {
     v
 }
 
-fn json_escape(s: str) -> str {
+fn json_write_str(s: str, out: [str]) {
     let n = str_len(s)
-    let mut out = "\""
+    push(out, "\"")
     // Lo que no necesita escape se copia por tramos: `from` es donde empieza el actual.
     let mut from = 0
     let mut i = 0
     while i < n {
         let b = str_byte(s, i)
         if b < 32 or b == 34 or b == 92 {
-            let esc = if b == 34 { "\\\"" }
+            push(out, str_slice(s, from, i))
+            push(out, if b == 34 { "\\\"" }
                 else if b == 92 { "\\\\" }
                 else if b == 10 { "\\n" }
                 else if b == 9 { "\\t" }
                 else if b == 13 { "\\r" }
-                else { "\\u00" + json_hex_digit(b / 16) + json_hex_digit(b % 16) }
-            out = out + str_slice(s, from, i) + esc
+                else { "\\u00" + json_hex_digit(b / 16) + json_hex_digit(b % 16) })
             from = i + 1
         }
         i = i + 1
     }
-    out + str_slice(s, from, n) + "\""
+    push(out, if from == 0 { s } else { str_slice(s, from, n) })
+    push(out, "\"")
 }
 
 fn json_stringify(j: Json) -> str {
+    let out: [str] = []
+    json_write(j, out)
+    str_concat(out)
+}
+
+// Añade a `out` los trozos del texto. Unirlos al final evita copiar lo ya escrito en cada paso.
+fn json_write(j: Json, out: [str]) {
     match j {
-        Json::Null => "null",
-        Json::Bool(b) => if b { "true" } else { "false" },
-        Json::Num(n) => int_to_str(n),
-        Json::Big(n) => "${n}",
+        Json::Null => push(out, "null"),
+        Json::Bool(b) => push(out, if b { "true" } else { "false" }),
+        Json::Num(n) => push(out, int_to_str(n)),
+        Json::Big(n) => push(out, "${n}"),
         // JSON no tiene NaN ni infinitos: se escriben como `null`, igual que en JavaScript.
-        Json::Float(x) => if x - x == 0.0 { float_to_str(x) } else { "null" },
-        Json::Str(s) => json_escape(s),
+        Json::Float(x) => push(out, if x - x == 0.0 { text_float(x) } else { "null" }),
+        Json::Str(s) => json_write_str(s, out),
         Json::Arr(xs) => {
-            let mut out = "["
+            push(out, "[")
             let mut i = 0
             while i < len(xs) {
-                if i > 0 { out = out + "," }
-                out = out + json_stringify(xs[i])
+                if i > 0 { push(out, ",") }
+                json_write(xs[i], out)
                 i = i + 1
             }
-            out + "]"
+            push(out, "]")
         },
         Json::Obj(entries) => {
-            let mut out = "{"
+            push(out, "{")
             let mut i = 0
             while i < len(entries) {
-                if i > 0 { out = out + "," }
+                if i > 0 { push(out, ",") }
                 let e = entries[i]
-                out = out + json_escape(e.key) + ":" + json_stringify(e.val)
+                json_write_str(e.key, out)
+                push(out, ":")
+                json_write(e.val, out)
                 i = i + 1
             }
-            out + "}"
+            push(out, "}")
         },
     }
 }
@@ -932,13 +945,16 @@ fn json_ok(val: Json, pos: int) -> JsonRes {
 fn json_parse_str_raw(s: str, start_pos: int) -> JsonRes {
     let n = str_len(s)
     let mut i = start_pos + 1
-    let mut out = ""
+    let out: [str] = []
     // Lo que no lleva escape se copia por tramos: `from` es donde empieza el actual.
     let mut from = i
     while i < n {
         let b = str_byte(s, i)
         if b == 34 {
-            return json_ok(Json::Str(out + str_slice(s, from, i)), i + 1)
+            let last = str_slice(s, from, i)
+            if len(out) == 0 { return json_ok(Json::Str(last), i + 1) }
+            push(out, last)
+            return json_ok(Json::Str(str_concat(out)), i + 1)
         }
         if b == 92 {
             let at = i
@@ -968,7 +984,8 @@ fn json_parse_str_raw(s: str, start_pos: int) -> JsonRes {
                 }
             }
             else { return json_err(i, "escape desconocido en cadena JSON") }
-            out = out + str_slice(s, from, at) + char_to_str(c)
+            push(out, str_slice(s, from, at))
+            push(out, char_to_str(c))
             from = i + 1
         }
         i = i + 1
@@ -1039,10 +1056,7 @@ fn json_parse_num(s: str, start_pos: int) -> JsonRes {
     }
     let raw = str_slice(s, start_pos, i)
     if is_float {
-        match str_to_float(raw) {
-            Some(x) => json_ok(Json::Float(x), i),
-            None => json_err(start_pos, "flotante JSON inválido"),
-        }
+        json_ok(Json::Float(text_to_float(raw)), i)
     } else {
         match str_to_int(raw) {
             Some(num) => json_ok(Json::Num(num), i),
@@ -1501,18 +1515,12 @@ pub fn str_split(s: str, sep: str) -> [str] {
 
 // Une por mitades: con muchas partes, ir añadiendo al final copiaría todo cada vez.
 pub fn str_join(parts: [str], sep: str) -> str {
-    str_join_part(parts, sep, 0, len(parts))
-}
-
-fn str_join_part(parts: [str], sep: str, from: int, to: int) -> str {
-    if to <= from {
-        ""
-    } else if to - from == 1 {
-        parts[from]
-    } else {
-        let mid = (from + to) / 2
-        str_join_part(parts, sep, from, mid) + sep + str_join_part(parts, sep, mid, to)
+    let out: [str] = []
+    for p in parts {
+        if len(out) > 0 { push(out, sep) }
+        push(out, p)
     }
+    str_concat(out)
 }
 
 // Cambia todas las apariciones.

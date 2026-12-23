@@ -331,7 +331,7 @@ Las funciones `cmd_*` agrupan varios cambios y los aplican juntos. No necesitan 
 |---|---|
 | `cmd_set_text(h, texto)`, `cmd_set_int(h, n)`, `cmd_set_html(h, html)` | Cambian el contenido |
 | `cmd_add_class(h, clase)`, `cmd_remove_class(h, clase)` | Cambian las clases |
-| `cmd_set_attr(h, nombre, valor)`, `cmd_remove_attr(h, nombre)` | Cambian los atributos |
+| `cmd_set_attr(h, nombre, valor)`, `cmd_remove_attr(h, nombre)` | Cambian los atributos. No pone los que ejecutan código, como `onclick` o un enlace `javascript:` |
 | `cmd_set_prop_value(h, valor)` | Cambia el valor de un campo |
 | `cmd_set_style(h, propiedad, valor)` | Cambia un estilo |
 | `cmd_clear(h)` | Vacía el elemento |
@@ -862,6 +862,7 @@ Disponibles siempre, sin `import`. También puedes insertar valores en un texto 
 | `str_slice(s, desde, hasta)` | Fragmento, por posiciones en bytes |
 | `str_index_of(s, buscado)` | Posición, o `-1` |
 | `str_contains(s, buscado)`, `str_starts_with(s, inicio)` | `bool` |
+| `str_concat(textos)` | Une una lista `[str]`. Con muchos trozos es mucho más rápido y usa menos memoria que `+` en un bucle |
 | `str_trim(s)` | Sin espacios en los extremos |
 | `str_to_int(s)`, `str_to_float(s)` | `Option` con el número. `str_to_float` admite exponentes, como `1.5e-3` |
 | `char_to_str(n)` | El carácter Unicode número `n`: `233` da `é` |
@@ -871,10 +872,10 @@ Disponibles siempre, sin `import`. También puedes insertar valores en un texto 
 | Listas | Resultado |
 |---|---|
 | `len(xs)` | Número de elementos |
-| `xs[i]` | Elemento, contando desde 0 |
+| `xs[i]` | Elemento, contando desde 0. Si la posición no existe, detiene el programa |
 | `push(xs, v)` | Añade al final |
 | `pop(xs)` | Quita el último y lo devuelve en un `Option` |
-| `set_at(xs, i, v)` | Reemplaza. Si la posición no existe, detiene el programa, salvo con `--release` |
+| `set_at(xs, i, v)` | Reemplaza. Si la posición no existe, detiene el programa |
 | `remove_at(xs, i)` | Quita el de esa posición; no lo devuelve |
 | `clear_list(xs)` | La vacía |
 

@@ -604,7 +604,7 @@ fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
     for kw in [
         "json", "fn", "let", "mut", "const", "struct", "enum", "match", "if", "else", "while", "for",
         "in", "break", "continue", "return", "pub", "export", "import", "test", "len", "push",
-        "pop", "int_to_str", "float_to_str", "assert",
+        "pop", "int_to_str", "float_to_str", "str_concat", "assert",
     ] {
         items.push(format!("{{\"label\":{},\"kind\":14}}", json_str(kw)));
     }

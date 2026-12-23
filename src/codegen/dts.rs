@@ -29,7 +29,7 @@ fn ts_type(ty: &Type, target: Target) -> &'static str {
 
 /// Genera definiciones TypeScript (`.d.ts`) para el módulo WASM y su puente `.mjs`.
 pub fn generate(module: &TypedModule, options: &CompileOptions) -> String {
-    let needs = RuntimeNeeds::analyze(module, options.release);
+    let needs = RuntimeNeeds::analyze(module);
     let imp_count = module.imports.len() as u32;
     let mut out = String::new();
 

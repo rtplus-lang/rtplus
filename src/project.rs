@@ -523,7 +523,7 @@ const simple = (ok, err) => (r) => r.status >= 200 && r.status < 300
   ? instance.exports.__rt_invoke_str(ok, writeStr(r.body))
   : instance.exports.__rt_invoke_i32(err, r.status);
 const fake = {
-  __rt_trap(msg, line, col) { throw new Error(`${readStr(msg) || "trap"} (línea ${line}:${col})`); },
+  __rt_trap(msg, line, col) { throw new Error(`${msg === -1 ? "un entero se sale del rango" : readStr(msg) || "trap"} (línea ${line}:${col})`); },
   http_get(url, ok, err) { request("GET", readStr(url), "", simple(ok, err)); },
   http_request(m, url, _h, body, ok, err) { request(readStr(m), readStr(url), readStr(body), simple(ok, err)); },
   http_exchange(m, url, _h, body, cb) {

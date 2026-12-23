@@ -1,5 +1,6 @@
 use crate::codegen::gc_linear::GcLayout;
 use crate::codegen::leb128::*;
+use crate::ast::BinaryOp;
 use crate::sema::{
     ExportKind, Intrinsic, TypedBlock, TypedExpr, TypedExprKind, TypedModule, TypedStmt, Type,
 };
@@ -26,6 +27,8 @@ pub struct RuntimeNeeds {
     pub list_remove_4: bool,
     pub list_remove_8: bool,
     pub cmd_buf: bool,
+    /// El programa pone atributos: el puente necesita el filtro de los que ejecutan código.
+    pub set_attr: bool,
     pub trap: bool,
     pub invoke_void: bool,
     pub invoke_i32: bool,
@@ -38,7 +41,7 @@ pub struct RuntimeNeeds {
 }
 
 impl RuntimeNeeds {
-    pub fn analyze(module: &TypedModule, release: bool) -> Self {
+    pub fn analyze(module: &TypedModule) -> Self {
         let mut needs = Self::default();
 
         for imp in &module.imports {
@@ -100,7 +103,7 @@ impl RuntimeNeeds {
         }
 
         for f in &module.funcs {
-            scan_block(&f.body, &mut needs, release);
+            scan_block(&f.body, &mut needs);
         }
 
         if needs.str_trim {
@@ -156,78 +159,83 @@ pub fn exports_take_str(module: &TypedModule) -> bool {
     })
 }
 
-fn scan_block(block: &TypedBlock, needs: &mut RuntimeNeeds, release: bool) {
+fn scan_block(block: &TypedBlock, needs: &mut RuntimeNeeds) {
     for s in &block.stmts {
         match s {
             TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {
-                scan_expr(value, needs, release);
+                scan_expr(value, needs);
             }
             TypedStmt::While { cond, body, .. } => {
-                scan_expr(cond, needs, release);
-                scan_block(body, needs, release);
+                scan_expr(cond, needs);
+                scan_block(body, needs);
             }
             TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => {
-                scan_expr(e, needs, release);
+                scan_expr(e, needs);
             }
             TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
         }
     }
     if let Some(t) = &block.tail {
-        scan_expr(t, needs, release);
+        scan_expr(t, needs);
     }
 }
 
-fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds, release: bool) {
+/// `+`, `-` y `*` entre enteros se detienen si el resultado no cabe.
+pub fn checked_arith(op: BinaryOp, ty: &Type) -> bool {
+    matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) && matches!(ty, Type::I32 | Type::I64)
+}
+
+fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds) {
     match &expr.kind {
+        TypedExprKind::Binary { lhs, rhs, .. } => {
+            scan_expr(lhs, needs);
+            scan_expr(rhs, needs);
+        }
         TypedExprKind::StrConcat { lhs, rhs } => {
             needs.str_concat = true;
-            scan_expr(lhs, needs, release);
-            scan_expr(rhs, needs, release);
+            scan_expr(lhs, needs);
+            scan_expr(rhs, needs);
         }
         TypedExprKind::StrEq { lhs, rhs, .. } => {
             needs.str_eq = true;
-            scan_expr(lhs, needs, release);
-            scan_expr(rhs, needs, release);
+            scan_expr(lhs, needs);
+            scan_expr(rhs, needs);
         }
         TypedExprKind::StructNew { fields, .. } | TypedExprKind::TagNew { fields, .. } => {
             needs.arena = true;
             for (_, _, e) in fields {
-                scan_expr(e, needs, release);
+                scan_expr(e, needs);
             }
         }
         TypedExprKind::ListNew { elems, .. } => {
             needs.arena = true;
             for e in elems {
-                scan_expr(e, needs, release);
+                scan_expr(e, needs);
             }
         }
         TypedExprKind::ListGet { target, index, .. } => {
-            if !release {
-                needs.trap = true;
-            }
-            scan_expr(target, needs, release);
-            scan_expr(index, needs, release);
+            needs.trap = true;
+            scan_expr(target, needs);
+            scan_expr(index, needs);
         }
         TypedExprKind::ClosureNew { captures, .. } => {
             needs.arena = true;
             for (_, _, e) in captures {
-                scan_expr(e, needs, release);
+                scan_expr(e, needs);
             }
         }
         TypedExprKind::Assert { cond, .. } => {
-            if !release {
-                needs.trap = true;
-            }
-            scan_expr(cond, needs, release);
+            needs.trap = true;
+            scan_expr(cond, needs);
         }
         TypedExprKind::Panic { .. } => {
-            if !release {
-                needs.trap = true;
-            }
+            needs.trap = true;
         }
         TypedExprKind::IntrinsicCall { intrinsic, args } => {
             match intrinsic {
                 Intrinsic::StrSlice => needs.str_slice = true,
+                Intrinsic::StrNew => needs.arena = true,
+                Intrinsic::StrPut => needs.memcpy = true,
                 Intrinsic::StrIndexOf | Intrinsic::StrContains => needs.str_index_of = true,
                 Intrinsic::StrStartsWith => needs.str_starts_with = true,
                 Intrinsic::StrTrim => needs.str_trim = true,
@@ -278,9 +286,7 @@ fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds, release: bool) {
                     }
                 }
                 Intrinsic::ListSetAt => {
-                    if !release {
-                        needs.trap = true;
-                    }
+                    needs.trap = true;
                 }
                 Intrinsic::CmdBegin
                 | Intrinsic::CmdSetText
@@ -296,17 +302,18 @@ fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds, release: bool) {
                 | Intrinsic::CmdCreateAppendText
                 | Intrinsic::CmdFlush => {
                     needs.cmd_buf = true;
+                    needs.set_attr |= *intrinsic == Intrinsic::CmdSetAttr;
                 }
                 _ => {}
             }
             for a in args {
-                scan_expr(a, needs, release);
+                scan_expr(a, needs);
             }
         }
         TypedExprKind::Match {
             scrutinee, arms, ..
         } => {
-            scan_expr(scrutinee, needs, release);
+            scan_expr(scrutinee, needs);
             for arm in arms {
                 if arm
                     .checks
@@ -315,25 +322,21 @@ fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds, release: bool) {
                 {
                     needs.str_eq = true;
                 }
-                scan_expr(&arm.body, needs, release);
+                scan_expr(&arm.body, needs);
             }
         }
         TypedExprKind::Unary { expr: e, .. }
         | TypedExprKind::Cast { expr: e, .. }
-        | TypedExprKind::FieldGet { target: e, .. } => scan_expr(e, needs, release),
-        TypedExprKind::Binary { lhs, rhs, .. } => {
-            scan_expr(lhs, needs, release);
-            scan_expr(rhs, needs, release);
-        }
+        | TypedExprKind::FieldGet { target: e, .. } => scan_expr(e, needs),
         TypedExprKind::Call { args, .. } => {
             for a in args {
-                scan_expr(a, needs, release);
+                scan_expr(a, needs);
             }
         }
         TypedExprKind::CallIndirect { callee, args, .. } => {
-            scan_expr(callee, needs, release);
+            scan_expr(callee, needs);
             for a in args {
-                scan_expr(a, needs, release);
+                scan_expr(a, needs);
             }
         }
         TypedExprKind::If {
@@ -341,13 +344,13 @@ fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds, release: bool) {
             then_branch,
             else_branch,
         } => {
-            scan_expr(cond, needs, release);
-            scan_block(then_branch, needs, release);
+            scan_expr(cond, needs);
+            scan_block(then_branch, needs);
             if let Some(eb) = else_branch {
-                scan_expr(eb, needs, release);
+                scan_expr(eb, needs);
             }
         }
-        TypedExprKind::Block(b) => scan_block(b, needs, release),
+        TypedExprKind::Block(b) => scan_block(b, needs),
         _ => {}
     }
 }

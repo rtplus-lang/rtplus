@@ -89,14 +89,14 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js --release
 |---|---|
 | `--js` | Genera el puente `.mjs`. **Lo necesitas para la web** |
 | `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
-| `--release` | Archivos más pequeños y sin comprobaciones de depuración |
+| `--release` | Archivos más pequeños, sin datos de depuración |
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
 | `--source-map` | Mapa para depurar en el navegador |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
 | `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
 | `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
 
-`--release` quita las comprobaciones de `assert` y de los índices de listas. Prueba siempre antes sin esa opción. Consulta [Diferencias con `--release`](06-problemas-y-limites.md#diferencias-con---release).
+`--release` conserva las comprobaciones de `assert`, de los índices de listas y de los enteros. Consulta [Diferencias con `--release`](06-problemas-y-limites.md#diferencias-con---release).
 
 ### Llamar a tus funciones desde JavaScript
 

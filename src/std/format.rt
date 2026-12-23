@@ -113,6 +113,9 @@ fn parse_money(text: str, decimals: int) -> Option<i64> {
     while i < whole_end {
         let b = str_byte(s, i)
         if b >= 48 and b <= 57 {
+            if digits + decimals >= 18 {
+                return None
+            }
             total = total * 10 + ((b - 48) as i64)
             digits = digits + 1
             if group >= 0 {
