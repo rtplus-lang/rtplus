@@ -116,6 +116,6 @@ cd mi_app
 rtplus dev
 ```
 
-> **Nota.** La plantilla de `rtplus new` se está revisando mientras se escribe este manual, y su contenido puede cambiar. El tutorial crea los archivos a mano para no depender de ella.
+Abre <http://127.0.0.1:8080>. Verás un contador con un botón: es tu punto de partida.
 
-Siguiente: [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md)
+Siguiente: [El lenguaje en 15 minutos](08-el-lenguaje.md) si es tu primer contacto con RT+, o [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md)

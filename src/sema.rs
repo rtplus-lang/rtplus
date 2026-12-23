@@ -1155,6 +1155,85 @@ impl<'a> Checker<'a> {
         true
     }
 
+    /// Tipos con los que se creó `actual`, si es una versión concreta del genérico `name`.
+    fn generic_args(&self, name: &str, actual: &Type, span: Span) -> Option<Vec<Type>> {
+        let (cache, id) = match actual {
+            Type::Struct(id) => (&self.mono_struct_cache, id),
+            Type::Enum(id) => (&self.mono_enum_cache, id),
+            _ => return None,
+        };
+        // `alias.Tipo` se busca sin avisar de errores: de eso se encarga `resolve_type`.
+        let full = name
+            .split_once('.')
+            .and_then(|(alias, member)| {
+                self.module_aliases.get(&span.file_id)?.get(alias)?.get(member)
+            })
+            .map_or(name, |(_, full)| full);
+        cache
+            .iter()
+            .find(|((n, _), i)| *i == id && n == full)
+            .map(|((_, args), _)| args.clone())
+    }
+
+    /// Deduce parámetros de tipo comparando `pat`, escrito en `span`, con el tipo real.
+    fn unify_type_pattern(
+        &self,
+        pat: &TypeName,
+        actual: &Type,
+        span: Span,
+        type_params: &[String],
+        bindings: &mut HashMap<String, Type>,
+    ) {
+        match pat {
+            TypeName::Named(n) if type_params.contains(n) => {
+                bindings.entry(n.clone()).or_insert_with(|| actual.clone());
+            }
+            TypeName::List(inner_p) => {
+                if let Type::List(inner_a) = actual {
+                    self.unify_type_pattern(inner_p, inner_a, span, type_params, bindings);
+                }
+            }
+            TypeName::Option(inner_p) => {
+                if let Type::Option(inner_a) = actual {
+                    self.unify_type_pattern(inner_p, inner_a, span, type_params, bindings);
+                }
+            }
+            TypeName::Result(ok_p, err_p) => {
+                if let Type::Result(ok_a, err_a) = actual {
+                    self.unify_type_pattern(ok_p, ok_a, span, type_params, bindings);
+                    self.unify_type_pattern(err_p, err_a, span, type_params, bindings);
+                }
+            }
+            TypeName::Tuple(ps) => {
+                if let Type::Tuple(acs) = actual {
+                    for (p, a) in ps.iter().zip(acs) {
+                        self.unify_type_pattern(p, a, span, type_params, bindings);
+                    }
+                }
+            }
+            TypeName::Fn { params, ret } => {
+                if let Type::Fn {
+                    params: ap,
+                    ret: ar,
+                } = actual
+                {
+                    for (p, a) in params.iter().zip(ap) {
+                        self.unify_type_pattern(p, a, span, type_params, bindings);
+                    }
+                    self.unify_type_pattern(ret, ar, span, type_params, bindings);
+                }
+            }
+            TypeName::Generic(name, ps) => {
+                if let Some(args) = self.generic_args(name, actual, span) {
+                    for (p, a) in ps.iter().zip(&args) {
+                        self.unify_type_pattern(p, a, span, type_params, bindings);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn instantiate_struct(&mut self, raw_name: &str, args: Vec<Type>, span: Span) -> u32 {
         let name = self.resolve_qualified_name(raw_name, span);
         let key = (name.clone(), args.clone());
@@ -2193,55 +2272,6 @@ fn mangle_one_type(ty: &Type) -> String {
         Type::Result(o, e) => format!("R{}_{}", mangle_one_type(o), mangle_one_type(e)),
         Type::Tuple(es) => format!("T{}", mangle_types(es)),
         Type::Fn { params, ret } => format!("F{}_{}", mangle_types(params), mangle_one_type(ret)),
-    }
-}
-
-fn unify_type_pattern(
-    pat: &TypeName,
-    actual: &Type,
-    type_params: &[String],
-    bindings: &mut HashMap<String, Type>,
-) {
-    match pat {
-        TypeName::Named(n) if type_params.contains(n) => {
-            bindings.entry(n.clone()).or_insert_with(|| actual.clone());
-        }
-        TypeName::List(inner_p) => {
-            if let Type::List(inner_a) = actual {
-                unify_type_pattern(inner_p, inner_a, type_params, bindings);
-            }
-        }
-        TypeName::Option(inner_p) => {
-            if let Type::Option(inner_a) = actual {
-                unify_type_pattern(inner_p, inner_a, type_params, bindings);
-            }
-        }
-        TypeName::Result(ok_p, err_p) => {
-            if let Type::Result(ok_a, err_a) = actual {
-                unify_type_pattern(ok_p, ok_a, type_params, bindings);
-                unify_type_pattern(err_p, err_a, type_params, bindings);
-            }
-        }
-        TypeName::Tuple(ps) => {
-            if let Type::Tuple(acs) = actual {
-                for (p, a) in ps.iter().zip(acs) {
-                    unify_type_pattern(p, a, type_params, bindings);
-                }
-            }
-        }
-        TypeName::Fn { params, ret } => {
-            if let Type::Fn {
-                params: ap,
-                ret: ar,
-            } = actual
-            {
-                for (p, a) in params.iter().zip(ap) {
-                    unify_type_pattern(p, a, type_params, bindings);
-                }
-                unify_type_pattern(ret, ar, type_params, bindings);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -3438,9 +3468,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let mut bindings = HashMap::new();
         if let Some(Type::Fn { params, ret }) = expected {
             for (p, a) in decl.params.iter().zip(params) {
-                unify_type_pattern(&p.ty, a, &decl.type_params, &mut bindings);
+                self.checker.unify_type_pattern(&p.ty, a, p.span, &decl.type_params, &mut bindings);
             }
-            unify_type_pattern(&decl.ret, ret, &decl.type_params, &mut bindings);
+            self.checker.unify_type_pattern(&decl.ret, ret, decl.span, &decl.type_params, &mut bindings);
         }
         let args: Option<Vec<Type>> = decl.type_params.iter().map(|tp| bindings.get(tp).cloned()).collect();
         let Some(args) = args else {
@@ -3530,7 +3560,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     if !matches!(arg.kind, ExprKind::Lambda { .. }) && !generic_fns[i] {
                         let te = self.check_expr(arg, None);
                         if let Some(param) = gdecl.params.get(i) {
-                            unify_type_pattern(&param.ty, &te.ty, &gdecl.type_params, &mut bindings);
+                            self.checker.unify_type_pattern(&param.ty, &te.ty, param.span, &gdecl.type_params, &mut bindings);
                         }
                         pre_args[i] = Some(te);
                     }
@@ -3561,7 +3591,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     });
                     let te = self.check_expr(arg, exp.as_ref());
                     if let Some(param) = param {
-                        unify_type_pattern(&param.ty, &te.ty, &gdecl.type_params, &mut bindings);
+                        self.checker.unify_type_pattern(&param.ty, &te.ty, param.span, &gdecl.type_params, &mut bindings);
                     }
                     typed_args.push(te);
                 }
@@ -4096,7 +4126,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     let errors_before = self.checker.diags.items().len();
                     let te = self.check_expr(fexpr, None);
                     if let Some(fdef) = gdecl.fields.iter().find(|f| &f.name == fname) {
-                        unify_type_pattern(&fdef.ty, &te.ty, &gdecl.type_params, &mut bindings);
+                        self.checker.unify_type_pattern(&fdef.ty, &te.ty, fdef.span, &gdecl.type_params, &mut bindings);
                     }
                     if self.checker.diags.items().len() > errors_before {
                         // Con el tipo ya conocido puede ser correcto; si no, vuelve a salir.
@@ -4367,7 +4397,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if let Some(vdef) = gdecl.variants.iter().find(|v| v.name == variant) {
                     for (arg, fty) in args.iter().zip(&vdef.fields) {
                         let te = self.check_expr(arg, None);
-                        unify_type_pattern(fty, &te.ty, &gdecl.type_params, &mut bindings);
+                        self.checker.unify_type_pattern(fty, &te.ty, vdef.span, &gdecl.type_params, &mut bindings);
                     }
                 }
                 if !bindings.is_empty() {
@@ -4396,7 +4426,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if let Some(vdef) = gdecl.variants.iter().find(|v| v.name == variant) {
                     for (arg, fty) in args.iter().zip(&vdef.fields) {
                         let te = self.check_expr(arg, None);
-                        unify_type_pattern(fty, &te.ty, &gdecl.type_params, &mut bindings);
+                        self.checker.unify_type_pattern(fty, &te.ty, vdef.span, &gdecl.type_params, &mut bindings);
                     }
                 }
                 gdecl

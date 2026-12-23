@@ -1,0 +1,10 @@
+[package]
+name = "gastos"
+version = "0.1.0"
+template = "app"
+
+[build]
+entry = "gastos.rt"
+out_dir = "dist"
+port = 8080
+release = false

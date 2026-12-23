@@ -497,6 +497,11 @@ Un documento es un valor de tipo `Json`: `Json::Null`, `Json::Bool(b)`, `Json::N
 | `json_as_i64(j: Json) -> Option<i64>` | Lee cualquier entero, como una fecha en milisegundos |
 | `json_as_float(j: Json) -> Option<float>` | Lo lee como decimal; acepta enteros |
 | `json_as_bool(j: Json) -> Option<bool>` | Lo lee como booleano |
+| `json_str(obj: Json, key: str) -> str`, `json_int`, `json_float`, `json_bool` | Leen un campo de una vez. Si falta o es de otro tipo dan `""`, `0`, `0.0` o `false` |
+| `json_list(obj: Json, key: str) -> [Json]` | Lee un campo que es una lista; `[]` si falta |
+| `json_entry(key: str, val: Json) -> JsonEntry` | Crea un campo para `Json::Obj` |
+
+Para convertir un `struct` entero, usa [`json struct`](07-aplicaciones-de-gestion.md#json-desde-un-tipo).
 
 Hay un ejemplo en [Datos](#ejemplo-de-datos) y otro más completo en el [tutorial](02-tutorial-lista-de-tareas.md#paso-5-guardar-en-el-navegador). Lee también los [límites de JSON y números](06-problemas-y-limites.md#json-y-números).
 
@@ -848,7 +853,7 @@ Controla el navegador simulado de [`rtplus test`](05-comandos.md#rtplus-test). �
 
 | Función | Efecto |
 |---|---|
-| `test_http(method: str, url: str, status: int, body: str)` | Prepara una respuesta. Si preparas varias para la misma dirección, se usan en orden y la última se repite |
+| `test_http(method: str, url: str, status: int, body: str)` | Prepara una respuesta. Si preparas varias para la misma dirección, se usan en orden y la última se repite. Prepáralas todas antes de la primera petición |
 | `test_wait(ms: int)` | Adelanta el reloj, entrega las respuestas pendientes y ejecuta los temporizadores |
 | `test_http_after(ms: int, method: str, url: str, status: int, body: str)` | Igual, pero la respuesta tarda `ms` |
 | `test_sent_body() -> str`, `test_sent_count() -> int` | Cuerpo de la última petición, y cuántas ha habido |
@@ -857,6 +862,8 @@ Controla el navegador simulado de [`rtplus test`](05-comandos.md#rtplus-test). �
 | `test_type(target: str, text: str)` | Sustituye el valor de un campo, o elige la opción con ese `value` |
 | `test_key(target: str, key: str)` | Pulsa una tecla: `Enter`, `Escape`, `Tab`, `Shift+Tab`... Con `""` va a lo que tenga el foco |
 | `test_text(target) -> str`, `test_value(target) -> str`, `test_attr(target, name) -> str` | Texto, valor (`"true"` o `"false"` en casillas) y atributo |
+| `test_file(target: str, name: str, mime: str, text: str)` | Elige un archivo con ese nombre, tipo y contenido en un campo de archivo |
+| `test_saved_file() -> str` | Último archivo descargado, por ejemplo con `csv_save`: el nombre, un salto de línea y el contenido |
 | `test_count(target: str) -> int` | Cuántos elementos cumplen un selector |
 | `test_focused() -> str` | Qué tiene el foco: `#id`, o su nombre si no tiene `id` |
 
@@ -871,6 +878,7 @@ Disponibles siempre, sin `import`. También puedes insertar valores en un texto 
 | `str_len(s)` | Longitud en bytes |
 | `str_slice(s, desde, hasta)` | Fragmento, por posiciones en bytes |
 | `str_index_of(s, buscado)` | Posición, o `-1` |
+| `str_byte(s, i)` | El byte de esa posición, de 0 a 255 |
 | `str_contains(s, buscado)`, `str_starts_with(s, inicio)` | `bool` |
 | `str_concat(textos)` | Une una lista `[str]`. Con muchos trozos es mucho más rápido y usa menos memoria que `+` en un bucle |
 | `str_trim(s)` | Sin espacios en los extremos |

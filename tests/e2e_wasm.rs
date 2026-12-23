@@ -3610,6 +3610,51 @@ assert.equal(str(e.misc()), "25 -2147483648 -9223372036854775808 1.5 3 n=36 z2 t
 }
 
 #[test]
+fn e2e_type_arguments_are_deduced_from_generic_structs_and_enums() {
+    let src = r#"
+module m
+struct G { x: int }
+struct B<T> { v: T }
+struct Env<T> { b: B<T> }
+enum E<T> { Uno(T), Nada }
+fn abrir<T>(b: B<T>) -> T { b.v }
+fn uno<T>(e: E<T>, d: T) -> T { match e { E::Uno(v) => v, E::Nada => d } }
+fn primero<T>(bs: [B<T>]) -> T { bs[0].v }
+fn dentro<T>(b: B<B<T>>) -> T { b.v.v }
+fn aplica<T, R>(b: B<T>, f: fn(T) -> R) -> R { f(b.v) }
+
+export fn t() -> str {
+    let g = G { x: 7 }
+    let f: fn(B<str>) -> str = abrir
+    let e = Env { b: B { v: "e" } }
+    "${abrir(B { v: g }).x}${abrir(B { v: "a" })}${uno(E<G>::Nada, g).x}${primero([B { v: "b" }])}${dentro(B { v: B { v: "c" } })}${aplica(B { v: g }, |y: G| y.x + 1)}${f(B { v: "d" })}${e.b.v}"
+}
+"#;
+    check_in_both_targets("deduce", src, "const env = {};", "assert.equal(str(e.t()), \"7a7bc8de\");");
+
+    // El tipo también se deduce a través de un alias de módulo.
+    let dir = temp_dir("deduce_alias");
+    fs::write(dir.join("caja.rt"), "module caja\npub struct Caja<T> { v: T }\npub fn abrir<T>(c: Caja<T>) -> T { c.v }\n").unwrap();
+    let path = dir.join("app.rt");
+    fs::write(
+        &path,
+        r#"module app
+import "./caja.rt" as c
+fn mia<T>(x: c.Caja<T>) -> T { x.v }
+test "alias" {
+    assert(c.abrir(c.Caja { v: "a" }) == "a", "función del módulo")
+    assert(mia(c.Caja { v: "b" }) == "b", "función propia")
+}
+"#,
+    )
+    .unwrap();
+    for (ok, text) in rtplus_test_both(&path) {
+        assert!(ok, "{}", text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn e2e_repeated_names_exports_and_impossible_structs_are_errors() {
     for (body, expected) in [
         ("struct P { a: int, a: int }", "'a'"),
@@ -4542,7 +4587,7 @@ fn rtplus_test_both(path: &std::path::Path) -> [(bool, String); 2] {
 #[test]
 fn e2e_business_modules_and_shipments_example() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in ["tests/fixtures/empresa.rt", "tests/fixtures/gestion.rt", "examples/envios/envios.rt"] {
+    for file in ["tests/fixtures/empresa.rt", "tests/fixtures/gestion.rt", "examples/envios/envios.rt", "examples/gastos/gastos.rt"] {
         for (ok, text) in rtplus_test_both(&root.join(file)) {
             assert!(ok, "{}:\n{}", file, text);
         }

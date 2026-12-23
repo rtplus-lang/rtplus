@@ -223,6 +223,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/tasks/` — Aplicación web multi-archivo v0.2 con Command Buffer y ADTs
 - `examples/studio/` — SPA standalone completa (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`)
 - `examples/envios/` — Herramienta de gestión: tres niveles de permisos, envíos, facturas con adjuntos, usuarios, dos idiomas, tema oscuro, CSV e impresión, con pruebas de pantalla
+- `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
 - `tests/e2e_wasm.rs` — 69 pruebas de integración validadas y ejecutadas en Node.js / V8
