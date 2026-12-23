@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::codegen::js_bridge;
 use crate::codegen::wasm_binary::{self, CompileOptions, Target};
 use crate::codegen::wasm_gc;
 use crate::diagnostic::Diagnostics;
@@ -454,6 +455,98 @@ pub fn run_tests(path_opt: Option<&Path>, opts: &TestOptions) -> Result<TestSumm
     Ok(summary)
 }
 
+/// Ejecuta las pruebas con el puente normal y un navegador simulado: sin página, con reloj,
+/// red y almacenamiento propios que empiezan de cero en cada prueba. Nada ocurre solo: los
+/// temporizadores y las respuestas esperan a `test_wait`.
+const TEST_RUNNER: &str = r#"const fs = require("fs");
+const START = Date.UTC(2026, 0, 1);
+let instance, now, seq, queue, replies, sent, store;
+const location = {}, RealDate = Date;
+const reset = () => {
+  now = START; seq = 0; queue = []; replies = []; sent = ""; store = new Map();
+  Object.assign(location, { origin: "http://localhost", pathname: "/", search: "", hash: "" });
+};
+reset();
+const later = (run, ms, every) => { queue.push({ id: ++seq, at: now + Math.max(0, ms), run, every }); return seq; };
+const cancel = (id) => { queue = queue.filter((t) => t.id !== id); };
+const wait = (ms) => {
+  const end = now + Math.max(0, ms);
+  for (;;) {
+    let t = null;
+    for (const q of queue) if (q.at <= end && (!t || q.at < t.at)) t = q;
+    if (!t) break;
+    now = t.at;
+    if (t.every) t.at += Math.max(1, t.every); else cancel(t.id);
+    t.run();
+  }
+  now = end;
+};
+const readStr = (ptr) => {
+  const m = instance.exports.memory;
+  if (!ptr || !m) return "";
+  return new TextDecoder().decode(new Uint8Array(m.buffer, ptr + 4, new DataView(m.buffer).getUint32(ptr, true)));
+};
+const writeStr = (s) => {
+  const b = new TextEncoder().encode(s), p = instance.exports.__rt_alloc_str(b.length);
+  new Uint8Array(instance.exports.memory.buffer, p + 4, b.length).set(b);
+  return p;
+};
+const request = (method, url, body, done) => {
+  sent = body;
+  later(() => {
+    const at = replies.findIndex((r) => r.method === method && r.url === url);
+    const r = replies[at] ?? { status: 0, body: "" };
+    // La última respuesta registrada para una dirección se repite.
+    if (at >= 0 && replies.some((o, i) => i > at && o.method === method && o.url === url)) replies.splice(at, 1);
+    done(r);
+  }, 0);
+};
+const simple = (ok, err) => (r) => r.status >= 200 && r.status < 300
+  ? instance.exports.__rt_invoke_str(ok, writeStr(r.body))
+  : instance.exports.__rt_invoke_i32(err, r.status);
+const fake = {
+  __rt_trap(msg, line, col) { throw new Error(`${readStr(msg) || "trap"} (línea ${line}:${col})`); },
+  http_get(url, ok, err) { request("GET", readStr(url), "", simple(ok, err)); },
+  http_request(m, url, _h, body, ok, err) { request(readStr(m), readStr(url), readStr(body), simple(ok, err)); },
+  http_exchange(m, url, _h, body, cb) {
+    request(readStr(m), readStr(url), readStr(body), (r) => instance.exports.__rt_invoke_str(cb, writeStr(`${r.status}\n\n\n${r.body}`)));
+  },
+  test_http(m, url, status, body) { replies.push({ method: readStr(m), url: readStr(url), status, body: readStr(body) }); },
+  test_wait: wait,
+  test_sent_body: () => writeStr(sent),
+};
+const env = {
+  Date: class extends RealDate { static now() { return now; } },
+  performance: { now: () => now - START },
+  setTimeout: (f, ms) => later(f, ms), clearTimeout: cancel,
+  setInterval: (f, ms) => later(f, ms, Math.max(1, ms)), clearInterval: cancel,
+  localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+  // La salida normal es el resultado de las pruebas.
+  console: { log: console.error, warn: console.error, error: console.error },
+  location, history: { pushState() {} },
+};
+globalThis.setTimeout = env.setTimeout;
+globalThis.requestAnimationFrame = (f) => later(f, 16);
+delete globalThis.WebSocket;
+// Una línea por prueba: vacía si pasa, o `!` y el motivo. Se escribe sin esperar para que
+// llegue aunque la siguiente prueba no acabe nunca.
+const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
+(async () => {
+  const bridge = (await import(BRIDGE)).createRtImports(() => instance, env).rt;
+  const rt = new Proxy({ ...bridge, ...fake }, { get: (t, k) => t[k] ?? (() => 0) });
+  ({ instance } = await WebAssembly.instantiate(fs.readFileSync(WASM), { rt, ...OTHER }));
+  for (const exp of TESTS.slice(Number(process.argv[1]))) {
+    reset();
+    try {
+      instance.exports[exp]();
+      report("");
+    } catch (err) {
+      report("!" + (err && err.message ? err.message : err));
+    }
+  }
+})().catch((e) => { console.error(e); process.exit(2); });
+"#;
+
 fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) -> Result<(), String> {
     let mut diags = Diagnostics::new();
     let (prog, sources) = loader::load_program_from_file(file, &mut diags);
@@ -494,61 +587,28 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     let extra_mods: String = import_mods
         .iter()
         .filter(|m| m.as_str() != "rt")
-        .map(|m| format!("\"{}\": stubProxy", m.replace('"', "\\\"")))
+        .map(|m| format!("\"{}\": STUB", m.replace('"', "\\\"")))
         .collect::<Vec<_>>()
         .join(", ");
 
     let exports: Vec<String> = tests.iter().map(|(_, exp)| format!("{:?}", exp)).collect();
+    let tmp_mjs = tmp_wasm.with_extension("mjs");
+    fs::write(&tmp_mjs, js_bridge::generate_with_options(&tmod, &compile_opts))
+        .map_err(|e| format!("no se pudo escribir el puente temporal: {}", e))?;
+
     let runner_js = format!(
-        r#"const fs = require("fs");
-const bytes = fs.readFileSync({wasm_path:?});
-let memory;
-const td = new TextDecoder();
-const readStr = (ptr) => {{
-  if (!ptr || !memory) return "";
-  const view = new DataView(memory.buffer);
-  const len = view.getUint32(ptr, true);
-  return td.decode(new Uint8Array(memory.buffer, ptr + 4, len));
-}};
-const stubProxy = new Proxy({{}}, {{ get: () => () => 0 }});
-const rtProxy = new Proxy({{
-  __rt_trap(msgPtr, line, col) {{
-    const msg = readStr(msgPtr) || "trap";
-    throw new Error(`${{msg}} (línea ${{line}}:${{col}})`);
-  }},
-  dom_flush() {{}}
-}}, {{
-  get(target, prop) {{
-    if (prop in target) return target[prop];
-    return () => 0;
-  }}
-}});
-// Una línea por prueba: vacía si pasa, o `!` y el motivo. Se escribe sin esperar para que
-// llegue aunque la siguiente prueba no acabe nunca.
-const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
-(async () => {{
-  const {{ instance }} = await WebAssembly.instantiate(bytes, {{ rt: rtProxy{extra_comma}{extra_mods} }});
-  memory = instance.exports.memory;
-  const tests = [{tests}];
-  for (const exp of tests.slice(Number(process.argv[1]))) {{
-    try {{
-      instance.exports[exp]();
-      report("");
-    }} catch (err) {{
-      report("!" + (err && err.message ? err.message : err));
-    }}
-  }}
-}})().catch((e) => {{ console.error(e); process.exit(2); }});
-"#,
-        wasm_path = tmp_wasm.to_string_lossy(),
-        extra_comma = if extra_mods.is_empty() { "" } else { ", " },
-        extra_mods = extra_mods,
-        tests = exports.join(",")
+        "const STUB = new Proxy({{}}, {{ get: () => () => 0 }});\nconst WASM = {:?}, BRIDGE = {:?}, TESTS = [{}], OTHER = {{ {} }};\n{}",
+        tmp_wasm.to_string_lossy(),
+        format!("file://{}", tmp_mjs.to_string_lossy()),
+        exports.join(","),
+        extra_mods,
+        TEST_RUNNER
     );
 
     println!("Tests en {}:", file.display());
     let result = run_in_node(&runner_js, &tests, opts.timeout, summary);
     let _ = fs::remove_file(&tmp_wasm);
+    let _ = fs::remove_file(&tmp_mjs);
     result
 }
 

@@ -68,11 +68,13 @@ impl GcNeeds {
                         n.arena = true;
                     }
                     "storage_get" | "dom_get_value" | "router_get_hash" | "router_get_path"
-                    | "time_format_iso" => {
+                    | "time_format_iso" | "text_lower" | "text_upper" | "test_sent_body" => {
                         n.alloc_str_export = true;
                         n.arena = true;
                     }
                     "dom_set_input_fn"
+                    | "dom_set_event_fn"
+                    | "http_exchange"
                     | "dom_set_keydown_fn"
                     | "router_on_change"
                     | "router_on_popstate" => {

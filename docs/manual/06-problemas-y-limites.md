@@ -88,7 +88,7 @@ export fn nulo() -> str {
 }
 ```
 
-De la biblioteca estándar, solo `std/list` y las funciones de `std/math` que no dependen de JavaScript admiten `as`. Importa los demás módulos sin alias.
+De la biblioteca estándar, solo `std/list`, `std/text` y las funciones de `std/math` que no dependen de JavaScript admiten `as`. Importa los demás módulos sin alias.
 
 ### «ya hay una exportación llamada»
 
@@ -171,7 +171,7 @@ Es el modo más reciente. Con la versión actual del código, los ejemplos del r
 
 ### JSON y números
 
-- `int` va de -2 147 483 648 a 2 147 483 647. Fuera de ese rango, `str_to_int` devuelve `None` y `json_parse` devuelve `Err` para todo el documento. Las fechas en milisegundos y los identificadores grandes envíalos como texto.
+- `int` va de -2 147 483 648 a 2 147 483 647. Fuera de ese rango, `str_to_int` devuelve `None`. `json_parse` lee esos enteros como `Json::Big`, con `json_as_i64`; `json_as_int` devuelve `None`. Más allá de unos 9,2 × 10¹⁸, da `Err` para todo el documento: envía esos números como texto.
 - Al convertir un decimal en texto se conservan cuatro decimales. Afecta a `float_to_str`, a `"${x}"` y a `json_stringify`. A partir de unos 9,2 × 10¹⁸ se escribe con exponente, como `1.5e+20`.
 - Un decimal que no es un número se escribe `NaN`, y uno infinito, `Infinity`. En JSON los dos se escriben `null`.
 - `json_parse` lee `1e5` como decimal. Los números que JSON no admite, como `007` o `1.`, dan `Err`.
@@ -207,7 +207,9 @@ Una lista larga se recorre entera, así que comparar cuesta más cuantos más da
 
 ### Otros
 
-- `ui_input` solo crea campos de texto. Para otros elementos usa `ui_el_attrs`, y `std/dom` para sus eventos.
-- `std/http` no permite leer cabeceras ni el cuerpo de una respuesta con error.
+- `ui_input` solo crea campos de texto. Para otros elementos usa `ui_el_attrs` y las funciones `ui_on_*`.
+- Una casilla hecha con `ui_el_attrs` cambia cuando cambia su atributo `checked`. `ui_checkbox` además deshace un clic que tu programa no acepte.
+- `http_get`, `http_request` y `http_post_*` solo dan el código de un error. Para leer el cuerpo o las cabeceras usa `http_send`.
+- `std/http` no permite cancelar una petición ni poner un tiempo límite.
 
 Volver al [índice](README.md)

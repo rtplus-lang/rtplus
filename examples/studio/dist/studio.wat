@@ -12,7 +12,8 @@
   (type (;10;) (func (param i32) (param i32) (param i32) (result i32)))
   (type (;11;) (func (param i32) (param i32) (param i32) (param i32) (result i32)))
   (type (;12;) (func))
-  (type (;13;) (func (param f64) (result i32)))
+  (type (;13;) (func (param i64) (result i32)))
+  (type (;14;) (func (param f64) (result i32)))
   (import "rt" "dom_query" (func $dom_query (;0;) (type 0) (param i32) (result i32)))
   (import "rt" "dom_create" (func $dom_create (;1;) (type 0) (param i32) (result i32)))
   (import "rt" "dom_create_in" (func $dom_create_in (;2;) (type 1) (param i32) (param i32) (result i32)))
@@ -32,30 +33,33 @@
   (import "rt" "dom_set_keydown_fn" (func $dom_set_keydown_fn (;16;) (type 2) (param i32) (param i32)))
   (import "rt" "dom_set_submit_fn" (func $dom_set_submit_fn (;17;) (type 2) (param i32) (param i32)))
   (import "rt" "dom_clear_fn" (func $dom_clear_fn (;18;) (type 2) (param i32) (param i32)))
-  (import "rt" "dom_get_value" (func $dom_get_value (;19;) (type 0) (param i32) (result i32)))
-  (import "rt" "dom_set_value" (func $dom_set_value (;20;) (type 2) (param i32) (param i32)))
-  (import "rt" "dom_on_input" (func $dom_on_input (;21;) (type 2) (param i32) (param i32)))
-  (import "rt" "dom_flush" (func $dom_flush (;22;) (type 2) (param i32) (param i32)))
-  (import "rt" "canvas_get" (func $canvas_get (;23;) (type 0) (param i32) (result i32)))
-  (import "rt" "canvas_clear" (func $canvas_clear (;24;) (type 3) (param i32) (param i32) (param i32)))
-  (import "rt" "canvas_fill_style" (func $canvas_fill_style (;25;) (type 2) (param i32) (param i32)))
-  (import "rt" "canvas_fill_rect" (func $canvas_fill_rect (;26;) (type 6) (param i32) (param i32) (param i32) (param i32) (param i32)))
-  (import "rt" "canvas_fill_circle" (func $canvas_fill_circle (;27;) (type 7) (param i32) (param i32) (param i32) (param i32)))
-  (import "rt" "canvas_stroke_line" (func $canvas_stroke_line (;28;) (type 8) (param i32) (param i32) (param i32) (param i32) (param i32) (param i32)))
-  (import "rt" "canvas_fill_text" (func $canvas_fill_text (;29;) (type 7) (param i32) (param i32) (param i32) (param i32)))
-  (import "rt" "router_get_hash" (func $router_get_hash (;30;) (type 9) (result i32)))
-  (import "rt" "router_set_hash" (func $router_set_hash (;31;) (type 4) (param i32)))
-  (import "rt" "router_on_change" (func $router_on_change (;32;) (type 4) (param i32)))
-  (import "rt" "router_get_path" (func $router_get_path (;33;) (type 9) (result i32)))
-  (import "rt" "router_push" (func $router_push (;34;) (type 4) (param i32)))
-  (import "rt" "router_on_popstate" (func $router_on_popstate (;35;) (type 4) (param i32)))
-  (import "rt" "http_get" (func $http_get (;36;) (type 3) (param i32) (param i32) (param i32)))
-  (import "rt" "http_request" (func $http_request (;37;) (type 8) (param i32) (param i32) (param i32) (param i32) (param i32) (param i32)))
-  (import "rt" "storage_get" (func $storage_get (;38;) (type 0) (param i32) (result i32)))
-  (import "rt" "storage_set" (func $storage_set (;39;) (type 2) (param i32) (param i32)))
-  (import "rt" "timer_timeout" (func $timer_timeout (;40;) (type 2) (param i32) (param i32)))
-  (import "rt" "raf_request" (func $raf_request (;41;) (type 4) (param i32)))
-  (import "rt" "__rt_trap" (func $__rt_trap (;42;) (type 3) (param i32) (param i32) (param i32)))
+  (import "rt" "dom_set_event_fn" (func $dom_set_event_fn (;19;) (type 6) (param i32) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "dom_clear_events" (func $dom_clear_events (;20;) (type 2) (param i32) (param i32)))
+  (import "rt" "dom_get_value" (func $dom_get_value (;21;) (type 0) (param i32) (result i32)))
+  (import "rt" "dom_set_value" (func $dom_set_value (;22;) (type 2) (param i32) (param i32)))
+  (import "rt" "dom_on_input" (func $dom_on_input (;23;) (type 2) (param i32) (param i32)))
+  (import "rt" "dom_flush" (func $dom_flush (;24;) (type 2) (param i32) (param i32)))
+  (import "rt" "canvas_get" (func $canvas_get (;25;) (type 0) (param i32) (result i32)))
+  (import "rt" "canvas_clear" (func $canvas_clear (;26;) (type 3) (param i32) (param i32) (param i32)))
+  (import "rt" "canvas_fill_style" (func $canvas_fill_style (;27;) (type 2) (param i32) (param i32)))
+  (import "rt" "canvas_fill_rect" (func $canvas_fill_rect (;28;) (type 6) (param i32) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "canvas_fill_circle" (func $canvas_fill_circle (;29;) (type 7) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "canvas_stroke_line" (func $canvas_stroke_line (;30;) (type 8) (param i32) (param i32) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "canvas_fill_text" (func $canvas_fill_text (;31;) (type 7) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "router_get_hash" (func $router_get_hash (;32;) (type 9) (result i32)))
+  (import "rt" "router_set_hash" (func $router_set_hash (;33;) (type 4) (param i32)))
+  (import "rt" "router_on_change" (func $router_on_change (;34;) (type 4) (param i32)))
+  (import "rt" "router_get_path" (func $router_get_path (;35;) (type 9) (result i32)))
+  (import "rt" "router_push" (func $router_push (;36;) (type 4) (param i32)))
+  (import "rt" "router_on_popstate" (func $router_on_popstate (;37;) (type 4) (param i32)))
+  (import "rt" "http_get" (func $http_get (;38;) (type 3) (param i32) (param i32) (param i32)))
+  (import "rt" "http_request" (func $http_request (;39;) (type 8) (param i32) (param i32) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "http_exchange" (func $http_exchange (;40;) (type 6) (param i32) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "storage_get" (func $storage_get (;41;) (type 0) (param i32) (result i32)))
+  (import "rt" "storage_set" (func $storage_set (;42;) (type 2) (param i32) (param i32)))
+  (import "rt" "timer_timeout" (func $timer_timeout (;43;) (type 2) (param i32) (param i32)))
+  (import "rt" "raf_request" (func $raf_request (;44;) (type 4) (param i32)))
+  (import "rt" "__rt_trap" (func $__rt_trap (;45;) (type 3) (param i32) (param i32) (param i32)))
   (table 5 5 funcref)
   (memory 1)
   (global $root_handle (mut i32) (i32.const 0))
@@ -65,7 +69,7 @@
   (global $current_route (mut i32) (i32.const 1040))
   (global $draft_text (mut i32) (i32.const 1052))
   (global $notes (mut i32) (i32.const 1056))
-  (global $g7 (mut i32) (i32.const 2632))
+  (global $g7 (mut i32) (i32.const 2760))
   (global $g8 (mut i32) (i32.const 0))
   (global $g9 (mut i32) (i32.const 0))
   (global $g10 (mut i32) (i32.const 0))
@@ -85,8 +89,8 @@
   (export "__rt_gc_begin" (func $__rt_gc_begin))
   (export "__rt_gc_mark" (func $__rt_gc_mark))
   (export "__rt_gc_end" (func $__rt_gc_end))
-  (elem (i32.const 0) func $__rt_lambda_96 $__rt_lambda_97 $__rt_lambda_98 $__rt_lambda_99 $__rt_lambda_100)
-  (func $ui_el (;43;) (type 10) (param $tag i32) (param $cls i32) (param $children i32) (result i32)
+  (elem (i32.const 0) func $__rt_lambda_124 $__rt_lambda_125 $__rt_lambda_126 $__rt_lambda_127 $__rt_lambda_128)
+  (func $ui_el (;46;) (type 10) (param $tag i32) (param $cls i32) (param $children i32) (result i32)
     (local $ea i32) (local i32) (local i32) (local i32)
     i32.const 12
     call $__rt_alloc
@@ -142,8 +146,11 @@
     i32.const 1024
     i32.store offset=40
     local.get 6
+    i32.const 1024
+    i32.store offset=44
+    local.get 6
   )
-  (func $ui_leaf (;44;) (type 10) (param $tag i32) (param $cls i32) (param $text i32) (result i32)
+  (func $ui_leaf (;47;) (type 10) (param $tag i32) (param $cls i32) (param $text i32) (result i32)
     (local $ea i32) (local $ec i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     i32.const 12
     call $__rt_alloc
@@ -216,8 +223,11 @@
     i32.const 1024
     i32.store offset=40
     local.get 9
+    i32.const 1024
+    i32.store offset=44
+    local.get 9
   )
-  (func $ui_btn (;45;) (type 10) (param $cls i32) (param $text i32) (param $cb i32) (result i32)
+  (func $ui_btn (;48;) (type 10) (param $cls i32) (param $text i32) (param $cb i32) (result i32)
     (local $ea i32) (local $ec i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     i32.const 12
     call $__rt_alloc
@@ -299,8 +309,11 @@
     i32.const 1024
     i32.store offset=40
     local.get 9
+    i32.const 1024
+    i32.store offset=44
+    local.get 9
   )
-  (func $ui_find_attr (;46;) (type 1) (param $attrs i32) (param $name i32) (result i32)
+  (func $ui_find_attr (;49;) (type 1) (param $attrs i32) (param $name i32) (result i32)
     (local $__for_list i32) (local $__for_idx i32) (local $a i32) (local i32) (local i32) (local i32)
     block
       local.get $attrs
@@ -325,7 +338,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 116
+            i32.const 188
             i32.const 5
             call $__rt_trap
             unreachable
@@ -366,8 +379,8 @@
     end
     i32.const 1024
   )
-  (func $ui_mounted (;47;) (type 11) (param $h i32) (param $node i32) (param $children i32) (param $old i32) (result i32)
-    (local $__match i32) (local $o i32) (local $__tup i32) (local $had_click i32) (local $had_input i32) (local $had_keydown i32) (local $had_submit i32) (local $__match.11 i32) (local $cb i32) (local $has_click i32) (local $__match.14 i32) (local $cb.15 i32) (local $has_input i32) (local $__match.17 i32) (local $cb.18 i32) (local $has_keydown i32) (local $__match.20 i32) (local $cb.21 i32) (local $has_submit i32) (local i32) (local i32) (local i32)
+  (func $ui_mounted (;50;) (type 11) (param $h i32) (param $node i32) (param $children i32) (param $old i32) (result i32)
+    (local $__match i32) (local $o i32) (local $__tup i32) (local $had_click i32) (local $had_input i32) (local $had_keydown i32) (local $had_submit i32) (local $had_events i32) (local $__match.12 i32) (local $cb i32) (local $has_click i32) (local $__match.15 i32) (local $cb.16 i32) (local $has_input i32) (local $__match.18 i32) (local $cb.19 i32) (local $has_keydown i32) (local $__match.21 i32) (local $cb.22 i32) (local $has_submit i32) (local $events i32) (local $__match.25 i32) (local $list i32) (local $__for_list i32) (local $__for_idx i32) (local $e i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     block
       local.get $old
       local.set $__match
@@ -379,43 +392,50 @@
         local.get $__match
         i32.load offset=8
         local.set $o
-        i32.const 16
+        i32.const 24
         call $__rt_alloc
-        local.set 23
-        local.get 23
+        local.set 30
+        local.get 30
         local.get $o
         i32.load offset=32
         i32.store
-        local.get 23
+        local.get 30
         local.get $o
         i32.load offset=36
         i32.store offset=4
-        local.get 23
+        local.get 30
         local.get $o
         i32.load offset=40
         i32.store offset=8
-        local.get 23
+        local.get 30
         local.get $o
         i32.load offset=44
         i32.store offset=12
-        local.get 23
+        local.get 30
+        local.get $o
+        i32.load offset=48
+        i32.store offset=16
+        local.get 30
       else
-        i32.const 16
+        i32.const 24
         call $__rt_alloc
-        local.set 24
-        local.get 24
+        local.set 31
+        local.get 31
         i32.const 0
         i32.store
-        local.get 24
+        local.get 31
         i32.const 0
         i32.store offset=4
-        local.get 24
+        local.get 31
         i32.const 0
         i32.store offset=8
-        local.get 24
+        local.get 31
         i32.const 0
         i32.store offset=12
-        local.get 24
+        local.get 31
+        i32.const 0
+        i32.store offset=16
+        local.get 31
       end
       local.set $__tup
       local.get $__tup
@@ -430,16 +450,19 @@
       local.get $__tup
       i32.load offset=12
       local.set $had_submit
+      local.get $__tup
+      i32.load offset=16
+      local.set $had_events
     end
     local.get $node
     i32.load offset=28
-    local.set $__match.11
-    local.get $__match.11
+    local.set $__match.12
+    local.get $__match.12
     i32.load
     i32.const 1
     i32.eq
     if (result i32)
-      local.get $__match.11
+      local.get $__match.12
       i32.load offset=8
       local.set $cb
       block (result i32)
@@ -466,18 +489,18 @@
     end
     local.get $node
     i32.load offset=32
-    local.set $__match.14
-    local.get $__match.14
+    local.set $__match.15
+    local.get $__match.15
     i32.load
     i32.const 1
     i32.eq
     if (result i32)
-      local.get $__match.14
+      local.get $__match.15
       i32.load offset=8
-      local.set $cb.15
+      local.set $cb.16
       block (result i32)
         local.get $h
-        local.get $cb.15
+        local.get $cb.16
         call $dom_set_input_fn
         i32.const 1
       end
@@ -499,18 +522,18 @@
     end
     local.get $node
     i32.load offset=36
-    local.set $__match.17
-    local.get $__match.17
+    local.set $__match.18
+    local.get $__match.18
     i32.load
     i32.const 1
     i32.eq
     if (result i32)
-      local.get $__match.17
+      local.get $__match.18
       i32.load offset=8
-      local.set $cb.18
+      local.set $cb.19
       block (result i32)
         local.get $h
-        local.get $cb.18
+        local.get $cb.19
         call $dom_set_keydown_fn
         i32.const 1
       end
@@ -532,18 +555,18 @@
     end
     local.get $node
     i32.load offset=40
-    local.set $__match.20
-    local.get $__match.20
+    local.set $__match.21
+    local.get $__match.21
     i32.load
     i32.const 1
     i32.eq
     if (result i32)
-      local.get $__match.20
+      local.get $__match.21
       i32.load offset=8
-      local.set $cb.21
+      local.set $cb.22
       block (result i32)
         local.get $h
-        local.get $cb.21
+        local.get $cb.22
         call $dom_set_submit_fn
         i32.const 1
       end
@@ -563,54 +586,141 @@
       i32.const 3
       call $dom_clear_fn
     end
-    i32.const 48
+    i32.const 0
+    local.set $events
+    local.get $node
+    i32.load offset=44
+    local.set $__match.25
+    local.get $__match.25
+    i32.load
+    i32.const 1
+    i32.eq
+    if
+      local.get $__match.25
+      i32.load offset=8
+      local.set $list
+      block
+        block
+          local.get $list
+          local.set $__for_list
+          i32.const 0
+          local.set $__for_idx
+          block
+            loop
+              local.get $__for_idx
+              local.get $__for_list
+              i32.load
+              i32.lt_s
+              i32.eqz
+              br_if 1
+              local.get $__for_list
+              local.set 32
+              local.get $__for_idx
+              local.set 33
+              local.get 33
+              local.get 32
+              i32.load
+              i32.ge_u
+              if
+                i32.const 0
+                i32.const 245
+                i32.const 13
+                call $__rt_trap
+                unreachable
+              end
+              local.get 32
+              i32.load offset=8
+              local.get 33
+              i32.const 4
+              i32.mul
+              i32.add
+              i32.load
+              local.set $e
+              local.get $__for_idx
+              i32.const 1
+              i32.add
+              local.set $__for_idx
+              local.get $h
+              local.get $events
+              local.get $e
+              i32.load
+              local.get $e
+              i32.load offset=4
+              local.get $e
+              i32.load offset=8
+              call $dom_set_event_fn
+              local.get $events
+              i32.const 1
+              i32.add
+              local.set $events
+              br 0
+            end
+          end
+        end
+      end
+    else
+      block
+      end
+    end
+    local.get $had_events
+    local.get $events
+    i32.gt_s
+    if
+      local.get $h
+      local.get $events
+      call $dom_clear_events
+    end
+    i32.const 56
     call $__rt_alloc
-    local.set 25
-    local.get 25
+    local.set 34
+    local.get 34
     local.get $h
     i32.store
-    local.get 25
+    local.get 34
     local.get $node
     i32.load
     i32.store offset=4
-    local.get 25
+    local.get 34
     local.get $node
     i32.load offset=4
     i32.store offset=8
-    local.get 25
+    local.get 34
     local.get $node
     i32.load offset=8
     i32.store offset=12
-    local.get 25
+    local.get 34
     local.get $node
     i32.load offset=12
     i32.store offset=16
-    local.get 25
+    local.get 34
     local.get $node
     i32.load offset=16
     i32.store offset=20
-    local.get 25
+    local.get 34
     local.get $node
     i32.load offset=20
     i32.store offset=24
-    local.get 25
+    local.get 34
     local.get $children
     i32.store offset=28
-    local.get 25
+    local.get 34
     local.get $has_click
     i32.store offset=32
-    local.get 25
+    local.get 34
     local.get $has_input
     i32.store offset=36
-    local.get 25
+    local.get 34
     local.get $has_keydown
     i32.store offset=40
-    local.get 25
+    local.get 34
     local.get $has_submit
     i32.store offset=44
-    local.get 25
+    local.get 34
+    local.get $events
+    i32.store offset=48
+    local.get 34
   )
-  (func $ui_same_options (;48;) (type 1) (param $old i32) (param $next i32) (result i32)
+  (func $ui_same_options (;51;) (type 1) (param $old i32) (param $next i32) (result i32)
     (local $i i32) (local $o i32) (local $n i32) (local i32) (local i32) (local i32) (local i32)
     local.get $old
     i32.load
@@ -641,7 +751,7 @@
         i32.ge_u
         if
           i32.const 0
-          i32.const 193
+          i32.const 279
           i32.const 17
           call $__rt_trap
           unreachable
@@ -664,7 +774,7 @@
         i32.ge_u
         if
           i32.const 0
-          i32.const 194
+          i32.const 280
           i32.const 17
           call $__rt_trap
           unreachable
@@ -726,7 +836,7 @@
     end
     i32.const 1
   )
-  (func $ui_mount_before (;49;) (type 10) (param $parent i32) (param $node i32) (param $ref_handle i32) (result i32)
+  (func $ui_mount_before (;52;) (type 10) (param $parent i32) (param $node i32) (param $ref_handle i32) (result i32)
     (local $h i32) (local $__for_list i32) (local $__for_idx i32) (local $a i32) (local $mounted_children i32) (local $__for_list.8 i32) (local $__for_idx.9 i32) (local $child i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get $parent
     local.get $node
@@ -777,7 +887,7 @@
       local.get $h
       i32.store offset=1
       local.get 11
-      i32.const 1148
+      i32.const 1256
       i32.store offset=5
       local.get 11
       local.get $node
@@ -808,7 +918,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 216
+            i32.const 302
             i32.const 5
             call $__rt_trap
             unreachable
@@ -942,7 +1052,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 223
+            i32.const 309
             i32.const 5
             call $__rt_trap
             unreachable
@@ -1008,7 +1118,7 @@
     i32.const 1024
     return_call $ui_mounted
   )
-  (func $ui_unmount (;50;) (type 4) (param $node i32)
+  (func $ui_unmount (;53;) (type 4) (param $node i32)
     (local $__for_list i32) (local $__for_idx i32) (local $child i32) (local i32) (local i32)
     block
       local.get $node
@@ -1034,7 +1144,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 238
+            i32.const 324
             i32.const 5
             call $__rt_trap
             unreachable
@@ -1061,7 +1171,7 @@
     i32.load
     return_call $dom_remove
   )
-  (func $ui_key_hash (;51;) (type 0) (param $key i32) (result i32)
+  (func $ui_key_hash (;54;) (type 0) (param $key i32) (result i32)
     (local $h i32) (local $i i32)
     i32.const 7
     local.set $h
@@ -1095,7 +1205,7 @@
     end
     local.get $h
   )
-  (func $ui_index_keys (;52;) (type 1) (param $nodes i32) (param $chain i32) (result i32)
+  (func $ui_index_keys (;55;) (type 1) (param $nodes i32) (param $chain i32) (result i32)
     (local $heads i32) (local $size i32) (local $i i32) (local $__for_list i32) (local $__for_idx i32) (local $_n i32) (local $b i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     i32.const 12
     call $__rt_alloc
@@ -1163,7 +1273,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 268
+            i32.const 354
             i32.const 5
             call $__rt_trap
             unreachable
@@ -1211,7 +1321,7 @@
         i32.ge_u
         if
           i32.const 0
-          i32.const 274
+          i32.const 360
           i32.const 29
           call $__rt_trap
           unreachable
@@ -1242,7 +1352,7 @@
         i32.ge_u
         if
           i32.const 0
-          i32.const 275
+          i32.const 361
           i32.const 26
           call $__rt_trap
           unreachable
@@ -1261,7 +1371,7 @@
         i32.ge_u
         if
           i32.const 0
-          i32.const 275
+          i32.const 361
           i32.const 9
           call $__rt_trap
           unreachable
@@ -1286,7 +1396,7 @@
         i32.ge_u
         if
           i32.const 0
-          i32.const 276
+          i32.const 362
           i32.const 9
           call $__rt_trap
           unreachable
@@ -1304,7 +1414,7 @@
     end
     local.get $heads
   )
-  (func $ui_patch_same (;53;) (type 1) (param $old i32) (param $next i32) (result i32)
+  (func $ui_patch_same (;56;) (type 1) (param $old i32) (param $next i32) (result i32)
     (local $h i32) (local $__for_list i32) (local $__for_idx i32) (local $old_a i32) (local $__match i32) (local $__for_list.7 i32) (local $__for_idx.8 i32) (local $next_a i32) (local $__match.10 i32) (local $ov i32) (local $changed i32) (local $old_text i32) (local $next_text i32) (local $has_keys i32) (local $__for_list.16 i32) (local $__for_idx.17 i32) (local $oc i32) (local $__for_list.19 i32) (local $__for_idx.20 i32) (local $nc i32) (local $old_len i32) (local $next_len i32) (local $patched i32) (local $min_len i32) (local $i i32) (local $j i32) (local $used i32) (local $u i32) (local $match_idx i32) (local $low i32) (local $heads i32) (local $chain i32) (local $ni i32) (local $nc.35 i32) (local $found i32) (local $oi i32) (local $oi.38 i32) (local $rev_patched i32) (local $next_ref i32) (local $last_kept i32) (local $rk i32) (local $mi i32) (local $p i32) (local $m i32) (local $fk i32) (local $reset_select i32) (local $__inl_old i32) (local $__inl_next i32) (local $__inl_old.50 i32) (local $__inl_next.51 i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get $old
     i32.load
@@ -1344,7 +1454,7 @@
         local.get $h
         i32.store offset=1
         local.get 52
-        i32.const 1148
+        i32.const 1256
         i32.store offset=5
       else
         block
@@ -1371,7 +1481,7 @@
           local.get $h
           i32.store offset=1
           local.get 53
-          i32.const 1148
+          i32.const 1256
           i32.store offset=5
           local.get 53
           local.get $next
@@ -1404,7 +1514,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 290
+            i32.const 376
             i32.const 5
             call $__rt_trap
             unreachable
@@ -1490,7 +1600,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 296
+            i32.const 382
             i32.const 5
             call $__rt_trap
             unreachable
@@ -1660,7 +1770,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 317
+            i32.const 403
             i32.const 5
             call $__rt_trap
             unreachable
@@ -1718,7 +1828,7 @@
             i32.ge_u
             if
               i32.const 0
-              i32.const 324
+              i32.const 410
               i32.const 9
               call $__rt_trap
               unreachable
@@ -1811,7 +1921,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 340
+            i32.const 426
             i32.const 39
             call $__rt_trap
             unreachable
@@ -1834,7 +1944,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 340
+            i32.const 426
             i32.const 56
             call $__rt_trap
             unreachable
@@ -1875,7 +1985,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 344
+            i32.const 430
             i32.const 46
             call $__rt_trap
             unreachable
@@ -1917,7 +2027,7 @@
           i32.ge_u
           if
             i32.const 0
-            i32.const 349
+            i32.const 435
             i32.const 24
             call $__rt_trap
             unreachable
@@ -2048,7 +2158,7 @@
             i32.ge_u
             if
               i32.const 0
-              i32.const 367
+              i32.const 453
               i32.const 22
               call $__rt_trap
               unreachable
@@ -2077,7 +2187,7 @@
                   i32.ge_u
                   if
                     i32.const 0
-                    i32.const 368
+                    i32.const 454
                     i32.const 37
                     call $__rt_trap
                     unreachable
@@ -2119,7 +2229,7 @@
                 i32.ge_u
                 if
                   i32.const 0
-                  i32.const 373
+                  i32.const 459
                   i32.const 32
                   call $__rt_trap
                   unreachable
@@ -2180,7 +2290,7 @@
                   i32.ge_u
                   if
                     i32.const 0
-                    i32.const 379
+                    i32.const 465
                     i32.const 34
                     call $__rt_trap
                     unreachable
@@ -2210,7 +2320,7 @@
                       i32.ge_u
                       if
                         i32.const 0
-                        i32.const 381
+                        i32.const 467
                         i32.const 32
                         call $__rt_trap
                         unreachable
@@ -2236,7 +2346,7 @@
                           i32.ge_u
                           if
                             i32.const 0
-                            i32.const 381
+                            i32.const 467
                             i32.const 57
                             call $__rt_trap
                             unreachable
@@ -2284,7 +2394,7 @@
                       i32.ge_u
                       if
                         i32.const 0
-                        i32.const 385
+                        i32.const 471
                         i32.const 30
                         call $__rt_trap
                         unreachable
@@ -2319,7 +2429,7 @@
               i32.ge_u
               if
                 i32.const 0
-                i32.const 390
+                i32.const 476
                 i32.const 17
                 call $__rt_trap
                 unreachable
@@ -2362,7 +2472,7 @@
             i32.ge_u
             if
               i32.const 0
-              i32.const 397
+              i32.const 483
               i32.const 20
               call $__rt_trap
               unreachable
@@ -2387,7 +2497,7 @@
               i32.ge_u
               if
                 i32.const 0
-                i32.const 398
+                i32.const 484
                 i32.const 28
                 call $__rt_trap
                 unreachable
@@ -2452,7 +2562,7 @@
             i32.ge_u
             if
               i32.const 0
-              i32.const 409
+              i32.const 495
               i32.const 22
               call $__rt_trap
               unreachable
@@ -2480,7 +2590,7 @@
               i32.ge_u
               if
                 i32.const 0
-                i32.const 411
+                i32.const 497
                 i32.const 39
                 call $__rt_trap
                 unreachable
@@ -2503,7 +2613,7 @@
               i32.ge_u
               if
                 i32.const 0
-                i32.const 411
+                i32.const 497
                 i32.const 57
                 call $__rt_trap
                 unreachable
@@ -2547,7 +2657,7 @@
                 i32.ge_u
                 if
                   i32.const 0
-                  i32.const 419
+                  i32.const 505
                   i32.const 36
                   call $__rt_trap
                   unreachable
@@ -2598,7 +2708,7 @@
             i32.ge_u
             if
               i32.const 0
-              i32.const 427
+              i32.const 513
               i32.const 27
               call $__rt_trap
               unreachable
@@ -2618,7 +2728,7 @@
     end
     local.get $next
     i32.load
-    i32.const 1160
+    i32.const 1268
     call $__rt_str_eq
     if (result i32)
       local.get $next
@@ -2694,7 +2804,7 @@
     local.get 117
     return_call $ui_mounted
   )
-  (func $ui_patch (;54;) (type 10) (param $parent i32) (param $old i32) (param $next i32) (result i32)
+  (func $ui_patch (;57;) (type 10) (param $parent i32) (param $old i32) (param $next i32) (result i32)
     (local $m i32)
     local.get $old
     i32.load offset=4
@@ -2728,7 +2838,7 @@
     local.get $next
     return_call $ui_patch_same
   )
-  (func $ui_render (;55;) (type 10) (param $root_handle i32) (param $prev i32) (param $next i32) (result i32)
+  (func $ui_render (;58;) (type 10) (param $root_handle i32) (param $prev i32) (param $next i32) (result i32)
     (local $__match i32) (local $old i32) (local $mounted i32) (local $__inl_parent i32) (local $__inl_node i32)
     i32.const 0
     global.set $g8
@@ -2762,7 +2872,7 @@
     call $__rt_cmd_flush
     local.get $mounted
   )
-  (func $json_hex4 (;56;) (type 1) (param $s i32) (param $pos i32) (result i32)
+  (func $json_hex4 (;59;) (type 1) (param $s i32) (param $pos i32) (result i32)
     (local $v i32) (local $i i32) (local $b i32) (local $d i32)
     local.get $pos
     i32.const 4
@@ -2866,12 +2976,12 @@
     end
     local.get $v
   )
-  (func $json_escape (;57;) (type 0) (param $s i32) (result i32)
+  (func $json_escape (;60;) (type 0) (param $s i32) (result i32)
     (local $n i32) (local $out i32) (local $from i32) (local $i i32) (local $b i32) (local $esc i32) (local $__inl_n i32) (local $__inl_n.8 i32)
     local.get $s
     i32.load
     local.set $n
-    i32.const 1172
+    i32.const 1280
     local.set $out
     i32.const 0
     local.set $from
@@ -2911,34 +3021,34 @@
           i32.const 34
           i32.eq
           if (result i32)
-            i32.const 1180
+            i32.const 1288
           else
             local.get $b
             i32.const 92
             i32.eq
             if (result i32)
-              i32.const 1188
+              i32.const 1296
             else
               local.get $b
               i32.const 10
               i32.eq
               if (result i32)
-                i32.const 1196
+                i32.const 1304
               else
                 local.get $b
                 i32.const 9
                 i32.eq
                 if (result i32)
-                  i32.const 1204
+                  i32.const 1312
                 else
                   local.get $b
                   i32.const 13
                   i32.eq
                   if (result i32)
-                    i32.const 1212
+                    i32.const 1320
                   else
                     block (result i32)
-                      i32.const 1220
+                      i32.const 1328
                       block (result i32)
                         local.get $b
                         i32.const 16
@@ -3017,11 +3127,11 @@
     local.get $n
     call $__rt_str_slice
     call $__rt_str_concat
-    i32.const 1172
+    i32.const 1280
     call $__rt_str_concat
   )
-  (func $json_stringify (;58;) (type 0) (param $j i32) (result i32)
-    (local $__match i32) (local $b i32) (local $n i32) (local $x f64) (local $s i32) (local $xs i32) (local $out i32) (local $i i32) (local $entries i32) (local $out.10 i32) (local $i.11 i32) (local $e i32) (local i32) (local i32) (local i32) (local i32)
+  (func $json_stringify (;61;) (type 0) (param $j i32) (result i32)
+    (local $__match i32) (local $b i32) (local $n i32) (local $n.4 i64) (local $x f64) (local $s i32) (local $xs i32) (local $out i32) (local $i i32) (local $entries i32) (local $out.11 i32) (local $i.12 i32) (local $e i32) (local i32) (local i32) (local i32) (local i32)
     local.get $j
     local.set $__match
     local.get $__match
@@ -3029,7 +3139,7 @@
     i32.const 0
     i32.eq
     if (result i32)
-      i32.const 1228
+      i32.const 1336
     else
       local.get $__match
       i32.load
@@ -3041,10 +3151,10 @@
         local.set $b
         local.get $b
         if (result i32)
-          i32.const 1236
+          i32.const 1196
         else
           block (result i32)
-            i32.const 1244
+            i32.const 1344
           end
         end
       else
@@ -3065,21 +3175,10 @@
           i32.eq
           if (result i32)
             local.get $__match
-            f64.load offset=8
-            local.set $x
-            local.get $x
-            local.get $x
-            f64.sub
-            f64.const 0.0
-            f64.eq
-            if (result i32)
-              local.get $x
-              call $__rt_float_to_str
-            else
-              block (result i32)
-                i32.const 1228
-              end
-            end
+            i64.load offset=8
+            local.set $n.4
+            local.get $n.4
+            return_call $__rt_i64_to_str
           else
             local.get $__match
             i32.load
@@ -3087,10 +3186,21 @@
             i32.eq
             if (result i32)
               local.get $__match
-              i32.load offset=8
-              local.set $s
-              local.get $s
-              return_call $json_escape
+              f64.load offset=8
+              local.set $x
+              local.get $x
+              local.get $x
+              f64.sub
+              f64.const 0.0
+              f64.eq
+              if (result i32)
+                local.get $x
+                call $__rt_float_to_str
+              else
+                block (result i32)
+                  i32.const 1336
+                end
+              end
             else
               local.get $__match
               i32.load
@@ -3099,137 +3209,149 @@
               if (result i32)
                 local.get $__match
                 i32.load offset=8
-                local.set $xs
-                block (result i32)
-                  i32.const 1256
-                  local.set $out
-                  i32.const 0
-                  local.set $i
-                  block
-                    loop
-                      local.get $i
-                      local.get $xs
-                      i32.load
-                      i32.lt_s
-                      i32.eqz
-                      br_if 1
-                      local.get $i
-                      i32.const 0
-                      i32.gt_s
-                      if
-                        local.get $out
-                        i32.const 1264
-                        call $__rt_str_concat
-                        local.set $out
-                      end
-                      local.get $out
-                      local.get $xs
-                      local.set 13
-                      local.get $i
-                      local.set 14
-                      local.get 14
-                      local.get 13
-                      i32.load
-                      i32.ge_u
-                      if
-                        i32.const 0
-                        i32.const 90
-                        i32.const 44
-                        call $__rt_trap
-                        unreachable
-                      end
-                      local.get 13
-                      i32.load offset=8
-                      local.get 14
-                      i32.const 4
-                      i32.mul
-                      i32.add
-                      i32.load
-                      call $json_stringify
-                      call $__rt_str_concat
-                      local.set $out
-                      local.get $i
-                      i32.const 1
-                      i32.add
-                      local.set $i
-                      br 0
-                    end
-                  end
-                  local.get $out
-                  i32.const 1272
-                  call $__rt_str_concat
-                end
+                local.set $s
+                local.get $s
+                return_call $json_escape
               else
                 local.get $__match
-                i32.load offset=8
-                local.set $entries
-                block (result i32)
-                  i32.const 1280
-                  local.set $out.10
-                  i32.const 0
-                  local.set $i.11
-                  block
-                    loop
-                      local.get $i.11
-                      local.get $entries
-                      i32.load
-                      i32.lt_s
-                      i32.eqz
-                      br_if 1
-                      local.get $i.11
-                      i32.const 0
-                      i32.gt_s
-                      if
-                        local.get $out.10
-                        i32.const 1264
-                        call $__rt_str_concat
-                        local.set $out.10
-                      end
-                      local.get $entries
-                      local.set 15
-                      local.get $i.11
-                      local.set 16
-                      local.get 16
-                      local.get 15
-                      i32.load
-                      i32.ge_u
-                      if
+                i32.load
+                i32.const 6
+                i32.eq
+                if (result i32)
+                  local.get $__match
+                  i32.load offset=8
+                  local.set $xs
+                  block (result i32)
+                    i32.const 1372
+                    local.set $out
+                    i32.const 0
+                    local.set $i
+                    block
+                      loop
+                        local.get $i
+                        local.get $xs
+                        i32.load
+                        i32.lt_s
+                        i32.eqz
+                        br_if 1
+                        local.get $i
                         i32.const 0
-                        i32.const 100
-                        i32.const 25
-                        call $__rt_trap
-                        unreachable
+                        i32.gt_s
+                        if
+                          local.get $out
+                          i32.const 1380
+                          call $__rt_str_concat
+                          local.set $out
+                        end
+                        local.get $out
+                        local.get $xs
+                        local.set 14
+                        local.get $i
+                        local.set 15
+                        local.get 15
+                        local.get 14
+                        i32.load
+                        i32.ge_u
+                        if
+                          i32.const 0
+                          i32.const 92
+                          i32.const 44
+                          call $__rt_trap
+                          unreachable
+                        end
+                        local.get 14
+                        i32.load offset=8
+                        local.get 15
+                        i32.const 4
+                        i32.mul
+                        i32.add
+                        i32.load
+                        call $json_stringify
+                        call $__rt_str_concat
+                        local.set $out
+                        local.get $i
+                        i32.const 1
+                        i32.add
+                        local.set $i
+                        br 0
                       end
-                      local.get 15
-                      i32.load offset=8
-                      local.get 16
-                      i32.const 4
-                      i32.mul
-                      i32.add
-                      i32.load
-                      local.set $e
-                      local.get $out.10
-                      local.get $e
-                      i32.load
-                      call $json_escape
-                      call $__rt_str_concat
-                      i32.const 1288
-                      call $__rt_str_concat
-                      local.get $e
-                      i32.load offset=4
-                      call $json_stringify
-                      call $__rt_str_concat
-                      local.set $out.10
-                      local.get $i.11
-                      i32.const 1
-                      i32.add
-                      local.set $i.11
-                      br 0
                     end
+                    local.get $out
+                    i32.const 1388
+                    call $__rt_str_concat
                   end
-                  local.get $out.10
-                  i32.const 1296
-                  call $__rt_str_concat
+                else
+                  local.get $__match
+                  i32.load offset=8
+                  local.set $entries
+                  block (result i32)
+                    i32.const 1396
+                    local.set $out.11
+                    i32.const 0
+                    local.set $i.12
+                    block
+                      loop
+                        local.get $i.12
+                        local.get $entries
+                        i32.load
+                        i32.lt_s
+                        i32.eqz
+                        br_if 1
+                        local.get $i.12
+                        i32.const 0
+                        i32.gt_s
+                        if
+                          local.get $out.11
+                          i32.const 1380
+                          call $__rt_str_concat
+                          local.set $out.11
+                        end
+                        local.get $entries
+                        local.set 16
+                        local.get $i.12
+                        local.set 17
+                        local.get 17
+                        local.get 16
+                        i32.load
+                        i32.ge_u
+                        if
+                          i32.const 0
+                          i32.const 102
+                          i32.const 25
+                          call $__rt_trap
+                          unreachable
+                        end
+                        local.get 16
+                        i32.load offset=8
+                        local.get 17
+                        i32.const 4
+                        i32.mul
+                        i32.add
+                        i32.load
+                        local.set $e
+                        local.get $out.11
+                        local.get $e
+                        i32.load
+                        call $json_escape
+                        call $__rt_str_concat
+                        i32.const 1404
+                        call $__rt_str_concat
+                        local.get $e
+                        i32.load offset=4
+                        call $json_stringify
+                        call $__rt_str_concat
+                        local.set $out.11
+                        local.get $i.12
+                        i32.const 1
+                        i32.add
+                        local.set $i.12
+                        br 0
+                      end
+                    end
+                    local.get $out.11
+                    i32.const 1412
+                    call $__rt_str_concat
+                  end
                 end
               end
             end
@@ -3238,7 +3360,7 @@
       end
     end
   )
-  (func $json_skip_ws (;59;) (type 1) (param $s i32) (param $start_pos i32) (result i32)
+  (func $json_skip_ws (;62;) (type 1) (param $s i32) (param $start_pos i32) (result i32)
     (local $pos i32) (local $n i32) (local $b i32)
     local.get $start_pos
     local.set $pos
@@ -3297,7 +3419,7 @@
     end
     local.get $pos
   )
-  (func $json_parse_str_raw (;60;) (type 1) (param $s i32) (param $start_pos i32) (result i32)
+  (func $json_parse_str_raw (;63;) (type 1) (param $s i32) (param $start_pos i32) (result i32)
     (local $n i32) (local $i i32) (local $out i32) (local $from i32) (local $b i32) (local $at i32) (local $esc i32) (local $c i32) (local $paired i32) (local $low i32) (local $__inl_val i32) (local $__inl_pos i32) (local $__inl_pos.14 i32) (local $__inl_msg i32) (local $__inl_pos.16 i32) (local $__inl_msg.17 i32) (local $__inl_pos.18 i32) (local $__inl_msg.19 i32) (local $__inl_pos.20 i32) (local $__inl_msg.21 i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get $s
     i32.load
@@ -3331,7 +3453,7 @@
             call $__rt_alloc
             local.set 22
             local.get 22
-            i32.const 4
+            i32.const 5
             i32.store
             local.get 22
             local.get $out
@@ -3383,7 +3505,7 @@
             block (result i32)
               local.get $i
               local.set $__inl_pos.14
-              i32.const 1304
+              i32.const 1420
               local.set $__inl_msg
               i32.const 16
               call $__rt_alloc
@@ -3490,7 +3612,7 @@
                           block (result i32)
                             local.get $i
                             local.set $__inl_pos.16
-                            i32.const 1328
+                            i32.const 1444
                             local.set $__inl_msg.17
                             i32.const 16
                             call $__rt_alloc
@@ -3616,7 +3738,7 @@
                           block (result i32)
                             local.get $i
                             local.set $__inl_pos.18
-                            i32.const 1368
+                            i32.const 1484
                             local.set $__inl_msg.19
                             i32.const 16
                             call $__rt_alloc
@@ -3676,7 +3798,7 @@
     block (result i32)
       local.get $start_pos
       local.set $__inl_pos.20
-      i32.const 1408
+      i32.const 1524
       local.set $__inl_msg.21
       i32.const 16
       call $__rt_alloc
@@ -3702,7 +3824,7 @@
       local.get 30
     end
   )
-  (func $json_skip_digits (;61;) (type 1) (param $s i32) (param $pos i32) (result i32)
+  (func $json_skip_digits (;64;) (type 1) (param $s i32) (param $pos i32) (result i32)
     (local $i i32)
     local.get $pos
     local.set $i
@@ -3743,8 +3865,106 @@
     end
     local.get $i
   )
-  (func $json_parse_num (;62;) (type 1) (param $s i32) (param $start_pos i32) (result i32)
-    (local $n i32) (local $first i32) (local $i i32) (local $is_float i32) (local $end i32) (local $from i32) (local $end.8 i32) (local $raw i32) (local $__match i32) (local $x f64) (local $__match.12 i32) (local $num i32) (local $__inl_pos i32) (local $__inl_msg i32) (local $__inl_pos.16 i32) (local $__inl_msg.17 i32) (local $__inl_pos.18 i32) (local $__inl_msg.19 i32) (local $__inl_pos.20 i32) (local $__inl_msg.21 i32) (local $__inl_val i32) (local $__inl_pos.23 i32) (local $__inl_pos.24 i32) (local $__inl_msg.25 i32) (local $__inl_val.26 i32) (local $__inl_pos.27 i32) (local $__inl_pos.28 i32) (local $__inl_msg.29 i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
+  (func $json_big (;65;) (type 0) (param $raw i32) (result i32)
+    (local $neg i32) (local $min i64) (local $v i64) (local $i i32) (local $d i64) (local i32) (local i32)
+    local.get $raw
+    i32.const 0
+    i32.add
+    i32.load8_u offset=4
+    i32.const 45
+    i32.eq
+    local.set $neg
+    i64.const -9223372036854775808
+    local.set $min
+    i64.const 0
+    local.set $v
+    local.get $neg
+    if (result i32)
+      i32.const 1
+    else
+      block (result i32)
+        i32.const 0
+      end
+    end
+    local.set $i
+    block
+      loop
+        local.get $i
+        local.get $raw
+        i32.load
+        i32.lt_s
+        i32.eqz
+        br_if 1
+        local.get $raw
+        local.get $i
+        i32.add
+        i32.load8_u offset=4
+        i32.const 48
+        i32.sub
+        i64.extend_i32_s
+        local.set $d
+        local.get $v
+        local.get $min
+        local.get $d
+        i64.add
+        i64.const 10
+        i64.div_s
+        i64.lt_s
+        if
+          i32.const 1024
+          return
+        end
+        local.get $v
+        i64.const 10
+        i64.mul
+        local.get $d
+        i64.sub
+        local.set $v
+        local.get $i
+        i32.const 1
+        i32.add
+        local.set $i
+        br 0
+      end
+    end
+    local.get $neg
+    if
+      i32.const 16
+      call $__rt_alloc
+      local.set 6
+      local.get 6
+      i32.const 1
+      i32.store
+      local.get 6
+      local.get $v
+      i64.store offset=8
+      local.get 6
+      return
+    end
+    local.get $v
+    local.get $min
+    i64.eq
+    if (result i32)
+      i32.const 1024
+    else
+      block (result i32)
+        i32.const 16
+        call $__rt_alloc
+        local.set 7
+        local.get 7
+        i32.const 1
+        i32.store
+        local.get 7
+        i64.const 0
+        local.get $v
+        i64.sub
+        i64.store offset=8
+        local.get 7
+      end
+    end
+  )
+  (func $json_parse_num (;66;) (type 1) (param $s i32) (param $start_pos i32) (result i32)
+    (local $n i32) (local $first i32) (local $i i32) (local $is_float i32) (local $end i32) (local $from i32) (local $end.8 i32) (local $raw i32) (local $__match i32) (local $x f64) (local $__match.12 i32) (local $num i32) (local $__match.14 i32) (local $num.15 i64) (local $__inl_pos i32) (local $__inl_msg i32) (local $__inl_pos.18 i32) (local $__inl_msg.19 i32) (local $__inl_pos.20 i32) (local $__inl_msg.21 i32) (local $__inl_pos.22 i32) (local $__inl_msg.23 i32) (local $__inl_val i32) (local $__inl_pos.25 i32) (local $__inl_pos.26 i32) (local $__inl_msg.27 i32) (local $__inl_val.28 i32) (local $__inl_pos.29 i32) (local $__inl_val.30 i32) (local $__inl_pos.31 i32) (local $__inl_pos.32 i32) (local $__inl_msg.33 i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get $s
     i32.load
     local.set $n
@@ -3775,30 +3995,30 @@
       block (result i32)
         local.get $start_pos
         local.set $__inl_pos
-        i32.const 1436
+        i32.const 1552
         local.set $__inl_msg
         i32.const 16
         call $__rt_alloc
-        local.set 30
-        local.get 30
+        local.set 34
+        local.get 34
         i32.const 0
         i32.store
-        local.get 30
+        local.get 34
         i32.const 8
         call $__rt_alloc
-        local.set 31
-        local.get 31
+        local.set 35
+        local.get 35
         i32.const 0
         i32.store
-        local.get 31
+        local.get 35
         i32.store offset=4
-        local.get 30
+        local.get 34
         local.get $__inl_pos
         i32.store offset=8
-        local.get 30
+        local.get 34
         local.get $__inl_msg
         i32.store offset=12
-        local.get 30
+        local.get 34
       end
       return
     end
@@ -3820,31 +4040,31 @@
     if
       block (result i32)
         local.get $start_pos
-        local.set $__inl_pos.16
-        i32.const 1464
-        local.set $__inl_msg.17
+        local.set $__inl_pos.18
+        i32.const 1580
+        local.set $__inl_msg.19
         i32.const 16
         call $__rt_alloc
-        local.set 32
-        local.get 32
+        local.set 36
+        local.get 36
         i32.const 0
         i32.store
-        local.get 32
+        local.get 36
         i32.const 8
         call $__rt_alloc
-        local.set 33
-        local.get 33
+        local.set 37
+        local.get 37
         i32.const 0
         i32.store
-        local.get 33
+        local.get 37
         i32.store offset=4
-        local.get 32
-        local.get $__inl_pos.16
+        local.get 36
+        local.get $__inl_pos.18
         i32.store offset=8
-        local.get 32
-        local.get $__inl_msg.17
+        local.get 36
+        local.get $__inl_msg.19
         i32.store offset=12
-        local.get 32
+        local.get 36
       end
       return
     end
@@ -3878,31 +4098,31 @@
       if
         block (result i32)
           local.get $end
-          local.set $__inl_pos.18
-          i32.const 1508
-          local.set $__inl_msg.19
+          local.set $__inl_pos.20
+          i32.const 1624
+          local.set $__inl_msg.21
           i32.const 16
           call $__rt_alloc
-          local.set 34
-          local.get 34
+          local.set 38
+          local.get 38
           i32.const 0
           i32.store
-          local.get 34
+          local.get 38
           i32.const 8
           call $__rt_alloc
-          local.set 35
-          local.get 35
+          local.set 39
+          local.get 39
           i32.const 0
           i32.store
-          local.get 35
+          local.get 39
           i32.store offset=4
-          local.get 34
-          local.get $__inl_pos.18
+          local.get 38
+          local.get $__inl_pos.20
           i32.store offset=8
-          local.get 34
-          local.get $__inl_msg.19
+          local.get 38
+          local.get $__inl_msg.21
           i32.store offset=12
-          local.get 34
+          local.get 38
         end
         return
       end
@@ -3978,31 +4198,31 @@
       if
         block (result i32)
           local.get $end.8
-          local.set $__inl_pos.20
-          i32.const 1548
-          local.set $__inl_msg.21
+          local.set $__inl_pos.22
+          i32.const 1664
+          local.set $__inl_msg.23
           i32.const 16
           call $__rt_alloc
-          local.set 36
-          local.get 36
+          local.set 40
+          local.get 40
           i32.const 0
           i32.store
-          local.get 36
+          local.get 40
           i32.const 8
           call $__rt_alloc
-          local.set 37
-          local.get 37
+          local.set 41
+          local.get 41
           i32.const 0
           i32.store
-          local.get 37
+          local.get 41
           i32.store offset=4
-          local.get 36
-          local.get $__inl_pos.20
+          local.get 40
+          local.get $__inl_pos.22
           i32.store offset=8
-          local.get 36
-          local.get $__inl_msg.21
+          local.get 40
+          local.get $__inl_msg.23
           i32.store offset=12
-          local.get 36
+          local.get 40
         end
         return
       end
@@ -4032,62 +4252,62 @@
         block (result i32)
           i32.const 16
           call $__rt_alloc
-          local.set 38
-          local.get 38
-          i32.const 3
+          local.set 42
+          local.get 42
+          i32.const 4
           i32.store
-          local.get 38
+          local.get 42
           local.get $x
           f64.store offset=8
-          local.get 38
+          local.get 42
           local.set $__inl_val
           local.get $i
-          local.set $__inl_pos.23
+          local.set $__inl_pos.25
           i32.const 16
           call $__rt_alloc
-          local.set 39
-          local.get 39
+          local.set 43
+          local.get 43
           i32.const 1
           i32.store
-          local.get 39
+          local.get 43
           local.get $__inl_val
           i32.store offset=4
-          local.get 39
-          local.get $__inl_pos.23
+          local.get 43
+          local.get $__inl_pos.25
           i32.store offset=8
-          local.get 39
+          local.get 43
           i32.const 1052
           i32.store offset=12
-          local.get 39
+          local.get 43
         end
       else
         block (result i32)
           local.get $start_pos
-          local.set $__inl_pos.24
-          i32.const 1592
-          local.set $__inl_msg.25
+          local.set $__inl_pos.26
+          i32.const 1708
+          local.set $__inl_msg.27
           i32.const 16
           call $__rt_alloc
-          local.set 40
-          local.get 40
+          local.set 44
+          local.get 44
           i32.const 0
           i32.store
-          local.get 40
+          local.get 44
           i32.const 8
           call $__rt_alloc
-          local.set 41
-          local.get 41
+          local.set 45
+          local.get 45
           i32.const 0
           i32.store
-          local.get 41
+          local.get 45
           i32.store offset=4
-          local.get 40
-          local.get $__inl_pos.24
+          local.get 44
+          local.get $__inl_pos.26
           i32.store offset=8
-          local.get 40
-          local.get $__inl_msg.25
+          local.get 44
+          local.get $__inl_msg.27
           i32.store offset=12
-          local.get 40
+          local.get 44
         end
       end
     else
@@ -4106,68 +4326,112 @@
           block (result i32)
             i32.const 16
             call $__rt_alloc
-            local.set 42
-            local.get 42
+            local.set 46
+            local.get 46
             i32.const 2
             i32.store
-            local.get 42
+            local.get 46
             local.get $num
             i32.store offset=8
-            local.get 42
-            local.set $__inl_val.26
+            local.get 46
+            local.set $__inl_val.28
             local.get $i
-            local.set $__inl_pos.27
+            local.set $__inl_pos.29
             i32.const 16
             call $__rt_alloc
-            local.set 43
-            local.get 43
+            local.set 47
+            local.get 47
             i32.const 1
             i32.store
-            local.get 43
-            local.get $__inl_val.26
+            local.get 47
+            local.get $__inl_val.28
             i32.store offset=4
-            local.get 43
-            local.get $__inl_pos.27
+            local.get 47
+            local.get $__inl_pos.29
             i32.store offset=8
-            local.get 43
+            local.get 47
             i32.const 1052
             i32.store offset=12
-            local.get 43
+            local.get 47
           end
         else
-          block (result i32)
-            local.get $start_pos
-            local.set $__inl_pos.28
-            i32.const 1620
-            local.set $__inl_msg.29
-            i32.const 16
-            call $__rt_alloc
-            local.set 44
-            local.get 44
-            i32.const 0
-            i32.store
-            local.get 44
-            i32.const 8
-            call $__rt_alloc
-            local.set 45
-            local.get 45
-            i32.const 0
-            i32.store
-            local.get 45
-            i32.store offset=4
-            local.get 44
-            local.get $__inl_pos.28
-            i32.store offset=8
-            local.get 44
-            local.get $__inl_msg.29
-            i32.store offset=12
-            local.get 44
+          local.get $raw
+          call $json_big
+          local.set $__match.14
+          local.get $__match.14
+          i32.load
+          i32.const 1
+          i32.eq
+          if (result i32)
+            local.get $__match.14
+            i64.load offset=8
+            local.set $num.15
+            block (result i32)
+              i32.const 16
+              call $__rt_alloc
+              local.set 48
+              local.get 48
+              i32.const 3
+              i32.store
+              local.get 48
+              local.get $num.15
+              i64.store offset=8
+              local.get 48
+              local.set $__inl_val.30
+              local.get $i
+              local.set $__inl_pos.31
+              i32.const 16
+              call $__rt_alloc
+              local.set 49
+              local.get 49
+              i32.const 1
+              i32.store
+              local.get 49
+              local.get $__inl_val.30
+              i32.store offset=4
+              local.get 49
+              local.get $__inl_pos.31
+              i32.store offset=8
+              local.get 49
+              i32.const 1052
+              i32.store offset=12
+              local.get 49
+            end
+          else
+            block (result i32)
+              local.get $start_pos
+              local.set $__inl_pos.32
+              i32.const 1736
+              local.set $__inl_msg.33
+              i32.const 16
+              call $__rt_alloc
+              local.set 50
+              local.get 50
+              i32.const 0
+              i32.store
+              local.get 50
+              i32.const 8
+              call $__rt_alloc
+              local.set 51
+              local.get 51
+              i32.const 0
+              i32.store
+              local.get 51
+              i32.store offset=4
+              local.get 50
+              local.get $__inl_pos.32
+              i32.store offset=8
+              local.get 50
+              local.get $__inl_msg.33
+              i32.store offset=12
+              local.get 50
+            end
           end
         end
       end
     end
   )
-  (func $json_parse_val (;63;) (type 1) (param $s i32) (param $pos0 i32) (result i32)
+  (func $json_parse_val (;67;) (type 1) (param $s i32) (param $pos0 i32) (result i32)
     (local $pos i32) (local $n i32) (local $b i32) (local $__inl_pos i32) (local $__inl_msg i32) (local $__inl_val i32) (local $__inl_pos.8 i32) (local $__inl_val.9 i32) (local $__inl_pos.10 i32) (local $__inl_val.11 i32) (local $__inl_pos.12 i32) (local $__inl_pos.13 i32) (local $__inl_msg.14 i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get $s
     local.get $pos0
@@ -4183,7 +4447,7 @@
       block (result i32)
         local.get $pos
         local.set $__inl_pos
-        i32.const 1648
+        i32.const 1764
         local.set $__inl_msg
         i32.const 16
         call $__rt_alloc
@@ -4261,7 +4525,7 @@
       i32.const 4
       i32.add
       call $__rt_str_slice
-      i32.const 1236
+      i32.const 1196
       call $__rt_str_eq
     else
       i32.const 0
@@ -4321,7 +4585,7 @@
       i32.const 5
       i32.add
       call $__rt_str_slice
-      i32.const 1244
+      i32.const 1344
       call $__rt_str_eq
     else
       i32.const 0
@@ -4381,7 +4645,7 @@
       i32.const 4
       i32.add
       call $__rt_str_slice
-      i32.const 1228
+      i32.const 1336
       call $__rt_str_eq
     else
       i32.const 0
@@ -4445,7 +4709,7 @@
     block (result i32)
       local.get $pos
       local.set $__inl_pos.13
-      i32.const 1676
+      i32.const 1792
       local.set $__inl_msg.14
       i32.const 16
       call $__rt_alloc
@@ -4471,7 +4735,7 @@
       local.get 23
     end
   )
-  (func $json_parse_arr (;64;) (type 1) (param $s i32) (param $pos0 i32) (result i32)
+  (func $json_parse_arr (;68;) (type 1) (param $s i32) (param $pos0 i32) (result i32)
     (local $n i32) (local $pos i32) (local $items i32) (local $r i32) (local $__inl_val i32) (local $__inl_pos i32) (local $__inl_val.8 i32) (local $__inl_pos.9 i32) (local $__inl_pos.10 i32) (local $__inl_msg i32) (local $__inl_pos.12 i32) (local $__inl_msg.13 i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get $s
     i32.load
@@ -4518,7 +4782,7 @@
         call $__rt_alloc
         local.set 16
         local.get 16
-        i32.const 5
+        i32.const 6
         i32.store
         local.get 16
         local.get $items
@@ -4613,7 +4877,7 @@
               call $__rt_alloc
               local.set 18
               local.get 18
-              i32.const 5
+              i32.const 6
               i32.store
               local.get 18
               local.get $items
@@ -4647,7 +4911,7 @@
               block (result i32)
                 local.get $pos
                 local.set $__inl_pos.10
-                i32.const 1704
+                i32.const 1820
                 local.set $__inl_msg
                 i32.const 16
                 call $__rt_alloc
@@ -4684,7 +4948,7 @@
     block (result i32)
       local.get $pos0
       local.set $__inl_pos.12
-      i32.const 1744
+      i32.const 1860
       local.set $__inl_msg.13
       i32.const 16
       call $__rt_alloc
@@ -4710,7 +4974,7 @@
       local.get 22
     end
   )
-  (func $json_parse_obj (;65;) (type 1) (param $s i32) (param $pos0 i32) (result i32)
+  (func $json_parse_obj (;69;) (type 1) (param $s i32) (param $pos0 i32) (result i32)
     (local $n i32) (local $pos i32) (local $entries i32) (local $kr i32) (local $__match i32) (local $k i32) (local $key_str i32) (local $vr i32) (local $__inl_val i32) (local $__inl_pos i32) (local $__inl_pos.12 i32) (local $__inl_msg i32) (local $__inl_pos.14 i32) (local $__inl_msg.15 i32) (local $__inl_val.16 i32) (local $__inl_pos.17 i32) (local $__inl_pos.18 i32) (local $__inl_msg.19 i32) (local $__inl_pos.20 i32) (local $__inl_msg.21 i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get $s
     i32.load
@@ -4757,7 +5021,7 @@
         call $__rt_alloc
         local.set 24
         local.get 24
-        i32.const 6
+        i32.const 7
         i32.store
         local.get 24
         local.get $entries
@@ -4815,7 +5079,7 @@
           block (result i32)
             local.get $pos
             local.set $__inl_pos.12
-            i32.const 1772
+            i32.const 1888
             local.set $__inl_msg
             i32.const 16
             call $__rt_alloc
@@ -4858,7 +5122,7 @@
         local.set $__match
         local.get $__match
         i32.load
-        i32.const 4
+        i32.const 5
         i32.eq
         if (result i32)
           local.get $__match
@@ -4891,7 +5155,7 @@
           block (result i32)
             local.get $pos
             local.set $__inl_pos.14
-            i32.const 1816
+            i32.const 1932
             local.set $__inl_msg.15
             i32.const 16
             call $__rt_alloc
@@ -4987,7 +5251,7 @@
               call $__rt_alloc
               local.set 31
               local.get 31
-              i32.const 6
+              i32.const 7
               i32.store
               local.get 31
               local.get $entries
@@ -5021,7 +5285,7 @@
               block (result i32)
                 local.get $pos
                 local.set $__inl_pos.18
-                i32.const 1852
+                i32.const 1968
                 local.set $__inl_msg.19
                 i32.const 16
                 call $__rt_alloc
@@ -5058,7 +5322,7 @@
     block (result i32)
       local.get $pos0
       local.set $__inl_pos.20
-      i32.const 1892
+      i32.const 2008
       local.set $__inl_msg.21
       i32.const 16
       call $__rt_alloc
@@ -5084,7 +5348,7 @@
       local.get 35
     end
   )
-  (func $json_parse (;66;) (type 0) (param $src i32) (result i32)
+  (func $json_parse (;70;) (type 0) (param $src i32) (result i32)
     (local $r i32) (local $tail i32) (local i32) (local i32) (local i32)
     local.get $src
     i32.const 0
@@ -5124,7 +5388,7 @@
       i32.const 1
       i32.store
       local.get 4
-      i32.const 1920
+      i32.const 2036
       i32.store offset=8
       local.get 4
       return
@@ -5141,13 +5405,13 @@
     i32.store offset=8
     local.get 5
   )
-  (func $json_get (;67;) (type 1) (param $obj i32) (param $key i32) (result i32)
+  (func $json_get (;71;) (type 1) (param $obj i32) (param $key i32) (result i32)
     (local $__match i32) (local $entries i32) (local $__for_list i32) (local $__for_idx i32) (local $e i32) (local i32) (local i32) (local i32)
     local.get $obj
     local.set $__match
     local.get $__match
     i32.load
-    i32.const 6
+    i32.const 7
     i32.eq
     if (result i32)
       local.get $__match
@@ -5177,7 +5441,7 @@
               i32.ge_u
               if
                 i32.const 0
-                i32.const 338
+                i32.const 364
                 i32.const 13
                 call $__rt_trap
                 unreachable
@@ -5222,7 +5486,7 @@
       i32.const 1024
     end
   )
-  (func $save_notes (;68;) (type 12)
+  (func $save_notes (;72;) (type 12)
     (local $items i32) (local $__for_list i32) (local $__for_idx i32) (local $n i32) (local $obj i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     i32.const 12
     call $__rt_alloc
@@ -5286,7 +5550,7 @@
           call $__rt_alloc
           local.set 9
           local.get 9
-          i32.const 4
+          i32.const 5
           i32.store
           local.get 9
           local.get $n
@@ -5301,7 +5565,7 @@
     call $__rt_alloc
     local.set 10
     local.get 10
-    i32.const 6
+    i32.const 7
     i32.store
     local.get 10
     i32.const 12
@@ -5324,14 +5588,14 @@
     call $__rt_alloc
     local.set 13
     local.get 13
-    i32.const 2104
+    i32.const 2236
     i32.store
     local.get 13
     i32.const 16
     call $__rt_alloc
     local.set 14
     local.get 14
-    i32.const 5
+    i32.const 6
     i32.store
     local.get 14
     local.get $items
@@ -5344,14 +5608,14 @@
     i32.store offset=8
     local.get 10
     local.set $obj
-    i32.const 2116
+    i32.const 2248
     local.get $obj
     call $json_stringify
     return_call $storage_set
   )
-  (func $load_notes (;69;) (type 12)
+  (func $load_notes (;73;) (type 12)
     (local $raw i32) (local $__match i32) (local $doc i32) (local $__match.3 i32) (local $val i32) (local $__match.5 i32) (local $xs i32) (local $loaded i32) (local $__for_list i32) (local $__for_idx i32) (local $item i32) (local $__match.11 i32) (local $s i32) (local $__inl_j i32) (local $__inl___match i32) (local $__inl_s i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
-    i32.const 2116
+    i32.const 2248
     call $storage_get
     local.set $raw
     local.get $raw
@@ -5375,10 +5639,10 @@
       local.get 17
       i32.store offset=8
       local.get 17
-      i32.const 2136
+      i32.const 2268
       i32.store
       local.get 17
-      i32.const 2164
+      i32.const 2296
       i32.store offset=4
       local.get 16
       global.set $notes
@@ -5396,7 +5660,7 @@
       i32.load offset=8
       local.set $doc
       local.get $doc
-      i32.const 2104
+      i32.const 2236
       call $json_get
       local.set $__match.3
       local.get $__match.3
@@ -5411,7 +5675,7 @@
         local.set $__match.5
         local.get $__match.5
         i32.load
-        i32.const 5
+        i32.const 6
         i32.eq
         if
           local.get $__match.5
@@ -5482,7 +5746,7 @@
                     local.set $__inl___match
                     local.get $__inl___match
                     i32.load
-                    i32.const 4
+                    i32.const 5
                     i32.eq
                     if (result i32)
                       local.get $__inl___match
@@ -5538,7 +5802,7 @@
       end
     end
   )
-  (func $draw_chart (;70;) (type 12)
+  (func $draw_chart (;74;) (type 12)
     (local $i i32) (local $__for_list i32) (local $__for_idx i32) (local $n i32) (local $h i32) (local $bar_h i32) (local $x i32) (local i32) (local i32)
     global.get $canvas_ctx
     i32.const 0
@@ -5551,7 +5815,7 @@
     i32.const 120
     call $canvas_clear
     global.get $canvas_ctx
-    i32.const 2204
+    i32.const 2336
     call $canvas_fill_style
     global.get $canvas_ctx
     i32.const 0
@@ -5624,7 +5888,7 @@
           i32.add
           local.set $x
           global.get $canvas_ctx
-          i32.const 2216
+          i32.const 2348
           call $canvas_fill_style
           global.get $canvas_ctx
           local.get $x
@@ -5643,10 +5907,10 @@
       end
     end
     global.get $canvas_ctx
-    i32.const 2228
+    i32.const 2360
     call $canvas_fill_style
     global.get $canvas_ctx
-    i32.const 2240
+    i32.const 2372
     global.get $notes
     i32.load
     call $__rt_int_to_str
@@ -5655,7 +5919,7 @@
     i32.const 18
     return_call $canvas_fill_text
   )
-  (func $add_note (;71;) (type 12)
+  (func $add_note (;75;) (type 12)
     (local $clean i32)
     global.get $draft_text
     call $__rt_str_trim
@@ -5683,17 +5947,17 @@
     call $save_notes
     return_call $render_app
   )
-  (func $nav_to (;72;) (type 4) (param $route i32)
+  (func $nav_to (;76;) (type 4) (param $route i32)
     local.get $route
     global.set $current_route
     local.get $route
     call $router_set_hash
     return_call $render_app
   )
-  (func $build_view (;73;) (type 9) (result i32)
+  (func $build_view (;77;) (type 9) (result i32)
     (local $nav i32) (local $rows i32) (local $__for_list i32) (local $__for_idx i32) (local $n i32) (local $content i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
-    i32.const 2252
-    i32.const 2260
+    i32.const 2384
+    i32.const 2392
     i32.const 12
     call $__rt_alloc
     local.set 6
@@ -5710,8 +5974,8 @@
     local.get 7
     i32.store offset=8
     local.get 7
-    i32.const 2268
-    i32.const 2276
+    i32.const 2400
+    i32.const 2408
     i32.const 8
     call $__rt_alloc
     local.set 8
@@ -5722,8 +5986,8 @@
     call $ui_btn
     i32.store
     local.get 7
-    i32.const 2268
-    i32.const 2288
+    i32.const 2400
+    i32.const 2420
     i32.const 8
     call $__rt_alloc
     local.set 9
@@ -5737,11 +6001,11 @@
     call $ui_el
     local.set $nav
     global.get $current_route
-    i32.const 2300
+    i32.const 2432
     call $__rt_str_eq
     if (result i32)
-      i32.const 2312
-      i32.const 2324
+      i32.const 2444
+      i32.const 2456
       i32.const 12
       call $__rt_alloc
       local.set 10
@@ -5758,14 +6022,14 @@
       local.get 11
       i32.store offset=8
       local.get 11
-      i32.const 2336
-      i32.const 2344
-      i32.const 2352
+      i32.const 2468
+      i32.const 2476
+      i32.const 2484
       global.get $notes
       i32.load
       call $__rt_int_to_str
       call $__rt_str_concat
-      i32.const 2412
+      i32.const 2544
       call $__rt_str_concat
       call $ui_leaf
       i32.store
@@ -5831,8 +6095,8 @@
               i32.add
               local.set $__for_idx
               local.get $rows
-              i32.const 2424
-              i32.const 2432
+              i32.const 2556
+              i32.const 2564
               local.get $n
               call $ui_leaf
               call $__rt_list_push_4
@@ -5840,8 +6104,8 @@
             end
           end
         end
-        i32.const 2312
-        i32.const 2324
+        i32.const 2444
+        i32.const 2456
         i32.const 12
         call $__rt_alloc
         local.set 16
@@ -5858,8 +6122,8 @@
         local.get 17
         i32.store offset=8
         local.get 17
-        i32.const 2448
-        i32.const 2460
+        i32.const 2580
+        i32.const 2592
         i32.const 8
         call $__rt_alloc
         local.set 18
@@ -5870,8 +6134,8 @@
         call $ui_btn
         i32.store
         local.get 17
-        i32.const 2476
-        i32.const 2484
+        i32.const 2608
+        i32.const 2616
         local.get $rows
         call $ui_el
         i32.store offset=4
@@ -5880,8 +6144,8 @@
       end
     end
     local.set $content
-    i32.const 2500
-    i32.const 2508
+    i32.const 2632
+    i32.const 2640
     i32.const 12
     call $__rt_alloc
     local.set 19
@@ -5898,12 +6162,12 @@
     local.get 20
     i32.store offset=8
     local.get 20
-    i32.const 2524
-    i32.const 2532
-    i32.const 2544
+    i32.const 2656
+    i32.const 2664
+    i32.const 2676
     global.get $current_route
     call $__rt_str_concat
-    i32.const 2560
+    i32.const 2692
     call $__rt_str_concat
     call $ui_leaf
     i32.store
@@ -5916,7 +6180,7 @@
     local.get 19
     return_call $ui_el
   )
-  (func $render_app (;74;) (type 12)
+  (func $render_app (;78;) (type 12)
     (local $next i32) (local i32)
     call $build_view
     local.set $next
@@ -5935,27 +6199,27 @@
     local.get 1
     global.set $mounted
     global.get $current_route
-    i32.const 2300
+    i32.const 2432
     call $__rt_str_eq
     if
       return_call $draw_chart
     end
   )
-  (func $init (;75;) (type 12)
+  (func $init (;79;) (type 12)
     (local $initial_hash i32) (local i32) (local i32)
-    i32.const 2568
+    i32.const 2700
     call $dom_query
     global.set $root_handle
-    i32.const 2584
+    i32.const 2716
     call $dom_query
     global.set $input_handle
-    i32.const 2600
+    i32.const 2732
     call $canvas_get
     global.set $canvas_ctx
     call $router_get_hash
     local.set $initial_hash
     local.get $initial_hash
-    i32.const 2620
+    i32.const 2752
     call $__rt_str_starts_with
     if
       local.get $initial_hash
@@ -5986,7 +6250,7 @@
     call $router_on_change
     return_call $render_app
   )
-  (func $__rt_eq_LS0 (;76;) (type 1) (param $a i32) (param $b i32) (result i32)
+  (func $__rt_eq_LS0 (;80;) (type 1) (param $a i32) (param $b i32) (result i32)
     (local $__eq0 i32) (local $__inl_a i32) (local $__inl_b i32) (local i32) (local i32) (local i32) (local i32)
     local.get $a
     i32.load
@@ -6083,7 +6347,54 @@
     end
     i32.const 1
   )
-  (func $__rt_str_to_float (;77;) (type 0) (param $s i32) (result i32)
+  (func $__rt_i64_to_str (;81;) (type 13) (param $n i64) (result i32)
+    (local $high i64) (local $rest i32) (local $low i32)
+    local.get $n
+    i64.const 1000000000
+    i64.div_s
+    local.set $high
+    local.get $high
+    i64.const 0
+    i64.eq
+    if (result i32)
+      local.get $n
+      i32.wrap_i64
+      call $__rt_int_to_str
+    else
+      block (result i32)
+        local.get $n
+        i64.const 1000000000
+        i64.rem_s
+        i32.wrap_i64
+        local.set $rest
+        local.get $rest
+        i32.const 0
+        i32.lt_s
+        if (result i32)
+          i32.const 0
+          local.get $rest
+          i32.sub
+        else
+          block (result i32)
+            local.get $rest
+          end
+        end
+        call $__rt_int_to_str
+        local.set $low
+        local.get $high
+        call $__rt_i64_to_str
+        i32.const 1356
+        local.get $low
+        i32.load
+        i32.const 9
+        call $__rt_str_slice
+        call $__rt_str_concat
+        local.get $low
+        call $__rt_str_concat
+      end
+    end
+  )
+  (func $__rt_str_to_float (;82;) (type 0) (param $s i32) (result i32)
     (local $n i32) (local $first i32) (local $i i32) (local $digits i64) (local $exp i32) (local $seen i32) (local $dot i32) (local $b i32) (local $sign i32) (local $e i32) (local $b.11 i32) (local $x f64) (local $down i32) (local $left i32) (local $p f64) (local $k i32) (local i32)
     local.get $s
     i32.load
@@ -6495,27 +6806,27 @@
     f64.store offset=8
     local.get 17
   )
-  (func $__rt_lambda_96 (;78;) (type 4) (param $__env i32)
+  (func $__rt_lambda_124 (;83;) (type 4) (param $__env i32)
     i32.const 1040
     return_call $nav_to
   )
-  (func $__rt_lambda_97 (;79;) (type 4) (param $__env i32)
-    i32.const 2300
+  (func $__rt_lambda_125 (;84;) (type 4) (param $__env i32)
+    i32.const 2432
     return_call $nav_to
   )
-  (func $__rt_lambda_98 (;80;) (type 4) (param $__env i32)
+  (func $__rt_lambda_126 (;85;) (type 4) (param $__env i32)
     return_call $add_note
   )
-  (func $__rt_lambda_99 (;81;) (type 2) (param $__env i32) (param $val i32)
+  (func $__rt_lambda_127 (;86;) (type 2) (param $__env i32) (param $val i32)
     block
       local.get $val
       global.set $draft_text
     end
   )
-  (func $__rt_lambda_100 (;82;) (type 2) (param $__env i32) (param $h i32)
+  (func $__rt_lambda_128 (;87;) (type 2) (param $__env i32) (param $h i32)
     block
       local.get $h
-      i32.const 2620
+      i32.const 2752
       call $__rt_str_starts_with
       if
         local.get $h
@@ -6524,7 +6835,7 @@
       end
     end
   )
-  (func $__rt_alloc (;83;) (type 0) (param i32) (result i32)
+  (func $__rt_alloc (;88;) (type 0) (param i32) (result i32)
     (local i32) (local i32)
     local.get 0
     i32.const 15
@@ -6680,7 +6991,7 @@
     end
     local.get 1
   )
-  (func $__rt_memcpy (;84;) (type 3) (param i32) (param i32) (param i32)
+  (func $__rt_memcpy (;89;) (type 3) (param i32) (param i32) (param i32)
     (local i32)
     i32.const 0
     local.set 3
@@ -6706,7 +7017,7 @@
       end
     end
   )
-  (func $__rt_str_concat (;85;) (type 1) (param i32) (param i32) (result i32)
+  (func $__rt_str_concat (;90;) (type 1) (param i32) (param i32) (result i32)
     (local i32) (local i32) (local i32)
     local.get 0
     i32.load
@@ -6746,7 +7057,7 @@
     call $__rt_memcpy
     local.get 4
   )
-  (func $__rt_str_eq (;86;) (type 1) (param i32) (param i32) (result i32)
+  (func $__rt_str_eq (;91;) (type 1) (param i32) (param i32) (result i32)
     (local i32) (local i32)
     local.get 0
     local.get 1
@@ -6796,7 +7107,7 @@
     end
     i32.const 1
   )
-  (func $__rt_str_slice (;87;) (type 10) (param i32) (param i32) (param i32) (result i32)
+  (func $__rt_str_slice (;92;) (type 10) (param i32) (param i32) (param i32) (result i32)
     (local i32) (local i32) (local i32)
     local.get 0
     i32.load
@@ -6853,7 +7164,7 @@
     call $__rt_memcpy
     local.get 5
   )
-  (func $__rt_str_starts_with (;88;) (type 1) (param i32) (param i32) (result i32)
+  (func $__rt_str_starts_with (;93;) (type 1) (param i32) (param i32) (result i32)
     (local i32) (local i32) (local i32)
     local.get 0
     i32.load
@@ -6898,7 +7209,7 @@
     end
     i32.const 1
   )
-  (func $__rt_str_trim (;89;) (type 0) (param i32) (result i32)
+  (func $__rt_str_trim (;94;) (type 0) (param i32) (result i32)
     (local i32) (local i32) (local i32)
     i32.const 0
     local.set 1
@@ -6982,7 +7293,7 @@
     local.get 2
     call $__rt_str_slice
   )
-  (func $__rt_str_to_int (;90;) (type 0) (param i32) (result i32)
+  (func $__rt_str_to_int (;95;) (type 0) (param i32) (result i32)
     (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get 0
     i32.load
@@ -7094,7 +7405,7 @@
     i32.store offset=8
     local.get 6
   )
-  (func $__rt_char_to_str (;91;) (type 0) (param i32) (result i32)
+  (func $__rt_char_to_str (;96;) (type 0) (param i32) (result i32)
     (local i32) (local i32) (local i32)
     local.get 0
     i32.const 1114112
@@ -7229,7 +7540,7 @@
     i32.store offset=4
     local.get 1
   )
-  (func $__rt_float_to_str (;92;) (type 13) (param f64) (result i32)
+  (func $__rt_float_to_str (;97;) (type 14) (param f64) (result i32)
     (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i64) (local i64) (local i64) (local i64) (local i32) (local i32)
     local.get 0
     local.get 0
@@ -7557,7 +7868,7 @@
     end
     local.get 5
   )
-  (func $__rt_int_to_str (;93;) (type 0) (param i32) (result i32)
+  (func $__rt_int_to_str (;98;) (type 0) (param i32) (result i32)
     (local i32) (local i32) (local i32) (local i32) (local i64) (local i64)
     local.get 0
     i32.eqz
@@ -7654,7 +7965,7 @@
     end
     local.get 3
   )
-  (func $__rt_list_push_4 (;94;) (type 2) (param i32) (param i32)
+  (func $__rt_list_push_4 (;99;) (type 2) (param i32) (param i32)
     (local i32) (local i32) (local i32) (local i32) (local i32)
     local.get 0
     i32.load
@@ -7717,7 +8028,7 @@
     i32.add
     i32.store
   )
-  (func $__rt_cmd_flush (;95;) (type 12)
+  (func $__rt_cmd_flush (;100;) (type 12)
     global.get $g8
     i32.const 0
     i32.gt_s
@@ -7729,27 +8040,27 @@
       global.set $g8
     end
   )
-  (func $__rt_invoke_void (;96;) (type 4) (param i32)
+  (func $__rt_invoke_void (;101;) (type 4) (param i32)
     local.get 0
     local.get 0
     i32.load
     call_indirect (type 4)
   )
-  (func $__rt_invoke_i32 (;97;) (type 2) (param i32) (param i32)
+  (func $__rt_invoke_i32 (;102;) (type 2) (param i32) (param i32)
     local.get 0
     local.get 1
     local.get 0
     i32.load
     call_indirect (type 2)
   )
-  (func $__rt_invoke_str (;98;) (type 2) (param i32) (param i32)
+  (func $__rt_invoke_str (;103;) (type 2) (param i32) (param i32)
     local.get 0
     local.get 1
     local.get 0
     i32.load
     call_indirect (type 2)
   )
-  (func $__rt_alloc_str (;99;) (type 0) (param i32) (result i32)
+  (func $__rt_alloc_str (;104;) (type 0) (param i32) (result i32)
     (local i32)
     i32.const 4
     local.get 0
@@ -7761,7 +8072,7 @@
     i32.store
     local.get 1
   )
-  (func $__rt_mem_ensure (;100;) (type 4) (param i32)
+  (func $__rt_mem_ensure (;105;) (type 4) (param i32)
     (local i32)
     local.get 0
     i32.const 1
@@ -7785,12 +8096,12 @@
       end
     end
   )
-  (func $__rt_gc_due (;101;) (type 9) (result i32)
+  (func $__rt_gc_due (;106;) (type 9) (result i32)
     global.get $g13
     global.get $g14
     i32.gt_u
   )
-  (func $__rt_gc_begin (;102;) (type 12)
+  (func $__rt_gc_begin (;107;) (type 12)
     (local i32) (local i32) (local i32) (local i32)
     global.get $g9
     global.get $g10
@@ -7814,7 +8125,7 @@
     global.set $g15
     local.get 0
     global.get $g7
-    i32.const 2632
+    i32.const 2760
     i32.sub
     i32.const 6
     i32.shr_u
@@ -7843,7 +8154,7 @@
         br 0
       end
     end
-    i32.const 2632
+    i32.const 2760
     local.set 0
     block
       loop
@@ -7859,7 +8170,7 @@
           i32.add
           local.set 1
           local.get 0
-          i32.const 2632
+          i32.const 2760
           i32.sub
           i32.const 3
           i32.shr_u
@@ -7925,7 +8236,7 @@
     block
       loop
         local.get 0
-        i32.const 2629
+        i32.const 2757
         i32.ge_u
         br_if 1
         local.get 0
@@ -7939,7 +8250,7 @@
       end
     end
   )
-  (func $__rt_gc_mark (;103;) (type 4) (param i32)
+  (func $__rt_gc_mark (;108;) (type 4) (param i32)
     (local i32) (local i32) (local i32) (local i32)
     local.get 0
     i32.const 7
@@ -7948,7 +8259,7 @@
       return
     end
     local.get 0
-    i32.const 2640
+    i32.const 2768
     i32.lt_u
     if
       return
@@ -7963,7 +8274,7 @@
     i32.const 8
     i32.sub
     local.tee 0
-    i32.const 2632
+    i32.const 2760
     i32.sub
     i32.const 3
     i32.shr_u
@@ -8003,11 +8314,11 @@
     i32.add
     global.set $g16
   )
-  (func $__rt_gc_end (;104;) (type 12)
+  (func $__rt_gc_end (;109;) (type 12)
     (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     global.get $g15
     global.get $g7
-    i32.const 2632
+    i32.const 2760
     i32.sub
     i32.const 6
     i32.shr_u
@@ -8062,7 +8373,7 @@
     global.set $g11
     i32.const 0
     global.set $g12
-    i32.const 2632
+    i32.const 2760
     local.set 1
     block
       loop
@@ -8156,5 +8467,5 @@
     select
     global.set $g14
   )
-  (data (i32.const 1024) "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\07\00\00\00#/notes\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\06\00\00\00button\00\00\04\00\00\00type\04\00\00\00text\0b\00\00\00placeholder\00\05\00\00\00input\00\00\00\04\00\00\00form\04\00\00\00href\01\00\00\00a\00\00\00\05\00\00\00class\00\00\00\06\00\00\00select\00\00\01\00\00\00\22\00\00\00\02\00\00\00\5c\22\00\00\02\00\00\00\5c\5c\00\00\02\00\00\00\5cn\00\00\02\00\00\00\5ct\00\00\02\00\00\00\5cr\00\00\04\00\00\00\5cu00\04\00\00\00null\04\00\00\00true\05\00\00\00false\00\00\00\01\00\00\00[\00\00\00\01\00\00\00,\00\00\00\01\00\00\00]\00\00\00\01\00\00\00{\00\00\00\01\00\00\00:\00\00\00\01\00\00\00}\00\00\00\13\00\00\00escape sin terminar\00\22\00\00\00escape \5cu inv\c3\a1lido en cadena JSON\00\00!\00\00\00escape desconocido en cadena JSON\00\00\00\16\00\00\00cadena JSON sin cerrar\00\00\16\00\00\00n\c3\bamero JSON inv\c3\a1lido\00\00&\00\00\00un n\c3\bamero JSON no puede empezar por 0\00\00#\00\00\00faltan decimales en un n\c3\bamero JSON\00%\00\00\00falta el exponente en un n\c3\bamero JSON\00\00\00\17\00\00\00flotante JSON inv\c3\a1lido\00\15\00\00\00entero fuera de rango\00\00\00\16\00\00\00fin inesperado de JSON\00\00\15\00\00\00token JSON inesperado\00\00\00#\00\00\00se esperaba ',' o ']' en array JSON\00\15\00\00\00array JSON sin cerrar\00\00\00'\00\00\00se esperaba clave string en objeto JSON\00\1f\00\00\00se esperaba ':' tras clave JSON\00$\00\00\00se esperaba ',' o '}' en objeto JSON\16\00\00\00objeto JSON sin cerrar\00\00\19\00\00\00contenido extra tras JSON\00\00\00\01\00\00\00?\00\00\00\01\00\00\00#\00\00\00\01\00\00\00=\00\00\00\01\00\00\00&\00\00\00\04\00\00\00POST#\00\00\00{\22Content-Type\22:\22application/json\22}\00;\00\00\00{\22Content-Type\22:\22application/json\22,\22Authorization\22:\22Bearer \00\02\00\00\00\22}\00\00\05\00\00\00notes\00\00\00\0f\00\00\00rt_studio_notes\00\17\00\00\00Aprender rt+ standalone\00!\00\00\00Renderizar UI declarativa en WASM\00\00\00\07\00\00\00#0f172a\00\07\00\00\00#38bdf8\00\07\00\00\00#e2e8f0\00\07\00\00\00Notas: \00\03\00\00\00nav\00\04\00\00\00tabs\03\00\00\00tab\00\05\00\00\00Notas\00\00\00\08\00\00\00Gr\c3\a1fica\07\00\00\00#/chart\00\07\00\00\00section\00\05\00\00\00panel\00\00\00\01\00\00\00p\00\00\00\04\00\00\00hint7\00\00\00Gr\c3\a1fica 2D renderizada en <canvas> desde WebAssembly (\00\07\00\00\00 notas)\00\02\00\00\00li\00\00\09\00\00\00note-item\00\00\00\07\00\00\00primary\00\0c\00\00\00Agregar nota\02\00\00\00ul\00\00\09\00\00\00note-list\00\00\00\03\00\00\00div\00\0a\00\00\00studio-app\00\00\02\00\00\00h2\00\00\07\00\00\00heading\00\0c\00\00\00rt+ Studio (\01\00\00\00)\00\00\00\09\00\00\00#app-root\00\00\00\0b\00\00\00#note-input\00\0d\00\00\00#chart-canvas\00\00\00\02\00\00\00#/\00\00")
+  (data (i32.const 1024) "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\07\00\00\00#/notes\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\06\00\00\00button\00\00\04\00\00\00type\04\00\00\00text\0b\00\00\00placeholder\00\05\00\00\00input\00\00\00\04\00\00\00form\01\00\00\00a\00\00\00\04\00\00\00href\05\00\00\00click\00\00\00\08\00\00\00checkbox\07\00\00\00checked\00\06\00\00\00change\00\00\04\00\00\00true\05\00\00\00focus\00\00\00\04\00\00\00blur\06\00\00\00scroll\00\00\07\00\00\00keydown\00\01\00\00\00\0a\00\00\00\05\00\00\00class\00\00\00\06\00\00\00select\00\00\01\00\00\00\22\00\00\00\02\00\00\00\5c\22\00\00\02\00\00\00\5c\5c\00\00\02\00\00\00\5cn\00\00\02\00\00\00\5ct\00\00\02\00\00\00\5cr\00\00\04\00\00\00\5cu00\04\00\00\00null\05\00\00\00false\00\00\00\09\00\00\00000000000\00\00\00\01\00\00\00[\00\00\00\01\00\00\00,\00\00\00\01\00\00\00]\00\00\00\01\00\00\00{\00\00\00\01\00\00\00:\00\00\00\01\00\00\00}\00\00\00\13\00\00\00escape sin terminar\00\22\00\00\00escape \5cu inv\c3\a1lido en cadena JSON\00\00!\00\00\00escape desconocido en cadena JSON\00\00\00\16\00\00\00cadena JSON sin cerrar\00\00\16\00\00\00n\c3\bamero JSON inv\c3\a1lido\00\00&\00\00\00un n\c3\bamero JSON no puede empezar por 0\00\00#\00\00\00faltan decimales en un n\c3\bamero JSON\00%\00\00\00falta el exponente en un n\c3\bamero JSON\00\00\00\17\00\00\00flotante JSON inv\c3\a1lido\00\15\00\00\00entero fuera de rango\00\00\00\16\00\00\00fin inesperado de JSON\00\00\15\00\00\00token JSON inesperado\00\00\00#\00\00\00se esperaba ',' o ']' en array JSON\00\15\00\00\00array JSON sin cerrar\00\00\00'\00\00\00se esperaba clave string en objeto JSON\00\1f\00\00\00se esperaba ':' tras clave JSON\00$\00\00\00se esperaba ',' o '}' en objeto JSON\16\00\00\00objeto JSON sin cerrar\00\00\19\00\00\00contenido extra tras JSON\00\00\00\01\00\00\00?\00\00\00\01\00\00\00#\00\00\00\01\00\00\00=\00\00\00\01\00\00\00&\00\00\00\04\00\00\00POST#\00\00\00{\22Content-Type\22:\22application/json\22}\00;\00\00\00{\22Content-Type\22:\22application/json\22,\22Authorization\22:\22Bearer \00\02\00\00\00\22}\00\00\02\00\00\00\0a\0a\00\00\02\00\00\00: \00\00\05\00\00\00notes\00\00\00\0f\00\00\00rt_studio_notes\00\17\00\00\00Aprender rt+ standalone\00!\00\00\00Renderizar UI declarativa en WASM\00\00\00\07\00\00\00#0f172a\00\07\00\00\00#38bdf8\00\07\00\00\00#e2e8f0\00\07\00\00\00Notas: \00\03\00\00\00nav\00\04\00\00\00tabs\03\00\00\00tab\00\05\00\00\00Notas\00\00\00\08\00\00\00Gr\c3\a1fica\07\00\00\00#/chart\00\07\00\00\00section\00\05\00\00\00panel\00\00\00\01\00\00\00p\00\00\00\04\00\00\00hint7\00\00\00Gr\c3\a1fica 2D renderizada en <canvas> desde WebAssembly (\00\07\00\00\00 notas)\00\02\00\00\00li\00\00\09\00\00\00note-item\00\00\00\07\00\00\00primary\00\0c\00\00\00Agregar nota\02\00\00\00ul\00\00\09\00\00\00note-list\00\00\00\03\00\00\00div\00\0a\00\00\00studio-app\00\00\02\00\00\00h2\00\00\07\00\00\00heading\00\0c\00\00\00rt+ Studio (\01\00\00\00)\00\00\00\09\00\00\00#app-root\00\00\00\0b\00\00\00#note-input\00\0d\00\00\00#chart-canvas\00\00\00\02\00\00\00#/\00\00")
 )

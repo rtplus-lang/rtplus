@@ -10,12 +10,14 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/http`](#stdhttp) | Peticiones de red y almacenamiento del navegador |
 | [`std/json`](#stdjson) | Leer y escribir JSON |
 | [`std/router`](#stdrouter) | Rutas y navegación |
-| [`std/list`](#stdlist) | Transformar y buscar en listas |
+| [`std/list`](#stdlist) | Transformar, buscar y ordenar listas |
+| [`std/text`](#stdtext) | Mayúsculas, separar, unir y reemplazar texto |
 | [`std/map`](#stdmap) | Diccionario de texto a texto |
 | [`std/math`](#stdmath) | Matemáticas |
 | [`std/time`](#stdtime) | Reloj y temporizadores |
 | [`std/canvas`](#stdcanvas) | Dibujo 2D |
 | [`std/ws`](#stdws) | WebSockets |
+| [`std/test`](#stdtest) | Simular la red y el reloj en las pruebas |
 | [Funciones integradas](#funciones-integradas) | Texto y listas, sin importar nada |
 
 `Option<T>` significa que el resultado puede faltar: `Some(valor)` o `None`. `Result<T, E>` es `Ok(valor)` o `Err(error)`. Ambos se leen con `match`.
@@ -34,7 +36,8 @@ Incluye `std/dom`, así que no hace falta importar los dos.
 | `ui_btn(cls: str, text: str, cb: fn()) -> VNode` | Botón |
 | `ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydown: fn(str)) -> VNode` | Campo de texto |
 | `ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode` | Formulario; no recarga la página al enviarse |
-| `ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode` | Enlace |
+| `ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode` | Enlace. A otra página del mismo sitio llama a `on_click` sin recargar |
+| `ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode` | Casilla. Muestra siempre `checked` |
 | `ui_attr(name: str, val: str) -> Attr` | Atributo para `ui_el_attrs` |
 | `ui_keyed(key: str, node: VNode) -> VNode` | El mismo elemento, con una clave |
 
@@ -65,6 +68,63 @@ export fn init() {
     let _v = ui_render(dom_query("#app"), None, selector())
 }
 ```
+
+### Otros eventos
+
+Estas funciones reciben un elemento y devuelven una copia que además atiende un evento. Se pueden encadenar:
+
+| Función | Cuándo llama a `cb` |
+|---|---|
+| `ui_on_change(node: VNode, cb: fn(str)) -> VNode` | Al confirmar un cambio, con el valor del campo |
+| `ui_on_check(node: VNode, cb: fn(bool)) -> VNode` | Al marcar o desmarcar una casilla o un botón de opción |
+| `ui_on_focus(node: VNode, cb: fn()) -> VNode`, `ui_on_blur(...)` | Al entrar en un campo y al salir |
+| `ui_on_scroll(node: VNode, cb: fn(int)) -> VNode` | Al desplazar el contenido, con los píxeles desde arriba |
+| `ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode` | Solo con esas teclas. Evita lo que haría el navegador con ellas |
+| `ui_on(node: VNode, event: str, cb: fn(str)) -> VNode` | Con cualquier otro evento, como `"dblclick"`. El texto llega vacío |
+| `ui_stop(node: VNode) -> VNode` | No llama a nada: los clics de `node` no llegan a los elementos que lo contienen |
+
+```rust
+module demo_eventos
+
+import "std/app"
+
+struct Modelo { activa: bool, abierta: bool, aviso: str }
+
+enum Msg { Activar(bool), Abrir, Borrar, Salir, Mover(str) }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Activar(si) => Modelo { ..m, activa: si },
+        Msg::Abrir => Modelo { ..m, abierta: true },
+        Msg::Borrar => Modelo { ..m, aviso: "Borrada" },
+        Msg::Salir => Modelo { ..m, aviso: "Revisa el nombre" },
+        Msg::Mover(tecla) => Modelo { ..m, aviso: tecla },
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let campo = ui_input("nombre", "Nombre", "", |_s: str| {}, |_t: str| {})
+    let fila = ui_el("div", "fila", [
+        ui_leaf("span", "", "Factura 7"),
+        // Sin `ui_stop`, borrar también abriría la fila.
+        ui_stop(ui_btn("borrar", "Borrar", || send(Msg::Borrar))),
+    ])
+    ui_el("main", "", [
+        ui_checkbox("activa", m.activa, |si: bool| send(Msg::Activar(si))),
+        ui_on_blur(campo, || send(Msg::Salir)),
+        VNode { ..fila, on_click: Some(|| send(Msg::Abrir)) },
+        ui_on_keys(ui_el_attrs("div", "menu", [ui_attr("tabindex", "0")], []), ["ArrowDown", "ArrowUp"],
+            |tecla: str| send(Msg::Mover(tecla))),
+        ui_leaf("p", "", m.aviso),
+    ])
+}
+
+export fn init() {
+    app_run("#app", Modelo { activa: false, abierta: false, aviso: "" }, update, view)
+}
+```
+
+`ui_on_focus` y `ui_on_blur` valen para el propio campo. Para saber si el foco entra en un grupo, usa `ui_on(grupo, "focusin", ...)`.
 
 ### Mostrar en la página
 
@@ -141,7 +201,8 @@ Detalles que conviene conocer:
 
 - Un `ui_btn` dentro de un `ui_form` envía el formulario. `boton_seguro` muestra cómo evitarlo con `type="button"`.
 - El texto se inserta como texto, nunca como HTML. Es seguro mostrar lo que escribe el usuario.
-- `ui_link` no cancela la navegación normal del enlace. Va bien con direcciones `#/...`. Con una como `/productos` el navegador recarga la página; usa un `ui_btn` con `router_push`.
+- `ui_link` con una dirección como `/productos` no recarga la página: cambia tú la ruta en `on_click`, con `router_push`. Las direcciones `#...` y las de otros sitios siguen su curso normal, y además llaman a `on_click`. Al abrir el enlace con Ctrl, Mayús, Alt o el botón central, el navegador lo trata como siempre y `on_click` no se ejecuta.
+- Para descargar un archivo o recargar a propósito, usa `ui_el_attrs("a", ...)` en lugar de `ui_link`.
 
 ## std/app
 
@@ -247,6 +308,8 @@ Hay dos formas de señalar un elemento. Algunas funciones reciben su **`id`**, s
 | `dom_set_input_fn(handle: int, cb: fn(str))` | Al escribir |
 | `dom_set_keydown_fn(handle: int, cb: fn(str))` | Al pulsar una tecla |
 | `dom_set_submit_fn(handle: int, cb: fn())` | Al enviar un formulario |
+| `dom_set_event_fn(handle: int, slot: int, spec: str, flags: int, cb: fn(str))` | La usa `std/ui` para sus eventos. Fija el evento de la casilla `slot`: `0`, `1`... |
+| `dom_clear_events(handle: int, from: int)` | Quita los eventos desde esa casilla |
 | `dom_clear_fn(handle: int, kind: int)` | Quita la función fijada con `dom_set_*_fn`: `0` clic, `1` escribir, `2` tecla, `3` enviar |
 
 ### Cambios en bloque
@@ -299,12 +362,39 @@ export fn init() {
 | `http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int))` | POST con cuerpo JSON |
 | `http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int))` | Igual, con cabecera `Authorization: Bearer` |
 | `http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))` | Cualquier método; las cabeceras son un objeto JSON en texto |
+| `http_send(method: str, url: str, headers_json: str, body: str, on_done: fn(HttpResponse))` | Cualquier método, con la respuesta completa |
+| `http_ok(r: HttpResponse) -> bool` | ¿El código está entre 200 y 299? |
+| `http_header(r: HttpResponse, name: str) -> Option<str>` | Lee una cabecera. Escribe el nombre en minúsculas |
 | `storage_get(key: str) -> str` | Lee de `localStorage`; `""` si no existe |
 | `storage_set(key: str, val: str)` | Guarda en `localStorage`. Si está lleno o bloqueado, avisa en la consola y el programa sigue |
 | `timer_timeout(ms: int, cb: fn())` | Ejecuta una vez tras una espera |
 | `raf_request(cb: fn())` | Ejecuta antes del siguiente repintado |
 
 `on_ok` recibe el cuerpo de la respuesta. `on_err` recibe el código HTTP, o `0` si no hubo conexión. Un fallo dentro de `on_ok` aparece en la consola y no llama a `on_err`.
+
+`http_send` llama siempre a `on_done`, también si hay un error. `HttpResponse` tiene `status` (`0` si no hubo respuesta), `headers` y `body`. Úsala para saber por qué falló una petición:
+
+```rust
+module demo_http_send
+
+import "std/dom"
+import "std/http"
+
+export fn guardar() {
+    http_send("PUT", "/api/clientes/7", "{\"Content-Type\":\"application/json\"}", "{\"rfc\":\"X\"}",
+        |r: HttpResponse| {
+            if http_ok(r) {
+                dom_set_text("app", "Guardado")
+            } else if r.status == 422 {
+                dom_set_text("app", "Revisa los datos: " + r.body)
+            } else {
+                dom_set_text("app", "Error ${r.status}")
+            }
+        })
+}
+```
+
+Si la API está en otro dominio, el navegador solo muestra las cabeceras que ese servidor permita.
 
 ```rust
 module demo_http
@@ -374,7 +464,7 @@ export fn visitas() -> int {
 
 ## std/json
 
-Un documento es un valor de tipo `Json`: `Json::Null`, `Json::Bool(b)`, `Json::Num(entero)`, `Json::Float(decimal)`, `Json::Str(s)`, `Json::Arr([Json])` o `Json::Obj([JsonEntry])`. Cada `JsonEntry` tiene `key` y `val`.
+Un documento es un valor de tipo `Json`: `Json::Null`, `Json::Bool(b)`, `Json::Num(entero)`, `Json::Big(i64)`, `Json::Float(decimal)`, `Json::Str(s)`, `Json::Arr([Json])` o `Json::Obj([JsonEntry])`. Cada `JsonEntry` tiene `key` y `val`.
 
 | Función | Resultado |
 |---|---|
@@ -383,6 +473,7 @@ Un documento es un valor de tipo `Json`: `Json::Null`, `Json::Bool(b)`, `Json::N
 | `json_get(obj: Json, key: str) -> Option<Json>` | Busca una clave |
 | `json_as_str(j: Json) -> Option<str>` | Lo lee como texto |
 | `json_as_int(j: Json) -> Option<int>` | Lo lee como entero |
+| `json_as_i64(j: Json) -> Option<i64>` | Lee cualquier entero, como una fecha en milisegundos |
 | `json_as_float(j: Json) -> Option<float>` | Lo lee como decimal; acepta enteros |
 | `json_as_bool(j: Json) -> Option<bool>` | Lo lee como booleano |
 
@@ -464,8 +555,42 @@ Con rutas como `/producto`, tu servidor debe devolver `index.html` para cualquie
 | `list_any<T>(xs: [T], pred: fn(T) -> bool) -> bool` | ¿Alguno cumple? |
 | `list_find<T>(xs: [T], pred: fn(T) -> bool) -> Option<T>` | El primero que cumple |
 | `list_reverse<T>(xs: [T]) -> [T]` | Copia al revés |
+| `list_sort<T>(xs: [T], less: fn(T, T) -> bool) -> [T]` | Copia ordenada. `less(a, b)` dice si `a` va antes que `b` |
 
-Todas devuelven un resultado nuevo y no cambian la lista original.
+Todas devuelven un resultado nuevo y no cambian la lista original. `list_sort` conserva el orden de los empates, así que puedes ordenar primero por un campo y después por otro.
+
+## std/text
+
+| Función | Resultado |
+|---|---|
+| `str_lower(s: str) -> str`, `str_upper(s: str) -> str` | En minúsculas o mayúsculas, también con tildes y `ñ` |
+| `str_split(s: str, sep: str) -> [str]` | Lo separa. Con `sep` vacío devuelve el texto entero |
+| `str_join(parts: [str], sep: str) -> str` | Une los textos |
+| `str_replace(s: str, old: str, new: str) -> str` | Cambia todas las apariciones |
+| `str_ends_with(s: str, end: str) -> bool` | ¿Termina así? |
+
+```rust
+module demo_orden
+
+import "std/list"
+import "std/text"
+
+struct Cliente { nombre: str, saldo: int }
+
+fn buscar(xs: [Cliente], texto: str) -> [Cliente] {
+    let t = str_lower(texto)
+    let hallados = list_filter(xs, |c: Cliente| str_contains(str_lower(c.nombre), t))
+    list_sort(hallados, |a: Cliente, b: Cliente| a.saldo > b.saldo)
+}
+
+test "busca sin distinguir mayúsculas y ordena" {
+    let xs = [Cliente { nombre: "Ñandú", saldo: 1 }, Cliente { nombre: "Peña", saldo: 5 }, Cliente { nombre: "Sol", saldo: 9 }]
+    let r = buscar(xs, "Ñ")
+    assert(str_join(list_map(r, |c: Cliente| c.nombre), ", ") == "Peña, Ñandú", "de mayor a menor")
+}
+```
+
+`str_lower` y `str_upper` usan el navegador. Las demás no lo necesitan.
 
 ## std/map
 
@@ -693,6 +818,16 @@ export fn salir() {
     ws_close(conexion)
 }
 ```
+
+## std/test
+
+Controla el navegador simulado de [`rtplus test`](05-comandos.md#rtplus-test). Úsalo solo dentro de bloques `test`: en la página estas funciones dan un error.
+
+| Función | Efecto |
+|---|---|
+| `test_http(method: str, url: str, status: int, body: str)` | Prepara una respuesta. Si preparas varias para la misma dirección, se usan en orden y la última se repite |
+| `test_wait(ms: int)` | Adelanta el reloj, entrega las respuestas pendientes y ejecuta los temporizadores |
+| `test_sent_body() -> str` | Cuerpo de la última petición |
 
 ## Funciones integradas
 

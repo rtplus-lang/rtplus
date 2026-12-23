@@ -5,7 +5,8 @@
   (type (;3;) (func (param i32) (param i32) (param i32)))
   (type (;4;) (func (param i32)))
   (type (;5;) (func (param i32) (param f64)))
-  (type (;6;) (func))
+  (type (;6;) (func (param i32) (param i32) (param i32) (param i32) (param i32)))
+  (type (;7;) (func))
   (import "rt" "dom_query" (func $dom_query (;0;) (type 0) (param i32) (result i32)))
   (import "rt" "dom_create" (func $dom_create (;1;) (type 0) (param i32) (result i32)))
   (import "rt" "dom_create_in" (func $dom_create_in (;2;) (type 1) (param i32) (param i32) (result i32)))
@@ -25,11 +26,13 @@
   (import "rt" "dom_set_keydown_fn" (func $dom_set_keydown_fn (;16;) (type 2) (param i32) (param i32)))
   (import "rt" "dom_set_submit_fn" (func $dom_set_submit_fn (;17;) (type 2) (param i32) (param i32)))
   (import "rt" "dom_clear_fn" (func $dom_clear_fn (;18;) (type 2) (param i32) (param i32)))
-  (import "rt" "dom_get_value" (func $dom_get_value (;19;) (type 0) (param i32) (result i32)))
-  (import "rt" "dom_set_value" (func $dom_set_value (;20;) (type 2) (param i32) (param i32)))
-  (import "rt" "dom_on_input" (func $dom_on_input (;21;) (type 2) (param i32) (param i32)))
-  (import "rt" "dom_flush" (func $dom_flush (;22;) (type 2) (param i32) (param i32)))
-  (import "rt" "__rt_trap" (func $__rt_trap (;23;) (type 3) (param i32) (param i32) (param i32)))
+  (import "rt" "dom_set_event_fn" (func $dom_set_event_fn (;19;) (type 6) (param i32) (param i32) (param i32) (param i32) (param i32)))
+  (import "rt" "dom_clear_events" (func $dom_clear_events (;20;) (type 2) (param i32) (param i32)))
+  (import "rt" "dom_get_value" (func $dom_get_value (;21;) (type 0) (param i32) (result i32)))
+  (import "rt" "dom_set_value" (func $dom_set_value (;22;) (type 2) (param i32) (param i32)))
+  (import "rt" "dom_on_input" (func $dom_on_input (;23;) (type 2) (param i32) (param i32)))
+  (import "rt" "dom_flush" (func $dom_flush (;24;) (type 2) (param i32) (param i32)))
+  (import "rt" "__rt_trap" (func $__rt_trap (;25;) (type 3) (param i32) (param i32) (param i32)))
   (table 1 1 funcref)
   (memory 1)
   (global $next_id (mut i32) (i32.const 1))
@@ -43,8 +46,8 @@
   (export "__rt_invoke_void" (func $__rt_invoke_void))
   (export "__rt_invoke_str" (func $__rt_invoke_str))
   (export "__rt_alloc_str" (func $__rt_alloc_str))
-  (elem (i32.const 0) func $__rt_lambda_28)
-  (func $format_task_line (;24;) (type 0) (param $t i32) (result i32)
+  (elem (i32.const 0) func $__rt_lambda_30)
+  (func $format_task_line (;26;) (type 0) (param $t i32) (result i32)
     (local $prefix i32)
     local.get $t
     i32.load offset=8
@@ -67,7 +70,7 @@
     i32.load offset=4
     call $__rt_str_concat
   )
-  (func $append_task_ui (;25;) (type 4) (param $t i32)
+  (func $append_task_ui (;27;) (type 4) (param $t i32)
     (local $line i32) (local $cls i32) (local i32)
     local.get $t
     call $format_task_line
@@ -114,7 +117,7 @@
     local.get $cls
     i32.store offset=13
   )
-  (func $add_sample_task (;26;) (type 6)
+  (func $add_sample_task (;28;) (type 7)
     (local $mark i32) (local $t i32) (local $summary i32) (local $__inl_f i32) (local $__inl___match i32) (local i32) (local i32) (local i32)
     global.get $next_id
     i32.const 0
@@ -224,7 +227,7 @@
     local.get $mark
     global.set $g3
   )
-  (func $init (;27;) (type 6)
+  (func $init (;29;) (type 7)
     (local $btn i32) (local $initial i32) (local $i i32) (local $__inl_f i32) (local $__inl___match i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32) (local i32)
     i32.const 1196
     call $dom_query
@@ -421,10 +424,10 @@
     local.get 14
     return_call $dom_on_click_fn
   )
-  (func $__rt_lambda_28 (;28;) (type 4) (param $__env i32)
+  (func $__rt_lambda_30 (;30;) (type 4) (param $__env i32)
     return_call $add_sample_task
   )
-  (func $__rt_alloc (;29;) (type 0) (param i32) (result i32)
+  (func $__rt_alloc (;31;) (type 0) (param i32) (result i32)
     (local i32) (local i32) (local i32) (local i32)
     local.get 0
     i32.const 7
@@ -462,7 +465,7 @@
     global.set $g3
     local.get 1
   )
-  (func $__rt_memcpy (;30;) (type 3) (param i32) (param i32) (param i32)
+  (func $__rt_memcpy (;32;) (type 3) (param i32) (param i32) (param i32)
     (local i32)
     i32.const 0
     local.set 3
@@ -488,7 +491,7 @@
       end
     end
   )
-  (func $__rt_str_concat (;31;) (type 1) (param i32) (param i32) (result i32)
+  (func $__rt_str_concat (;33;) (type 1) (param i32) (param i32) (result i32)
     (local i32) (local i32) (local i32)
     local.get 0
     i32.load
@@ -528,7 +531,7 @@
     call $__rt_memcpy
     local.get 4
   )
-  (func $__rt_int_to_str (;32;) (type 0) (param i32) (result i32)
+  (func $__rt_int_to_str (;34;) (type 0) (param i32) (result i32)
     (local i32) (local i32) (local i32) (local i32) (local i64) (local i64)
     local.get 0
     i32.eqz
@@ -625,7 +628,7 @@
     end
     local.get 3
   )
-  (func $__rt_cmd_flush (;33;) (type 6)
+  (func $__rt_cmd_flush (;35;) (type 7)
     global.get $g4
     i32.const 0
     i32.gt_s
@@ -637,20 +640,20 @@
       global.set $g4
     end
   )
-  (func $__rt_invoke_void (;34;) (type 4) (param i32)
+  (func $__rt_invoke_void (;36;) (type 4) (param i32)
     local.get 0
     local.get 0
     i32.load
     call_indirect (type 4)
   )
-  (func $__rt_invoke_str (;35;) (type 2) (param i32) (param i32)
+  (func $__rt_invoke_str (;37;) (type 2) (param i32) (param i32)
     local.get 0
     local.get 1
     local.get 0
     i32.load
     call_indirect (type 2)
   )
-  (func $__rt_alloc_str (;36;) (type 0) (param i32) (result i32)
+  (func $__rt_alloc_str (;38;) (type 0) (param i32) (result i32)
     (local i32)
     i32.const 4
     local.get 0

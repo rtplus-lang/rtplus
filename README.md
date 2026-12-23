@@ -21,16 +21,18 @@ RT+ toma ideas de tres lenguajes:
 - **Módulos con namespaces y visibilidad**: `import "./mod.rt" as mod` con `pub fn`/`pub struct`/`pub enum`/`pub const`/`pub mut`, aislamiento higiénico de símbolos privados, diagnósticos multi-archivo y Source Map v3 multi-archivo.
 - **Funciones de primera clase y clausuras**: lambdas con captura (`|x: int| x + factor`) compiladas a tablas `funcref` + `call_indirect`.
 - **Módulos multi-archivo y biblioteca estándar standalone (`std`)**:
-  - `import "std/list"`: Combinadores funcionales genéricos (`list_map`, `list_filter`, `list_fold`, `list_any`, `list_find`, `list_reverse`).
+  - `import "std/list"`: Combinadores funcionales genéricos (`list_map`, `list_filter`, `list_fold`, `list_any`, `list_find`, `list_reverse`, `list_sort`).
+  - `import "std/text"`: Mayúsculas y minúsculas Unicode, `str_split`, `str_join`, `str_replace` y `str_ends_with`.
+  - `import "std/test"`: Red y reloj simulados para los bloques `test` (`test_http`, `test_wait`, `test_sent_body`).
   - `import "std/app"`: arquitectura **modelo, update, vista** sobre `std/ui` (`app_run`, `app_run_fx`), sin variables globales en la app.
-  - `import "std/ui"`: **UI declarativa con diffing y reconciliación *keyed* real en WASM** (`VNode`, `MountedNode`, `ui_input`, `ui_form`, `ui_keyed`, `ui_attr`, `ui_render`, `ui_patch`, `dom_insert_before`) sobre el Command Buffer.
-  - `import "std/json"`: **Parser y serializador JSON 100% en WASM** (`json_parse`, `json_stringify`, `json_get`, `Json::Float`, `json_as_float`).
+  - `import "std/ui"`: **UI declarativa con diffing y reconciliación *keyed* real en WASM** (`VNode`, `MountedNode`, `ui_input`, `ui_checkbox`, `ui_form`, `ui_link`, `ui_on_*`, `ui_stop`, `ui_keyed`, `ui_attr`, `ui_render`, `ui_patch`, `dom_insert_before`) sobre el Command Buffer.
+  - `import "std/json"`: **Parser y serializador JSON 100% en WASM** (`json_parse`, `json_stringify`, `json_get`, `Json::Big`, `Json::Float`, `json_as_i64`, `json_as_float`).
   - `import "std/map"`: Diccionario `StrMap` en WASM (`map_new`, `map_set`, `map_get`, `map_remove`).
   - `import "std/math"`: Constantes (`PI`, `TAU`, `E`), instrucciones WASM nativas (`math_floor`, `math_ceil`, `math_round`, `math_trunc`, `math_min`, `math_max`, `math_clamp`, `math_abs`, `math_sqrt`) y trigonometría/potencias.
   - `import "std/time"` y `import "std/ws"`: Reloj/temporizadores (`time_now_ms`, `time_format_iso`, `time_set_timeout`, `time_set_interval`, `time_clear_timer`) y WebSockets en tiempo real (`ws_connect`, `ws_send`, `ws_close`, `ws_ready_state`).
   - `import "std/canvas"`: Gráficos 2D nativos (`canvas_fill_rect`, `canvas_fill_circle`, `canvas_fill_text`).
   - `import "std/router"`: Enrutado SPA por hash y History API (`router_push`, `router_get_path`, `router_on_popstate`, `router_query_param`).
-  - `import "std/dom"` y `import "std/http"`: DOM handles, Command Buffer, `http_get`, `http_request`, `http_post_json`, `http_post_auth`, `localStorage` y timers.
+  - `import "std/dom"` y `import "std/http"`: DOM handles, Command Buffer, `http_get`, `http_request`, `http_send`, `http_post_json`, `http_post_auth`, `localStorage` y timers.
 - **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`). En las aplicaciones web, un recolector propio libera la memoria entre eventos.
 - **DOM de alto rendimiento**: handles numéricos (`dom_query`, `dom_create`, `dom_on_click_fn`) y **Command Buffer** en memoria lineal (`cmd_begin` ... `cmd_flush`) para actualizar el DOM en un solo cruce WASM ↔ JS.
 - **Depuración y optimización**: plegado extendido de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`), *inlining* de funciones pequeñas, **Dead Code Elimination (DCE)**, sección Custom `"name"`, `assert`/`panic` con línea y columna, **Source Map v3** (`--source-map`), definiciones TypeScript (`--dts`), tree-shaking automático del puente `.mjs` y modo `--release`.
@@ -220,4 +222,4 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/studio/` — SPA standalone completa (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`)
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 56 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 58 pruebas de integración validadas y ejecutadas en Node.js / V8

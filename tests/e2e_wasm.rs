@@ -2756,7 +2756,7 @@ console.log("SHADOW_OK");
 }
 
 #[test]
-fn e2e_global_lists_are_independent_and_big_ints_are_rejected() {
+fn e2e_global_lists_are_independent_and_int_limits() {
     let src = r#"
 module limits
 import "std/json"
@@ -2807,7 +2807,8 @@ export fn t_int() -> bool {
         and parsed("4294967297") == "none" and parsed("0000000000042") == "42"
 }
 export fn t_json() -> bool {
-    json("[2147483647]") == "[2147483647]" and str_contains(json("{\"id\":4294967297}"), "fuera de rango")
+    json("[2147483647]") == "[2147483647]" and json("{\"id\":4294967297}") == "{\"id\":4294967297}"
+        and str_contains(json("[9223372036854775808]"), "fuera de rango")
 }
 "#;
 
@@ -4253,4 +4254,272 @@ assert.equal(root.kids[0].kids[0].textContent, "y29999");
     for target in [Target::Wasm, Target::WasmGc] {
         check_with_dom("keyed_ref", src, target, "", checks);
     }
+}
+
+/// Biblioteca nueva probada con el propio `rtplus test`, que simula reloj, red y almacén.
+#[test]
+fn e2e_rtplus_test_simulates_browser_text_sort_and_big_json() {
+    let src = r##"module t2
+import "std/test"
+import "std/math"
+import "std/time"
+import "std/http"
+import "std/json"
+import "std/text"
+import "std/list"
+import "std/router"
+
+struct P { n: int, s: str }
+mut log: str = ""
+fn add(s: str) { log = log + s + ";" }
+
+test "matemáticas y hora" {
+    assert(math_pow(2.0, 3.0) == 8.0, "pow")
+    assert(time_format_iso(time_now_ms()) == "2026-01-01T00:00:00.000Z", "hora fija")
+    test_wait(1500)
+    assert(perf_now() == 1500.0, "avanza")
+}
+test "http" {
+    log = ""
+    test_http("GET", "/a", 200, "hola")
+    test_http("POST", "/a", 422, "{\"campo\":\"rfc\"}")
+    http_get("/a", |s: str| add(s), |c: int| add("e${c}"))
+    http_post_json("/a", "{}", |s: str| add(s), |c: int| add("e${c}"))
+    http_get("/nada", |s: str| add(s), |c: int| add("e${c}"))
+    http_send("POST", "/a", "", "cuerpo", |r: HttpResponse| add("${r.status} ${http_ok(r)} ${r.body}"))
+    assert(log == "", "no llega antes de test_wait")
+    test_wait(0)
+    assert(log == "hola;e422;e0;422 false {\"campo\":\"rfc\"};", "log")
+    assert(test_sent_body() == "cuerpo", "cuerpo enviado")
+}
+test "respuestas seguidas" {
+    log = ""
+    test_http("GET", "/x", 503, "")
+    test_http("GET", "/x", 200, "ya")
+    http_get("/x", |s: str| add(s), |c: int| { add("e${c}")
+        http_get("/x", |s: str| add(s), |c: int| add("e${c}")) })
+    test_wait(0)
+    assert(log == "e503;ya;", "log")
+}
+test "temporizadores" {
+    log = ""
+    let id = time_set_interval(100, || add("i"))
+    let _t = time_set_timeout(250, || add("t"))
+    timer_timeout(50, || add("a"))
+    test_wait(350)
+    time_clear_timer(id)
+    test_wait(500)
+    assert(log == "a;i;i;t;i;", "log")
+}
+test "almacén vacío" { assert(storage_get("k") == "", "vacío")
+    storage_set("k", "v")
+    assert(storage_get("k") == "v", "guarda")
+    router_push("/a?b=1")
+    assert(router_get_path() == "/a?b=1", "ruta") }
+test "almacén vacío otra vez" { assert(storage_get("k") == "", "vacío") }
+test "texto" {
+    assert(str_lower("ÁRBOL Ñ") == "árbol ñ" and str_upper("año") == "AÑO", "mayúsculas")
+    assert(str_split("a,b,,c", ",") == ["a", "b", "", "c"], "split")
+    assert(str_split("", ",") == [""] and str_split("ab", "") == ["ab"], "split límites")
+    assert(str_join(["a", "b"], "--") == "a--b" and str_join([], ",") == "", "join")
+    assert(str_replace("aXbXc", "X", "XX") == "aXXbXXc", "replace")
+    assert(str_ends_with("hola.rt", ".rt") and not str_ends_with("t", ".rt"), "ends")
+}
+test "orden" {
+    let ps = [P { n: 3, s: "a" }, P { n: 1, s: "b" }, P { n: 3, s: "c" }, P { n: 1, s: "d" }, P { n: 2, s: "e" }]
+    let r = list_sort(ps, |a: P, b: P| a.n < b.n)
+    assert(str_join(list_map(r, |p: P| p.s), "") == "bdeac", "estable")
+    assert(ps[0].s == "a", "no cambia la original")
+    let none: [int] = []
+    assert(list_sort(none, |a: int, b: int| a < b) == none, "vacía")
+    let mut xs: [int] = []
+    let mut v = 7
+    while len(xs) < 1001 { v = (v * 1103 + 12345) % 10007
+        push(xs, v) }
+    let ys = list_sort(xs, |a: int, b: int| a < b)
+    let mut i = 1
+    while i < len(ys) { assert(ys[i - 1] <= ys[i], "orden")
+        i = i + 1 }
+    assert(len(ys) == 1001, "mismo tamaño")
+}
+fn rt(s: str) -> str { match json_parse(s) { Ok(j) => json_stringify(j), Err(e) => e } }
+test "json grande" {
+    for n in ["1798002512000", "2147483648", "-2147483649", "9223372036854775807", "-9223372036854775808", "-1", "0"] { assert(rt(n) == n, "n") }
+    for n in ["9223372036854775808", "-9223372036854775809", "99999999999999999999"] { assert(str_contains(rt(n), "rango"), "n") }
+    match json_parse("5000000000") {
+        Ok(j) => {
+            assert(json_as_int(j) == None, "no cabe")
+            assert(json_as_i64(j) == Some(5000000000), "i64")
+            assert(json_as_float(j) == Some(5000000000.0), "float")
+        },
+        Err(e) => panic("json"),
+    }
+}
+"##;
+    let dir = temp_dir("sim");
+    fs::write(dir.join("t.rt"), src).unwrap();
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = TestOptions {
+            target,
+            ..TestOptions::default()
+        };
+        let summary = rtplus::project::run_tests(Some(&dir.join("t.rt")), &opts).unwrap();
+        assert_eq!(summary, TestSummary { passed: 9, failed: 0, broken: 0 }, "{:?}", target);
+    }
+    // Fuera de las pruebas, lo que solo sirve para probar no llega al programa.
+    let app = rtplus::compile_source(
+        "m.rt",
+        "module m\nimport \"std/test\"\nimport \"std/text\"\nimport \"std/math\"\nexport fn f(x: float) -> float { math_pow(x, 2.0) + (len(str_split(\"a,b\", \",\")) as float) }\ntest \"t\" { test_wait(1) }",
+    )
+    .unwrap();
+    assert!(!app.wat_text.contains("test_") && !app.wat_text.contains("text_"));
+    assert!(!app.js_bridge.contains("test_wait"));
+    fs::write(dir.join("m.wasm"), &app.wasm_bytes).unwrap();
+    fs::write(dir.join("m.mjs"), &app.js_bridge).unwrap();
+    let script = format!(
+        "import {{ loadRtModule }} from {:?};\nconsole.log((await loadRtModule({:?})).exports.f(3));",
+        dir.join("m.mjs").to_string_lossy(),
+        dir.join("m.wasm").to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "11");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Los eventos usan `EventTarget` de Node.js; el foco se comprueba con un `blur` que, como en
+/// el navegador, salta al quitar o mover el elemento.
+#[test]
+fn e2e_ui_events_links_checkboxes_and_full_http_response() {
+    let src = r##"module ui
+import "std/app"
+import "std/ui"
+import "std/http"
+import "std/router"
+
+struct M { log: str, all: bool, no: bool, gone: bool, order: bool, top: int }
+enum G { L(str), All(bool), Todos, Gone, Swap, Top(int) }
+fn update(m: M, g: G) -> M {
+    match g {
+        G::L(s) => M { ..m, log: m.log + "[" + s + "]" },
+        G::All(b) => M { ..m, all: b, log: m.log + "[all ${b}]" },
+        G::Todos => M { ..m, all: true },
+        G::Gone => M { ..m, gone: true },
+        G::Swap => M { ..m, order: not m.order },
+        G::Top(n) => M { ..m, top: n },
+    }
+}
+fn field(id: str, send: fn(G)) -> VNode {
+    let i = ui_el_attrs("input", "", [ui_attr("id", id)], [])
+    ui_keyed(id, ui_on_change(ui_on_blur(ui_on_focus(i, || send(G::L("focus " + id))), || send(G::L("blur " + id))), |v: str| send(G::L("change " + v))))
+}
+fn view(m: M, send: fn(G)) -> VNode {
+    let a = field("a", send)
+    let b = field("b", send)
+    ui_el("main", "", [
+        ui_leaf("p", "log", m.log),
+        ui_link("own", "/otra", "x", || send(G::L("own"))),
+        ui_link("hash", "#/h", "x", || send(G::L("hash"))),
+        ui_link("ext", "https://example.com/", "x", || send(G::L("ext"))),
+        ui_checkbox("all", m.all, |b: bool| send(G::All(b))),
+        ui_checkbox("no", false, |_b: bool| send(G::L("no"))),
+        VNode { ..ui_el("div", "row", [
+            ui_leaf("i", "in", "x"),
+            ui_stop(ui_btn("del", "Borrar", || send(G::L("del")))),
+        ]), on_click: Some(|| send(G::L("row"))) },
+        ui_el("div", "fs", if m.gone { [b] } else if m.order { [b, a] } else { [a, b] }),
+        ui_on_keys(ui_el_attrs("div", "menu", [ui_attr("tabindex", "0")], []), ["ArrowDown", " "], |k: str| send(G::L("k" + k))),
+        ui_on_scroll(ui_el_attrs("div", "sc", [ui_attr("style", "height:50px;overflow:auto")], [ui_el_attrs("div", "", [ui_attr("style", "height:900px")], [])]), |t: int| send(G::Top(t))),
+        ui_leaf("p", "top", "${m.top}"),
+        if m.gone { ui_btn("sw", "x", || {}) } else { ui_on_change(ui_btn("sw", "x", || {}), |_s: str| send(G::L("viejo"))) },
+    ])
+}
+mut send_g: Option<fn(G)> = None
+fn go(g: G) { match send_g { Some(s) => s(g), None => {} } }
+export fn init() { send_g = Some(app_run("#app", M { log: "", all: false, no: false, gone: false, order: false, top: 0 }, update, view)) }
+export fn todos() { go(G::Todos) }
+export fn quitar() { go(G::Gone) }
+export fn mover() { go(G::Swap) }
+export fn pide() { http_send("GET", "/api/422", "", "", |r: HttpResponse| {
+    let l = match http_header(r, "content-length") { Some(v) => v, None => "?" }
+    go(G::L("${r.status} ${l} ${r.body}"))
+}) }
+"##;
+    let env = r##"
+class El extends EventTarget {
+  constructor(tag) { super(); Object.assign(this, { tag, attrs: {}, children: [], parent: null, value: "", textContent: "", checked: false }); }
+  get type() { return this.attrs.type ?? ""; }
+  get origin() { return new URL(this.attrs.href ?? "", "http://app.test/").origin; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  hasAttribute(k) { return k in this.attrs; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  remove() {
+    if (!this.parent) return;
+    this.parent.children = this.parent.children.filter((c) => c !== this);
+    this.parent = null;
+    this.dispatchEvent(new Event("blur"));
+  }
+  appendChild(c) { c.remove(); c.parent = this; this.children.push(c); }
+  insertBefore(c, r) { c.remove(); c.parent = this; this.children.splice(this.children.indexOf(r), 0, c); }
+}
+const el = (tag) => new El(tag);
+const app = el("div");
+const env = {
+  document: { querySelector: () => app, createElement: el },
+  location: { origin: "http://app.test" },
+  fetch: async () => new Response("mal\n\ncampo", { status: 422, headers: { "content-length": "10" } }),
+};
+const find = (c, n = app) => n.attrs.class === c || n.attrs.id === c ? n : n.children.map((x) => find(c, x)).find(Boolean);
+const fire = (c, type, props = {}) => {
+  const ev = Object.assign(new Event(type, { cancelable: true }), props);
+  let stopped = false;
+  const stop = ev.stopPropagation.bind(ev);
+  ev.stopPropagation = () => { stopped = true; stop(); };
+  find(c).dispatchEvent(ev);
+  return { prevented: ev.defaultPrevented, stopped };
+};
+let mark = 0;
+const log = () => { const t = find("log").textContent, r = t.slice(mark); mark = t.length; return r; };
+"##;
+    let checks = r##"
+e.init();
+// Enlaces: solo se cancela un clic normal a otra página del mismo sitio.
+assert.deepEqual([fire("own", "click").prevented, log()], [true, "[own]"]);
+assert.deepEqual([fire("hash", "click").prevented, log()], [false, "[hash]"]);
+assert.deepEqual([fire("ext", "click").prevented, log()], [false, "[ext]"]);
+assert.deepEqual([fire("own", "click", { ctrlKey: true }).prevented, log()], [false, ""]);
+// Casillas: la propiedad sigue al modelo, también si este rechaza el cambio.
+const check = (c, v) => { find(c).checked = v; fire(c, "change"); };
+check("all", true); check("all", false);
+assert.equal(log(), "[all true][all false]");
+e.todos();
+assert.equal(find("all").checked, true);
+check("no", true);
+assert.deepEqual([find("no").checked, log()], [false, "[no]"]);
+// Clic interior.
+assert.deepEqual([fire("del", "click").stopped, log()], [true, "[del]"]);
+assert.deepEqual([fire("row", "click").stopped, log()], [false, "[row]"]);
+// Foco, cambio, teclas y desplazamiento.
+fire("a", "focus"); find("a").value = "z"; fire("a", "change"); fire("a", "blur");
+assert.equal(log(), "[focus a][change z][blur a]");
+e.mover();
+assert.equal(log(), "", "mover un campo no llama al programa");
+assert.deepEqual([fire("menu", "keydown", { key: "ArrowDown" }).prevented, log()], [true, "[kArrowDown]"]);
+assert.deepEqual([fire("menu", "keydown", { key: "a" }).prevented, log()], [false, ""]);
+find("sc").scrollTop = 120.4; fire("sc", "scroll");
+assert.equal(find("top").textContent, "120");
+// Los eventos siguen vivos después de limpiar la memoria.
+e.pide();
+for (let i = 0; i < 3000; i++) { e.mover(); if (i % 50 === 0) await new Promise((r) => setTimeout(r)); }
+assert.equal(log(), "[422 10 mal\n\ncampo]");
+fire("a", "focus"); fire("del", "click"); fire("own", "click");
+assert.equal(log(), "[focus a][del][own]");
+if (m.instance.exports.__rt_gc_due) assert.ok(m.memory.buffer.byteLength < 24 << 20, "memoria " + m.memory.buffer.byteLength);
+// Lo que se quita deja de avisar.
+fire("sw", "change");
+assert.equal(log(), "[viejo]");
+const gone = find("a");
+e.quitar(); gone.dispatchEvent(new Event("focus")); fire("sw", "change");
+assert.equal(log(), "");
+"##;
+    check_in_both_targets("ui_events", src, env, checks);
 }

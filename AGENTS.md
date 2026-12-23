@@ -18,7 +18,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 
 ```text
 archivo.rt (y sus imports)
-  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 11 std/*)
+  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 14 std/*)
         └─► lexer.rs   (tokens + Span.file_id + "${...}" + preceded_by_newline)
               └─► parser.rs  (recursivo descendente + Pratt + desazucarado |>)
                     └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
@@ -42,7 +42,7 @@ archivo.rt (y sus imports)
 | `src/lexer.rs` | Tokenizador manual (`//`, `/* /* */ */`, escapes `\u{...}`, `\${`, interpolación `${...}`, sufijos, `preceded_by_newline`) |
 | `src/ast.rs` | Nodos AST (`Program`, `TopLevel`, `TypeName`, `Block`, `Stmt`, `Expr`, `Pattern`) |
 | `src/parser.rs` | Parser Pratt, desazucarado de `\|>` con `_`, `allow_struct_lit` para `if`/`while`/`match` |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/math`, `std/time`, `std/ws` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test` |
 | `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
 | `src/opt.rs` | Plegado de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`) + *inlining* de funciones pequeñas + DCE BFS desde `exports` |
 | `src/codegen/mod.rs` | Agregador de submódulos de generación de código |
@@ -71,7 +71,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión TextMate para `.rt` (`package.json`, `language-configuration.json`, `rtplus.tmLanguage.json`) |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (56 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (58 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -149,6 +149,9 @@ archivo.rt (y sus imports)
 19. **Recursión del compilador**: parser, sema, optimizador y backends recorren el árbol con recursión. `with_deep_stack` ejecuta la compilación en un hilo de 1 GiB y `MAX_DEPTH` (parser) limita la profundidad. Una entrada pública nueva que compile debe pasar por él.
 20. **Memoria que guarda JavaScript**: un import `rt` nuevo que conserve un callback o un puntero después de volver debe anotarlo con las marcas `@Hx@`/`@F@` de `js_bridge.rs` (`hold`). Si falta, el recolector lo libera y el fallo aparece mucho después. Los callbacks guardados en elementos van en una de las propiedades de `CBS`.
 21. **Punteros en memoria lineal**: el recolector solo reconoce el inicio de un bloque, en una palabra alineada a 4. No guardes punteros interiores ni disfrazados.
+22. **Eventos de `std/ui`**: van en `VNode.events` y en el DOM en `__rtEv`, que el recolector también marca. Quitar o mover un nodo se hace dentro de `still` (`js_bridge.rs`) porque el navegador dispara `blur` en ese momento, a mitad de un dibujo.
+23. **`rtplus test`** carga el puente generado y sustituye lo de `TEST_RUNNER` (`project.rs`). Un import `rt` nuevo que sea asíncrono necesita ahí su versión simulada; el resto funciona solo.
+24. **Imports `rt` que llaman a un callback o devuelven `str`**: hay que añadirlos a las dos listas de `analyze`, en `runtime_wasm.rs` y en `wasm_gc.rs`.
 
 ---
 
@@ -158,7 +161,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 56 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 58 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

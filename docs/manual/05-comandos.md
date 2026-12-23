@@ -158,7 +158,36 @@ Un archivo que no compila se muestra como error y no impide probar los demás.
 
 Sin ruta, usa la entrada de `rt.toml` y los archivos que esta importe; si no hay `rt.toml`, busca todos los `.rt` de la carpeta. El comando termina con código 1 si algo falla, así que sirve en integración continua.
 
-En los tests no hay página ni red: las funciones del navegador no hacen nada y devuelven cero o texto vacío. Úsalos para la lógica y prueba la interfaz en el navegador.
+Los tests usan un navegador simulado, que empieza de cero en cada uno:
+
+- `std/math`, `std/text` y el almacenamiento funcionan de verdad.
+- El reloj empieza el 1 de enero de 2026 y solo avanza con `test_wait`.
+- Las peticiones no salen a la red. Reciben lo que prepares con `test_http`, o `0` si no preparaste nada.
+- No hay página: `dom_query` devuelve `0` y no se dibuja nada. Prueba la interfaz en el navegador.
+
+Las variables globales de tu programa no se reinician entre un test y el siguiente.
+
+```rust
+module prueba_red
+
+import "std/http"
+import "std/test"
+
+mut mensaje: str = ""
+
+fn guardar() {
+    http_send("POST", "/api/clientes", "", "{}", |r: HttpResponse| {
+        mensaje = if http_ok(r) { "Guardado" } else { r.body }
+    })
+}
+
+test "muestra el error del servidor" {
+    test_http("POST", "/api/clientes", 422, "Falta el nombre")
+    guardar()
+    test_wait(0)
+    assert(mensaje == "Falta el nombre", "mensaje")
+}
+```
 
 ## `rtplus prerender`
 

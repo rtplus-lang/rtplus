@@ -341,16 +341,27 @@ fn eliminate_dead_code(module: &mut TypedModule) {
 
     // Reconstruir lista de funciones definidas y mapa de reindexación
     let mut remap: HashMap<u32, u32> = HashMap::new();
-    for i in 0..imp_count {
-        remap.insert(i, i);
+    // Los imports de `std/test` y `std/text` solo se quedan si se usan. Los demás se conservan:
+    // de ellos depende qué funciones exporta el módulo para JavaScript.
+    let mut kept = Vec::new();
+    for (i, imp) in std::mem::take(&mut module.imports).into_iter().enumerate() {
+        let i = i as u32;
+        let optional = imp.module == "rt"
+            && (imp.field.starts_with("test_") || imp.field.starts_with("text_"));
+        if !optional || live_funcs.contains(&i) {
+            remap.insert(i, kept.len() as u32);
+            kept.push(imp);
+        }
     }
+    module.imports = kept;
+    let new_imp_count = module.imports.len() as u32;
 
     let old_funcs = std::mem::take(&mut module.funcs);
     let mut new_funcs = Vec::new();
     for (i, f) in old_funcs.into_iter().enumerate() {
         let old_idx = imp_count + i as u32;
         if live_funcs.contains(&old_idx) {
-            let new_idx = imp_count + new_funcs.len() as u32;
+            let new_idx = new_imp_count + new_funcs.len() as u32;
             remap.insert(old_idx, new_idx);
             new_funcs.push(f);
         }

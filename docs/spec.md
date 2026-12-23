@@ -91,7 +91,7 @@ Un nombre local (parámetro, `let`, variable de `for`, patrón de `match` o par�
 
 ## Límites de `int` y listas globales
 
-`str_to_int` devuelve `None` si el texto no cabe en `int` (i32), y `json_parse` devuelve `Err("entero fuera de rango")`. Un literal fuera de rango es un error de compilación, también en patrones de `match`. Cada variable global inicializada con `[]` tiene su propia lista.
+`str_to_int` devuelve `None` si el texto no cabe en `int` (i32), y `json_parse` lo lee como `Json::Big(i64)`, y solo devuelve `Err("entero fuera de rango")` si tampoco cabe en `i64`. Un literal fuera de rango es un error de compilación, también en patrones de `match`. Cada variable global inicializada con `[]` tiene su propia lista.
 
 ## Patrones de `match`
 
@@ -165,3 +165,13 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 - **Editores (`editors/`)**: extensión VS Code (`editors/vscode/`) y modo mayor Emacs (`editors/emacs/rt-mode.el` con `eglot`).
 - **Pre-renderizado SSR (`rtplus prerender`)**: ejecuta una app `rt+` en Node.js sobre un DOM virtual serializable a HTML estático (`--entry`, `--root`, `--route`, `--template`, `-o`).
 - **Optimizaciones avanzadas (`opt.rs`)**: plegado extendido de constantes (`i64`, `f64`, `if true`/`if false`, simplificación `and`/`or`) e *inlining* de funciones privadas pequeñas antes del DCE.
+
+## Extensiones v0.8
+
+- **Eventos de `std/ui`**: `VNode.events: Option<[UiEvent]>`. Cada `UiEvent` tiene `spec` (tipo de evento y, tras saltos de línea, las teclas que atiende), `flags` (`1` cancela la acción del navegador, `2` detiene la propagación, `4` navegación de `ui_link`, `8` casilla de `ui_checkbox`) y `cb: fn(str)`. El puente guarda un evento por posición de la lista. El texto es el valor del campo en `change` e `input` (`"true"`/`"false"` en casillas y botones de opción), la tecla en `key*`, `scrollTop` en `scroll` y vacío en el resto.
+- Un evento que el navegador dispara porque el dibujo quita o mueve un elemento no llama al programa.
+- **`ui_link`** cancela la navegación solo en un clic normal, sin teclas, a una dirección del mismo origen que no empiece por `#` y sin otro `target`. Con teclas o el botón central no llama a `on_click`.
+- **Atributo `checked`**: `cmd_set_attr` y `cmd_remove_attr` cambian también la propiedad.
+- **`http_send`**: `on_done` recibe `HttpResponse { status, headers, body }` también con códigos de error; `status` es `0` si no hubo respuesta completa.
+- **`std/text`**: `str_lower`, `str_upper`, `str_split`, `str_join`, `str_replace`, `str_ends_with`. **`std/list`**: `list_sort`, estable.
+- **`rtplus test`** usa el puente real con un navegador simulado: reloj fijo que empieza el 2026-01-01, almacenamiento vacío y red sin conexión en cada prueba. `std/test` añade `test_http`, `test_wait` y `test_sent_body`; llamarlas fuera de `rtplus test` lanza un error de JavaScript. Los imports de `std/test` y `std/text` que no se usan no llegan al `.wasm`.

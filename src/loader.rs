@@ -31,6 +31,8 @@ import rt.dom_set_input_fn(handle: int, cb: fn(str))
 import rt.dom_set_keydown_fn(handle: int, cb: fn(str))
 import rt.dom_set_submit_fn(handle: int, cb: fn())
 import rt.dom_clear_fn(handle: int, kind: int)
+import rt.dom_set_event_fn(handle: int, slot: int, spec: str, flags: int, cb: fn(str))
+import rt.dom_clear_events(handle: int, from: int)
 import rt.dom_get_value(handle: int) -> str
 import rt.dom_set_value(handle: int, val: str)
 import rt.dom_on_input(id: str, handler: str)
@@ -40,6 +42,7 @@ import rt.dom_flush(ptr: int, len: int)
 const STD_HTTP_SRC: &str = r#"
 import rt.http_get(url: str, on_ok: fn(str), on_err: fn(int))
 import rt.http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))
+import rt.http_exchange(method: str, url: str, headers_json: str, body: str, on_done: fn(str))
 import rt.storage_get(key: str) -> str
 import rt.storage_set(key: str, val: str)
 import rt.timer_timeout(ms: int, cb: fn())
@@ -52,6 +55,51 @@ fn http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int)) {
 fn http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int)) {
     let hdr = "{\"Content-Type\":\"application/json\",\"Authorization\":\"Bearer " + token + "\"}"
     http_request("POST", url, hdr, body, on_ok, on_err)
+}
+
+// `status` es 0 si no hubo respuesta. `headers` lleva una cabecera por línea, `nombre: valor`,
+// con el nombre en minúsculas.
+struct HttpResponse {
+    status: int,
+    headers: str,
+    body: str,
+}
+
+// Llama siempre a `on_done`, también con un código de error.
+fn http_send(method: str, url: str, headers_json: str, body: str, on_done: fn(HttpResponse)) {
+    http_exchange(method, url, headers_json, body, |raw: str| on_done(http_parse_response(raw)))
+}
+
+// El puente entrega `código\ncabeceras\n\ncuerpo`.
+fn http_parse_response(raw: str) -> HttpResponse {
+    let line = str_index_of(raw, "\n")
+    let rest = str_slice(raw, line + 1, str_len(raw))
+    let gap = str_index_of(rest, "\n\n")
+    let status = match str_to_int(str_slice(raw, 0, line)) {
+        Some(n) => n,
+        None => 0,
+    }
+    HttpResponse {
+        status: status,
+        headers: str_slice(rest, 0, gap + 1),
+        body: str_slice(rest, gap + 2, str_len(rest)),
+    }
+}
+
+fn http_ok(r: HttpResponse) -> bool {
+    r.status >= 200 and r.status < 300
+}
+
+// `name` va en minúsculas, como `content-type`.
+fn http_header(r: HttpResponse, name: str) -> Option<str> {
+    let all = "\n" + r.headers
+    let needle = "\n" + name + ": "
+    let at = str_index_of(all, needle)
+    if at < 0 {
+        return None
+    }
+    let rest = str_slice(all, at + str_len(needle), str_len(all))
+    Some(str_slice(rest, 0, str_index_of(rest, "\n")))
 }
 "#;
 
@@ -169,6 +217,15 @@ struct Attr {
     val: str,
 }
 
+// `spec` es el nombre del evento y, si solo interesan unas teclas, cada una detrás de un
+// salto de línea. `flags` suma 1 (cancela la acción del navegador), 2 (no sigue hacia los
+// elementos de fuera), 4 (navegación de `ui_link`) y 8 (casilla de `ui_checkbox`).
+struct UiEvent {
+    spec: str,
+    flags: int,
+    cb: fn(str),
+}
+
 struct VNode {
     tag: str,
     key: str,
@@ -181,6 +238,7 @@ struct VNode {
     on_input: Option<fn(str)>,
     on_keydown: Option<fn(str)>,
     on_submit: Option<fn()>,
+    events: Option<[UiEvent]>,
 }
 
 struct MountedNode {
@@ -196,6 +254,7 @@ struct MountedNode {
     has_input: bool,
     has_keydown: bool,
     has_submit: bool,
+    events: int,
 }
 
 fn ui_attr(name: str, val: str) -> Attr {
@@ -207,7 +266,7 @@ fn ui_el(tag: str, cls: str, children: [VNode]) -> VNode {
     VNode {
         tag: tag, key: "", cls: cls, text: "", value: "",
         attrs: ea, children: children,
-        on_click: None, on_input: None, on_keydown: None, on_submit: None,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None, events: None,
     }
 }
 
@@ -215,7 +274,7 @@ fn ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode {
     VNode {
         tag: tag, key: "", cls: cls, text: "", value: "",
         attrs: attrs, children: children,
-        on_click: None, on_input: None, on_keydown: None, on_submit: None,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None, events: None,
     }
 }
 
@@ -225,7 +284,7 @@ fn ui_leaf(tag: str, cls: str, text: str) -> VNode {
     VNode {
         tag: tag, key: "", cls: cls, text: text, value: "",
         attrs: ea, children: ec,
-        on_click: None, on_input: None, on_keydown: None, on_submit: None,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None, events: None,
     }
 }
 
@@ -235,7 +294,7 @@ fn ui_btn(cls: str, text: str, cb: fn()) -> VNode {
     VNode {
         tag: "button", key: "", cls: cls, text: text, value: "",
         attrs: ea, children: ec,
-        on_click: Some(cb), on_input: None, on_keydown: None, on_submit: None,
+        on_click: Some(cb), on_input: None, on_keydown: None, on_submit: None, events: None,
     }
 }
 
@@ -248,7 +307,7 @@ fn ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydow
     VNode {
         tag: "input", key: "", cls: cls, text: "", value: value,
         attrs: attrs, children: ec,
-        on_click: None, on_input: Some(on_input), on_keydown: Some(on_keydown), on_submit: None,
+        on_click: None, on_input: Some(on_input), on_keydown: Some(on_keydown), on_submit: None, events: None,
     }
 }
 
@@ -257,18 +316,79 @@ fn ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode {
     VNode {
         tag: "form", key: "", cls: cls, text: "", value: "",
         attrs: ea, children: children,
-        on_click: None, on_input: None, on_keydown: None, on_submit: Some(on_submit),
+        on_click: None, on_input: None, on_keydown: None, on_submit: Some(on_submit), events: None,
     }
 }
 
+// En un clic normal a otra página del mismo sitio llama a `on_click` en vez de recargar.
 fn ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode {
-    let attrs = [Attr { name: "href", val: href }]
-    let ec: [VNode] = []
-    VNode {
-        tag: "a", key: "", cls: cls, text: text, value: "",
-        attrs: attrs, children: ec,
-        on_click: Some(on_click), on_input: None, on_keydown: None, on_submit: None,
+    ui_event(VNode { ..ui_leaf("a", cls, text), attrs: [ui_attr("href", href)] }, "click", 4, |_v: str| on_click())
+}
+
+// La casilla muestra siempre `checked`, aunque el modelo no acepte el clic.
+fn ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode {
+    let attrs = [ui_attr("type", "checkbox")]
+    if checked {
+        push(attrs, ui_attr("checked", ""))
     }
+    ui_event(ui_el_attrs("input", cls, attrs, []), "change", 8, |v: str| on_check(v == "true"))
+}
+
+fn ui_event(node: VNode, spec: str, flags: int, cb: fn(str)) -> VNode {
+    let events: [UiEvent] = []
+    match node.events {
+        Some(before) => {
+            for e in before {
+                push(events, e)
+            }
+        },
+        None => {},
+    }
+    push(events, UiEvent { spec: spec, flags: flags, cb: cb })
+    VNode { ..node, events: Some(events) }
+}
+
+fn ui_on(node: VNode, event: str, cb: fn(str)) -> VNode {
+    ui_event(node, event, 0, cb)
+}
+
+fn ui_on_change(node: VNode, cb: fn(str)) -> VNode {
+    ui_event(node, "change", 0, cb)
+}
+
+fn ui_on_check(node: VNode, cb: fn(bool)) -> VNode {
+    ui_event(node, "change", 0, |v: str| cb(v == "true"))
+}
+
+fn ui_on_focus(node: VNode, cb: fn()) -> VNode {
+    ui_event(node, "focus", 0, |_v: str| cb())
+}
+
+fn ui_on_blur(node: VNode, cb: fn()) -> VNode {
+    ui_event(node, "blur", 0, |_v: str| cb())
+}
+
+fn ui_on_scroll(node: VNode, cb: fn(int)) -> VNode {
+    ui_event(node, "scroll", 0, |v: str| {
+        match str_to_int(v) {
+            Some(top) => cb(top),
+            None => {},
+        }
+    })
+}
+
+// Atiende solo esas teclas y evita lo que haría con ellas el navegador.
+fn ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode {
+    let mut spec = "keydown"
+    for k in keys {
+        spec = spec + "\n" + k
+    }
+    ui_event(node, spec, 1, cb)
+}
+
+// Los clics de `node` no llegan a los elementos que lo contienen.
+fn ui_stop(node: VNode) -> VNode {
+    ui_event(node, "click", 2, |_v: str| {})
 }
 
 fn ui_keyed(key: str, node: VNode) -> VNode {
@@ -286,9 +406,9 @@ fn ui_find_attr(attrs: [Attr], name: str) -> Option<str> {
 
 // Conecta los eventos de `node`, quita los que ya no tiene y anota cuáles quedan.
 fn ui_mounted(h: int, node: VNode, children: [MountedNode], old: Option<MountedNode>) -> MountedNode {
-    let (had_click, had_input, had_keydown, had_submit) = match old {
-        Some(o) => (o.has_click, o.has_input, o.has_keydown, o.has_submit),
-        None => (false, false, false, false),
+    let (had_click, had_input, had_keydown, had_submit, had_events) = match old {
+        Some(o) => (o.has_click, o.has_input, o.has_keydown, o.has_submit, o.events),
+        None => (false, false, false, false, 0),
     }
     let has_click = match node.on_click {
         Some(cb) => {
@@ -330,6 +450,19 @@ fn ui_mounted(h: int, node: VNode, children: [MountedNode], old: Option<MountedN
     if had_submit and not has_submit {
         dom_clear_fn(h, 3)
     }
+    let mut events = 0
+    match node.events {
+        Some(list) => {
+            for e in list {
+                dom_set_event_fn(h, events, e.spec, e.flags, e.cb)
+                events = events + 1
+            }
+        },
+        None => {},
+    }
+    if had_events > events {
+        dom_clear_events(h, events)
+    }
     MountedNode {
         handle: h,
         tag: node.tag,
@@ -343,6 +476,7 @@ fn ui_mounted(h: int, node: VNode, children: [MountedNode], old: Option<MountedN
         has_input: has_input,
         has_keydown: has_keydown,
         has_submit: has_submit,
+        events: events,
     }
 }
 
@@ -690,6 +824,7 @@ enum Json {
     Null,
     Bool(bool),
     Num(int),
+    Big(i64),
     Float(float),
     Str(str),
     Arr([Json]),
@@ -761,6 +896,7 @@ fn json_stringify(j: Json) -> str {
         Json::Null => "null",
         Json::Bool(b) => if b { "true" } else { "false" },
         Json::Num(n) => int_to_str(n),
+        Json::Big(n) => "${n}",
         // JSON no tiene NaN ni infinitos: se escriben como `null`, igual que en JavaScript.
         Json::Float(x) => if x - x == 0.0 { float_to_str(x) } else { "null" },
         Json::Str(s) => json_escape(s),
@@ -866,6 +1002,27 @@ fn json_skip_digits(s: str, pos: int) -> int {
     i
 }
 
+// Entero que no cabe en `int`. Se acumula en negativo porque el mínimo de `i64` no tiene
+// positivo.
+fn json_big(raw: str) -> Option<i64> {
+    let neg = str_byte(raw, 0) == 45
+    let min: i64 = -9223372036854775807 - 1
+    let mut v: i64 = 0
+    let mut i = if neg { 1 } else { 0 }
+    while i < str_len(raw) {
+        let d = (str_byte(raw, i) - 48) as i64
+        if v < (min + d) / 10 {
+            return None
+        }
+        v = v * 10 - d
+        i = i + 1
+    }
+    if neg {
+        return Some(v)
+    }
+    if v == min { None } else { Some(0 - v) }
+}
+
 fn json_parse_num(s: str, start_pos: int) -> JsonRes {
     let n = str_len(s)
     let first = if str_byte(s, start_pos) == 45 { start_pos + 1 } else { start_pos }
@@ -906,7 +1063,10 @@ fn json_parse_num(s: str, start_pos: int) -> JsonRes {
     } else {
         match str_to_int(raw) {
             Some(num) => json_ok(Json::Num(num), i),
-            None => json_err(start_pos, "entero fuera de rango"),
+            None => match json_big(raw) {
+                Some(num) => json_ok(Json::Big(num), i),
+                None => json_err(start_pos, "entero fuera de rango"),
+            },
         }
     }
 }
@@ -1042,10 +1202,20 @@ fn json_as_int(j: Json) -> Option<int> {
     }
 }
 
+// Acepta cualquier entero, también los que caben en `int`.
+fn json_as_i64(j: Json) -> Option<i64> {
+    match j {
+        Json::Num(n) => Some(n as i64),
+        Json::Big(n) => Some(n),
+        _ => None,
+    }
+}
+
 fn json_as_float(j: Json) -> Option<float> {
     match j {
         Json::Float(x) => Some(x),
         Json::Num(n) => Some(n as float),
+        Json::Big(n) => Some(n as float),
         _ => None,
     }
 }
@@ -1156,6 +1326,92 @@ pub fn list_reverse<T>(xs: [T]) -> [T] {
     }
     out
 }
+
+// Copia ordenada. `less(a, b)` dice si `a` va antes que `b`. Los empates conservan su orden.
+pub fn list_sort<T>(xs: [T], less: fn(T, T) -> bool) -> [T] {
+    let n = len(xs)
+    let mut from = list_filter<T>(xs, |_x: T| true)
+    let mut width = 1
+    while width < n {
+        let to: [T] = []
+        let mut lo = 0
+        while lo < n {
+            let mid = if n - lo < width { n } else { lo + width }
+            let hi = if n - mid < width { n } else { mid + width }
+            let mut a = lo
+            let mut b = mid
+            while a < mid or b < hi {
+                if a >= mid or (b < hi and less(from[b], from[a])) {
+                    push(to, from[b])
+                    b = b + 1
+                } else {
+                    push(to, from[a])
+                    a = a + 1
+                }
+            }
+            lo = hi
+        }
+        from = to
+        if width > n / 2 {
+            break
+        }
+        width = width * 2
+    }
+    from
+}
+"#;
+
+const STD_TEXT_SRC: &str = r#"
+import rt.text_lower(s: str) -> str
+import rt.text_upper(s: str) -> str
+
+pub fn str_lower(s: str) -> str { text_lower(s) }
+pub fn str_upper(s: str) -> str { text_upper(s) }
+
+pub fn str_ends_with(s: str, end: str) -> bool {
+    let from = str_len(s) - str_len(end)
+    from >= 0 and str_slice(s, from, str_len(s)) == end
+}
+
+// Con `sep` vacío devuelve el texto entero.
+pub fn str_split(s: str, sep: str) -> [str] {
+    let out: [str] = []
+    let mut rest = s
+    while sep != "" {
+        let at = str_index_of(rest, sep)
+        if at < 0 {
+            break
+        }
+        push(out, str_slice(rest, 0, at))
+        rest = str_slice(rest, at + str_len(sep), str_len(rest))
+    }
+    push(out, rest)
+    out
+}
+
+pub fn str_join(parts: [str], sep: str) -> str {
+    let mut out = ""
+    let mut i = 0
+    while i < len(parts) {
+        if i > 0 {
+            out = out + sep
+        }
+        out = out + parts[i]
+        i = i + 1
+    }
+    out
+}
+
+// Cambia todas las apariciones.
+pub fn str_replace(s: str, old: str, new: str) -> str {
+    str_join(str_split(s, old), new)
+}
+"#;
+
+const STD_TEST_SRC: &str = r#"
+import rt.test_http(method: str, url: str, status: int, body: str)
+import rt.test_wait(ms: int)
+import rt.test_sent_body() -> str
 "#;
 
 pub fn load_program_from_file(
@@ -1300,6 +1556,8 @@ impl<'a> Loader<'a> {
             "std/router" => STD_ROUTER_SRC,
             "std/map" => STD_MAP_SRC,
             "std/list" => STD_LIST_SRC,
+            "std/text" => STD_TEXT_SRC,
+            "std/test" => STD_TEST_SRC,
             "std/math" => STD_MATH_SRC,
             "std/time" => STD_TIME_SRC,
             "std/ws" => STD_WS_SRC,
