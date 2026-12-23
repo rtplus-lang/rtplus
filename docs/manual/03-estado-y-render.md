@@ -175,4 +175,4 @@ El alias solo vale en el archivo que lo escribe: otro archivo puede usar `estado
 
 `pub` y `export` son distintos: `pub` abre un símbolo a otros archivos RT+ y `export` lo abre a JavaScript.
 
-Siguiente: [Referencia de la biblioteca estándar](04-referencia-std.md)
+Siguiente: [Tutorial: una app de gastos](09-tutorial-gastos.md), o la [referencia de la biblioteca estándar](04-referencia-std.md)

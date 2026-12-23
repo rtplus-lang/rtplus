@@ -1,6 +1,6 @@
 # 7. Aplicaciones de gestión
 
-Este capítulo reúne lo que necesita una herramienta interna: acceso, permisos, rutas, llamadas a tu API, formularios, tablas, diálogos, idiomas, archivos y componentes. Todo se combina con [`std/app`](04-referencia-std.md#stdapp).
+Este capítulo reúne lo que necesita una herramienta interna: acceso, permisos, rutas, llamadas a tu API, formularios, tablas, diálogos, idiomas, archivos y componentes. Todo se combina con [`std/app`](04-referencia-std.md#stdapp). Para verlo paso a paso, haz antes el [tutorial de la app de gastos](09-tutorial-gastos.md).
 
 El ejemplo completo está en [`examples/envios`](../../examples/envios/): envíos, clientes, facturas con adjuntos, usuarios y ajustes, en dos idiomas y con pruebas de pantalla. Para verlo, arranca su servidor de demostración:
 
@@ -108,6 +108,7 @@ Cliente para una API que habla JSON. Incluye `std/http`, `std/json` y `std/time`
 | `api_send(api: Api, method: str, path: str, body: Json, on_done: ...) -> ApiCall` | Escribe. No se repite sola, para no hacer lo mismo dos veces. `Json::Null` es sin cuerpo |
 | `api_cancel(call: ApiCall)` | Cancela. No se llama a `on_done` |
 | `api_latest() -> ApiLatest` y `api_replace(latest, call)` | Al empezar una petición cancela la anterior. Úsalo en búsquedas |
+| `api_stop(latest: ApiLatest)` | Cancela la que esté en marcha, por ejemplo al cambiar de página |
 
 Cambia los campos con `Api { ..api_new("/api"), timeout_ms: 5000 }`:
 
@@ -140,6 +141,128 @@ Guarda la sesión en una cookie `HttpOnly` que ponga tu servidor. JavaScript no 
 | `session_user<U>(s: Session<U>) -> Option<U>` | El usuario, si lo hay |
 
 Ocultar un botón a quien no tiene permiso es una ayuda, no una protección. El servidor debe comprobarlo siempre, igual que los datos de cada formulario.
+
+### Ejemplo de inicio de sesión
+
+```rust
+module acceso
+
+import "std/app"
+import "std/auth"
+import "std/form"
+import "std/test"
+
+json struct Usuario { nombre: str, permisos: [str] }
+
+struct Modelo { sesion: Session<Usuario>, form: Form, aviso: str }
+
+enum Msg {
+    Cargada(Result<Session<Usuario>, ApiError>),
+    Campo(FormMsg),
+    Entrar,
+    Entro(Result<Usuario, ApiError>),
+    Salir,
+    Salio(Result<Json, ApiError>),
+}
+
+fn leer_usuario(j: Json) -> Option<Usuario> {
+    match usuario_from_json(j) {
+        Ok(u) => Some(u),
+        Err(_) => None,
+    }
+}
+
+fn reglas() -> [FormRule] {
+    [rule_required("correo", "Escribe tu correo"), rule_required("clave", "Escribe tu contraseña")]
+}
+
+fn form_vacio() -> Form {
+    form_new("acceso", [form_field("correo", ""), form_field("clave", "")])
+}
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Cargada(Ok(s)) => Modelo { ..m, sesion: s },
+        Msg::Cargada(Err(_)) => Modelo { ..m, sesion: Session<Usuario>::Guest, aviso: "No hay conexión" },
+        Msg::Campo(x) => Modelo { ..m, form: form_update(m.form, reglas(), x) },
+        Msg::Entrar => Modelo { ..m, form: form_submit(m.form, reglas()), aviso: "" },
+        Msg::Entro(Ok(u)) => Modelo { sesion: Session<Usuario>::Active(u), form: form_vacio(), aviso: "" },
+        Msg::Entro(Err(ApiError::Expired)) => Modelo { ..m, form: form_failed(m.form, []), aviso: "Correo o contraseña incorrectos" },
+        Msg::Entro(Err(_)) => Modelo { ..m, form: form_failed(m.form, []), aviso: "No se pudo entrar" },
+        Msg::Salir => m,
+        Msg::Salio(Ok(_)) => Modelo { ..m, sesion: Session<Usuario>::Guest },
+        Msg::Salio(Err(_)) => Modelo { ..m, aviso: "No se pudo cerrar la sesión" },
+    }
+}
+
+fn entrada(m: Modelo, send: fn(Msg)) -> VNode {
+    let campo = |x: FormMsg| send(Msg::Campo(x))
+    form_view(m.form, "", || send(Msg::Entrar), [
+        form_input(m.form, "correo", "Correo", [ui_attr("type", "email"), ui_attr("autocomplete", "username")], campo),
+        form_input(m.form, "clave", "Contraseña", [ui_attr("type", "password"), ui_attr("autocomplete", "current-password")], campo),
+        ui_btn("", "Entrar", || {}),
+    ])
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let pagina = match m.sesion {
+        Session::Checking => ui_keyed("cargando", ui_leaf("p", "", "Cargando...")),
+        Session::Guest => ui_keyed("entrada", entrada(m, send)),
+        Session::Active(u) => ui_keyed("inicio", ui_el("section", "", [
+            ui_leaf("h1", "", "Hola, ${u.nombre}"),
+            ui_btn("", "Salir", || send(Msg::Salir)),
+        ])),
+    }
+    let aviso = VNode { ..ui_leaf("p", "aviso", m.aviso), attrs: [ui_attr("role", "alert")] }
+    ui_el("main", "", [aviso, pagina])
+}
+
+fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
+    let api = api_new("/api")
+    match msg {
+        Msg::Entrar => if m.form.sending {
+            let datos = Json::Obj([
+                json_entry("correo", Json::Str(form_value(m.form, "correo"))),
+                json_entry("clave", Json::Str(form_value(m.form, "clave"))),
+            ])
+            session_open(api, "/sesion", datos, leer_usuario, |r: Result<Usuario, ApiError>| send(Msg::Entro(r)))
+        },
+        Msg::Salir => session_close(api, "/sesion", |r: Result<Json, ApiError>| send(Msg::Salio(r))),
+        _ => {},
+    }
+}
+
+export fn init() {
+    let inicio = Modelo { sesion: Session<Usuario>::Checking, form: form_vacio(), aviso: "" }
+    let send = app_run_fx("#app", inicio, update, view, effect)
+    session_load(api_new("/api"), "/sesion", leer_usuario, |r: Result<Session<Usuario>, ApiError>| send(Msg::Cargada(r)))
+}
+
+test "entra y sale" {
+    test_http("GET", "/api/sesion", 401, "")
+    init()
+    test_wait(0)
+    test_type("Correo", "ana@ejemplo.com")
+    test_type("Contraseña", "mala")
+    // Dos respuestas para la misma dirección: se usan en orden.
+    test_http("POST", "/api/sesion", 401, "")
+    test_http("POST", "/api/sesion", 200, "{\"nombre\":\"Ana\",\"permisos\":[]}")
+    test_click("Entrar")
+    test_wait(0)
+    assert(test_text(".aviso") == "Correo o contraseña incorrectos", "avisa")
+
+    test_click("Entrar")
+    test_wait(0)
+    assert(test_text("h1") == "Hola, Ana", "entra")
+
+    test_http("DELETE", "/api/sesion", 200, "{}")
+    test_click("Salir")
+    test_wait(0)
+    assert(test_count("form") == 1, "vuelve al acceso")
+}
+```
+
+Tu servidor necesita tres respuestas en `/api/sesion`: GET devuelve el usuario o 401, POST comprueba los datos y pone la cookie, y DELETE la borra.
 
 ## Rutas con parámetros y acceso
 
@@ -179,7 +302,26 @@ El error de un campo aparece al salir de él o al enviar, no mientras se escribe
 
 **Reglas**: `rule_required`, `rule_length(campo, min, max, msg)`, `rule_int(campo, min, max, msg)`, `rule_email`, `rule(campo, msg, |v: str| ...)` y `rule_with_form(campo, msg, |v: str, f: Form| ...)`, que puede mirar otros campos. Todas menos `rule_required` y las tuyas aceptan un campo vacío.
 
-**Vista**: `form_view`, `form_input`, `form_area`, `form_select`, `form_checkbox`. Cada control lleva su etiqueta y su error, unidos para los lectores de pantalla. `form_view` ignora un segundo envío mientras `sending` es `true`.
+**Vista**:
+
+| Función | Qué crea |
+|---|---|
+| `form_view(f: Form, cls: str, on_submit: fn(), children: [VNode]) -> VNode` | El formulario |
+| `form_input(f, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode` | Campo de una línea. `attrs` añade `type`, `inputmode`... |
+| `form_area(f, name, label, attrs, send) -> VNode` | Campo de varias líneas |
+| `form_select(f, name, label, options: [FormOption], send) -> VNode` | Lista desplegable |
+| `form_checkbox(f, name, label, send) -> VNode` | Casilla. Su valor es `"true"` o `""` |
+
+Las opciones de una lista llevan el valor que se guarda y el texto que se ve:
+
+```rust
+form_select(m.form, "estado", "Estado", [
+    FormOption { value: "", label: "Elige uno" },
+    FormOption { value: "ruta", label: "En ruta" },
+], campo)
+```
+
+Cada control lleva su etiqueta y su error, unidos para los lectores de pantalla. `form_view` ignora un segundo envío mientras `sending` es `true`.
 
 **Filas que se añaden y quitan**: nombra los campos `contactos.0.correo`, `contactos.1.correo`...
 
@@ -201,7 +343,75 @@ Una regla para `contactos.*.correo` vale para todas las filas.
 | `table_view<T>(t, s, page, send) -> VNode` | La dibuja |
 | `table_to_query(s) -> str`, `table_from_query(path, base) -> TableState` | Estado en la dirección, para compartir y volver atrás |
 
-`Table<T>` describe la tabla: `id`, `caption`, `columns`, `row_key` (clave única), `row_name` (nombre para lectores de pantalla), `selectable` y `labels` (`table_labels_es()`). Las columnas se crean con `table_col` (ordena en el navegador), `table_col_remote` (ordena el servidor) o `table_col_plain` (sin orden).
+`Table<T>` describe la tabla: `id`, `caption`, `columns`, `row_key` (clave única), `row_name` (nombre para lectores de pantalla), `selectable` y `labels` (`table_labels_es()`). `labels` tiene también `table_labels_en()`.
+
+| Columna | Cuándo |
+|---|---|
+| `table_col<T>(key: str, title: str, cell: fn(T) -> VNode, less: fn(T, T) -> bool)` | Se ordena en el navegador. `less(a, b)` dice si `a` va antes |
+| `table_col_remote<T>(key, title, cell)` | La ordena el servidor |
+| `table_col_plain<T>(key, title, cell)` | Sin orden, por ejemplo para botones |
+
+```rust
+module inventario
+
+import "std/app"
+import "std/table"
+import "std/test"
+
+struct Producto { id: int, nombre: str, piezas: int }
+
+struct Modelo { productos: [Producto], tabla: TableState }
+
+enum Msg { Tabla(TableMsg) }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Tabla(x) => Modelo { ..m, tabla: table_update(m.tabla, x) },
+    }
+}
+
+fn tabla() -> Table<Producto> {
+    Table {
+        id: "productos",
+        caption: "Productos",
+        columns: [
+            table_col("nombre", "Nombre", |p: Producto| ui_leaf("span", "", p.nombre), |a: Producto, b: Producto| a.nombre < b.nombre),
+            table_col("piezas", "Piezas", |p: Producto| ui_leaf("span", "", "${p.piezas}"), |a: Producto, b: Producto| a.piezas < b.piezas),
+        ],
+        row_key: |p: Producto| "${p.id}",
+        row_name: |p: Producto| p.nombre,
+        selectable: true,
+        labels: table_labels_es(),
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let t = tabla()
+    let pagina = table_local(t, m.tabla, m.productos, |p: Producto, texto: str| str_contains(p.nombre, texto))
+    ui_el("main", "", [
+        table_view(t, m.tabla, pagina, |x: TableMsg| send(Msg::Tabla(x))),
+        ui_leaf("p", "marcados", "Marcados: ${len(m.tabla.selected)}"),
+    ])
+}
+
+export fn init() {
+    let productos = [
+        Producto { id: 1, nombre: "Taza", piezas: 3 },
+        Producto { id: 2, nombre: "Plato", piezas: 40 },
+    ]
+    app_run("#app", Modelo { productos: productos, tabla: table_state("nombre", false, 20) }, update, view)
+}
+
+test "ordena y marca" {
+    init()
+    assert(test_text("tbody span") == "Plato", "por nombre")
+    test_click("Piezas")
+    assert(test_text("tbody span") == "Taza", "por piezas")
+    test_click("Seleccionar Taza")
+    assert(test_text(".marcados") == "Marcados: 1", "una marcada")
+}
+```
+
 
 - **Pocos datos**: pide la lista entera y usa `table_local`.
 - **Muchos datos**: envía `table_to_query(s)` a tu servidor y construye `TablePage` con `rows`, `total` y `page`.
@@ -360,6 +570,36 @@ Componentes accesibles con estilos propios. Llama a `kit_start()` una vez, antes
 | `kit_progress(label, percent)` | Barra de 0 a 100 |
 | `kit_theme(theme)` | `light`, `dark` o `auto`, que sigue al sistema |
 | `kit_print()` | Imprime, sin botones ni navegación. La clase `no-print` oculta lo que tú digas |
+
+Cada pestaña es un `Tab`, y `panel` es el contenido de la que está abierta:
+
+```rust
+module pestanas
+
+import "std/app"
+import "std/kit"
+import "std/test"
+
+fn view(actual: str, send: fn(str)) -> VNode {
+    let texto = if actual == "datos" { "Nombre y correo" } else { "Últimos pedidos" }
+    let pestanas = [Tab { key: "datos", label: "Datos" }, Tab { key: "pedidos", label: "Pedidos" }]
+    ui_el("main", "", [
+        kit_title("Cliente"),
+        kit_tabs("cliente", "Secciones", pestanas, actual, send, ui_leaf("p", "texto", texto)),
+    ])
+}
+
+export fn init() {
+    kit_start()
+    app_run("#app", "datos", |_actual: str, nueva: str| -> str { nueva }, view)
+}
+
+test "cambia de pestaña" {
+    init()
+    test_click("Pedidos")
+    assert(test_text(".texto") == "Últimos pedidos", "panel")
+}
+```
 
 - Los estilos cubren también `std/form`, `std/table` y `std/file`, y dan formato a `body`, `main` y los enlaces.
 - Cualquier regla de tu CSS gana a las del kit. Para cambiar colores usa sus variables, como `--rt-accent`, `--rt-bg` o `--rt-panel`. Si cambias un color, cambia también el del tema oscuro, en `:root[data-theme="dark"]`.
