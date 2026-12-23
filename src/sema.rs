@@ -37,6 +37,11 @@ impl Type {
         matches!(self, Self::I32 | Self::I64)
     }
 
+    /// Sus valores son punteros a memoria reservada.
+    pub fn is_heap(&self) -> bool {
+        !self.is_numeric() && !matches!(self, Self::Bool | Self::Void | Self::Never)
+    }
+
     pub fn is_64bit(&self) -> bool {
         matches!(self, Self::I64 | Self::F64)
     }

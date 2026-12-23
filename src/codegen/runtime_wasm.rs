@@ -1,3 +1,4 @@
+use crate::codegen::gc_linear::GcLayout;
 use crate::codegen::leb128::*;
 use crate::sema::{
     ExportKind, Intrinsic, TypedBlock, TypedExpr, TypedExprKind, TypedModule, TypedStmt, Type,
@@ -30,6 +31,10 @@ pub struct RuntimeNeeds {
     pub invoke_i32: bool,
     pub invoke_str: bool,
     pub alloc_str_export: bool,
+    /// El programa usa arenas o direcciones de memoria: no se puede liberar por él.
+    pub manual_memory: bool,
+    /// Recolector de `gc_linear`. Solo lo usa el target `wasm`.
+    pub gc: bool,
 }
 
 impl RuntimeNeeds {
@@ -102,6 +107,10 @@ impl RuntimeNeeds {
         if needs.str_concat || needs.str_slice || needs.list_push_4 || needs.list_push_8 {
             needs.memcpy = true;
         }
+        // Sin funciones que el navegador llame después no hay cuándo limpiar.
+        needs.gc = needs.arena
+            && !needs.manual_memory
+            && (needs.invoke_void || needs.invoke_i32 || needs.invoke_str);
         needs
     }
 }
@@ -210,13 +219,19 @@ fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds, release: bool) {
                 Intrinsic::CharToStr => needs.char_to_str = true,
                 Intrinsic::IntToStr => needs.int_to_str = true,
                 Intrinsic::FloatToStr => needs.float_to_str = true,
+                Intrinsic::MemLoadI32
+                | Intrinsic::MemStoreI32
+                | Intrinsic::MemLoadU8
+                | Intrinsic::MemStoreU8 => needs.manual_memory = true,
                 Intrinsic::ArenaMark | Intrinsic::ArenaReset | Intrinsic::ArenaUsed => {
+                    needs.manual_memory = true;
                     needs.arena = true;
                 }
                 Intrinsic::ArenaUseTemp
                 | Intrinsic::ArenaUseMain
                 | Intrinsic::ArenaResetTemp
                 | Intrinsic::ArenaTempUsed => {
+                    needs.manual_memory = true;
                     needs.dual_arena = true;
                 }
                 Intrinsic::ListPush => {
@@ -321,6 +336,17 @@ fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds, release: bool) {
     }
 }
 
+/// Funciones de `gc_linear`, que se exportan al puente salvo `ensure`.
+#[derive(Debug, Clone, Copy)]
+pub struct GcFuncs {
+    pub layout: GcLayout,
+    pub ensure: u32,
+    pub due: u32,
+    pub begin: u32,
+    pub mark: u32,
+    pub end: u32,
+}
+
 /// Índices asignados en la sección Function/Code y Type Section para los helpers internos.
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeLayout {
@@ -355,6 +381,7 @@ pub struct RuntimeLayout {
     pub fn_invoke_i32: Option<u32>,
     pub fn_invoke_str: Option<u32>,
     pub fn_alloc_str: Option<u32>,
+    pub gc: Option<GcFuncs>,
     pub helper_names: Vec<(u32, String)>,
 }
 

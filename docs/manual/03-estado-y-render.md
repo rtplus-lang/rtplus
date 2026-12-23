@@ -52,7 +52,7 @@ export fn init() {
 
 **Guarda en el estado lo que se escribe en un campo**, y llama a `render()` en cada cambio. El [paso 2 del tutorial](02-tutorial-lista-de-tareas.md#paso-2-añadir-tareas) lo muestra.
 
-**Usa `ui_keyed` en las listas**, con una clave única y estable, como un `id`. No uses la posición: cambia al borrar.
+**Usa `ui_keyed` en las listas**, con una clave única y estable, como un `id`. No uses la posición: cambia al borrar. Si dos filas comparten clave, se emparejan en orden.
 
 **Calcula, no dupliques.** Un total o un número de pendientes se obtiene en `vista()` a partir de los datos. Si lo guardas aparte, acabará desfasado.
 

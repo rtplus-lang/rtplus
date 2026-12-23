@@ -12,14 +12,32 @@ function writeStr(instance, str) {
   new Uint8Array(instance.exports.memory.buffer, ptr + 4, bytes.length).set(bytes);
   return ptr;
 }
-export function createRtImports(getInstance, env = {}) {
+export function createRtImports(getInstance, env = {}, gc = null) {
   const doc = env.document ?? globalThis.document;
   const con = env.console ?? globalThis.console;
+  if (env.extraImports?.rt) gc = null;
+  const live = getInstance, held = new Set(), CBS = ["__rtClickCb", "__rtInputCb", "__rtKeyCb", "__rtSubCb"];
+  const hold = (...ps) => { held.add(ps); return ps; };
+  const forget = (e) => { if (e) for (const k of CBS) if (e[k]) e[k] = null; };
+  let queued = false;
+  if (gc) getInstance = () => {
+    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect(); }); }
+    return live();
+  };
   const mem = () => getInstance()?.exports?.memory;
   const byId = (p) => doc ? doc.getElementById(readStr(mem(), p)) : null;
   const handles = [null];
   const reg = (el) => el ? (handles.push(el) - 1) : 0;
-  const httpDone = async (go, okCb, errCb) => { let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };
+  if (gc) gc.collect = () => {
+    const x = live()?.exports;
+    if (!x?.__rt_gc_due()) return;
+    x.__rt_gc_begin();
+    for (const p of gc.pins) x.__rt_gc_mark(p);
+    for (const ps of held) for (const p of ps) x.__rt_gc_mark(p);
+    for (const e of handles) if (e) for (const k of CBS) if (e[k]) x.__rt_gc_mark(e[k]);
+    x.__rt_gc_end();
+  };
+  const httpDone = async (go, okCb, errCb) => { const k = hold(okCb, errCb); let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } held.delete(k); const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };
   const rt = {
     dom_set_text(id, t) { const e = byId(id); if (e) e.textContent = readStr(mem(), t); },
     dom_set_int(id, v) { const e = byId(id); if (e) e.textContent = String(v); },
@@ -34,8 +52,8 @@ export function createRtImports(getInstance, env = {}) {
     dom_create_in(p, tag) { if (!doc) return 0; const t = readStr(mem(), tag), pe = handles[p], ns = t === "svg" ? "http://www.w3.org/2000/svg" : pe?.localName !== "foreignObject" && pe?.namespaceURI?.endsWith("/svg") ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },
     dom_append(p, c) { handles[p]?.appendChild?.(handles[c]); },
     dom_insert_before(p, c, r) { const pe = handles[p], ce = handles[c], re = r ? handles[r] : null; if (pe && ce) { const act = globalThis.document?.activeElement, foc = act && ce.contains?.(act); if (re && typeof pe.insertBefore === "function") pe.insertBefore(ce, re); else pe.appendChild?.(ce); if (foc && document.activeElement !== act) act.focus?.({ preventScroll: true }); } },
-    dom_remove(h) { handles[h]?.remove?.(); handles[h] = null; },
-    dom_on_click_fn(h, cb) { handles[h]?.addEventListener("click", () => getInstance()?.exports?.__rt_invoke_void(cb)); },
+    dom_remove(h) { handles[h]?.remove?.(); forget(handles[h]); handles[h] = null; },
+    dom_on_click_fn(h, cb) { const k = hold(cb); handles[h]?.addEventListener("click", () => getInstance()?.exports?.__rt_invoke_void(cb)); },
     dom_set_click_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtClickCb = cb; if (!e.__rtClickBound) { e.__rtClickBound = true; e.addEventListener("click", () => { if (e.__rtClickCb != null) getInstance()?.exports?.__rt_invoke_void(e.__rtClickCb); }); } },
     dom_set_input_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtInputCb = cb; if (!e.__rtInputBound) { e.__rtInputBound = true; e.addEventListener("input", () => { if (e.__rtInputCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtInputCb, writeStr(i, e.value ?? "")); }); } },
     dom_set_keydown_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtKeyCb = cb; if (!e.__rtKeyBound) { e.__rtKeyBound = true; e.addEventListener("keydown", (ev) => { if (e.__rtKeyCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtKeyCb, writeStr(i, ev?.key ?? "")); }); } },
@@ -45,10 +63,10 @@ export function createRtImports(getInstance, env = {}) {
     dom_set_value(h, v) { const e = handles[h]; if (e) e.value = readStr(mem(), v); },
     router_get_hash() { const l = env.location ?? globalThis.location; return writeStr(getInstance(), l?.hash ?? ""); },
     router_set_hash(h) { const l = env.location ?? globalThis.location; if (l) l.hash = readStr(mem(), h); },
-    router_on_change(cb) { const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.("hashchange", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? "")); }); },
+    router_on_change(cb) { const k = hold(cb); const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.("hashchange", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? "")); }); },
     router_get_path() { const l = env.location ?? globalThis.location; return writeStr(getInstance(), (l?.pathname ?? "/") + (l?.search ?? "")); },
     router_push(p) { const path = readStr(mem(), p); (env.history ?? globalThis.history)?.pushState?.({}, "", path); const l = env.location; if (l && typeof l === "object") { const q = path.indexOf("?"); l.pathname = q >= 0 ? path.slice(0, q) : path; l.search = q >= 0 ? path.slice(q) : ""; } },
-    router_on_popstate(cb) { const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.("popstate", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? "/") + (l?.search ?? ""))); }); },
+    router_on_popstate(cb) { const k = hold(cb); const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.("popstate", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? "/") + (l?.search ?? ""))); }); },
     dom_flush(ptr, len) {
       const m = mem(), dv = new DataView(m.buffer);
       let off = ptr, end = ptr + len;
@@ -86,8 +104,8 @@ export function createRtImports(getInstance, env = {}) {
     http_request(mPtr, urlPtr, hdrPtr, bodyPtr, okCb, errCb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdrRaw = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; const headers = hdrRaw ? JSON.parse(hdrRaw) : {}; httpDone(() => fn(url, { method, headers, body: body || undefined }), okCb, errCb); },
     storage_get(k) { let v; try { v = (env.localStorage ?? globalThis.localStorage)?.getItem(readStr(mem(), k)); } catch (e) { con?.warn?.(`storage_get: ${e.message}`); } return writeStr(getInstance(), v ?? ""); },
     storage_set(k, v) { try { (env.localStorage ?? globalThis.localStorage)?.setItem(readStr(mem(), k), readStr(mem(), v)); } catch (e) { con?.warn?.(`storage_set: ${e.message}`); } },
-    timer_timeout(ms, cb) { setTimeout(() => getInstance()?.exports?.__rt_invoke_void(cb), ms); },
-    raf_request(cb) { requestAnimationFrame(() => getInstance()?.exports?.__rt_invoke_void(cb)); },
+    timer_timeout(ms, cb) { const k = hold(cb); setTimeout(() => { held.delete(k); getInstance()?.exports?.__rt_invoke_void(cb); }, ms); },
+    raf_request(cb) { const k = hold(cb); requestAnimationFrame(() => { held.delete(k); getInstance()?.exports?.__rt_invoke_void(cb); }); },
     __rt_trap(msgPtr, line, col) { const m = msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },
   };
   if (env.debug) {
@@ -100,7 +118,8 @@ export function createRtImports(getInstance, env = {}) {
 }
 export async function loadRtModule(src, options = {}) {
   let instance = null;
-  const imports = createRtImports(() => instance, options);
+  const gc = { pins: new Set() }, pin = (p) => { gc.pins.add(p); return p; };
+  const imports = createRtImports(() => instance, options, gc);
   let res;
   if (src instanceof Uint8Array || src instanceof ArrayBuffer) {
     res = await WebAssembly.instantiate(src, imports);
@@ -114,5 +133,5 @@ export async function loadRtModule(src, options = {}) {
     res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports);
   }
   instance = res.instance;
-  return { instance, exports: instance.exports, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p), writeStr: (s) => writeStr(instance, s) };
+  return { instance, exports: instance.exports, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p), writeStr: (s) => pin(writeStr(instance, s)) };
 }

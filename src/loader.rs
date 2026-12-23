@@ -404,6 +404,43 @@ fn ui_unmount(node: MountedNode) {
     dom_remove(node.handle)
 }
 
+fn ui_same_key(old: MountedNode, next: VNode) -> bool {
+    old.key == next.key and old.tag == next.tag
+}
+
+fn ui_key_hash(key: str) -> int {
+    let mut h = 7
+    let mut i = 0
+    while i < str_len(key) {
+        h = (h * 31 + str_byte(key, i)) % 1000003
+        i = i + 1
+    }
+    h
+}
+
+// Tabla de claves: devuelve el primer hijo de cada casilla y deja en `chain` el
+// siguiente de cada hijo, en el orden de la lista. `-1` es el final.
+fn ui_index_keys(nodes: [MountedNode], chain: [int]) -> [int] {
+    let heads: [int] = []
+    let size = len(nodes) * 2 + 1
+    let mut i = 0
+    while i < size {
+        push(heads, -1)
+        i = i + 1
+    }
+    for _n in nodes {
+        push(chain, -1)
+    }
+    i = len(nodes)
+    while i > 0 {
+        i = i - 1
+        let b = ui_key_hash(nodes[i].key) % size
+        set_at(chain, i, heads[b])
+        set_at(heads, b, i)
+    }
+    heads
+}
+
 fn ui_patch_same(old: MountedNode, next: VNode) -> MountedNode {
     let h = old.handle
     if old.cls != next.cls {
@@ -483,21 +520,37 @@ fn ui_patch_same(old: MountedNode, next: VNode) -> MountedNode {
             u = u + 1
         }
         let match_idx: [int] = []
+        // Lo normal es que casi todo siga en orden: se prueba el primer hijo libre y,
+        // si no es, se busca por clave en un índice que solo se crea si hace falta.
+        let mut low = 0
+        let mut heads: [int] = []
+        let chain: [int] = []
         let mut ni = 0
         while ni < next_len {
             let nc = next.children[ni]
+            while low < old_len and used[low] {
+                low = low + 1
+            }
             let mut found = -1
-            let mut oi = 0
-            while oi < old_len {
-                if not used[oi] {
-                    let oc = old.children[oi]
-                    if oc.tag == nc.tag and oc.key == nc.key {
-                        set_at(used, oi, true)
-                        found = oi
-                        break
+            if low < old_len {
+                if ui_same_key(old.children[low], nc) {
+                    found = low
+                } else {
+                    if len(heads) == 0 {
+                        heads = ui_index_keys(old.children, chain)
+                    }
+                    let mut oi = heads[ui_key_hash(nc.key) % len(heads)]
+                    while oi >= 0 {
+                        if not used[oi] and ui_same_key(old.children[oi], nc) {
+                            found = oi
+                            break
+                        }
+                        oi = chain[oi]
                     }
                 }
-                oi = oi + 1
+            }
+            if found >= 0 {
+                set_at(used, found, true)
             }
             push(match_idx, found)
             ni = ni + 1

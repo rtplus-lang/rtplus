@@ -132,7 +132,16 @@ Para mostrar tus propios mensajes, declara `import rt.console_log(texto: str)` y
 
 ### Memoria
 
-En el modo normal, la memoria que usa cada `render()` no se libera hasta recargar la página. En una vista mínima, 20 000 actualizaciones ocuparon unos 12 MB. No se nota en una aplicación normal, pero evita llamar a `render()` en cada fotograma de una animación. Para eso, usa `std/canvas` o las funciones `cmd_*`.
+RT+ libera solo la memoria que ya no se usa, entre un evento y el siguiente. En una lista de 1000 filas, 6000 clics ocuparon 9 MB. No tienes que hacer nada, pero hay casos en los que no ocurre:
+
+- **Durante una llamada larga.** La limpieza espera a que tu función termine. Un bucle que crea millones de textos los conserva todos hasta el final.
+- **Si el programa usa `arena_*`, `mem_load_*` o `mem_store_*`.** Entonces la memoria la gestionas tú y RT+ no limpia nada.
+- **Si cargas el `.wasm` sin `loadRtModule`**, o si sustituyes las funciones de `rt` con `extraImports.rt`.
+- **Con lo que guarda JavaScript.** Mira [Llamar a tus funciones desde JavaScript](05-comandos.md#llamar-a-tus-funciones-desde-javascript).
+
+La memoria reservada no baja, porque el navegador no permite devolverla, pero se vuelve a usar.
+
+La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. Con 10 000 filas, el clic más lento llegó a 62 ms. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de `render()`.
 
 ### Recursión
 
@@ -156,7 +165,7 @@ Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores
 
 ### WasmGC
 
-Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas y estructuras. La misma prueba se quedó en 0,6 MB. Los textos creados mientras la aplicación corre siguen ocupando memoria.
+Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas y estructuras. Los textos creados mientras la aplicación corre siguen ocupando memoria: los mismos 6000 clics con 1000 filas ocuparon 184 MB. Si la aplicación va a estar abierta muchas horas, usa el modo normal.
 
 Es el modo más reciente. Con la versión actual del código, los ejemplos del repositorio son válidos y la aplicación del tutorial funciona en Chrome. Si lo usas, prueba tu aplicación completa en ese modo. Hace falta un navegador con WebAssembly GC.
 

@@ -2,12 +2,13 @@ use crate::codegen::tail::TailCalls;
 use std::collections::HashMap;
 
 use crate::ast::{BinaryOp, UnaryOp};
+use crate::codegen::gc_linear::{self, GcLayout};
 use crate::codegen::leb128::*;
 use crate::codegen::runtime_wasm::{
     body_alloc, body_alloc_dual, body_alloc_str, body_char_to_str, body_cmd_flush,
     emit_int_eq, body_float_to_str, body_int_to_str, body_invoke, body_list_pop, body_list_push,
     body_list_remove, body_memcpy, body_str_concat, body_str_eq, body_str_index_of, body_str_slice,
-    body_str_starts_with, body_str_to_int, body_str_trim, RuntimeLayout,
+    body_str_starts_with, body_str_to_int, body_str_trim, GcFuncs, RuntimeLayout,
     RuntimeNeeds,
 };
 use crate::codegen::sourcemap::SourceMapEntry;
@@ -116,7 +117,9 @@ pub fn emit_with_options(
     }
     if needs.cmd_buf {
         layout.cmd_len_global = Some(next_global);
+        next_global += 1;
     }
+    let gc_global_base = next_global;
 
     // Asignar índices de funciones runtime (después de las funciones de usuario)
     let mut next_func_idx = user_func_base + module.funcs.len() as u32;
@@ -279,6 +282,27 @@ pub fn emit_with_options(
         layout
             .helper_names
             .push((next_func_idx, "__rt_alloc_str".to_string()));
+        next_func_idx += 1;
+    }
+    if needs.gc {
+        layout.gc = Some(GcFuncs {
+            layout: GcLayout {
+                top: layout.heap_ptr_global.unwrap(),
+                base: gc_global_base,
+                start: main_heap_start as i32,
+            },
+            ensure: next_func_idx,
+            due: next_func_idx + 1,
+            begin: next_func_idx + 2,
+            mark: next_func_idx + 3,
+            end: next_func_idx + 4,
+        });
+        for name in ["mem_ensure", "gc_due", "gc_begin", "gc_mark", "gc_end"] {
+            layout
+                .helper_names
+                .push((next_func_idx, format!("__rt_{}", name)));
+            next_func_idx += 1;
+        }
     }
 
     // Tabla de firmas deduplicadas
@@ -324,6 +348,8 @@ pub fn emit_with_options(
                 layout.arena_mode_global.unwrap(),
                 temp_limit,
             ));
+        } else if let Some(gc) = layout.gc {
+            runtime_bodies.push(gc_linear::body_alloc(gc.layout, gc.ensure));
         } else {
             runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap()));
         }
@@ -445,6 +471,31 @@ pub fn emit_with_options(
         func_type_indices.push(intern_sig(&[Type::I32], &Type::I32));
         runtime_bodies.push(body_alloc_str(layout.fn_alloc.unwrap()));
     }
+    if let Some(gc) = layout.gc {
+        let roots: Vec<u32> = module
+            .globals
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.ty.is_heap())
+            .map(|(i, _)| i as u32)
+            .collect();
+        let static_base = module.string_pool.base_offset as i32;
+        let nothing = intern_sig(&[], &Type::Void);
+        let takes_ptr = intern_sig(&[Type::I32], &Type::Void);
+        for (sig, body) in [
+            (takes_ptr, gc_linear::body_ensure()),
+            (intern_sig(&[], &Type::I32), gc_linear::body_due(gc.layout)),
+            (
+                nothing,
+                gc_linear::body_begin(gc.layout, gc.ensure, gc.mark, &roots, static_base),
+            ),
+            (takes_ptr, gc_linear::body_mark(gc.layout)),
+            (nothing, gc_linear::body_end(gc.layout, gc.mark)),
+        ] {
+            func_type_indices.push(sig);
+            runtime_bodies.push(body);
+        }
+    }
 
     // Registrar firmas de CallIndirect antes de emitir la Type Section
     let mut indirect_sig_map: HashMap<(Vec<u8>, Vec<u8>), u32> = HashMap::new();
@@ -525,7 +576,8 @@ pub fn emit_with_options(
     // 6. Global Section
     let extra_globals = u32::from(needs.arena)
         + if needs.dual_arena { 2 } else { 0 }
-        + u32::from(needs.cmd_buf);
+        + u32::from(needs.cmd_buf)
+        + if needs.gc { gc_linear::GLOBAL_COUNT } else { 0 };
     if !module.globals.is_empty() || extra_globals > 0 {
         let mut sec = Vec::new();
         write_u32(&mut sec, module.globals.len() as u32 + extra_globals);
@@ -580,6 +632,13 @@ pub fn emit_with_options(
             write_i32(&mut sec, 0);
             sec.push(0x0B);
         }
+        if let Some(gc) = layout.gc {
+            for v in gc.layout.global_inits() {
+                sec.extend_from_slice(&[0x7F, 0x01, 0x41]);
+                write_i32(&mut sec, v);
+                sec.push(0x0B);
+            }
+        }
         write_section(&mut out, 6, &sec);
     }
 
@@ -597,6 +656,12 @@ pub fn emit_with_options(
         }
         if let Some(idx) = layout.fn_alloc_str {
             extra_exports.push(("__rt_alloc_str", idx));
+        }
+        if let Some(gc) = layout.gc {
+            extra_exports.push(("__rt_gc_due", gc.due));
+            extra_exports.push(("__rt_gc_begin", gc.begin));
+            extra_exports.push(("__rt_gc_mark", gc.mark));
+            extra_exports.push(("__rt_gc_end", gc.end));
         }
 
         let mut sec = Vec::new();

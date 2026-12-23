@@ -31,7 +31,7 @@ RT+ toma ideas de tres lenguajes:
   - `import "std/canvas"`: Gráficos 2D nativos (`canvas_fill_rect`, `canvas_fill_circle`, `canvas_fill_text`).
   - `import "std/router"`: Enrutado SPA por hash y History API (`router_push`, `router_get_path`, `router_on_popstate`, `router_query_param`).
   - `import "std/dom"` y `import "std/http"`: DOM handles, Command Buffer, `http_get`, `http_request`, `http_post_json`, `http_post_auth`, `localStorage` y timers.
-- **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`).
+- **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`). En las aplicaciones web, un recolector propio libera la memoria entre eventos.
 - **DOM de alto rendimiento**: handles numéricos (`dom_query`, `dom_create`, `dom_on_click_fn`) y **Command Buffer** en memoria lineal (`cmd_begin` ... `cmd_flush`) para actualizar el DOM en un solo cruce WASM ↔ JS.
 - **Depuración y optimización**: plegado extendido de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`), *inlining* de funciones pequeñas, **Dead Code Elimination (DCE)**, sección Custom `"name"`, `assert`/`panic` con línea y columna, **Source Map v3** (`--source-map`), definiciones TypeScript (`--dts`), tree-shaking automático del puente `.mjs` y modo `--release`.
 - **Backend dual `--target wasm-gc` completo**: `struct` (`0x5F`), `array` (`0x5E`), grupos `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para structs recursivos, enums/`Option`/`Result`, listas dinámicas y clausuras recolectadas por el GC nativo de V8 sin fugas de memoria lineal.
@@ -220,4 +220,4 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/studio/` — SPA standalone completa (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`)
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 54 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 56 pruebas de integración validadas y ejecutadas en Node.js / V8

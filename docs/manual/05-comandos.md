@@ -109,6 +109,10 @@ const saludo = m.readStr(m.exports.saludar(m.writeStr("Ana")));
 
 `writeStr` existe si alguna función con `export` recibe un `str`, o si el programa usa funciones de la biblioteca que reciben texto del navegador.
 
+Llama siempre a tus funciones con `m.exports`. Lo que devuelven, y lo que crea `writeStr`, se conserva hasta recargar la página. Si haces muchas llamadas, guarda y reutiliza los textos que se repiten.
+
+No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
+
 ## `rtplus test`
 
 Ejecuta los bloques `test "nombre" { ... }`. Necesita Node.js.

@@ -49,6 +49,7 @@ archivo.rt (y sus imports)
 | `src/codegen/leb128.rs` | Codificadores `u32`, `i32`, `i64` LEB128, `f32`/`f64` IEEE 754 LE y `write_name` |
 | `src/codegen/runtime_wasm.rs` | `RuntimeNeeds::analyze` y cuerpos WASM de `__rt_alloc`, `__rt_memcpy`, `__rt_str_*`, `__rt_int_to_str`, `__rt_char_to_str`, `__rt_list_push_{4,8}`, `__rt_cmd_flush`, `__rt_invoke_*`, `__rt_alloc_str` |
 | `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
+| `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con un ensamblador mínimo |
 | `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
 | `src/codegen/wasm_gc.rs` | Backend completo `--target wasm-gc` con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
@@ -70,7 +71,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión TextMate para `.rt` (`package.json`, `language-configuration.json`, `rtplus.tmLanguage.json`) |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (54 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (56 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -84,6 +85,9 @@ archivo.rt (y sus imports)
 [1024 .. data_end)     : StringPool estático deduplicado ([u32 len LE][bytes UTF-8][pad a 4B])
 [end_offset .. heap)   : Arena dinámica (__rt_heap_ptr, alineado a 8B, crece con memory.grow)
 ```
+
+- **Con recolector** (`RuntimeNeeds.gc`), cada bloque lleva delante `[u32 tamaño][u32 estado]`; el puntero que ve el programa apunta detrás. El mapa de bits y la pila de marcado se crean por encima del final del montón solo mientras dura la limpieza.
+- `__rt_gc_due`, `__rt_gc_begin`, `__rt_gc_mark(ptr)` y `__rt_gc_end` se exportan para el puente. Solo pueden llamarse sin funciones WASM a medias: no se mira la pila.
 
 - **Command Buffer (`dom_flush(ptr, len)`)**:
   - `1` (`9 B`): `SET_TEXT(handle: i32, str_ptr: i32)`
@@ -143,6 +147,8 @@ archivo.rt (y sus imports)
 17. **`match` con `|` y condiciones**: `lower_match` los convierte en IR ya existente; los backends y `opt.rs` no saben de ellos.
 18. **Nombres de funciones integradas**: `loader.rs` marca con `INTRINSIC_PREFIX` las llamadas de los módulos que no ven una función del programa con ese nombre; `sema.rs` quita la marca y usa la integrada.
 19. **Recursión del compilador**: parser, sema, optimizador y backends recorren el árbol con recursión. `with_deep_stack` ejecuta la compilación en un hilo de 1 GiB y `MAX_DEPTH` (parser) limita la profundidad. Una entrada pública nueva que compile debe pasar por él.
+20. **Memoria que guarda JavaScript**: un import `rt` nuevo que conserve un callback o un puntero después de volver debe anotarlo con las marcas `@Hx@`/`@F@` de `js_bridge.rs` (`hold`). Si falta, el recolector lo libera y el fallo aparece mucho después. Los callbacks guardados en elementos van en una de las propiedades de `CBS`.
+21. **Punteros en memoria lineal**: el recolector solo reconoce el inicio de un bloque, en una palabra alineada a 4. No guardes punteros interiores ni disfrazados.
 
 ---
 
@@ -152,7 +158,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 54 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 56 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

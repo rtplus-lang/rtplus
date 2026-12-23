@@ -46,6 +46,11 @@
 
 - **Bucles**: `while cond { ... }` y `for item in lista { ... }` (soporta `break`).
 - **Arenas (`pay-as-you-go`)**: `arena_mark()`, `arena_reset()`, doble arena (`arena_use_temp()`, `arena_use_main()`, `arena_reset_temp()`, `arena_used()`, `arena_temp_used()`), crecimiento automático vía `memory.grow`.
+- **Recolector (target `wasm`)**: marca y barrido conservador, sin mover bloques. Lo inicia el puente en una microtarea, cuando no hay ninguna función WASM a medias, si lo reservado desde la última limpieza supera `max(4 MB, 2 × memoria viva)`.
+  - **Raíces**: datos estáticos, globales, callbacks de eventos del DOM, temporizadores, `http`, `router`, `ws` y `requestAnimationFrame`; resultados de `writeStr`; valores del montón que devuelve `mod.exports` o que recibe un `import` del usuario.
+  - **Se omite** si el módulo no tiene callbacks, si usa `arena_*`, `mem_load_*` o `mem_store_*`, y en `wasm-gc`. No se activa sin `loadRtModule` ni con `extraImports.rt`.
+  - Un puntero obtenido de `instance.exports` solo es válido hasta el final del evento.
+  - `dom_remove(h)` suelta los eventos de ese elemento, que dejan de dispararse.
 - **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `int_to_str`, `float_to_str`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`.
 - **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`.
 - **Command Buffer DOM**: `cmd_begin()`, `cmd_set_text(h, s)`, `cmd_set_int(h, v)`, `cmd_set_html(h, s)`, `cmd_add_class(h, c)`, `cmd_remove_class(h, c)`, `cmd_set_attr(h, k, v)`, `cmd_clear(h)`, `cmd_create_append_text(p, tag, text, cls)`, `cmd_flush()`.
@@ -147,7 +152,7 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 - **Backend `--target wasm-gc` completo**:
   - Grupo `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`push`, `pop`, `remove_at`, `clear_list`, `set_at` con `array.new_default` / `array.copy`) y entornos de clausura (`$EnvBase` + `call_indirect` + `__rt_invoke_*`), recolectados automáticamente por V8 sin crecimiento de memoria lineal.
   - Modelo híbrido: `StringPool`, cadenas dinámicas `str` y Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con el puente `.mjs`.
-- **Reconciliación *keyed* real en `std/ui`**: `dom_insert_before(parent, child, ref_child)` en `std/dom` y el puente `.mjs`; `ui_patch` detecta hijos con `key != ""` y reutiliza/mueve nodos DOM existentes conservando su identidad y estado interno. Los nodos que ya están en orden no se mueven, y si se mueve el que tiene el foco, el puente se lo devuelve.
+- **Reconciliación *keyed* real en `std/ui`**: `dom_insert_before(parent, child, ref_child)` en `std/dom` y el puente `.mjs`; `ui_patch` detecta hijos con `key != ""` y reutiliza/mueve nodos DOM existentes conservando su identidad y estado interno. Los nodos que ya están en orden no se mueven, y si se mueve el que tiene el foco, el puente se lo devuelve. Cada hijo nuevo toma el primer nodo libre con su misma clave y etiqueta; si no es el primero libre, se busca en un índice por *hash*, así que el coste crece en proporción al número de hijos.
 - **Nuevos módulos estándar web**:
   - `import "std/math"`: constantes `PI`, `TAU`, `E`, instrucciones WASM nativas (`math_abs`, `math_sqrt`, `math_floor`, `math_ceil`, `math_round`, `math_trunc`, `math_min`, `math_max`, `math_clamp`) y trigonometría/potencias (`math_sin`, `math_cos`, `math_tan`, `math_atan2`, `math_pow`, `math_log`, `math_exp`, `math_random`).
   - `import "std/time"`: `time_now_ms`, `perf_now`, `time_format_iso`, `time_set_timeout`, `time_set_interval`, `time_clear_timer`, `raf_request`.

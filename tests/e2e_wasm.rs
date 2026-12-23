@@ -4041,3 +4041,216 @@ export fn init() {
     assert!(out.contains(&format!("file://{}/otro.rt", encoded)), "{}", out);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// DOM mínimo para `std/ui`, con los eventos que usan las pruebas de memoria y listas.
+const MINI_DOM: &str = r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+// Los hijos van enlazados, como en un navegador: insertar y quitar no recorre la lista.
+class El {
+  constructor(t) { this.tag = t; this.on = {}; this.attrs = {}; this.value = ""; this.textContent = ""; }
+  get kids() { const a = []; for (let e = this.first; e; e = e.next) a.push(e); return a; }
+  appendChild(c) { this.insertBefore(c, null); }
+  insertBefore(c, r) {
+    c.remove();
+    [c.parent, c.next, c.prev] = [this, r, r ? r.prev : this.last];
+    if (c.prev) c.prev.next = c; else this.first = c;
+    if (r) r.prev = c; else this.last = c;
+  }
+  remove() {
+    if (!this.parent) return;
+    if (this.prev) this.prev.next = this.next; else this.parent.first = this.next;
+    if (this.next) this.next.prev = this.prev; else this.parent.last = this.prev;
+    this.parent = this.prev = this.next = null;
+  }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(k, f) { (this.on[k] ??= []).push(f); }
+  fire(k, ev = {}) { for (const f of this.on[k] ?? []) f(ev); }
+  text() { return this.kids.length ? this.kids.map(k => k.text()).join("|") : this.textContent; }
+}
+const root = new El("root");
+const document = { querySelector: () => root, createElement: (t) => new El(t) };
+const turn = () => new Promise((r) => setImmediate(r));
+"#;
+
+/// Compila `src` con el puente y ejecuta `checks` con `mod` ya cargado.
+fn check_with_dom(tag: &str, src: &str, target: Target, env: &str, checks: &str) {
+    let dir = temp_dir(tag);
+    let path = dir.join("app.rt");
+    fs::write(&path, src).unwrap();
+    let options = CompileOptions { target, ..CompileOptions::default() };
+    let out = rtplus::compile_file_with_options(&path, &options)
+        .unwrap_or_else(|d| panic!("{}: {:?}", tag, d));
+    fs::write(dir.join("app.wasm"), &out.wasm_bytes).unwrap();
+    fs::write(dir.join("app.mjs"), &out.js_bridge).unwrap();
+    let script = format!(
+        r#"{MINI_DOM}
+const {{ loadRtModule }} = await import({mjs:?});
+const mod = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, {env} }});
+const app = mod.exports, mb = () => mod.memory.buffer.byteLength / 1048576;
+{checks}
+console.log("OK");
+process.exit(0);
+"#,
+        mjs = dir.join("app.mjs").to_string_lossy(),
+        wasm = dir.join("app.wasm").to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "OK", "{} {:?}", tag, target);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_wasm_frees_memory_between_events_and_keeps_what_is_in_use() {
+    let src = r##"
+module app
+import "std/app"
+import "std/list"
+import "std/http"
+import "std/time"
+import host.guardar(t: str, f: fn(int) -> int)
+
+struct Row { id: int, name: str, peso: float }
+struct Model { rows: [Row], sel: int }
+enum Msg { Sel(int), Add(str) }
+
+mut registro: [str] = []
+mut ultimo: Option<str> = None
+mut turnos: int = 0
+
+fn fila(i: int) -> Row { Row { id: i, name: "fila " + int_to_str(i), peso: 0.5 } }
+
+fn update(m: Model, msg: Msg) -> Model {
+    match msg {
+        Msg::Sel(id) => Model { ..m, sel: id },
+        Msg::Add(t) => {
+            let rows = list_map(m.rows, |r: Row| -> Row { r })
+            push(rows, Row { id: len(rows), name: t, peso: 1.5 })
+            Model { ..m, rows: rows }
+        },
+    }
+}
+
+fn view(m: Model, send: fn(Msg)) -> VNode {
+    ui_el("ul", "", list_map(m.rows, |r: Row| -> VNode {
+        ui_keyed(int_to_str(r.id), ui_btn(if r.id == m.sel { "sel" } else { "" }, "${r.name} ${r.peso}", || send(Msg::Sel(r.id))))
+    }))
+}
+
+export fn init() {
+    let rows: [Row] = []
+    let mut i = 0
+    while i < 300 { push(rows, fila(i)) i = i + 1 }
+    let send = app_run("#app", Model { rows: rows, sel: 0 }, update, view)
+    push(registro, "inicio " + int_to_str(len(rows)))
+    ultimo = Some("u" + int_to_str(7))
+    let etiqueta = "red " + int_to_str(1)
+    http_get("/x", |b: str| { send(Msg::Add(etiqueta + " " + b)) }, |_c: int| {})
+    let aviso = "reloj " + int_to_str(2)
+    time_set_timeout(5, || { send(Msg::Add(aviso)) })
+    let cada = "cada " + int_to_str(3)
+    time_set_interval(1, || { if str_len(cada) == 6 { turnos = turnos + 1 } })
+    let suma = [i, 1]
+    guardar("texto " + int_to_str(i), |n: int| -> int { n + suma[0] + suma[1] })
+}
+
+export fn estado() -> str {
+    registro[0] + ", " + (match ultimo { Some(u) => u, None => "nada" }) + ", ${len(registro)}"
+}
+export fn eco(t: str) -> str { t + "!" }
+export fn cuantos() -> int { turnos }
+"##;
+    let env = r#"
+  fetch: async () => { await new Promise((r) => { globalThis.responder = r; }); return { ok: true, text: async () => "ok" }; },
+  extraImports: { host: { guardar(t, f) { globalThis.guardado = [t, f]; } } },
+"#;
+    let checks = r#"
+app.init();
+const nota = mod.writeStr("desde JS"), eco = app.eco(nota);
+const ul = root.kids[0];
+for (let i = 0; i < 4000; i++) {
+  ul.kids[i % 300].fire("click");
+  if (i % 8 === 0) await turn();
+}
+assert.equal(ul.kids[3999 % 300].attrs.class, "sel");
+// Antes, cada clic dejaba más de 200 KB: aquí serían unos 800 MB.
+assert.ok(mb() < 24, `memoria: ${mb()} MB`);
+// Lo que esperaba a la red, al reloj o a JavaScript sigue intacto.
+globalThis.responder();
+await new Promise((r) => setTimeout(r, 30));
+assert.equal(ul.kids.length, 302);
+assert.deepEqual(ul.kids.slice(300).map((k) => k.textContent).sort(), ["red 1 ok 1.5", "reloj 2 1.5"]);
+assert.equal(ul.kids[0].textContent, "fila 0 0.5");
+assert.equal(mod.readStr(app.estado()), "inicio 300, u7, 1");
+assert.equal(mod.readStr(eco), "desde JS!");
+assert.equal(mod.readStr(app.eco(nota)), "desde JS!");
+assert.equal(mod.readStr(globalThis.guardado[0]), "texto 300");
+assert.ok(app.cuantos() > 0, "el intervalo sigue vivo");
+"#;
+    check_with_dom("gc_linear", src, Target::Wasm, env, checks);
+
+    // Sin eventos, o con arenas, el módulo no lleva recolector.
+    let names = |src: &str| {
+        let out = rtplus::compile_source("m.rt", src).expect("compilar");
+        (out.wat_text, out.js_bridge)
+    };
+    let (wat, js) = names("module m\nexport fn f(n: int) -> str { \"n\" + int_to_str(n) }");
+    assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"));
+    let (wat, js) = names(
+        "module m\nimport rt.raf_request(cb: fn())\nexport fn f(n: int) { let m = arena_mark() raf_request(|| { let _x = int_to_str(n) }) arena_reset(m) }",
+    );
+    assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"));
+}
+
+#[test]
+fn e2e_keyed_lists_match_the_reference_and_stay_fast_when_large() {
+    let src = r##"
+module app
+import "std/ui"
+
+mut mounted: Option<MountedNode> = None
+mut keys: [str] = []
+
+export fn clave(k: str) { push(keys, k) }
+export fn pintar() {
+    let hijos: [VNode] = []
+    for k in keys { push(hijos, ui_keyed(k, ui_leaf("li", "", k))) }
+    mounted = Some(ui_render(dom_query("#app"), mounted, ui_el("ul", "", hijos)))
+    keys = []
+}
+"##;
+    let checks = r#"
+const show = (ks) => { for (const k of ks) app.clave(mod.writeStr(k)); app.pintar(); return root.kids[0].kids; };
+let seed = 7;
+const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
+let old = [...show(["a", "b"])], oldKeys = ["a", "b"];
+for (let i = 0; i < 400; i++) {
+  // Con pocas claves hay repetidas y vacías; cada hijo reutiliza el primero libre igual.
+  const ks = Array.from({ length: rnd(12) }, () => ["", "a", "b", "c", "d", "e", "f"][rnd(7)]);
+  const used = new Set(), expected = ks.map((k) => {
+    const at = oldKeys.findIndex((o, j) => o === k && !used.has(j));
+    if (at >= 0) used.add(at);
+    return at >= 0 ? old[at] : null;
+  });
+  const now = [...show(ks)];
+  if (ks.some(Boolean) || oldKeys.some(Boolean)) {
+    assert.equal(now.length, ks.length);
+    now.forEach((e, j) => expected[j] ? assert.equal(e, expected[j]) : assert.ok(!old.includes(e)));
+  }
+  [old, oldKeys] = [now, ks];
+}
+const big = (p) => Array.from({ length: 30000 }, (_, i) => p + i);
+show(big("x"));
+const t0 = performance.now();
+show(big("x"));
+show(big("y"));
+show(big("y").reverse());
+const ms = performance.now() - t0;
+// Con la búsqueda lineal son cientos de millones de comparaciones de texto.
+assert.ok(ms < 1500, `tardó ${ms} ms`);
+assert.equal(root.kids[0].kids[0].textContent, "y29999");
+"#;
+    for target in [Target::Wasm, Target::WasmGc] {
+        check_with_dom("keyed_ref", src, target, "", checks);
+    }
+}
