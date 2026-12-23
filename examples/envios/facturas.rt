@@ -184,7 +184,7 @@ fn invoices_view(m: Invoices, t: Texts, send: fn(InvoiceMsg), go: fn(str)) -> VN
             table_col<Invoice>("id", t.folio, |v: Invoice| ui_link("", "/facturas/" + v.id, v.id, || go("/facturas/" + v.id)), |a: Invoice, b: Invoice| a.id < b.id),
             table_col<Invoice>("cliente", t.client, cell_text<Invoice>(|v: Invoice| v.client), |a: Invoice, b: Invoice| str_lower(a.client) < str_lower(b.client)),
             table_col<Invoice>("fecha", t.date, cell_text<Invoice>(|v: Invoice| invoice_day(t, v.date)), |a: Invoice, b: Invoice| a.date < b.date),
-            TableColumn<Invoice> { ..table_col<Invoice>("total", t.total, cell_text<Invoice>(|v: Invoice| pesos(t, invoice_totals(v).total)), by_total), cls: "number" },
+            TableColumn<Invoice> { ..table_col<Invoice>("total", t.total, cell_text<Invoice>(|v: Invoice| pesos(t, invoice_totals(v).total)), by_total), cls: "rt-number" },
         ],
         row_key: |v: Invoice| v.id,
         row_name: |v: Invoice| v.id,
@@ -193,7 +193,7 @@ fn invoices_view(m: Invoices, t: Texts, send: fn(InvoiceMsg), go: fn(str)) -> VN
     }
     ui_el("div", "", [
         kit_title(t.invoices),
-        ui_el("div", "tools", [
+        ui_el("div", "envios-tools", [
             view_search(t.search_invoices, m.table.query, |q: str| send(InvoiceMsg::Table(TableMsg::Query(q)))),
             kit_button(Kind::Plain, t.export_csv, || send(InvoiceMsg::Export)),
         ]),
@@ -206,8 +206,8 @@ fn invoices_view(m: Invoices, t: Texts, send: fn(InvoiceMsg), go: fn(str)) -> VN
 
 fn total_row(label: str, amount: str) -> VNode {
     ui_el("tr", "", [
-        ui_el_attrs("th", "number", [ui_attr("scope", "row"), ui_attr("colspan", "3")], [ui_leaf("span", "", label)]),
-        ui_leaf("td", "number", amount),
+        ui_el_attrs("th", "rt-number", [ui_attr("scope", "row"), ui_attr("colspan", "3")], [ui_leaf("span", "", label)]),
+        ui_leaf("td", "rt-number", amount),
     ])
 }
 
@@ -222,16 +222,16 @@ fn invoice_table(v: Invoice, t: Texts) -> VNode {
     let mut i = 0
     for l in v.lines {
         push(rows, ui_el("tr", "", [
-            cell(t.concept, "", l.concept), cell(t.quantity, "number", dec_format(number(l.quantity), t.locale)),
-            cell(t.price, "number", pesos(t, number(l.price))), cell(t.amount, "number", pesos(t, x.amounts[i])),
+            cell(t.concept, "", l.concept), cell(t.quantity, "rt-number", dec_format(number(l.quantity), t.locale)),
+            cell(t.price, "rt-number", pesos(t, number(l.price))), cell(t.amount, "rt-number", pesos(t, x.amounts[i])),
         ]))
         i = i + 1
     }
-    let head = list_map([(t.concept, ""), (t.quantity, "number"), (t.price, "number"), (t.amount, "number")], |c: (str, str)| {
+    let head = list_map([(t.concept, ""), (t.quantity, "rt-number"), (t.price, "rt-number"), (t.amount, "rt-number")], |c: (str, str)| {
         let (title, cls) = c
         VNode { ..ui_leaf("th", cls, title), attrs: [ui_attr("scope", "col")] }
     })
-    ui_el("div", "table invoice", [ui_el("div", "table-scroll", [ui_el("table", "", [
+    ui_el("div", "rt-table envios-invoice", [ui_el("div", "rt-table-scroll", [ui_el("table", "", [
         ui_leaf("caption", "", text_fill(t.invoice, [("id", v.id)])),
         ui_el("thead", "", [ui_el("tr", "", head)]),
         ui_el("tbody", "", rows),
@@ -243,7 +243,7 @@ fn invoice_table(v: Invoice, t: Texts) -> VNode {
 
 fn invoice_view(m: Invoices, id: str, may_attach: bool, t: Texts, send: fn(InvoiceMsg), go: fn(str)) -> VNode {
     ui_el("div", "", [
-        ui_link("back no-print", "/facturas", t.back_invoices, || go("/facturas")),
+        ui_link("envios-back rt-no-print", "/facturas", t.back_invoices, || go("/facturas")),
         kit_title(text_fill(t.invoice, [("id", id)])),
         kit_notice(Tone::Good, m.notice),
         kit_notice(Tone::Bad, m.problem),
@@ -252,7 +252,7 @@ fn invoice_view(m: Invoices, id: str, may_attach: bool, t: Texts, send: fn(Invoi
             for f in v.files {
                 push(files, ui_leaf("li", "", f.name + " · " + format_size(f.size, t.locale)))
             }
-            let attach = [if len(files) == 0 { ui_leaf("p", "", t.no_attachments) } else { ui_el("ul", "files", files) }]
+            let attach = [if len(files) == 0 { ui_leaf("p", "", t.no_attachments) } else { ui_el("ul", "envios-files", files) }]
             if may_attach {
                 match m.upload {
                     Some(u) => push(attach, ui_keyed("subida", ui_el("div", "", [
@@ -262,7 +262,7 @@ fn invoice_view(m: Invoices, id: str, may_attach: bool, t: Texts, send: fn(Invoi
                     ]))),
                     None => {
                         push(attach, ui_keyed("elegir", file_input("adjunto", t.attach, FILE_TYPES, false, |fs: [FileRef]| send(InvoiceMsg::Picked(fs)))))
-                        push(attach, ui_keyed("ayuda", ui_leaf("p", "hint no-print", t.attach_hint)))
+                        push(attach, ui_keyed("ayuda", ui_leaf("p", "envios-hint rt-no-print", t.attach_hint)))
                     },
                 }
             }

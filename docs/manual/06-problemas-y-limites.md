@@ -114,6 +114,10 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 **«unreachable».** En un módulo que solo hace cuentas y no usa listas, `assert` ni `panic`, un entero que se sale de su rango da este error sin línea. Así el `.wasm` sigue cargándose sin el puente.
 
+**«la clase 'card' ya no es del kit».** Es un aviso, no un error. Las clases de `std/kit` empiezan ahora por `rt-`. Mira [cómo actualizar una app](11-css-y-rtplus.md#pasar-una-app-a-las-clases-con-prefijo).
+
+**Un elemento del kit, un formulario o una tabla perdió su estilo.** Tu CSS usa una clase antigua, como `.btn` o `.table`. Añádele `rt-`.
+
 **«atributo href no permitido».** Un enlace `javascript:`, un atributo que empieza por `on` o un `srcdoc` ejecutarían código, así que RT+ no los pone. Usa `ui_btn` o las funciones `ui_on_*`.
 
 **Una petición a `/api/...` da 404 o 502 con `rtplus dev`.** Con 404, falta indicar tu servidor en `rt.toml`. Con 502, tu servidor no responde. Mira [Conectar con tu API](05-comandos.md#conectar-con-tu-api).

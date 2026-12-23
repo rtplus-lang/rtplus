@@ -590,6 +590,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }
+    eprint!("{}", diags.render_all_files(&sources));
     if tests.is_empty() {
         return Ok(());
     }

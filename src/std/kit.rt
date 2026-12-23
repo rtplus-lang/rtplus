@@ -35,18 +35,18 @@ enum Tone {
 
 fn kit_tone(t: Tone) -> str {
     match t {
-        Tone::Info => "info",
-        Tone::Good => "good",
-        Tone::Warn => "warn",
-        Tone::Bad => "bad",
+        Tone::Info => "rt-info",
+        Tone::Good => "rt-good",
+        Tone::Warn => "rt-warn",
+        Tone::Bad => "rt-bad",
     }
 }
 
 fn kit_button(kind: Kind, text: str, on_click: fn()) -> VNode {
     let cls = match kind {
-        Kind::Plain => "btn",
-        Kind::Primary => "btn primary",
-        Kind::Danger => "btn danger",
+        Kind::Plain => "rt-btn",
+        Kind::Primary => "rt-btn rt-primary",
+        Kind::Danger => "rt-btn rt-danger",
     }
     VNode { ..ui_btn(cls, text, on_click), attrs: [ui_attr("type", "button")] }
 }
@@ -57,27 +57,27 @@ fn kit_submit(text: str, sending: bool) -> VNode {
     if sending {
         push(attrs, ui_attr("aria-disabled", "true"))
     }
-    VNode { ..ui_leaf("button", "btn primary", text), attrs: attrs }
+    VNode { ..ui_leaf("button", "rt-btn rt-primary", text), attrs: attrs }
 }
 
 // Título de la página. Recibe el foco al cambiar de ruta con `dom_focus("titulo")`.
 fn kit_title(text: str) -> VNode {
-    VNode { ..ui_leaf("h1", "title", text), attrs: [ui_attr("id", "titulo"), ui_attr("tabindex", "-1")] }
+    VNode { ..ui_leaf("h1", "rt-title", text), attrs: [ui_attr("id", "titulo"), ui_attr("tabindex", "-1")] }
 }
 
 fn kit_card(title: str, children: [VNode]) -> VNode {
     let body: [VNode] = []
     if title != "" {
-        push(body, ui_keyed("title", ui_leaf("h2", "card-title", title)))
+        push(body, ui_keyed("title", ui_leaf("h2", "rt-card-title", title)))
     }
     for c in children {
         push(body, c)
     }
-    ui_el("section", "card", body)
+    ui_el("section", "rt-card", body)
 }
 
 fn kit_badge(tone: Tone, text: str) -> VNode {
-    ui_leaf("span", "badge " + kit_tone(tone), text)
+    ui_leaf("span", "rt-badge " + kit_tone(tone), text)
 }
 
 // Aviso que se anuncia al cambiar. Déjalo siempre en la vista, con "" cuando no haya nada:
@@ -87,31 +87,31 @@ fn kit_notice(tone: Tone, text: str) -> VNode {
         Tone::Bad => "alert",
         _ => "status",
     }
-    VNode { ..ui_leaf("p", "notice " + kit_tone(tone), text), attrs: [ui_attr("role", role)] }
+    VNode { ..ui_leaf("p", "rt-notice " + kit_tone(tone), text), attrs: [ui_attr("role", role)] }
 }
 
 fn kit_loading(text: str) -> VNode {
-    VNode { ..ui_leaf("p", "loading", text), attrs: [ui_attr("role", "status")] }
+    VNode { ..ui_leaf("p", "rt-loading", text), attrs: [ui_attr("role", "status")] }
 }
 
 fn kit_empty(title: str, text: str, actions: [VNode]) -> VNode {
-    ui_el("div", "empty", [ui_leaf("p", "empty-title", title), ui_leaf("p", "", text), ui_el("div", "buttons", actions)])
+    ui_el("div", "rt-empty", [ui_leaf("p", "rt-empty-title", title), ui_leaf("p", "", text), ui_el("div", "rt-buttons", actions)])
 }
 
 fn kit_failed(text: str, retry: str, on_retry: fn()) -> VNode {
-    ui_el_attrs("div", "failed", [ui_attr("role", "alert")], [ui_leaf("p", "", text), kit_button(Kind::Plain, retry, on_retry)])
+    ui_el_attrs("div", "rt-failed", [ui_attr("role", "alert")], [ui_leaf("p", "", text), kit_button(Kind::Plain, retry, on_retry)])
 }
 
 // De 0 a 100.
 fn kit_progress(label: str, percent: int) -> VNode {
-    ui_el_attrs("progress", "progress", [ui_attr("max", "100"), ui_attr("value", int_to_str(percent)), ui_attr("aria-label", label)], [])
+    ui_el_attrs("progress", "rt-progress", [ui_attr("max", "100"), ui_attr("value", int_to_str(percent)), ui_attr("aria-label", label)], [])
 }
 
 // Pregunta antes de algo que no se puede deshacer. El foco empieza en `no`.
 fn kit_confirm(id: str, title: str, text: str, yes: str, on_yes: fn(), no: str, on_no: fn()) -> VNode {
     let keep = kit_button(Kind::Plain, no, on_no)
     push(keep.attrs, ui_attr("autofocus", ""))
-    ui_dialog(id, title, [ui_leaf("p", "", text), ui_el("div", "buttons", [kit_button(Kind::Danger, yes, on_yes), keep])], on_no)
+    ui_dialog(id, title, [ui_leaf("p", "", text), ui_el("div", "rt-buttons", [kit_button(Kind::Danger, yes, on_yes), keep])], on_no)
 }
 
 struct Tab {
@@ -140,7 +140,7 @@ fn kit_tabs(id: str, label: str, tabs: [Tab], current: str, on_select: fn(str), 
         let on = t.key == current
         let key = t.key
         push(buttons, ui_keyed(key, VNode {
-            ..ui_btn("tab", t.label, || on_select(key)),
+            ..ui_btn("rt-tab", t.label, || on_select(key)),
             attrs: [
                 ui_attr("type", "button"), ui_attr("role", "tab"), ui_attr("id", id + "-" + key),
                 ui_attr("aria-selected", if on { "true" } else { "false" }),
@@ -149,9 +149,9 @@ fn kit_tabs(id: str, label: str, tabs: [Tab], current: str, on_select: fn(str), 
             ],
         }))
     }
-    let bar = ui_on_keys(ui_el_attrs("div", "tabs", [ui_attr("role", "tablist"), ui_attr("aria-label", label)], buttons), ["ArrowLeft", "ArrowRight", "Home", "End"], move_to)
+    let bar = ui_on_keys(ui_el_attrs("div", "rt-tabs", [ui_attr("role", "tablist"), ui_attr("aria-label", label)], buttons), ["ArrowLeft", "ArrowRight", "Home", "End"], move_to)
     ui_el("div", "", [
         bar,
-        ui_el_attrs("div", "tab-panel", [ui_attr("role", "tabpanel"), ui_attr("id", id + "-panel"), ui_attr("aria-labelledby", id + "-" + current)], [ui_keyed(current, panel)]),
+        ui_el_attrs("div", "rt-tab-panel", [ui_attr("role", "tabpanel"), ui_attr("id", id + "-panel"), ui_attr("aria-labelledby", id + "-" + current)], [ui_keyed(current, panel)]),
     ])
 }

@@ -1,10 +1,11 @@
 // Página simulada de `rtplus test`: lo justo para pulsar, escribir y mover el foco como una
-// persona. No calcula estilos ni la validación propia del navegador.
+// persona. No calcula estilos ni la validación propia del navegador; las variables CSS
+// se guardan con los atributos, para leerlas con `test_attr`.
 let micro = [], winOn = [], saved = "";
 const settle = () => { while (micro.length) micro.shift()(); };
 const squash = (s) => s.replace(/\s+/g, " ").trim();
 class El {
-  constructor(tag) { this.localName = tag; this.attrs = new Map(); this.kids = []; this.on = {}; this.own = ""; this.parentNode = null; this.style = {}; this.checked = false; this.open = false; this.scrollTop = 0; }
+  constructor(tag) { this.localName = tag; this.attrs = new Map(); this.kids = []; this.on = {}; this.own = ""; this.parentNode = null; this.style = { setProperty: (k, v) => this.attrs.set(k, v), removeProperty: (k) => this.attrs.delete(k) }; this.checked = false; this.open = false; this.scrollTop = 0; }
   get id() { return this.attrs.get("id") ?? ""; }
   get className() { return this.attrs.get("class") ?? ""; }
   set className(v) { this.attrs.set("class", v); }

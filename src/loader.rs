@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::{
     Block, Expr, ExprKind, Pattern, Program, Stmt, TopLevel, TypeName,
 };
-use crate::diagnostic::Diagnostics;
+use crate::diagnostic::{Diagnostic, Diagnostics};
 use crate::lexer;
 use crate::parser;
 use crate::sema::Intrinsic;
@@ -230,6 +230,21 @@ fn ui_attr(name: str, val: str) -> Attr {
     Attr { name: name, val: val }
 }
 
+// Entrega un valor al CSS en una variable: `ui_var(nodo, "--gastos-avance", "40%")`.
+fn ui_var(node: VNode, name: str, val: str) -> VNode {
+    if not str_starts_with(name, "--") {
+        panic("el nombre de ui_var debe empezar por --")
+    }
+    let attrs: [Attr] = []
+    for a in node.attrs {
+        if a.name != name {
+            push(attrs, a)
+        }
+    }
+    push(attrs, ui_attr(name, val))
+    VNode { ..node, attrs: attrs }
+}
+
 fn ui_el(tag: str, cls: str, children: [VNode]) -> VNode {
     let ea: [Attr] = []
     VNode {
@@ -363,13 +378,13 @@ fn ui_stop(node: VNode) -> VNode {
 // Diálogo modal nativo: el navegador retiene el foco dentro y, al cerrarlo, lo devuelve a
 // donde estaba. Está abierto mientras forme parte de la vista. `on_close` se llama con Escape.
 fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
-    let head = VNode { ..ui_leaf("h2", "dialog-title", title), attrs: [ui_attr("id", id + "-title")] }
+    let head = VNode { ..ui_leaf("h2", "rt-dialog-title", title), attrs: [ui_attr("id", id + "-title")] }
     let body = [head]
     for c in children {
         push(body, c)
     }
     let attrs = [ui_attr("id", id), ui_attr("aria-labelledby", id + "-title")]
-    let node = ui_event(ui_el_attrs("dialog", "dialog", attrs, body), "cancel", 17, |_v: str| on_close())
+    let node = ui_event(ui_el_attrs("dialog", "rt-dialog", attrs, body), "cancel", 17, |_v: str| on_close())
     // El navegador puede cerrarlo sin preguntar si se pulsa Escape dos veces.
     ui_keyed(id, ui_event(node, "close", 0, |_v: str| on_close()))
 }
@@ -1579,6 +1594,46 @@ const STD_REPORT_SRC: &str = include_str!("std/report.rt");
 const STD_KIT_SRC: &str = include_str!("std/kit.rt");
 const STD_KIT_CSS: &str = include_str!("std/kit.css");
 
+/// Clases que `std/kit` tenía sin el prefijo `rt-`.
+const OLD_KIT_CLASSES: &[&str] = &[
+    "bad", "badge", "btn", "buttons", "card", "card-title", "danger", "dialog", "dialog-title", "empty",
+    "empty-title", "failed", "field", "field-check", "field-error", "field-input", "field-label",
+    "file-drop", "file-input", "good", "info", "loading", "no-print", "notice", "number", "primary",
+    "progress", "selected", "tab", "tab-panel", "table", "table-check", "table-empty", "table-pages",
+    "table-range", "table-scroll", "table-sort", "table-step", "tabs", "title", "warn",
+];
+
+/// Busca clases antiguas del kit escritas entre comillas en las llamadas a `std/ui` y `std/form`.
+fn style_warnings(tokens: &[lexer::Token]) -> Vec<Diagnostic> {
+    use lexer::TokenKind as T;
+    let mut out = Vec::new();
+    for (i, tok) in tokens.iter().enumerate() {
+        let T::Ident(name) = &tok.kind else { continue };
+        let next = |n: usize| tokens.get(i + n).map(|t| &t.kind);
+        // Posición del argumento con la clase, contando desde el nombre.
+        let at = match (name.as_str(), next(1)) {
+            ("cls", Some(T::Colon)) => 2,
+            ("ui_btn" | "ui_link" | "ui_input" | "ui_form" | "ui_checkbox", Some(T::LParen)) => 2,
+            ("ui_el" | "ui_el_attrs" | "ui_leaf", Some(T::LParen)) if next(3) == Some(&T::Comma) => 4,
+            ("form_view", Some(T::LParen)) => {
+                match tokens[i..].iter().take(12).position(|t| t.kind == T::Comma) {
+                    Some(comma) => comma + 1,
+                    None => continue,
+                }
+            }
+            _ => continue,
+        };
+        let Some(lexer::Token { kind: T::Str(classes), span, .. }) = tokens.get(i + at) else { continue };
+        for class in classes.split_whitespace().filter(|c| OLD_KIT_CLASSES.contains(c)) {
+            out.push(
+                Diagnostic::warning(format!("la clase '{}' ya no es del kit: ahora se llama 'rt-{}'", class, class), *span)
+                    .with_hint("si es una clase tuya, dale un nombre propio, como el del archivo y la parte: 'gastos-total'"),
+            );
+        }
+    }
+    out
+}
+
 pub fn load_program_from_file(
     entry_path: &Path,
     diags: &mut Diagnostics,
@@ -1622,6 +1677,8 @@ struct Loader<'a> {
     visiting: HashSet<String>,
     sources: Vec<SourceFile>,
     modules: Vec<Option<Module>>,
+    /// Avisos sobre clases antiguas; solo se dan si el programa usa `std/kit`.
+    kit_warnings: Vec<Diagnostic>,
     diags: &'a mut Diagnostics,
 }
 
@@ -1632,6 +1689,7 @@ impl<'a> Loader<'a> {
             visiting: HashSet::new(),
             sources: Vec::new(),
             modules: Vec::new(),
+            kit_warnings: Vec::new(),
             diags,
         }
     }
@@ -1680,6 +1738,9 @@ impl<'a> Loader<'a> {
         self.modules.push(None);
         let tokens = lexer::tokenize_with_file(src, id as u32, self.diags);
         let prog = parser::parse(&tokens, self.diags);
+        if !name.starts_with("std/") {
+            self.kit_warnings.extend(style_warnings(&tokens));
+        }
         let mut imports: Vec<ModuleImport> = Vec::new();
         for item in &prog.items {
             let TopLevel::ModImport { path, alias, span } = item else {
@@ -1761,6 +1822,11 @@ impl<'a> Loader<'a> {
     }
 
     fn finish(self) -> (Program, Vec<SourceFile>) {
+        if self.loaded.contains_key("std/kit") {
+            for warning in self.kit_warnings {
+                self.diags.push(warning);
+            }
+        }
         let mut modules: Vec<Module> = self.modules.into_iter().flatten().collect();
         let module_name = modules.first().and_then(|m| m.prog.module_name.clone());
 

@@ -33,7 +33,7 @@
 - Importación de módulos locales: `import "./state.rt"` (resolución topológica con detección de ciclos).
 - Módulos virtuales integrados:
   - `import "std/dom"`: `dom_query`, `dom_create`, `dom_create_in`, `dom_append`, `dom_remove`, `dom_set_text`, `dom_set_int`, `dom_on_click`, `dom_on_click_fn`, `dom_set_click_fn`, `dom_set_input_fn`, `dom_set_keydown_fn`, `dom_set_submit_fn`, `dom_clear_fn`, `dom_get_value`, `dom_set_value`, `dom_flush`.
-  - `import "std/ui"`: UI declarativa en WASM (`Attr`, `VNode`, `MountedNode`, `ui_attr`, `ui_el`, `ui_el_attrs`, `ui_leaf`, `ui_btn`, `ui_input`, `ui_form`, `ui_link`, `ui_keyed`, `ui_mount`, `ui_patch`, `ui_render`) con reconciliación sobre el Command Buffer (`cmd_remove_attr`, `cmd_set_prop_value`, `cmd_set_style`).
+  - `import "std/ui"`: UI declarativa en WASM (`Attr`, `VNode`, `MountedNode`, `ui_attr`, `ui_el`, `ui_el_attrs`, `ui_leaf`, `ui_btn`, `ui_input`, `ui_form`, `ui_link`, `ui_var`, `ui_keyed`, `ui_mount`, `ui_patch`, `ui_render`) con reconciliación sobre el Command Buffer (`cmd_remove_attr`, `cmd_set_prop_value`, `cmd_set_style`).
   - `import "std/json"`: parser y serializador JSON puro en WASM (`Json`, `Json::Float`, `JsonEntry`, `json_parse`, `json_stringify`, `json_get`, `json_as_str`, `json_as_int`, `json_as_float`, `json_as_bool`).
   - `import "std/map"`: diccionario `StrMap` (`map_new`, `map_set`, `map_get`, `map_has`, `map_remove`, `map_len`).
   - `import "std/canvas"`: Canvas 2D (`canvas_get`, `canvas_clear`, `canvas_fill_style`, `canvas_fill_rect`, `canvas_fill_circle`, `canvas_stroke_line`, `canvas_fill_text`).
@@ -106,7 +106,7 @@ Con el target `wasm`, en debug y en `--release`:
 
 `wasm-gc` conserva el comportamiento anterior: los enteros dan la vuelta y `--release` quita estas comprobaciones.
 
-El puente no pone atributos que empiecen por `on`, `srcdoc` ni valores `javascript:`; quita el atributo y escribe un error en la consola. `cmd_set_html` no filtra nada.
+El puente no pone atributos que empiecen por `on`, `srcdoc` ni valores `javascript:`; quita el atributo y escribe un error en la consola. Un nombre que empiece por `--` es una variable CSS: va a `style.setProperty`, no a un atributo. `cmd_set_html` no filtra nada.
 
 `std/json` escribe y lee los decimales con `rt.text_float` y `rt.text_to_float`, que conservan el valor exacto.
 

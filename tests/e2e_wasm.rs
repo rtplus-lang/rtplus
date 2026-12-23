@@ -5016,3 +5016,70 @@ console.log("FAIL_OK");
         }
     }
 }
+
+/// `ui_var` entrega valores al CSS sin usar el atributo `style`, que una CSP estricta bloquea.
+#[test]
+fn e2e_css_variables_reach_the_style_and_change_with_the_view() {
+    let src = r##"module v
+import "std/app"
+import "std/dom"
+import "std/test"
+fn bar(m: int) -> VNode {
+    let node = ui_leaf("i", "barra", "x")
+    if m == 2 { node } else { ui_var(ui_var(node, "--v-avance", "0%"), "--v-avance", "${m * 40}%") }
+}
+fn view(m: int, send: fn(int)) -> VNode {
+    ui_el("main", "", [bar(m), ui_btn("", "Más", || send(m + 1))])
+}
+export fn init() { let _s = app_run("#app", 0, |_m: int, n: int| -> int { n }, view) }
+fn mal() { let _n = ui_var(ui_leaf("i", "", ""), "color", "red") }
+test "cambia" {
+    init()
+    assert(test_attr(".barra", "--v-avance") == "0%", "inicio")
+    test_click("Más") assert(test_attr(".barra", "--v-avance") == "40%", "cambio")
+    test_click("Más") assert(test_attr(".barra", "--v-avance") == "", "sin variable")
+}
+test "nombre" { mal() }
+"##;
+    let dir = temp_dir("css_vars");
+    let path = dir.join("v.rt");
+    fs::write(&path, src).unwrap();
+    for (ok, text) in rtplus_test_both(&path) {
+        assert!(!ok);
+        assert!(!text.contains("FAIL cambia"), "{}", text);
+        assert!(text.contains("FAIL nombre") && text.contains("1 "), "{}", text);
+    }
+    let html = rtplus::prerender::prerender_file(&path, &rtplus::prerender::PrerenderOptions::default()).unwrap();
+    assert!(html.contains(r#"<i class="barra" style="--v-avance:0%">x</i>"#), "{}", html);
+
+    // `cmd_set_style` también admite variables, además de las propiedades de siempre.
+    let src = "module s\nimport rt.dom_create(tag: str) -> int\n\
+        export fn set(k: str, v: str) { let h = dom_create(\"a\") cmd_set_style(h, k, v) cmd_flush() }\n";
+    let out = rtplus::compile_source("s.rt", src).unwrap();
+    assert!(out.js_bridge.contains("setProperty(k, v)"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Las clases del kit llevan `rt-`, y quien use una antigua recibe un aviso, no un error.
+#[test]
+fn e2e_kit_classes_have_a_prefix_and_old_names_warn() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let css = fs::read_to_string(format!("{root}/src/std/kit.css")).unwrap();
+    let mut classes = 0;
+    for part in css.split('.').skip(1) {
+        if part.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            assert!(part.starts_with("rt-"), "clase sin prefijo: .{}", part.split('{').next().unwrap());
+            classes += 1;
+        }
+    }
+    assert!(classes > 50);
+
+    let body = "fn v() -> VNode { ui_el(\"div\", \"card mia\", [ui_link(\"btn primary\", \"/\", \"a\", || {}), ui_leaf(\"p\", \"rt-card\", \"card\")]) }\n\
+        export fn init() { ui_render(dom_query(\"#app\"), None, v()) }\n";
+    let kit = rtplus::compile_source("k.rt", &format!("module k\nimport \"std/kit\"\nimport \"std/dom\"\n{body}")).unwrap();
+    assert_eq!(kit.warnings.matches(": aviso: ").count(), 3, "{}", kit.warnings);
+    assert!(kit.warnings.contains("k.rt:4:32: aviso: la clase 'card' ya no es del kit: ahora se llama 'rt-card'"), "{}", kit.warnings);
+    // Sin el kit, esos nombres son de la aplicación.
+    let own = rtplus::compile_source("k.rt", &format!("module k\nimport \"std/ui\"\nimport \"std/dom\"\n{body}")).unwrap();
+    assert_eq!(own.warnings, "");
+}

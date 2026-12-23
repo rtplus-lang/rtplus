@@ -181,7 +181,7 @@ fn table_header<T>(s: TableState, c: TableColumn<T>, send: fn(TableMsg)) -> VNod
     let on = s.sort == c.key
     let dir = if not on { "none" } else if s.desc { "descending" } else { "ascending" }
     let key = c.key
-    let btn = VNode { ..ui_btn("table-sort", c.title, || send(TableMsg::Sort(key))), attrs: [ui_attr("type", "button")] }
+    let btn = VNode { ..ui_btn("rt-table-sort", c.title, || send(TableMsg::Sort(key))), attrs: [ui_attr("type", "button")] }
     ui_el_attrs("th", c.cls, [ui_attr("scope", "col"), ui_attr("aria-sort", dir)], [btn])
 }
 
@@ -191,7 +191,7 @@ fn table_step(text: str, on: bool, page: int, send: fn(TableMsg)) -> VNode {
     if not on {
         push(attrs, ui_attr("aria-disabled", "true"))
     }
-    VNode { ..ui_btn("table-step", text, || { if on { send(TableMsg::Page(page)) } }), attrs: attrs }
+    VNode { ..ui_btn("rt-table-step", text, || { if on { send(TableMsg::Page(page)) } }), attrs: attrs }
 }
 
 fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)) -> VNode {
@@ -204,7 +204,7 @@ fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)
         let all = len(keys) > 0 and not list_any(keys, |k: str| not chosen(k))
         let box = ui_checkbox("", all, |on: bool| send(TableMsg::Select(keys, on)))
         push(box.attrs, ui_attr("aria-label", t.labels.select_page))
-        push(head, ui_el_attrs("th", "table-check", [ui_attr("scope", "col")], [box]))
+        push(head, ui_el_attrs("th", "rt-table-check", [ui_attr("scope", "col")], [box]))
     }
     for c in t.columns {
         push(head, table_header<T>(s, c, send))
@@ -217,31 +217,31 @@ fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)
             let name_of = t.labels.select_row
             let box = ui_checkbox("", chosen(k), |on: bool| send(TableMsg::Select([k], on)))
             push(box.attrs, ui_attr("aria-label", name_of(row_name(r))))
-            push(cells, ui_el("td", "table-check", [box]))
+            push(cells, ui_el("td", "rt-table-check", [box]))
         }
         for c in t.columns {
             let cell = c.cell
             push(cells, ui_el_attrs("td", c.cls, [ui_attr("data-label", c.title)], [cell(r)]))
         }
-        push(body, ui_keyed(k, ui_el_attrs("tr", if chosen(k) { "selected" } else { "" }, [ui_attr("id", t.id + "-" + k)], cells)))
+        push(body, ui_keyed(k, ui_el_attrs("tr", if chosen(k) { "rt-selected" } else { "" }, [ui_attr("id", t.id + "-" + k)], cells)))
     }
     if len(body) == 0 {
         let span = ui_attr("colspan", int_to_str(len(head)))
-        push(body, ui_keyed("", ui_el("tr", "", [VNode { ..ui_leaf("td", "table-empty", t.labels.empty), attrs: [span] }])))
+        push(body, ui_keyed("", ui_el("tr", "", [VNode { ..ui_leaf("td", "rt-table-empty", t.labels.empty), attrs: [span] }])))
     }
     let from = if p.total == 0 { 0 } else { (p.page - 1) * s.size + 1 }
     let range = t.labels.range
-    ui_el_attrs("div", "table", [ui_attr("id", t.id)], [
-        ui_el("div", "table-scroll", [
+    ui_el_attrs("div", "rt-table", [ui_attr("id", t.id)], [
+        ui_el("div", "rt-table-scroll", [
             ui_el("table", "", [
                 ui_leaf("caption", "", t.caption),
                 ui_el("thead", "", [ui_el("tr", "", head)]),
                 ui_el("tbody", "", body),
             ]),
         ]),
-        ui_el_attrs("nav", "table-pages", [ui_attr("aria-label", t.caption)], [
+        ui_el_attrs("nav", "rt-table-pages", [ui_attr("aria-label", t.caption)], [
             table_step(t.labels.previous, p.page > 1, p.page - 1, send),
-            VNode { ..ui_leaf("span", "table-range", range(from, if p.total == 0 { 0 } else { from + len(p.rows) - 1 }, p.total)), attrs: [ui_attr("role", "status")] },
+            VNode { ..ui_leaf("span", "rt-table-range", range(from, if p.total == 0 { 0 } else { from + len(p.rows) - 1 }, p.total)), attrs: [ui_attr("role", "status")] },
             table_step(t.labels.next, p.page < table_pages(p.total, s.size), p.page + 1, send),
         ]),
     ])

@@ -323,6 +323,7 @@ fn run() {
                 eprint!("{}", diags.render_all_files(&sources));
                 process::exit(1);
             }
+            eprint!("{}", diags.render_all_files(&sources));
             let tmod = rtplus::sema::check(&prog, &mut diags);
             println!(
                 "OK: módulo '{}' ({} funciones, {} structs, {} enums, {} globales, {} imports, {} exports)",
@@ -514,6 +515,7 @@ fn run() {
 
                     let wasm_path = out_file
                         .unwrap_or_else(|| base_dir.join(format!("{}.wasm", stem)));
+                    eprint!("{}", out.warnings);
                     write_output(&wasm_path, &out.wasm_bytes);
                     println!(
                         "WASM: {} ({} bytes)",

@@ -70,7 +70,7 @@ fn prefs_view(p: Prefs, t: Texts, send: fn(PrefsMsg)) -> VNode {
                 Choice { value: "", label: t.zone_browser }, Choice { value: "America/Mexico_City", label: "Ciudad de México" },
                 Choice { value: "America/Tijuana", label: "Tijuana" }, Choice { value: "America/Cancun", label: "Cancún" }, Choice { value: "UTC", label: "UTC" },
                 ], p.zone, |x: str| send(PrefsMsg::Zone(x))),
-            ui_leaf("p", "clock", text_fill(t.now, [("time", now)])),
+            ui_leaf("p", "envios-clock", text_fill(t.now, [("time", now)])),
         ]),
         kit_card(t.appearance, [
             view_choice("tema", t.theme, [

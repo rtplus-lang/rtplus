@@ -42,7 +42,7 @@ impl Diagnostic {
     pub fn render(&self, file: &SourceFile) -> String {
         let sev = match self.severity {
             Severity::Error => "error",
-            Severity::Warning => "warning",
+            Severity::Warning => "aviso",
         };
         let mut out = format!(
             "{}:{}:{}: {}: {}\n",
