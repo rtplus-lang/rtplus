@@ -11,17 +11,17 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use crate::codegen::js_bridge::start_script;
-use crate::codegen::wasm_binary::CompileOptions;
+use crate::codegen::wasm_binary::{CompileOptions, WasmFlags};
 use crate::project::{ProjectConfig, ProxyRule};
 use crate::security::CspMode;
 
-pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectConfig) -> Result<(), String> {
+pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectConfig, wasm: WasmFlags) -> Result<(), String> {
     let serve_root = find_serve_root(entry_file);
 
     // La instantánea se toma antes de compilar para no perder ediciones simultáneas.
     let mut outside = outside_sources(entry_file, &serve_root);
     let mut last = watch_snapshot(&serve_root, out_dir, entry_file, &outside);
-    let options = CompileOptions { source_map: true, ..config.compile_options() };
+    let options = CompileOptions { source_map: true, ..wasm.apply(config.compile_options()) };
     rebuild(entry_file, out_dir, &options);
 
     let generation = Arc::new(AtomicU64::new(1));

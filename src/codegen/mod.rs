@@ -1,3 +1,4 @@
+pub mod asm;
 pub mod dts;
 pub mod gc_linear;
 pub mod js_bridge;
@@ -8,6 +9,7 @@ pub mod shrink;
 pub mod sourcemap;
 pub mod stops;
 pub mod tail;
+pub mod text_ops;
 pub mod wasm_binary;
 pub mod wasm_gc;
 pub mod wat;

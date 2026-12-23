@@ -7,7 +7,7 @@ use std::time::Duration;
 use rtplus::codegen::js_bridge::start_script;
 use rtplus::codegen::stops::content_version;
 use rtplus::project::{ProjectConfig, TestOptions};
-use rtplus::{CompileOptions, Target};
+use rtplus::{CompileOptions, Target, WasmFlags};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -47,7 +47,15 @@ OPCIONES DE COMPILACIÓN (build):
   --source-map               Emite Source Map v3 (<modulo>.wasm.map). Sin --debug va a
                              <salida>-privado, porque contiene tu código fuente
   --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc (experimental)
-                             (también en emit-wat, test y prerender)
+
+INSTRUCCIONES DE WEBASSEMBLY (build, dev, test, emit-wat, stats y prerender):
+  --simd                     Compara y busca textos de 16 en 16 bytes
+  --no-bulk-memory           No usar memory.copy ni memory.fill
+  --wasm-gc                  Lo mismo que --target wasm-gc (experimental)
+  --no-simd, --bulk-memory, --no-wasm-gc
+                             Lo contrario, si rt.toml dice otra cosa. Vale la última
+
+OTRAS OPCIONES:
   --dir <carpeta>            Dónde buscar los errores en 'error' (por defecto dist-privado)
   --port <num>               Puerto para 'dev' (por defecto 8080)
   --timeout <segundos>       Tiempo máximo de cada bloque en 'test' (por defecto 30)
@@ -71,16 +79,30 @@ const VALUE_OPTIONS: &[&str] = &[
     "--dir",
 ];
 
+/// Opciones que elige `wasm_flags`.
+const WASM_OPTIONS: &[&str] = &[
+    "--target",
+    "--simd",
+    "--no-simd",
+    "--bulk-memory",
+    "--no-bulk-memory",
+    "--wasm-gc",
+    "--no-wasm-gc",
+];
+
+/// Comandos que admiten `WASM_OPTIONS`.
+const WASM_COMMANDS: &[&str] = &["build", "dev", "emit-wat", "prerender", "stats", "test"];
+
 /// Opciones de cada comando que se lee con `check_args`; `None` si el comando no existe.
 fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
     Some(match cmd {
         "lex" | "parse" | "check" | "stats" => &[],
         "fmt" => &["--write"],
-        "emit-wat" => &["-o", "--target"],
+        "emit-wat" => &["-o"],
         "dev" => &["--port", "--out-dir"],
-        "test" => &["--target", "--timeout"],
+        "test" => &["--timeout"],
         "error" => &["--dir"],
-        "prerender" => &["--entry", "--root", "--route", "--template", "-o", "--target"],
+        "prerender" => &["--entry", "--root", "--route", "--template", "-o"],
         "build" => &[
             "-o",
             "--out-dir",
@@ -92,7 +114,6 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--no-dce",
             "--no-tail-calls",
             "--source-map",
-            "--target",
         ],
         _ => return None,
     })
@@ -110,7 +131,8 @@ fn check_args(cmd: &str, args: &[String]) -> Option<String> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg.starts_with('-') {
-            if !known.contains(&arg.as_str()) {
+            let wasm = WASM_COMMANDS.contains(&cmd) && WASM_OPTIONS.contains(&arg.as_str());
+            if !wasm && !known.contains(&arg.as_str()) {
                 fail(format!("opción desconocida '{}' en '{}'", arg, cmd));
             }
             if VALUE_OPTIONS.contains(&arg.as_str()) && args.next().is_none() {
@@ -140,12 +162,35 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     found
 }
 
-fn target_option(args: &[String]) -> Target {
-    match option(args, "--target") {
-        None | Some("wasm") => Target::Wasm,
-        Some("wasm-gc") => Target::WasmGc,
-        Some(other) => fail(format!("target desconocido '{}': usa 'wasm' o 'wasm-gc'", other)),
+/// Opciones de WebAssembly ya comprobadas con `check_args`; si se contradicen vale la última.
+fn wasm_flags(args: &[String]) -> WasmFlags {
+    let mut flags = WasmFlags::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--simd" => flags.simd = Some(true),
+            "--no-simd" => flags.simd = Some(false),
+            "--bulk-memory" => flags.bulk_memory = Some(true),
+            "--no-bulk-memory" => flags.bulk_memory = Some(false),
+            "--wasm-gc" => flags.target = Some(Target::WasmGc),
+            "--no-wasm-gc" => flags.target = Some(Target::Wasm),
+            "--target" => {
+                flags.target = Some(match args.next().map(String::as_str) {
+                    Some("wasm") => Target::Wasm,
+                    Some("wasm-gc") => Target::WasmGc,
+                    other => fail(format!(
+                        "target desconocido '{}': usa 'wasm' o 'wasm-gc'",
+                        other.unwrap_or_default()
+                    )),
+                });
+            }
+            other if VALUE_OPTIONS.contains(&other) => {
+                args.next();
+            }
+            _ => {}
+        }
     }
+    flags
 }
 
 fn fail(message: impl std::fmt::Display) -> ! {
@@ -265,7 +310,7 @@ fn run() {
     let positional = check_args(cmd, rest);
     if cmd == "test" {
         let mut opts = TestOptions {
-            target: target_option(rest),
+            wasm: wasm_flags(rest),
             ..TestOptions::default()
         };
         if let Some(raw) = option(rest, "--timeout") {
@@ -327,6 +372,7 @@ fn run() {
         None
     };
     let config = project.as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
+    let compile_options = wasm_flags(rest).apply(config.compile_options());
     let project_out_dir = project.as_ref().map(|(c, root)| root.join(&c.out_dir));
 
     match cmd {
@@ -363,7 +409,8 @@ fn run() {
             }
             // Los bloques `test` también se comprueban, pero no cuentan en el resumen.
             let (tested, _) = rtplus::sema::check_with_tests(&prog, true, &mut diags);
-            rtplus::security::check_permissions(&tested, &config.compile_options(), &mut diags);
+            rtplus::security::check_permissions(&tested, &compile_options, &mut diags);
+            rtplus::check_target(&tested, compile_options.target, &mut diags);
             if diags.has_errors() {
                 eprint!("{}", diags.render_all_files(&sources));
                 process::exit(1);
@@ -402,7 +449,7 @@ fn run() {
         "stats" => {
             let debug_out = match rtplus::compile_file_with_options(
                 Path::new(input_path),
-                &config.compile_options(),
+                &compile_options,
             ) {
                 Ok(o) => o,
                 Err(e) => {
@@ -412,7 +459,7 @@ fn run() {
             };
             let rel_opts = CompileOptions {
                 release: true,
-                ..config.compile_options()
+                ..compile_options
             };
             let rel_out = rtplus::compile_file_with_options(Path::new(input_path), &rel_opts)
                 .expect("release build");
@@ -445,11 +492,7 @@ fn run() {
         }
         "emit-wat" => {
             let out_file = option(rest, "-o").map(PathBuf::from);
-            let opts = CompileOptions {
-                target: target_option(rest),
-                ..config.compile_options()
-            };
-            match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
+            match rtplus::compile_file_with_options(Path::new(input_path), &compile_options) {
                 Ok(out) => {
                     if let Some(path) = out_file {
                         write_output(&path, out.wat_text.as_bytes());
@@ -480,14 +523,14 @@ fn run() {
                     .unwrap_or_else(|| Path::new("."))
                     .join("dist")
             });
-            if let Err(e) = rtplus::dev_server::serve_dev(entry, &dist, port, &config) {
+            if let Err(e) = rtplus::dev_server::serve_dev(entry, &dist, port, &config, wasm_flags(rest)) {
                 eprintln!("error: {}", e);
                 process::exit(1);
             }
         }
         "prerender" => {
             let mut opts = rtplus::prerender::PrerenderOptions {
-                target: target_option(rest),
+                wasm: wasm_flags(rest),
                 ..Default::default()
             };
             if let Some(v) = option(rest, "--entry") {
@@ -529,14 +572,13 @@ fn run() {
         "build" => {
             let out_file = option(rest, "-o").map(PathBuf::from);
             let flag = |name: &str| rest.iter().any(|a| a == name);
-            let target = target_option(rest);
             if flag("--debug") && flag("--release") {
                 fail("usa '--debug' o '--release', no las dos");
             }
             let configured = project.as_ref().and_then(|(c, _)| c.release);
             // En `wasm-gc`, `--release` quita comprobaciones: allí hay que pedirlo.
             let release = !flag("--debug")
-                && (flag("--release") || configured == Some(true) || target == Target::Wasm);
+                && (flag("--release") || configured == Some(true) || compile_options.target == Target::Wasm);
             if release && configured == Some(false) && !flag("--release") {
                 eprintln!("Aviso: 'release = false' de rt.toml ya no cambia 'build'. Bórralo, y usa '--debug' si necesitas datos de depuración");
             }
@@ -545,8 +587,7 @@ fn run() {
                 dce: !flag("--no-dce"),
                 tail_calls: !flag("--no-tail-calls"),
                 source_map: flag("--source-map"),
-                target,
-                ..config.compile_options()
+                ..compile_options
             };
             let (emit_wat, emit_js, emit_dts) = (flag("--wat"), flag("--js"), flag("--dts"));
 

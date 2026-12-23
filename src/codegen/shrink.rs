@@ -233,6 +233,22 @@ fn decode(ty: u32, params: Vec<u8>, body: &[u8]) -> Option<Func> {
                         0x0B => r.pos += 1,
                         _ => return None,
                     },
+                    // SIMD: con dirección, con 16 bytes fijos, con número de carril o sin nada.
+                    0xFD => match r.u32()? {
+                        0x00..=0x0B | 0x5C | 0x5D => {
+                            r.skip_leb()?;
+                            r.skip_leb()?;
+                        }
+                        0x54..=0x5B => {
+                            r.skip_leb()?;
+                            r.skip_leb()?;
+                            r.pos += 1;
+                        }
+                        0x0C | 0x0D => r.pos += 16,
+                        0x15..=0x22 => r.pos += 1,
+                        0x0E..=0xFF => {}
+                        _ => return None,
+                    },
                     _ => return None,
                 }
                 let bytes = body.get(at..r.pos)?.to_vec();

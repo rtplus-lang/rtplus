@@ -21,7 +21,8 @@ use std::path::Path;
 use ast::Program;
 use codegen::runtime_wasm::RuntimeNeeds;
 use codegen::stops::ErrorCodes;
-pub use codegen::wasm_binary::{CompileOptions, Target};
+pub use codegen::text_ops::Features;
+pub use codegen::wasm_binary::{CompileOptions, Target, WasmFlags};
 use codegen::wasm_binary::{WasmOutput, MAX_LOCALS};
 use diagnostic::Diagnostics;
 use lexer::Token;
@@ -158,7 +159,7 @@ pub fn compile_file_with_options(
 }
 
 /// Rechaza lo que solo sabe hacer el target `wasm`.
-fn check_target(module: &TypedModule, target: Target, diags: &mut Diagnostics) {
+pub fn check_target(module: &TypedModule, target: Target, diags: &mut Diagnostics) {
     if target == Target::WasmGc && module.imports.iter().any(|i| i.module == "rt" && i.field == "task_result") {
         diags.error("std/task no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
     }
