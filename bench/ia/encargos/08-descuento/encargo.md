@@ -1,0 +1,1 @@
+Escribe `fn descuento(codigo: str) -> Option<int>`: `VERANO` da 20, `AMIGO` da 10 y otro código no da nada. No distingue mayúsculas. Escribe `fn precio_final(centavos: int, codigo: str) -> Result<int, str>`, que aplica ese porcentaje y redondea hacia abajo. Un código vacío no descuenta. Uno desconocido da `Err("código no válido")`. No hace falta interfaz.

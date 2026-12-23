@@ -1,0 +1,39 @@
+module app
+
+import "std/list"
+
+fn insertar(xs: [str], i: int, v: str) -> [str] {
+    if i < 0 or i > len(xs) {
+        return xs
+    }
+    let salida: [str] = []
+    let mut k = 0
+    for x in xs {
+        if k == i {
+            push(salida, v)
+        }
+        push(salida, x)
+        k = k + 1
+    }
+    if i == len(xs) {
+        push(salida, v)
+    }
+    salida
+}
+
+fn quitar(xs: [str], i: int) -> [str] {
+    let salida = list_map(xs, |x: str| x)
+    if i >= 0 and i < len(xs) {
+        remove_at(salida, i)
+    }
+    salida
+}
+
+fn subir(xs: [str], i: int) -> [str] {
+    let salida = list_map(xs, |x: str| x)
+    if i > 0 and i < len(xs) {
+        set_at(salida, i, xs[i - 1])
+        set_at(salida, i - 1, xs[i])
+    }
+    salida
+}

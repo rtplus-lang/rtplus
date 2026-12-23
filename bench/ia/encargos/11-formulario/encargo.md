@@ -1,0 +1,1 @@
+Haz un formulario de contacto con `std/form` y el `id` de formulario `contacto`. Campos `nombre` (etiqueta «Nombre», obligatorio, error `Escribe el nombre`) y `correo` (etiqueta «Correo», error `Correo no válido`). Al enviarlo bien con el botón «Enviar», un `p` con clase `aviso` muestra `Gracias, Ana` y los campos quedan vacíos. No se envía a ningún servidor.

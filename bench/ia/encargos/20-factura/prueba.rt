@@ -1,0 +1,11 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "factura" {
+    init()
+    assert(test_count("li") == 2 and test_text("li") == "Caja: $37.50", "línea")
+    assert(test_text(".iva") == "IVA: $7.60", "iva")
+    assert(test_text(".total") == "Total: $55.08", "total")
+}

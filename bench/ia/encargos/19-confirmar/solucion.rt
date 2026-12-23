@@ -1,0 +1,44 @@
+module app
+
+import "std/app"
+import "std/list"
+
+struct Modelo { clientes: [str], borrar: Option<str> }
+
+enum Msg { Preguntar(str), Si, No }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Preguntar(nombre) => Modelo { ..m, borrar: Some(nombre) },
+        Msg::No => Modelo { ..m, borrar: None },
+        Msg::Si => match m.borrar {
+            Some(nombre) => Modelo { clientes: list_filter(m.clientes, |c: str| c != nombre), borrar: None },
+            None => m,
+        },
+    }
+}
+
+fn pregunta(m: Modelo, send: fn(Msg)) -> [VNode] {
+    match m.borrar {
+        Some(nombre) => [
+            ui_leaf("p", "", "¿Borrar a ${nombre}?"),
+            ui_btn("", "Sí", || send(Msg::Si)),
+            ui_btn("", "No", || send(Msg::No)),
+        ],
+        None => [],
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_el("ul", "", list_map(m.clientes, |c: str| ui_keyed(c, ui_el("li", "", [
+            ui_leaf("span", "", c),
+            ui_btn("", "Borrar", || send(Msg::Preguntar(c))),
+        ])))),
+        ui_el("div", "", pregunta(m, send)),
+    ])
+}
+
+export fn init() {
+    app_run("#app", Modelo { clientes: ["Ana", "Luis"], borrar: None }, update, view)
+}

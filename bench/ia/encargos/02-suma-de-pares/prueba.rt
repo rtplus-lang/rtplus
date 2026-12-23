@@ -1,0 +1,10 @@
+module prueba
+
+import "./app.rt"
+
+test "sumas" {
+    assert(suma_pares([1, 2, 3, 4]) == 6, "2 + 4")
+    assert(suma_pares([]) == 0, "vacía")
+    assert(suma_hasta(100) == 5050, "de 1 a 100")
+    assert(suma_hasta(0) == 0, "nada")
+}

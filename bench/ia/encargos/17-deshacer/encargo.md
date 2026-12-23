@@ -1,0 +1,1 @@
+Haz una lista de números con dos botones. «Añadir» pone al final el siguiente número, empezando en 1. «Deshacer» quita el último cambio; sin nada que deshacer, no hace nada. Un `p` muestra la lista separada por comas: `1, 2, 3`. Guarda en el modelo las versiones anteriores de la lista completa.

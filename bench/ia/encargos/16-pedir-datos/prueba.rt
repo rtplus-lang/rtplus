@@ -1,0 +1,24 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "carga" {
+    test_http("GET", "/api/clientes", 200, "[{\"nombre\":\"Ana\"},{\"nombre\":\"Luis\"}]")
+    init()
+    assert(test_text("p") == "Cargando", "espera")
+    test_wait(60000)
+    assert(test_count("li") == 2 and test_text("li") == "Ana", "clientes")
+    assert(test_count("p") == 0, "sin aviso")
+}
+
+test "falla y reintenta" {
+    test_http("GET", "/api/clientes", 404, "")
+    test_http("GET", "/api/clientes", 200, "[{\"nombre\":\"Eva\"}]")
+    init()
+    test_wait(60000)
+    assert(test_text("p") == "No se pudo cargar", "error")
+    test_click("Reintentar")
+    test_wait(60000)
+    assert(test_text("li") == "Eva", "a la segunda")
+}

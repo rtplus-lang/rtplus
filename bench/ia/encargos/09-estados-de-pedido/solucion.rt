@@ -1,0 +1,21 @@
+module app
+
+enum Estado { Nuevo, Enviado(str), Entregado, Cancelado }
+
+fn siguiente(e: Estado, guia: str) -> Estado {
+    match e {
+        Estado::Nuevo => Estado::Enviado(guia),
+        Estado::Enviado(_) => Estado::Entregado,
+        Estado::Entregado => Estado::Entregado,
+        Estado::Cancelado => Estado::Cancelado,
+    }
+}
+
+fn etiqueta(e: Estado) -> str {
+    match e {
+        Estado::Nuevo => "Nuevo",
+        Estado::Enviado(guia) => "Enviado (guía ${guia})",
+        Estado::Entregado => "Entregado",
+        Estado::Cancelado => "Cancelado",
+    }
+}

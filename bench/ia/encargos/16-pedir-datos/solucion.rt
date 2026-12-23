@@ -1,0 +1,50 @@
+module app
+
+import "std/app"
+import "std/http"
+import "std/json"
+import "std/list"
+
+enum Modelo { Cargando, Listo([str]), Fallo }
+
+enum Msg { Pedir, Llego(str), Error }
+
+fn leer(cuerpo: str) -> Modelo {
+    match json_parse(cuerpo) {
+        Ok(Json::Arr(items)) => Modelo::Listo(list_map(items, |j: Json| json_str(j, "nombre"))),
+        _ => Modelo::Fallo,
+    }
+}
+
+fn update(_m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Pedir => Modelo::Cargando,
+        Msg::Llego(cuerpo) => leer(cuerpo),
+        Msg::Error => Modelo::Fallo,
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    match m {
+        Modelo::Cargando => ui_el("main", "", [ui_leaf("p", "", "Cargando")]),
+        Modelo::Listo(nombres) => ui_el("main", "", [
+            ui_el("ul", "", list_map(nombres, |n: str| ui_leaf("li", "", n))),
+        ]),
+        Modelo::Fallo => ui_el("main", "", [
+            ui_leaf("p", "", "No se pudo cargar"),
+            ui_btn("", "Reintentar", || send(Msg::Pedir)),
+        ]),
+    }
+}
+
+fn effect(_m: Modelo, msg: Msg, send: fn(Msg)) {
+    match msg {
+        Msg::Pedir => http_get("/api/clientes", |cuerpo: str| send(Msg::Llego(cuerpo)), |_codigo: int| send(Msg::Error)),
+        _ => {},
+    }
+}
+
+export fn init() {
+    let send = app_run_fx("#app", Modelo::Cargando, update, view, effect)
+    send(Msg::Pedir)
+}

@@ -1,0 +1,20 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "tareas" {
+    init()
+    test_click("Añadir")
+    assert(test_count("li") == 0, "vacía no")
+    test_type("input", "Pan")
+    test_click("Añadir")
+    assert(test_value("input") == "", "vacía el campo")
+    test_type("input", "Leche")
+    test_key("input", "Enter")
+    assert(test_text("p") == "Tareas: 2", "dos")
+    assert(test_text("li span") == "Pan", "en orden")
+    test_click("Borrar")
+    assert(test_text("li span") == "Leche", "borra la primera")
+    assert(test_text("p") == "Tareas: 1", "una")
+}

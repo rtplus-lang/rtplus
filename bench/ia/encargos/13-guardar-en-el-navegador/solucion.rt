@@ -1,0 +1,34 @@
+module app
+
+import "std/app"
+import "std/http"
+
+struct Modelo { texto: str, aviso: str }
+
+enum Msg { Escribir(str), Guardar }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Escribir(texto) => Modelo { texto: texto, aviso: "" },
+        Msg::Guardar => Modelo { ..m, aviso: "Guardado" },
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_input("", "Nota", m.texto, |s: str| send(Msg::Escribir(s)), |_t: str| {}),
+        ui_btn("", "Guardar", || send(Msg::Guardar)),
+        ui_leaf("p", "", m.aviso),
+    ])
+}
+
+fn effect(m: Modelo, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Guardar => storage_set("nota", m.texto),
+        _ => {},
+    }
+}
+
+export fn init() {
+    app_run_fx("#app", Modelo { texto: storage_get("nota"), aviso: "" }, update, view, effect)
+}

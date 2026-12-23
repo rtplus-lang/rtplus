@@ -1,0 +1,13 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "filtro" {
+    init()
+    assert(test_count("li") == 5 and test_count("p") == 0, "todas")
+    test_type("input", "BOG")
+    assert(test_count("li") == 1 and test_text("li") == "Bogotá", "una")
+    test_type("input", "zzz")
+    assert(test_count("li") == 0 and test_text("p") == "Sin resultados", "ninguna")
+}

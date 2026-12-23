@@ -1,0 +1,1 @@
+Escribe `fn nombres_activos(texto: str) -> Result<[str], str>`. Recibe un JSON como `[{"nombre":"Ana","activo":true},{"nombre":"Luis","activo":false}]` y da los nombres con `activo` en `true`, en orden. Si el texto no es JSON o no tiene esa forma, da `Err` con cualquier motivo. No hace falta interfaz.

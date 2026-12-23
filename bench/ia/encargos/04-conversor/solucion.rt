@@ -1,0 +1,28 @@
+module app
+
+import "std/app"
+import "std/math"
+
+fn resultado(texto: str) -> str {
+    if str_trim(texto) == "" {
+        return ""
+    }
+    match str_to_float(str_trim(texto)) {
+        Some(c) => {
+            let f = math_round(c * 1.8 + 32.0) as int
+            "${f} °F"
+        },
+        None => "Escribe un número",
+    }
+}
+
+fn view(texto: str, send: fn(str)) -> VNode {
+    ui_el("main", "", [
+        ui_input("", "Celsius", texto, send, |_t: str| {}),
+        ui_leaf("p", "", resultado(texto)),
+    ])
+}
+
+export fn init() {
+    app_run("#app", "", |_antes: str, texto: str| texto, view)
+}

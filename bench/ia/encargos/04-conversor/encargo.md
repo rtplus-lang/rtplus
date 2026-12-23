@@ -1,0 +1,1 @@
+Haz un conversor de grados Celsius a Fahrenheit. Un campo de texto con `placeholder` «Celsius» y un `p` con el resultado, que cambia al escribir. Con `100` muestra `212 °F`, y siempre redondea al entero más cercano. Si está vacío no muestra nada, y si no es un número muestra `Escribe un número`.

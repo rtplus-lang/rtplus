@@ -1,0 +1,1 @@
+Muestra con `std/table` una tabla de productos con columnas «Nombre» y «Piezas», que se ordena al pulsar cada cabecera. Datos: Taza (3), Plato (40), Vaso (12). Empieza ordenada por nombre, de la A a la Z.

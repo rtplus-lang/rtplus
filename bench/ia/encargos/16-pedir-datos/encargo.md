@@ -1,0 +1,1 @@
+Al abrir la página, pide `GET /api/clientes`, que devuelve `[{"nombre":"Ana"},{"nombre":"Luis"}]`. Mientras espera, un `p` dice `Cargando`. Al llegar, muestra un `li` por cliente y quita el `p`. Si falla, el `p` dice `No se pudo cargar` y aparece un botón «Reintentar», que vuelve a pedirlo.

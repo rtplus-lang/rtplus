@@ -1,0 +1,1 @@
+Haz un campo de notas. Un campo con `placeholder` «Nota» y un botón «Guardar», que guarda el texto en `localStorage` con la clave `nota`. Al abrir la página, el campo muestra lo guardado. Un `p` dice `Guardado` después de guardar, y queda vacío al volver a escribir.

@@ -1,0 +1,1 @@
+Haz un carrito. Dos botones, «Añadir taza» (250 centavos) y «Añadir plato» (400 centavos). El carrito es un `ul` con un `li` por producto distinto, con texto `Taza x2`, en el orden en que se añadieron. Un `p` muestra el total: `Total: 9.00`, siempre con dos decimales.

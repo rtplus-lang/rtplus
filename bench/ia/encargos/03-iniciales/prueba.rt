@@ -1,0 +1,10 @@
+module prueba
+
+import "./app.rt"
+
+test "textos" {
+    assert(iniciales("ana maría ruiz") == "AMR", "tres")
+    assert(iniciales("  eva   sol ") == "ES", "espacios")
+    assert(iniciales("") == "", "vacío")
+    assert(contar_palabras(" uno  dos tres ") == 3, "tres palabras")
+}

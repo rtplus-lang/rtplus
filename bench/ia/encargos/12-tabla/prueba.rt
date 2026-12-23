@@ -1,0 +1,12 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "tabla" {
+    init()
+    assert(test_count("tbody tr") == 3, "tres filas")
+    assert(test_text("tbody td") == "Plato", "por nombre")
+    test_click("Piezas")
+    assert(test_text("tbody td") == "Taza", "por piezas")
+}

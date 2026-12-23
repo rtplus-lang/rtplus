@@ -6771,3 +6771,22 @@ fn e2e_wasm_features_from_toml_and_flags() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_ai_bank_solutions_pass_their_tests() {
+    let tasks = Path::new(env!("CARGO_MANIFEST_DIR")).join("bench/ia/encargos");
+    let dir = temp_dir("bench_ia");
+    let mut count = 0;
+    for task in fs::read_dir(&tasks).unwrap() {
+        let task = task.unwrap().path();
+        fs::copy(task.join("solucion.rt"), dir.join("app.rt")).unwrap();
+        fs::copy(task.join("prueba.rt"), dir.join("prueba.rt")).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(dir.join("prueba.rt")).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{}:\n{}", task.display(), text);
+        assert!(!text.contains(" aviso: "), "{}:\n{}", task.display(), text);
+        count += 1;
+    }
+    assert_eq!(count, 20);
+    let _ = fs::remove_dir_all(&dir);
+}

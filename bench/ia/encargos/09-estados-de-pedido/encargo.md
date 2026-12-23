@@ -1,0 +1,1 @@
+Define `enum Estado { Nuevo, Enviado(str), Entregado, Cancelado }`; `Enviado` lleva el número de guía. Escribe `fn siguiente(e: Estado, guia: str) -> Estado`: de `Nuevo` pasa a `Enviado(guia)`, de `Enviado` a `Entregado`, y los otros dos no cambian. Escribe `fn etiqueta(e: Estado) -> str`: `Nuevo`, `Enviado (guía 77)`, `Entregado`, `Cancelado`. No hace falta interfaz.

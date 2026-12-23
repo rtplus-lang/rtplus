@@ -1,0 +1,19 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "páginas" {
+    init()
+    assert(test_text("h1") == "Inicio", "inicio")
+    test_click("Ir a ayuda")
+    assert(test_text("h1") == "Ayuda" and test_path() == "/ayuda", "cambia")
+    test_go("/")
+    assert(test_text("h1") == "Inicio", "atrás")
+}
+
+test "entrada directa" {
+    test_go("/ayuda")
+    init()
+    assert(test_text("h1") == "Ayuda", "directa")
+}

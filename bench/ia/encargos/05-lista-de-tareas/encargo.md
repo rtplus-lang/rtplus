@@ -1,0 +1,1 @@
+Haz una lista de tareas. Un campo con `placeholder` «Nueva tarea» y un botón «Añadir», que también funciona con Enter y vacía el campo. No se añaden textos vacíos. Cada tarea es un `li` con su texto en un `span` y un botón «Borrar». Un `p` muestra cuántas hay: `Tareas: 2`.

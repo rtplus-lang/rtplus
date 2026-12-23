@@ -1,0 +1,26 @@
+module app
+
+import "std/app"
+
+enum Msg { Sumar, Restar, Cero }
+
+fn update(n: int, msg: Msg) -> int {
+    match msg {
+        Msg::Sumar => n + 1,
+        Msg::Restar => if n > 0 { n - 1 } else { 0 },
+        Msg::Cero => 0,
+    }
+}
+
+fn view(n: int, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_leaf("p", "", "${n}"),
+        ui_btn("", "Sumar", || send(Msg::Sumar)),
+        ui_btn("", "Restar", || send(Msg::Restar)),
+        ui_btn("", "A cero", || send(Msg::Cero)),
+    ])
+}
+
+export fn init() {
+    app_run("#app", 0, update, view)
+}

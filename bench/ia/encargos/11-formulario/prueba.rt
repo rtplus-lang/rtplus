@@ -1,0 +1,18 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "formulario" {
+    init()
+    test_click("Enviar")
+    assert(test_text("#contacto-nombre-error") == "Escribe el nombre", "obligatorio")
+    test_type("Nombre", "Ana")
+    test_type("Correo", "ana")
+    test_click("Enviar")
+    assert(test_text("#contacto-correo-error") == "Correo no válido", "correo")
+    test_type("Correo", "ana@ejemplo.com")
+    test_click("Enviar")
+    assert(test_text(".aviso") == "Gracias, Ana", "aviso")
+    assert(test_value("Nombre") == "", "vacío")
+}

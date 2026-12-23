@@ -1,0 +1,21 @@
+module app
+
+import "std/text"
+
+fn descuento(codigo: str) -> Option<int> {
+    match str_upper(codigo) {
+        "VERANO" => Some(20),
+        "AMIGO" => Some(10),
+        _ => None,
+    }
+}
+
+fn precio_final(centavos: int, codigo: str) -> Result<int, str> {
+    if codigo == "" {
+        return Ok(centavos)
+    }
+    match descuento(codigo) {
+        Some(p) => Ok(centavos * (100 - p) / 100),
+        None => Err("código no válido"),
+    }
+}

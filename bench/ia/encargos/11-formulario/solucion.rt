@@ -1,0 +1,50 @@
+module app
+
+import "std/app"
+import "std/form"
+
+struct Modelo { form: Form, aviso: str }
+
+enum Msg { Campo(FormMsg), Enviar }
+
+fn vacio() -> Form {
+    form_new("contacto", [form_field("nombre", ""), form_field("correo", "")])
+}
+
+fn reglas() -> [FormRule] {
+    [
+        rule_required("nombre", "Escribe el nombre"),
+        rule_required("correo", "Correo no válido"),
+        rule_email("correo", "Correo no válido"),
+    ]
+}
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Campo(x) => Modelo { ..m, form: form_update(m.form, reglas(), x) },
+        Msg::Enviar => {
+            let f = form_submit(m.form, reglas())
+            if f.sending {
+                Modelo { form: vacio(), aviso: "Gracias, ${form_value(f, "nombre")}" }
+            } else {
+                Modelo { form: f, aviso: "" }
+            }
+        },
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let campo = |x: FormMsg| send(Msg::Campo(x))
+    ui_el("main", "", [
+        form_view(m.form, "", || send(Msg::Enviar), [
+            form_input(m.form, "nombre", "Nombre", [], campo),
+            form_input(m.form, "correo", "Correo", [], campo),
+            ui_btn("", "Enviar", || {}),
+        ]),
+        ui_leaf("p", "aviso", m.aviso),
+    ])
+}
+
+export fn init() {
+    app_run("#app", Modelo { form: vacio(), aviso: "" }, update, view)
+}

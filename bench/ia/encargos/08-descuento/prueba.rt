@@ -1,0 +1,11 @@
+module prueba
+
+import "./app.rt"
+
+test "descuentos" {
+    assert(descuento("verano") == Some(20), "minúsculas")
+    assert(descuento("x") == None, "no existe")
+    assert(precio_final(999, "AMIGO") == Ok(899), "hacia abajo")
+    assert(precio_final(500, "") == Ok(500), "sin código")
+    assert(precio_final(500, "nada") == Err("código no válido"), "error")
+}
