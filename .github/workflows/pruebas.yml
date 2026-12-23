@@ -1,0 +1,41 @@
+# Compila sin advertencias y pasa todas las pruebas con cada cambio en master y en cada pull request.
+name: Pruebas
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Un cambio nuevo cancela las pruebas del anterior en la misma rama.
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      # Las acciones van fijadas por su commit: una etiqueta puede cambiar de contenido.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # Versión fija: una más nueva puede traer advertencias que detengan las pruebas.
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+      - name: Compilar sin advertencias
+        run: cargo build --all-targets --locked
+      - name: Pruebas del compilador
+        run: cargo test --locked
+      - name: Pruebas de los ejemplos
+        run: cargo run --locked -- test examples/

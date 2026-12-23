@@ -114,7 +114,7 @@ cargo test
 cargo run -- test examples/
 ```
 
-Todavía no hay integración continua, así que estos comandos son la única red. Revisa también `git status` y `git diff` para comprobar que solo va lo tuyo.
+GitHub repite estos comandos en cada pull request y en cada cambio en `master`, y tampoco admite advertencias al compilar. Pásalos antes en tu equipo: es más rápido y no gasta minutos del plan. Revisa también `git status` y `git diff` para comprobar que solo va lo tuyo.
 
 ## Pedir revisión
 
