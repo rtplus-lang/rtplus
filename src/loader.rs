@@ -1557,19 +1557,28 @@ pub fn str_ends_with(s: str, end: str) -> bool {
     from >= 0 and str_slice(s, from, str_len(s)) == end
 }
 
-// Con `sep` vacío devuelve el texto entero.
+// Con `sep` vacío devuelve el texto entero. Avanza por posición y solo copia cada parte: cortar
+// el resto en cada vuelta gastaría memoria con el cuadrado del número de partes.
 pub fn str_split(s: str, sep: str) -> [str] {
+    let size = str_len(sep)
+    let last = str_len(s) - size
     let out: [str] = []
-    let mut rest = s
-    while sep != "" {
-        let at = str_index_of(rest, sep)
-        if at < 0 {
-            break
+    let mut from = 0
+    let mut at = 0
+    while size > 0 and at <= last {
+        let mut k = 0
+        while k < size and str_byte(s, at + k) == str_byte(sep, k) {
+            k = k + 1
         }
-        push(out, str_slice(rest, 0, at))
-        rest = str_slice(rest, at + str_len(sep), str_len(rest))
+        if k == size {
+            push(out, str_slice(s, from, at))
+            at = at + size
+            from = at
+        } else {
+            at = at + 1
+        }
     }
-    push(out, rest)
+    push(out, if from == 0 { s } else { str_slice(s, from, str_len(s)) })
     out
 }
 
