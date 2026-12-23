@@ -78,7 +78,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (85 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (86 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -174,6 +174,7 @@ archivo.rt (y sus imports)
 34. **Falta de memoria**: toda reserva pasa por `emit_grow` o `gc_linear.rs`, que avisan con `OOM_MSG` (`-2`). El recolector no puede reservar: usa el cuarto del tope que deja libre `top_limit`. `__rt_trap` pide una limpieza en ese caso; si no, el siguiente clic volvería a fallar.
 35. **Funciones con permiso**: `sema.rs` anota cada uso en `TypedModule.restricted` y quien compila llama a `security::check_permissions`. Un comando nuevo debe llamarla, con `ProjectConfig::compile_options`. Una función nueva que inserte HTML o ejecute texto va en `restrict_import`.
 36. **Filas visibles de `std/table`**: `ROWS_BRIDGE` mide tras cada dibujo y al desplazar, y `table_scrolled` decide si pide otras. Entra en el puente si el programa contiene el texto `rt-table-window`. `TABLE_NEAR` debe ser bastante menor que `TABLE_SPARE`, o la tabla se redibujaría en cada píxel. Todo lo que `table_view` haga por cada fila de la página, dibujada o no, se repite en cada dibujo: nada de recorrer listas dentro (usa `table_has`).
+37. **Errores de ejecución**: cada comprobación llama a `emit_trap` con el `Span` de la expresión; `trap_place` guarda ahí el archivo. Los textos están en `TRAP_BRIDGE`, y `rtplus test` usa ese mismo puente. Un código nuevo necesita su constante en `wasm_binary.rs`, su texto y su línea en `docs/spec.md`. `TypedModule.files` lo rellena quien carga el programa (`display_names`): nunca pongas ahí rutas absolutas, porque se publican. Las divisiones y conversiones solo se comprueban si el módulo ya importa `__rt_trap`.
 
 ---
 
@@ -183,7 +184,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 85 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 86 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

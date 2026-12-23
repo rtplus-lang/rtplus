@@ -199,7 +199,7 @@ test "este falla a propósito" {
 
 ```text
   PASS el doble de 21
-  FAIL este falla a propósito: 2 + 2 no es 5 (línea 12:5)
+  FAIL este falla a propósito: 2 + 2 no es 5 (pruebas.rt:12:5)
 Resumen: 1 pasaron, 1 fallaron
 ```
 

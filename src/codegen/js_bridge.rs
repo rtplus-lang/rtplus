@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use crate::codegen::runtime_wasm::RuntimeNeeds;
 use crate::codegen::wasm_binary::{CompileOptions, Target};
+use crate::opt;
 use crate::sema::{ExportKind, TypedModule};
 
 /// Limpieza de memoria. Se hace en una microtarea, cuando no queda ninguna función WASM
@@ -16,6 +17,72 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
     return live();
   };
 "#;
+
+/// Avisos de ejecución. Los códigos negativos están en `wasm_binary`; `0` es el índice de `wasm-gc`.
+const TRAP_BRIDGE: &str = r#"    __rt_trap(msgPtr, line, at) {
+      if (msgPtr === -4) { noted = [line, at]; return; }
+      const memory = msgPtr === -2;
+      if (memory) getInstance(); // Deja pedida la limpieza, aunque el programa no haya llamado a nada más.
+      let why = msgPtr > 0 ? readStr(mem(), msgPtr) : {
+        "-1": "el resultado no cabe en 'int' (de -2147483648 a 2147483647)",
+        "-2": "sin memoria, el programa llegó a su tope de @MAX@ MB (max_memory en rt.toml)",
+        "-5": "división entre cero",
+        "-6": "el resultado no cabe en 'i64'",
+        "-7": "el decimal no cabe en 'int' o no es un número (NaN)",
+        "-8": "el decimal no cabe en 'i64' o no es un número (NaN)",
+      }[msgPtr] ?? "índice fuera de la lista";
+      if (msgPtr === -3 && noted) {
+        const n = new DataView(mem().buffer).getUint32(noted[1], true);
+        why = `el índice ${noted[0]} está fuera de la lista, que ${n ? `tiene ${n} elemento${n === 1 ? "" : "s"}` : "está vacía"}`;
+      }
+      const place = line ? `${FILES[at >>> 16] ?? "?"}:${line}:${at & 65535}` : "";
+      const err = Object.assign(new Error(halted(why, place)), { rtWhy: why, rtAt: place, rtMemory: memory });
+      con?.error(err.message);
+      throw err;
+    },
+"#;
+
+/// Demasiadas llamadas anidadas: el error lo crea el navegador, sin decir qué función fue.
+/// `\x40` es la arroba de Firefox y Safari. `explain` lo reescribe y `guard` lo aplica a todo lo que llama JavaScript.
+const DEEP_BRIDGE: &str = r#"export function explain(err, con) {
+  if (err?.rtWhy || !/call stack|too much recursion/i.test(err?.message)) return err;
+  const f = /(?:at (?:[^\s(]*\.)?|^)([^\s.(\x40]+)(?: \(|\x40)\S*wasm-function/m.exec(err.stack ?? "")?.[1].replace(/^m\d+__(?=.)/, "").replace(/(?<=.)__.*$/, "");
+  const why = `demasiadas llamadas anidadas${f && !f.startsWith("_") ? `; la última, a '${f}'` : ""}. Revisa que ninguna función se llame a sí misma sin parar`;
+  // La consola muestra `stack`, que el navegador escribió con su propio mensaje.
+  Object.assign(err, { stack: String(err.stack ?? "").replace(err.message, halted(why)), message: halted(why), rtWhy: why, rtAt: "" });
+  con?.error(err.message);
+  return err;
+}
+const guard = (exports, con) => Object.fromEntries(Object.entries(exports).map(([k, f]) =>
+  [k, typeof f === "function" ? (...a) => { try { return f(...a); } catch (e) { throw explain(e, con); } } : f]));
+"#;
+
+/// ¿Hay alguna función que pueda acabar llamándose a sí misma?
+fn has_recursion(module: &TypedModule) -> bool {
+    let first = module.imports.len() as u32;
+    let calls: Vec<Vec<usize>> = module
+        .funcs
+        .iter()
+        .map(|f| {
+            let mut out = Vec::new();
+            opt::collect_block_calls(&f.body, &module.fn_table, &mut out);
+            out.iter().filter_map(|i| i.checked_sub(first)).map(|i| i as usize).collect()
+        })
+        .collect();
+    // Se quitan las funciones que ya no llaman a ninguna pendiente; si queda alguna, hay un ciclo.
+    let mut left = vec![true; calls.len()];
+    loop {
+        let done: Vec<usize> = (0..calls.len())
+            .filter(|&i| left[i] && !calls[i].iter().any(|&c| left.get(c) == Some(&true)))
+            .collect();
+        if done.is_empty() {
+            return left.contains(&true);
+        }
+        for i in done {
+            left[i] = false;
+        }
+    }
+}
 
 /// Eventos de `std/ui` que no son los cuatro clásicos. Cada elemento guarda en `__rtEv` una
 /// casilla por evento. `moving` evita que quitar o mover un elemento con el foco llame al
@@ -218,6 +285,19 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         "export function readStr(memory, ptr) {\n  if (!memory || !ptr) return \"\";\n  const len = new DataView(memory.buffer).getUint32(ptr, true);\n  return dec.decode(new Uint8Array(memory.buffer, ptr + 4, len));\n}\n",
     );
 
+    let uses_trap = used.contains("__rt_trap");
+    let deep = has_recursion(module);
+    if uses_trap || deep {
+        out.push_str("const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : \"\"}: ${why}`;\n");
+    }
+    if uses_trap {
+        let names: Vec<String> = module.files.iter().map(|f| format!("{:?}", f)).collect();
+        out.push_str(&format!("const FILES = [{}];\n", names.join(", ")));
+    }
+    if deep {
+        out.push_str(DEEP_BRIDGE);
+    }
+
     if uses_write_str {
         out.push_str(
             "const enc = new TextEncoder();\nfunction writeStr(instance, str) {\n  const bytes = enc.encode(str);\n  const ptr = instance.exports.__rt_alloc_str(bytes.length);\n  new Uint8Array(instance.exports.memory.buffer, ptr + 4, bytes.length).set(bytes);\n  return ptr;\n}\n",
@@ -231,6 +311,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     });
     out.push_str("  const doc = env.document ?? globalThis.document;\n");
     out.push_str("  const con = env.console ?? globalThis.console;\n");
+    if uses_trap {
+        out.push_str("  let noted = null;\n");
+    }
     if gc {
         out.push_str(GC_BRIDGE);
     }
@@ -677,15 +760,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    ws_ready_state(h) { return handles[h]?.readyState ?? 3; },\n");
     }
     if used.contains("__rt_trap") {
-        out.push_str(&r#"    __rt_trap(msgPtr, line, col) {
-      const memory = msgPtr === -2;
-      if (memory) getInstance(); // Deja pedida la limpieza, aunque el programa no haya llamado a nada más.
-      const err = new Error(memory ? "rt+ sin memoria: el programa llegó a su tope de @MAX@ MB (max_memory en rt.toml)" : `rt+ trap at ${line}:${col}: ${msgPtr === -1 ? "integer overflow" : msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"}`);
-      err.rtMemory = memory;
-      con?.error(err.message);
-      throw err;
-    },
-"#.replace("@MAX@", &options.max_memory.to_string()));
+        out.push_str(&TRAP_BRIDGE.replace("@MAX@", &options.max_memory.to_string()));
     }
     out.push_str("  };\n");
 
@@ -731,19 +806,19 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
 
     let loader = if options.release {
         r#"export async function loadRtModule(src, options = {}) {
-  let instance = null;
-  @GC@const imports = createRtImports(() => instance, options@GCARG@);
+  let instance = null@SAFE@;
+  @GC@const imports = createRtImports(() => @LIVE@, options@GCARG@);
   const res = (src instanceof Uint8Array || src instanceof ArrayBuffer)
     ? await WebAssembly.instantiate(src, imports)
     : await WebAssembly.instantiateStreaming(fetch(src), imports);
   instance = res.instance;
-  @PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+  @GUARD@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
 }
 "#
     } else {
         r#"export async function loadRtModule(src, options = {}) {
-  let instance = null;
-  @GC@const imports = createRtImports(() => instance, options@GCARG@);
+  let instance = null@SAFE@;
+  @GC@const imports = createRtImports(() => @LIVE@, options@GCARG@);
   let res;
   if (src instanceof Uint8Array || src instanceof ArrayBuffer) {
     res = await WebAssembly.instantiate(src, imports);
@@ -757,21 +832,22 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports);
   }
   instance = res.instance;
-  @PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+  @GUARD@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
 }
 "#
     };
     let exports = if pinned_exports.is_empty() {
-        ": instance.exports"
+        if deep { ": safe.exports" } else { ": instance.exports" }
     } else {
         ""
     };
+    let live = if deep { "safe" } else { "instance" };
     let pin = if pinned_exports.is_empty() {
         String::new()
     } else {
         // Un texto o una lista que devuelve el programa vale mientras dure la página.
         format!(
-            "const exports = {{ ...instance.exports }};\n  for (const f of [{}]) exports[f] = (...a) => pin(instance.exports[f](...a));\n  ",
+            "const exports = {{ ...{live}.exports }};\n  for (const f of [{}]) exports[f] = (...a) => pin({live}.exports[f](...a));\n  ",
             pinned_exports.join(", ")
         )
     };
@@ -785,17 +861,20 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
                     _ => "",
                 },
             )
+            .replace("@SAFE@", if deep { ", safe = null" } else { "" })
+            .replace("@GUARD@", if deep { "safe = { exports: guard(instance.exports, options.console ?? globalThis.console) };\n  " } else { "" })
             .replace("@GCARG@", if gc { ", gc" } else { "" })
             .replace("@PIN@", &pin)
             .replace("@EXP@", exports)
             .replace(
                 "@WS@",
                 match (uses_write_str, gc) {
-                    (true, true) => ", writeStr: (s) => pin(writeStr(instance, s))",
-                    (true, false) => ", writeStr: (s) => writeStr(instance, s)",
+                    (true, true) => ", writeStr: (s) => pin(writeStr(@LIVE@, s))",
+                    (true, false) => ", writeStr: (s) => writeStr(@LIVE@, s)",
                     _ => "",
                 },
-            ),
+            )
+            .replace("@LIVE@", live),
     );
 
     out

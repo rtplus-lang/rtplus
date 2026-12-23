@@ -15,6 +15,7 @@ use crate::loader;
 use crate::opt;
 use crate::sema;
 use crate::security::{self, SecurityConfig};
+use crate::span::display_names;
 
 /// Rutas que `rtplus dev` reenvía a otro servidor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -549,8 +550,14 @@ const reply = (after, m, url, status, body) => { replies.push({ method: readStr(
 const simple = (ok, err) => (r) => r.status >= 200 && r.status < 300
   ? instance.exports.__rt_invoke_str(ok, writeStr(r.body))
   : instance.exports.__rt_invoke_i32(err, r.status);
+let bridge;
 const fake = {
-  __rt_trap(msg, line, col) { throw new Error(`${msg === -2 ? "sin memoria: se llegó al tope de max_memory" : msg === -1 ? "un entero se sale del rango" : readStr(msg) || "trap"} (línea ${line}:${col})`); },
+  // El puente ya lo escribe en la consola; aquí basta con el resultado de la prueba.
+  __rt_trap(...a) {
+    const { error } = env.console;
+    env.console.error = () => {};
+    try { bridge.rt.__rt_trap(...a); } finally { env.console.error = error; }
+  },
   http_get(url, ok, err) { request("GET", readStr(url), "", simple(ok, err)); },
   http_request(m, url, _h, body, ok, err) { request(readStr(m), readStr(url), readStr(body), simple(ok, err)); },
   http_exchange(m, url, _h, body, cb) {
@@ -594,16 +601,18 @@ delete globalThis.WebSocket;
 // llegue aunque la siguiente prueba no acabe nunca.
 const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
 (async () => {
-  const bridge = (await import(BRIDGE)).createRtImports(() => instance, env).rt;
-  const rt = new Proxy({ ...bridge, ...fake }, { get: (t, k) => t[k] ?? (() => 0) });
+  const { createRtImports, explain } = await import(BRIDGE);
+  bridge = createRtImports(() => instance, env);
+  const rt = new Proxy({ ...bridge.rt, ...fake }, { get: (t, k) => t[k] ?? (() => 0) });
   ({ instance } = await WebAssembly.instantiate(fs.readFileSync(WASM), { rt, ...OTHER }));
   for (const exp of TESTS.slice(Number(process.argv[1]))) {
     reset();
     try {
       instance.exports[exp]();
       report("");
-    } catch (err) {
-      report("!" + (err && err.message ? err.message : err));
+    } catch (e) {
+      const err = explain?.(e) ?? e;
+      report("!" + (err?.rtWhy ? err.rtWhy + (err.rtAt && ` (${err.rtAt})`) : err?.message || err));
     }
   }
 })().catch((e) => { console.error(e); process.exit(2); });
@@ -631,6 +640,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
         import_mods.insert(imp.module.clone());
     }
 
+    tmod.files = display_names(&sources);
     opt::optimize_module(&mut tmod, true);
     let compile_opts = CompileOptions {
         target: opts.target,

@@ -166,6 +166,7 @@ fn compile_loaded(
         return Err(diags.render_all_files(&sources));
     }
 
+    tmod.files = span::display_names(&sources);
     let opt_stats = opt::optimize_module(&mut tmod, options.dce);
     let needs = RuntimeNeeds::analyze(&tmod);
     let js_bridge = codegen::js_bridge::generate_with_options(&tmod, options);

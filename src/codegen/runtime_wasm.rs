@@ -30,6 +30,8 @@ pub struct RuntimeNeeds {
     /// El programa pone atributos: el puente necesita el filtro de los que ejecutan código.
     pub set_attr: bool,
     pub trap: bool,
+    /// Hay cuentas o conversiones que pueden fallar.
+    pub checks: bool,
     pub invoke_void: bool,
     pub invoke_i32: bool,
     pub invoke_str: bool,
@@ -133,7 +135,8 @@ impl RuntimeNeeds {
             && (needs.invoke_void || needs.invoke_i32 || needs.invoke_str);
         // Para decir que falta memoria hace falta el puente. Un módulo que no lo usa se
         // detiene sin mensaje y se puede seguir cargando solo.
-        if needs.arena && module.imports.iter().any(|i| i.module == "rt") {
+        // Lo mismo vale para las cuentas.
+        if (needs.arena || needs.checks) && module.imports.iter().any(|i| i.module == "rt") {
             needs.trap = true;
         }
         needs
@@ -191,9 +194,30 @@ pub fn checked_arith(op: BinaryOp, ty: &Type) -> bool {
     matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) && matches!(ty, Type::I32 | Type::I64)
 }
 
+/// Divisiones y restos de enteros que pueden fallar: el divisor no es un número ya conocido
+/// que sirva.
+pub fn checked_div(op: BinaryOp, ty: &Type, rhs: &TypedExpr) -> bool {
+    matches!(op, BinaryOp::Div | BinaryOp::Mod)
+        && matches!(ty, Type::I32 | Type::I64)
+        && match rhs.kind {
+            TypedExprKind::I32Const(v) => v == 0 || v == -1,
+            TypedExprKind::I64Const(v) => v == 0 || v == -1,
+            _ => true,
+        }
+}
+
+/// Conversiones que se detienen si el valor no cabe.
+pub fn checked_cast(from: &Type, to: &Type) -> bool {
+    matches!(
+        (from, to),
+        (Type::I64, Type::I32) | (Type::F32 | Type::F64, Type::I32 | Type::I64)
+    )
+}
+
 fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds) {
     match &expr.kind {
-        TypedExprKind::Binary { lhs, rhs, .. } => {
+        TypedExprKind::Binary { op, lhs, rhs, operand_ty } => {
+            needs.checks |= checked_arith(*op, operand_ty) || checked_div(*op, operand_ty, rhs);
             scan_expr(lhs, needs);
             scan_expr(rhs, needs);
         }
@@ -332,8 +356,11 @@ fn scan_expr(expr: &TypedExpr, needs: &mut RuntimeNeeds) {
             }
         }
         TypedExprKind::Unary { expr: e, .. }
-        | TypedExprKind::Cast { expr: e, .. }
         | TypedExprKind::FieldGet { target: e, .. } => scan_expr(e, needs),
+        TypedExprKind::Cast { expr: e, from, to } => {
+            needs.checks |= checked_cast(from, to);
+            scan_expr(e, needs);
+        }
         TypedExprKind::Call { args, .. } => {
             for a in args {
                 scan_expr(a, needs);

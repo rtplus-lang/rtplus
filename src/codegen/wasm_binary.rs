@@ -8,8 +8,8 @@ use crate::codegen::runtime_wasm::{
     body_alloc, body_alloc_dual, body_alloc_str, body_char_to_str, body_cmd_flush,
     emit_int_eq, body_float_to_str, body_int_to_str, body_invoke, body_list_pop, body_list_push,
     body_list_remove, body_memcpy, body_str_concat, body_str_eq, body_str_index_of, body_str_slice,
-    body_str_starts_with, body_str_to_int, body_str_trim, checked_arith, GcFuncs, RuntimeLayout,
-    RuntimeNeeds,
+    body_str_starts_with, body_str_to_int, body_str_trim, checked_arith, checked_cast, checked_div, GcFuncs,
+    RuntimeLayout, RuntimeNeeds,
 };
 use crate::codegen::sourcemap::SourceMapEntry;
 use crate::sema::{
@@ -23,6 +23,21 @@ pub const OOM_MSG: i32 = -2;
 pub const DEFAULT_MAX_MEMORY: u32 = 512;
 /// Valor de `msg_ptr` con el que el puente sabe que un entero se ha desbordado.
 const OVERFLOW_MSG: u32 = u32::MAX;
+
+/// Otros avisos con explicación propia en `TRAP_BRIDGE`.
+const INDEX_MSG: u32 = -3i32 as u32;
+/// No detiene nada: guarda el índice y la lista (en `line` y `col`) para el aviso siguiente.
+const NOTE_MSG: i32 = -4;
+const DIV_ZERO_MSG: u32 = -5i32 as u32;
+const OVERFLOW64_MSG: u32 = -6i32 as u32;
+const FLOAT_INT_MSG: u32 = -7i32 as u32;
+const FLOAT_I64_MSG: u32 = -8i32 as u32;
+
+/// Tercer dato de `__rt_trap`: la columna en los 16 bits bajos y el archivo en los altos.
+pub fn trap_place(span: crate::span::Span) -> i32 {
+    let file = if span.line == 0 { 0 } else { span.file_id.min(0xFFFF) };
+    (span.col.min(0xFFFF) | (file << 16)) as i32
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -1271,14 +1286,14 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    fn emit_trap(&mut self, msg_ptr: u32, line: u32, col: u32) {
+    fn emit_trap(&mut self, msg_ptr: u32, span: crate::span::Span) {
         if let Some(trap_idx) = self.layout.trap_import_idx {
             self.code.push(0x41);
             write_i32(self.code, msg_ptr as i32);
             self.code.push(0x41);
-            write_i32(self.code, line as i32);
+            write_i32(self.code, span.line as i32);
             self.code.push(0x41);
-            write_i32(self.code, col as i32);
+            write_i32(self.code, trap_place(span));
             self.code.push(0x10);
             write_u32(self.code, trap_idx);
         }
@@ -1295,15 +1310,27 @@ impl<'a> FuncEmitter<'a> {
         write_u32(self.code, 2);
         write_u32(self.code, 0);
         self.code.push(0x4F); // i32.ge_u
-        self.emit_trap_if(0, span.line, span.col);
+        self.code.extend_from_slice(&[0x04, 0x40]);
+        self.control_stack.push(ControlFrame::If);
+        if let Some(trap_idx) = self.layout.trap_import_idx {
+            self.code.push(0x41);
+            write_i32(self.code, NOTE_MSG);
+            self.local_op(0x20, idx_loc);
+            self.local_op(0x20, list_loc);
+            self.code.push(0x10);
+            write_u32(self.code, trap_idx);
+        }
+        self.emit_trap(INDEX_MSG, span);
+        self.code.push(0x0B);
+        self.control_stack.pop();
     }
 
     /// Consume la condición de la pila y se detiene si es cierta.
-    fn emit_trap_if(&mut self, msg_ptr: u32, line: u32, col: u32) {
+    fn emit_trap_if(&mut self, msg_ptr: u32, span: crate::span::Span) {
         self.code.push(0x04);
         self.code.push(0x40);
         self.control_stack.push(ControlFrame::If);
-        self.emit_trap(msg_ptr, line, col);
+        self.emit_trap(msg_ptr, span);
         self.code.push(0x0B);
         self.control_stack.pop();
     }
@@ -1320,7 +1347,7 @@ impl<'a> FuncEmitter<'a> {
         self.local_op(0x20, wide);
         // i32.wrap_i64, i64.extend_i32_s, i64.ne
         self.code.extend_from_slice(&[0xA7, 0xAC, 0x52]);
-        self.emit_trap_if(OVERFLOW_MSG, span.line, span.col);
+        self.emit_trap_if(OVERFLOW_MSG, span);
         self.local_op(0x20, wide);
         self.code.push(0xA7);
     }
@@ -1389,8 +1416,68 @@ impl<'a> FuncEmitter<'a> {
             self.local_op(0x20, b);
             self.code.extend_from_slice(&[0x85, 0x83, 0x42, 0x00, 0x53]);
         }
-        self.emit_trap_if(OVERFLOW_MSG, span.line, span.col);
+        self.emit_trap_if(OVERFLOW64_MSG, span);
         self.local_op(0x20, r);
+    }
+
+    /// `/` y `%` de enteros con su explicación. Sin puente no hay a quién dársela y basta con
+    /// que WebAssembly se detenga por sí solo.
+    fn emit_checked_div(&mut self, op: BinaryOp, ty: &Type, lhs: &TypedExpr, rhs: &TypedExpr, span: crate::span::Span) {
+        let wide = *ty == Type::I64;
+        let (a, b) = (self.alloc_scratch(ty.clone()), self.alloc_scratch(ty.clone()));
+        self.emit_expr(lhs);
+        self.local_op(0x21, a);
+        self.emit_expr(rhs);
+        self.local_op(0x22, b);
+        self.code.push(if wide { 0x50 } else { 0x45 }); // eqz
+        self.emit_trap_if(DIV_ZERO_MSG, span);
+        if op == BinaryOp::Div {
+            // El menor entero entre -1 no cabe.
+            self.local_op(0x20, a);
+            emit_int_eq(self.code, if wide { i64::MIN } else { i64::from(i32::MIN) }, ty);
+            self.local_op(0x20, b);
+            emit_int_eq(self.code, -1, ty);
+            self.code.push(0x71); // i32.and
+            self.emit_trap_if(if wide { OVERFLOW64_MSG } else { OVERFLOW_MSG }, span);
+        }
+        self.local_op(0x20, a);
+        self.local_op(0x20, b);
+        self.emit_binary_opcode(op, ty);
+    }
+
+    /// Consume un decimal y se detiene si, sin su parte fraccionaria, no cabe en `to`. Lo deja en la pila.
+    fn emit_float_range(&mut self, from: &Type, to: &Type, span: crate::span::Span) {
+        let x = self.alloc_scratch(from.clone());
+        self.local_op(0x21, x);
+        // `lo < x` (o `<=` si `lo` ya es el menor entero) y `x < hi`. Con `NaN` ninguna se cumple.
+        let (lo, hi, closed) = match (from, to) {
+            (Type::F64, Type::I32) => (-2147483649.0, 2147483648.0, false),
+            (_, Type::I32) => (-2147483648.0, 2147483648.0, true),
+            _ => (-9223372036854775808.0, 9223372036854775808.0, true),
+        };
+        let double = *from == Type::F64;
+        for (limit, op) in [(lo, if closed { 4 } else { 2 }), (hi, 1)] {
+            self.local_op(0x20, x);
+            if double {
+                self.code.push(0x44);
+                write_f64(self.code, limit);
+            } else {
+                self.code.push(0x43);
+                write_f32(self.code, limit as f32);
+            }
+            // lt = 1, gt = 2, ge = 4 a partir de `eq`
+            self.code.push(match (double, op) {
+                (true, 1) => 0x63,
+                (true, 2) => 0x64,
+                (true, _) => 0x66,
+                (false, 1) => 0x5D,
+                (false, 2) => 0x5E,
+                (false, _) => 0x60,
+            });
+        }
+        self.code.extend_from_slice(&[0x71, 0x45]); // and, eqz
+        self.emit_trap_if(if *to == Type::I64 { FLOAT_I64_MSG } else { FLOAT_INT_MSG }, span);
+        self.local_op(0x20, x);
     }
 
     fn emit_expr(&mut self, expr: &TypedExpr) {
@@ -1487,6 +1574,10 @@ impl<'a> FuncEmitter<'a> {
                     self.emit_checked_arith(*op, operand_ty, Some(lhs), rhs, expr.span);
                     return;
                 }
+                if self.layout.trap_import_idx.is_some() && checked_div(*op, operand_ty, rhs) {
+                    self.emit_checked_div(*op, operand_ty, lhs, rhs, expr.span);
+                    return;
+                }
                 self.emit_expr(lhs);
                 self.emit_expr(rhs);
                 self.emit_binary_opcode(*op, operand_ty);
@@ -1515,6 +1606,9 @@ impl<'a> FuncEmitter<'a> {
                 if (from, to) == (&Type::I64, &Type::I32) {
                     self.emit_narrow(expr.span);
                 } else {
+                    if self.layout.trap_import_idx.is_some() && checked_cast(from, to) {
+                        self.emit_float_range(from, to, expr.span);
+                    }
                     self.emit_cast_opcode(from, to);
                 }
             }
@@ -1723,15 +1817,14 @@ impl<'a> FuncEmitter<'a> {
             TypedExprKind::Assert {
                 cond,
                 msg_ptr,
-                line,
-                col,
+                ..
             } => {
                 self.emit_expr(cond);
                 self.code.push(0x45); // i32.eqz
-                self.emit_trap_if(*msg_ptr, *line, *col);
+                self.emit_trap_if(*msg_ptr, expr.span);
             }
-            TypedExprKind::Panic { msg_ptr, line, col } => {
-                self.emit_trap(*msg_ptr, *line, *col);
+            TypedExprKind::Panic { msg_ptr, .. } => {
+                self.emit_trap(*msg_ptr, expr.span);
             }
             TypedExprKind::If {
                 cond,
