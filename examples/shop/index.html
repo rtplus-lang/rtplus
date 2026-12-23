@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rt+ Shop — Tienda SPA en WebAssembly</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b1120; color: #f8fafc; font-family: system-ui, sans-serif; }
+      #shop-root { width: min(680px, 94vw); background: #1e293b; padding: 1.5rem; border-radius: 14px; }
+      .nav { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
+      .card { background: #0f172a; padding: 1rem; border-radius: 10px; display: grid; gap: 0.5rem; }
+      input.search { width: 100%; box-sizing: border-box; padding: 0.6rem; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; }
+      button { padding: 0.5rem 0.8rem; border: 0; border-radius: 8px; background: #334155; color: #f8fafc; cursor: pointer; font-weight: 600; }
+      button.primary { background: #38bdf8; color: #082f49; }
+      button.danger { background: #ef4444; color: #fff; }
+      ul.cart-list { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
+      li.cart-row { display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 0.6rem 0.8rem; border-radius: 8px; }
+    </style>
+  </head>
+  <body>
+    <div id="shop-root"></div>
+    <script type="module">
+      import { loadRtModule } from "./dist/shop.mjs";
+      const mod = await loadRtModule("./dist/shop.wasm");
+      mod.exports.init();
+    </script>
+  </body>
+</html>

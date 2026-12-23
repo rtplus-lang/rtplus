@@ -1,0 +1,15 @@
+/target
+node_modules/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/settings.local.json
+
+# Editor y sistema
+.DS_Store
+*.swp
+*~

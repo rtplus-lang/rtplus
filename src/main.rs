@@ -1,0 +1,551 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::time::Duration;
+
+use rtplus::project::{ProjectConfig, TestOptions};
+use rtplus::{CompileOptions, Target};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn print_help() {
+    println!(
+        "rtplus {} — Compilador rt+ (Rufus y Tito Mejorado) a WebAssembly
+
+USO:
+  rtplus <comando> [archivo.rt] [opciones]
+
+COMANDOS:
+  lex <archivo.rt>           Muestra los tokens léxicos con línea y columna
+  parse <archivo.rt>         Muestra el AST parseado
+  check <archivo.rt>         Verifica sintaxis y tipos sin emitir binarios
+  emit-wat <archivo.rt>      Genera código textual WebAssembly (.wat)
+  build <archivo.rt>         Compila a .wasm (y opcionalmente .wat, .mjs, .map)
+  stats <archivo.rt>         Muestra estadísticas de tamaño, DCE y subsistemas
+  fmt <archivo.rt> [--write] Formatea código fuente rt+
+  dev [archivo.rt]           Inicia servidor local con recarga automática (SSE)
+  new <nombre>               Crea un proyecto nuevo con rt.toml (--template app|lib)
+  test [ruta]                Ejecuta bloques 'test \"...\" {{ ... }}' en Node.js/V8
+  prerender [archivo.rt]     Pre-renderiza SSR una app a HTML estático vía Node.js
+  lsp                        Inicia el servidor Language Server Protocol (stdio)
+
+OPCIONES DE COMPILACIÓN (build):
+  -o <ruta>                  Archivo de salida exacto
+  --out-dir <dir>            Directorio de salida
+  --wat                      Emitir también <modulo>.wat
+  --js                       Emitir también el micro-puente <modulo>.mjs
+  --dts                      Emitir también definiciones TypeScript <modulo>.d.mts
+  --release                  Omite sección 'name', traps debug y usa JS mínimo
+  --no-dce                   Desactiva Dead Code Elimination
+  --no-tail-calls            No emitir return_call (para navegadores antiguos)
+  --source-map               Emite Source Map v3 (<modulo>.wasm.map)
+  --target wasm|wasm-gc      Elige backend WebAssembly 1.0 o WasmGC
+                             (también en emit-wat, test y prerender)
+  --port <num>               Puerto para 'dev' (por defecto 8080)
+  --timeout <segundos>       Tiempo máximo de cada bloque en 'test' (por defecto 30)
+  -h, --help                 Mostrar esta ayuda
+  -V, --version              Mostrar la versión",
+        VERSION
+    );
+}
+
+/// Opciones cuyo siguiente argumento es un valor y no el archivo de entrada.
+const VALUE_OPTIONS: &[&str] = &[
+    "-o",
+    "--out-dir",
+    "--target",
+    "--port",
+    "--entry",
+    "--root",
+    "--route",
+    "--template",
+    "--timeout",
+];
+
+/// Opciones de cada comando que se lee con `check_args`; `None` si el comando no existe.
+fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
+    Some(match cmd {
+        "lex" | "parse" | "check" | "stats" => &[],
+        "fmt" => &["--write"],
+        "emit-wat" => &["-o", "--target"],
+        "dev" => &["--port", "--out-dir"],
+        "test" => &["--target", "--timeout"],
+        "prerender" => &["--entry", "--root", "--route", "--template", "-o", "--target"],
+        "build" => &[
+            "-o",
+            "--out-dir",
+            "--wat",
+            "--js",
+            "--dts",
+            "--release",
+            "--no-dce",
+            "--no-tail-calls",
+            "--source-map",
+            "--target",
+        ],
+        _ => return None,
+    })
+}
+
+/// Comprueba las opciones y devuelve el archivo o carpeta de entrada, si lo hay.
+fn check_args(cmd: &str, args: &[String]) -> Option<String> {
+    let Some(known) = known_options(cmd) else {
+        fail(format!(
+            "comando desconocido '{}'\nUsa 'rtplus --help' para ver los comandos.",
+            cmd
+        ));
+    };
+    let mut input = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg.starts_with('-') {
+            if !known.contains(&arg.as_str()) {
+                fail(format!("opción desconocida '{}' en '{}'", arg, cmd));
+            }
+            if VALUE_OPTIONS.contains(&arg.as_str()) && args.next().is_none() {
+                fail(format!("falta el valor de '{}'", arg));
+            }
+        } else if input.is_none() {
+            input = Some(arg.clone());
+        } else {
+            fail(format!("argumento inesperado '{}'", arg));
+        }
+    }
+    input
+}
+
+/// Valor de una opción ya comprobada con `check_args`; si se repite vale la última.
+fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    let mut found = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if VALUE_OPTIONS.contains(&arg.as_str()) {
+            let value = args.next();
+            if arg == name {
+                found = value.map(String::as_str);
+            }
+        }
+    }
+    found
+}
+
+fn target_option(args: &[String]) -> Target {
+    match option(args, "--target") {
+        None | Some("wasm") => Target::Wasm,
+        Some("wasm-gc") => Target::WasmGc,
+        Some(other) => fail(format!("target desconocido '{}': usa 'wasm' o 'wasm-gc'", other)),
+    }
+}
+
+fn fail(message: impl std::fmt::Display) -> ! {
+    eprintln!("error: {}", message);
+    process::exit(1);
+}
+
+fn read_input(path: &str) -> String {
+    match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: no se pudo leer '{}': {}", path, e);
+            process::exit(1);
+        }
+    }
+}
+
+fn write_output(path: &Path, data: &[u8]) {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                eprintln!(
+                    "error: no se pudo crear el directorio '{}': {}",
+                    parent.display(),
+                    e
+                );
+                process::exit(1);
+            }
+        }
+    }
+    if let Err(e) = fs::write(path, data) {
+        eprintln!("error: no se pudo escribir '{}': {}", path.display(), e);
+        process::exit(1);
+    }
+}
+
+fn main() {
+    rtplus::with_deep_stack(run);
+}
+
+fn run() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
+        print_help();
+        return;
+    }
+    if matches!(args[0].as_str(), "-V" | "--version") {
+        println!("rtplus {}", VERSION);
+        return;
+    }
+
+    let cmd = args[0].as_str();
+    if cmd == "lsp" {
+        rtplus::lsp::run_stdio_lsp();
+        return;
+    }
+
+    let rest = &args[1..];
+    if cmd == "new" {
+        let mut name_arg: Option<String> = None;
+        let mut template = "app".to_string();
+        let mut i = 0;
+        while i < rest.len() {
+            match rest[i].as_str() {
+                "--template" => {
+                    i += 1;
+                    if let Some(t) = rest.get(i) {
+                        template = t.clone();
+                    }
+                }
+                arg if !arg.starts_with('-') && name_arg.is_none() => {
+                    name_arg = Some(arg.to_string());
+                }
+                other => {
+                    eprintln!("error: argumento inesperado '{}'", other);
+                    process::exit(1);
+                }
+            }
+            i += 1;
+        }
+        let Some(proj_name) = name_arg else {
+            eprintln!("error: falta el nombre del proyecto\nUso: rtplus new <nombre> [--template app|lib]");
+            process::exit(1);
+        };
+        match rtplus::project::create_new_project(Path::new("."), &proj_name, &template) {
+            Ok(dir) => {
+                println!("Proyecto creado en {}", dir.display());
+                return;
+            }
+            Err(e) => {
+                eprintln!("error: {}", e);
+                process::exit(1);
+            }
+        }
+    }
+
+    let positional = check_args(cmd, rest);
+    if cmd == "test" {
+        let mut opts = TestOptions {
+            target: target_option(rest),
+            ..TestOptions::default()
+        };
+        if let Some(raw) = option(rest, "--timeout") {
+            opts.timeout = raw
+                .parse()
+                .ok()
+                .filter(|s| *s > 0.0)
+                .and_then(|s| Duration::try_from_secs_f64(s).ok())
+                .unwrap_or_else(|| fail(format!("tiempo inválido '{}' en --timeout", raw)));
+        }
+        match rtplus::project::run_tests(positional.as_deref().map(Path::new), &opts) {
+            Ok(sum) => {
+                print!("Resumen: {} pasaron, {} fallaron", sum.passed, sum.failed);
+                if sum.broken > 0 {
+                    print!(", {} archivo(s) con errores", sum.broken);
+                }
+                println!();
+                if sum.failed + sum.broken > 0 {
+                    process::exit(1);
+                }
+                return;
+            }
+            Err(e) => fail(e),
+        }
+    }
+
+    let uses_project = matches!(cmd, "check" | "build" | "dev" | "stats" | "emit-wat" | "prerender");
+    // Sin archivo, el que diga el `rt.toml` de esta carpeta.
+    let owned_input = positional.or_else(|| {
+        if !uses_project {
+            return None;
+        }
+        let cfg = ProjectConfig::load(Path::new("")).unwrap_or_else(|e| fail(e));
+        cfg.map(|(c, _)| c.entry)
+    });
+    let Some(ref input_path_str) = owned_input else {
+        fail("falta el archivo de entrada .rt\nUsa 'rtplus --help' para más información.");
+    };
+    let input_path = input_path_str.as_str();
+    // La configuración es la del proyecto que contiene el archivo de entrada.
+    let project = if uses_project {
+        ProjectConfig::for_entry(Path::new(input_path)).unwrap_or_else(|e| fail(e))
+    } else {
+        None
+    };
+    let project_out_dir = project.as_ref().map(|(c, root)| root.join(&c.out_dir));
+
+    match cmd {
+        "lex" => {
+            let src = read_input(input_path);
+            match rtplus::lex_source(input_path, &src) {
+                Ok(tokens) => {
+                    for tok in tokens {
+                        println!("{}:{}: {:?}", tok.span.line, tok.span.col, tok.kind);
+                    }
+                }
+                Err(e) => {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "parse" => {
+            let src = read_input(input_path);
+            match rtplus::parse_source(input_path, &src) {
+                Ok(prog) => println!("{:#?}", prog),
+                Err(e) => {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "check" => {
+            let mut diags = rtplus::diagnostic::Diagnostics::new();
+            let (prog, sources) = rtplus::loader::load_program_from_file(Path::new(input_path), &mut diags);
+            if diags.has_errors() {
+                eprint!("{}", diags.render_all_files(&sources));
+                process::exit(1);
+            }
+            // Los bloques `test` también se comprueban, pero no cuentan en el resumen.
+            rtplus::sema::check_with_tests(&prog, true, &mut diags);
+            if diags.has_errors() {
+                eprint!("{}", diags.render_all_files(&sources));
+                process::exit(1);
+            }
+            let tmod = rtplus::sema::check(&prog, &mut diags);
+            println!(
+                "OK: módulo '{}' ({} funciones, {} structs, {} enums, {} globales, {} imports, {} exports)",
+                tmod.name,
+                tmod.funcs.len(),
+                tmod.structs.len(),
+                tmod.enums.len(),
+                tmod.globals.len(),
+                tmod.imports.len(),
+                tmod.exports.len()
+            );
+        }
+        "fmt" => {
+            let src = read_input(input_path);
+            let write_in_place = rest.iter().any(|a| a == "--write");
+            match rtplus::format_source(input_path, &src) {
+                Ok(formatted) => {
+                    if write_in_place {
+                        write_output(Path::new(input_path), formatted.as_bytes());
+                        println!("Formateado {}", input_path);
+                    } else {
+                        print!("{}", formatted);
+                    }
+                }
+                Err(e) => {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "stats" => {
+            let debug_out = match rtplus::compile_file_with_options(
+                Path::new(input_path),
+                &CompileOptions::default(),
+            ) {
+                Ok(o) => o,
+                Err(e) => {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+            };
+            let rel_opts = CompileOptions {
+                release: true,
+                ..CompileOptions::default()
+            };
+            let rel_out = rtplus::compile_file_with_options(Path::new(input_path), &rel_opts)
+                .expect("release build");
+
+            println!("=== rt+ stats: {} ===", debug_out.module_name);
+            println!(
+                "Funciones:   {} antes DCE -> {} vivas ({} expresiones plegadas, {} llamadas inlined)",
+                debug_out.stats.opt.funcs_before,
+                debug_out.stats.opt.funcs_after,
+                debug_out.stats.opt.folded_exprs,
+                debug_out.stats.opt.inlined_calls
+            );
+            println!(
+                "WASM debug:  {} bytes | release: {} bytes",
+                debug_out.stats.wasm_bytes, rel_out.stats.wasm_bytes
+            );
+            println!(
+                "JS debug:    {} bytes | release: {} bytes",
+                debug_out.stats.js_bytes, rel_out.stats.js_bytes
+            );
+            println!("StringPool:  {} bytes", debug_out.stats.string_pool_bytes);
+            println!(
+                "Subsistemas: arena={}, str_concat={}, str_eq={}, cmd_buf={}, trap={}",
+                debug_out.stats.needs.arena,
+                debug_out.stats.needs.str_concat,
+                debug_out.stats.needs.str_eq,
+                debug_out.stats.needs.cmd_buf,
+                debug_out.stats.needs.trap
+            );
+        }
+        "emit-wat" => {
+            let out_file = option(rest, "-o").map(PathBuf::from);
+            let opts = CompileOptions {
+                target: target_option(rest),
+                ..CompileOptions::default()
+            };
+            match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
+                Ok(out) => {
+                    if let Some(path) = out_file {
+                        write_output(&path, out.wat_text.as_bytes());
+                        println!("Emitido {}", path.display());
+                    } else {
+                        print!("{}", out.wat_text);
+                    }
+                }
+                Err(e) => {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "dev" => {
+            let entry = Path::new(input_path);
+            let port = match option(rest, "--port") {
+                Some(raw) => raw
+                    .parse()
+                    .unwrap_or_else(|_| fail(format!("puerto inválido '{}' en --port", raw))),
+                None => project.as_ref().map_or(8080, |(c, _)| c.port),
+            };
+            let out_dir = option(rest, "--out-dir").map(PathBuf::from).or(project_out_dir);
+            let dist = out_dir.unwrap_or_else(|| {
+                entry
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."))
+                    .join("dist")
+            });
+            if let Err(e) = rtplus::dev_server::serve_dev(entry, &dist, port, project.as_ref().map_or(&[], |(c, _)| &c.proxy)) {
+                eprintln!("error: {}", e);
+                process::exit(1);
+            }
+        }
+        "prerender" => {
+            let mut opts = rtplus::prerender::PrerenderOptions {
+                target: target_option(rest),
+                ..Default::default()
+            };
+            if let Some(v) = option(rest, "--entry") {
+                opts.entry_fn = v.to_string();
+            }
+            if let Some(v) = option(rest, "--root") {
+                opts.root_selector = v.to_string();
+            }
+            if let Some(v) = option(rest, "--route") {
+                opts.route = v.to_string();
+            }
+            let template_path = option(rest, "--template").map(PathBuf::from);
+            let out_file = option(rest, "-o").map(PathBuf::from);
+            match rtplus::prerender::prerender_file(Path::new(input_path), &opts) {
+                Ok(rendered) => {
+                    let final_html = if let Some(tp) = template_path {
+                        let tpl = read_input(&tp.to_string_lossy());
+                        rtplus::prerender::inject_into_template(
+                            &tpl,
+                            &opts.root_selector,
+                            &rendered,
+                        )
+                    } else {
+                        rendered
+                    };
+                    if let Some(op) = out_file {
+                        write_output(&op, final_html.as_bytes());
+                        println!("SSR:  {}", op.display());
+                    } else {
+                        println!("{}", final_html);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        "build" => {
+            let out_file = option(rest, "-o").map(PathBuf::from);
+            let flag = |name: &str| rest.iter().any(|a| a == name);
+            let opts = CompileOptions {
+                release: flag("--release") || project.as_ref().is_some_and(|(c, _)| c.release),
+                dce: !flag("--no-dce"),
+                tail_calls: !flag("--no-tail-calls"),
+                source_map: flag("--source-map"),
+                target: target_option(rest),
+                ..CompileOptions::default()
+            };
+            let (emit_wat, emit_js, emit_dts) = (flag("--wat"), flag("--js"), flag("--dts"));
+
+            match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
+                Ok(out) => {
+                    let parent_of = |p: &Path| {
+                        p.parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .map(Path::to_path_buf)
+                    };
+                    let base_dir = option(rest, "--out-dir")
+                        .map(PathBuf::from)
+                        .or_else(|| out_file.as_deref().and_then(parent_of))
+                        .or(project_out_dir)
+                        .or_else(|| parent_of(Path::new(input_path)))
+                        .unwrap_or_else(|| PathBuf::from("."));
+
+                    let stem = Path::new(input_path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&out.module_name);
+
+                    let wasm_path = out_file
+                        .unwrap_or_else(|| base_dir.join(format!("{}.wasm", stem)));
+                    write_output(&wasm_path, &out.wasm_bytes);
+                    println!(
+                        "WASM: {} ({} bytes)",
+                        wasm_path.display(),
+                        out.wasm_bytes.len()
+                    );
+
+                    if emit_wat {
+                        let wat_path = base_dir.join(format!("{}.wat", stem));
+                        write_output(&wat_path, out.wat_text.as_bytes());
+                        println!("WAT:  {}", wat_path.display());
+                    }
+                    if emit_js {
+                        let js_path = base_dir.join(format!("{}.mjs", stem));
+                        write_output(&js_path, out.js_bridge.as_bytes());
+                        println!("JS:   {}", js_path.display());
+                    }
+                    if emit_dts {
+                        let dts_path = base_dir.join(format!("{}.d.mts", stem));
+                        write_output(&dts_path, out.dts_text.as_bytes());
+                        println!("DTS:  {}", dts_path.display());
+                    }
+                    if let Some(sm) = &out.source_map {
+                        let map_path = base_dir.join(format!("{}.wasm.map", stem));
+                        write_output(&map_path, sm.as_bytes());
+                        println!("MAP:  {}", map_path.display());
+                    }
+                }
+                Err(e) => {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        _ => unreachable!("check_args rechaza los comandos desconocidos"),
+    }
+}

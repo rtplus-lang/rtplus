@@ -1,0 +1,200 @@
+# 5. Comandos
+
+`rtplus --help` muestra la lista completa. Aquí están los que usarás a diario.
+
+## El archivo `rt.toml`
+
+Un proyecto creado con `rtplus new` incluye este archivo:
+
+```toml
+[package]
+name = "mi_app"
+version = "0.1.0"
+template = "app"
+
+[build]
+entry = "src/main.rt"
+out_dir = "dist"
+port = 8080
+release = false
+```
+
+Con él, los comandos que se ejecutan desde la carpeta del proyecto no necesitan que indiques el archivo `.rt`. Es opcional: sin `rt.toml`, pasa la ruta en cada comando.
+
+Si compilas un archivo del proyecto desde otra carpeta, `build` también usa su `rt.toml`, y `out_dir` cuenta desde la carpeta del proyecto. Un `rt.toml` con errores detiene el comando.
+
+## `rtplus new`
+
+Crea un proyecto en una carpeta nueva.
+
+```bash
+rtplus new mi_app
+```
+
+```bash
+rtplus new mi_lib --template lib
+```
+
+`app` (por defecto) crea una página web. `lib` crea funciones para usar desde otros archivos RT+. Falla si la carpeta ya existe.
+
+## `rtplus dev`
+
+Compila, sirve la aplicación y recarga el navegador cuando cambias un `.rt` o un archivo de la página, como `.html`, `.css`, `.js` o una imagen. También vigila los `.rt` que importas desde otras carpetas.
+
+```bash
+rtplus dev tareas/app.rt --port 3000
+```
+
+| Opción | Por defecto |
+|---|---|
+| `--port <número>` | El de `rt.toml`, o 8080 |
+| `--out-dir <carpeta>` | La de `rt.toml`, o `dist` junto al archivo |
+
+Si hay un error de compilación, aparece en la terminal y el navegador sigue con la última versión correcta. Las rutas sin extensión, como `/productos`, devuelven `index.html`. Solo acepta conexiones de tu propio equipo: es para desarrollo, no para publicar.
+
+### Conectar con tu API
+
+`rtplus dev` puede enviar a tu servidor las peticiones que empiecen por una ruta. Así la página y la API comparten dirección y no hace falta configurar CORS. Añade esto a `rt.toml` y reinicia el comando:
+
+```toml
+[dev]
+proxy = { "/api" = "http://127.0.0.1:3000" }
+```
+
+Con ese ejemplo, `http_get("/api/usuarios", ...)` llega a `http://127.0.0.1:3000/api/usuarios`. La ruta completa se conserva.
+
+Si tienes varios servidores, escribe uno por línea. Gana la ruta más larga:
+
+```toml
+[dev.proxy]
+"/api" = "http://127.0.0.1:3000"
+"/api/pagos" = "http://127.0.0.1:4000"
+```
+
+- El destino debe empezar por `http://`. No admite `https://`.
+- También pasan los WebSocket y las respuestas que llegan poco a poco.
+- Si tu servidor está apagado, la petición recibe un error 502 y la terminal lo explica.
+- Solo funciona en `rtplus dev`. Al publicar, configura lo mismo en tu servidor web.
+- Las rutas `/api` sin proxy responden 404.
+
+## `rtplus build`
+
+Genera los archivos para publicar.
+
+```bash
+rtplus build tareas/app.rt --out-dir tareas/dist --js --release
+```
+
+| Opción | Efecto |
+|---|---|
+| `--js` | Genera el puente `.mjs`. **Lo necesitas para la web** |
+| `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
+| `--release` | Archivos más pequeños y sin comprobaciones de depuración |
+| `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
+| `--source-map` | Mapa para depurar en el navegador |
+| `--wat` | El mismo programa como texto WebAssembly, para leerlo |
+| `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
+| `--target wasm-gc` | Usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
+
+`--release` quita las comprobaciones de `assert` y de los índices de listas. Prueba siempre antes sin esa opción. Consulta [Diferencias con `--release`](06-problemas-y-limites.md#diferencias-con---release).
+
+### Llamar a tus funciones desde JavaScript
+
+Los números se pasan tal cual. Los textos se guardan en la memoria del programa: usa `writeStr` para enviarlos y `readStr` para leerlos.
+
+```js
+const m = await loadRtModule("./dist/app.wasm");
+const saludo = m.readStr(m.exports.saludar(m.writeStr("Ana")));
+```
+
+`writeStr` existe si alguna función con `export` recibe un `str`, o si el programa usa funciones de la biblioteca que reciben texto del navegador.
+
+## `rtplus test`
+
+Ejecuta los bloques `test "nombre" { ... }`. Necesita Node.js.
+
+```bash
+rtplus test
+```
+
+```bash
+rtplus test tareas/app.rt
+```
+
+Un test falla cuando un `assert` no se cumple o se llega a un `panic`:
+
+```rust
+module pruebas
+
+fn doble(n: int) -> int {
+    n * 2
+}
+
+test "el doble de 21" {
+    assert(doble(21) == 42, "debe dar 42")
+}
+
+test "este falla a propósito" {
+    assert(2 + 2 == 5, "2 + 2 no es 5")
+}
+```
+
+```text
+  PASS el doble de 21
+  FAIL este falla a propósito: 2 + 2 no es 5 (línea 12:5)
+Resumen: 1 pasaron, 1 fallaron
+```
+
+| Opción | Por defecto |
+|---|---|
+| `--timeout <segundos>` | 30. Un test que tarda más falla y se sigue con el siguiente |
+| `--target wasm-gc` | `wasm`. Ejecuta los tests en ese modo |
+
+Un archivo que no compila se muestra como error y no impide probar los demás.
+
+Sin ruta, usa la entrada de `rt.toml` y los archivos que esta importe; si no hay `rt.toml`, busca todos los `.rt` de la carpeta. El comando termina con código 1 si algo falla, así que sirve en integración continua.
+
+En los tests no hay página ni red: las funciones del navegador no hacen nada y devuelven cero o texto vacío. Úsalos para la lógica y prueba la interfaz en el navegador.
+
+## `rtplus prerender`
+
+Ejecuta la aplicación en Node.js y guarda el HTML inicial, para que la página tenga contenido antes de cargar el programa.
+
+```bash
+rtplus prerender tareas/app.rt --template tareas/index.html -o publico/index.html
+```
+
+| Opción | Por defecto |
+|---|---|
+| `--entry <función>` | `init` |
+| `--root <selector>` | `#app`. Debe ser el mismo que usa tu `dom_query` |
+| `--route <ruta>` | `/` |
+| `--template <archivo.html>` | Sin plantilla, solo el contenido generado |
+| `-o <archivo.html>` | Sin ella, lo muestra en la terminal |
+
+Con plantilla, el contenido se coloca en `<!--rt-ssr-->` o, si no está, dentro del contenedor. Repite el comando con otra `--route` para cada página.
+
+**Vacía el contenedor antes del primer `render()`.** RT+ no reutiliza el HTML generado, y sin este paso la página mostraría todo dos veces:
+
+```rust
+    raiz = dom_query("#app")
+    dom_set_html("app", "")
+    render()
+```
+
+`prerender` no espera respuestas de red ni temporizadores, y `localStorage` está vacío.
+
+## Otros comandos
+
+| Comando | Efecto |
+|---|---|
+| `rtplus check [archivo.rt]` | Busca errores sin generar archivos, también en los bloques `test` |
+| `rtplus stats [archivo.rt]` | Tamaños y funciones eliminadas |
+| `rtplus fmt <archivo.rt>` | Muestra el código formateado |
+| `rtplus lsp` | Servidor para editores; hay configuración para VS Code y Emacs en [`editors/`](../../editors/) |
+
+Una opción mal escrita es un error en todos los comandos.
+
+`rtplus fmt <archivo.rt> --write` sobrescribe el archivo. El formateador ajusta la sangría y los espacios; conserva tus comentarios, paréntesis y saltos de línea.
+
+Siguiente: [Solución de problemas y límites conocidos](06-problemas-y-limites.md)

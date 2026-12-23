@@ -1,0 +1,121 @@
+# 1. Instalación y primer hola mundo
+
+## Qué necesitas
+
+- **Rust y Cargo**, versión 1.85 o posterior (edición 2024), para compilar `rtplus`.
+- **Node.js 22 o posterior**, para `rtplus test` y `rtplus prerender`. Los demás comandos no lo usan.
+- Un navegador actual.
+
+## Instalar `rtplus`
+
+Desde la carpeta del repositorio:
+
+```bash
+cargo install --path .
+```
+
+Cargo deja el ejecutable en `~/.cargo/bin`. Comprueba que tu terminal lo encuentra:
+
+```bash
+rtplus --version
+```
+
+Si prefieres no instalarlo, ejecuta `cargo run -- <comando>` dentro del repositorio en lugar de `rtplus <comando>`.
+
+## Hola mundo
+
+Una aplicación necesita dos archivos: el código (`app.rt`) y la página que lo carga (`index.html`). Crea una carpeta `hola` con los dos.
+
+**`hola/app.rt`**
+
+```rust
+module hola
+
+import "std/dom"
+
+mut clics: int = 0
+
+fn pintar() {
+    dom_set_text("saludo", "¡Hola desde RT+!")
+    dom_set_int("clics", clics)
+}
+
+export fn init() {
+    pintar()
+    let boton = dom_query("#boton")
+    dom_on_click_fn(boton, || {
+        clics = clics + 1
+        pintar()
+    })
+}
+```
+
+**`hola/index.html`**
+
+```html
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Hola RT+</title>
+</head>
+<body>
+  <h1 id="saludo">Cargando...</h1>
+  <p>Clics: <span id="clics"></span></p>
+  <button id="boton">Sumar</button>
+  <script type="module">
+    import { loadRtModule } from "./dist/app.mjs";
+    const { exports: app } = await loadRtModule("./dist/app.wasm");
+    app.init();
+  </script>
+</body>
+</html>
+```
+
+Arranca el servidor de desarrollo:
+
+```bash
+rtplus dev hola/app.rt
+```
+
+Abre <http://127.0.0.1:8080>. Verás el saludo y un contador que sube con cada clic. Cambia el texto de `app.rt` y guarda: la página se recarga sola.
+
+## Qué acaba de pasar
+
+- `import "std/dom"` trae las funciones para leer y cambiar la página.
+- `mut clics: int = 0` es una variable global que puede cambiar. Sin `mut` ni `let mut`, los valores son fijos.
+- `export fn init()` se puede llamar desde JavaScript. Las funciones sin `export` solo existen dentro de RT+.
+- `|| { ... }` es una función anónima. Aquí se ejecuta en cada clic.
+- `rtplus dev` compiló `app.rt` y dejó dos archivos en `hola/dist/`: `app.wasm`, el programa, y `app.mjs`, el puente que lo conecta con el navegador. Toman el nombre del archivo `.rt`.
+
+La página carga ambos con `loadRtModule` y llama a `init()`.
+
+## Crear un proyecto con `rtplus new`
+
+`rtplus new` genera una carpeta con configuración, código, página y un test:
+
+```bash
+rtplus new mi_app
+```
+
+```text
+mi_app/
+├── index.html
+├── rt.toml
+└── src/
+    └── main.rt
+```
+
+Entra en la carpeta y arráncalo. Como hay un `rt.toml`, no hace falta indicar el archivo:
+
+```bash
+cd mi_app
+```
+
+```bash
+rtplus dev
+```
+
+> **Nota.** La plantilla de `rtplus new` se está revisando mientras se escribe este manual, y su contenido puede cambiar. El tutorial crea los archivos a mano para no depender de ella.
+
+Siguiente: [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md)

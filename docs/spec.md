@@ -1,0 +1,162 @@
+# Especificación del Lenguaje `rt+` (Rufus y Tito Mejorado) — v0.2
+
+`rt+` es un lenguaje funcional tipado estáticamente, diseñado para ser tan claro y accesible como Python, con la disciplina funcional de Gleam/Elm y compilación directa a WebAssembly 1.0 (MVP) y WebAssembly GC sin dependencias externas.
+
+---
+
+## 1. Estructura Léxica
+
+- Comentarios: `// ...` y `/* ... */` anidados.
+- Palabras reservadas: `module`, `import`, `export`, `fn`, `struct`, `enum`, `match`, `const`, `mut`, `let`, `if`, `else`, `while`, `break`, `return`, `and`, `or`, `not`, `as`, `assert`, `panic`, `true`, `false`.
+- Operadores y delimitadores nuevos en v0.2: `[`, `]`, `=>`, `..`, `::`, `|>`, `->`.
+
+---
+
+## 2. Sistema de Tipos
+
+| Tipo `rt+` | Representación WASM 1.0 | Descripción |
+|---|---|---|
+| `int` / `i32` | `i32` | Entero 32 bits con signo |
+| `i64` | `i64` | Entero 64 bits con signo |
+| `f32`, `float` / `f64` | `f32`, `f64` | Coma flotante IEEE 754 |
+| `bool`, `str`, `void` | `i32` / vacío | Booleano, cadena `[u32 len][UTF-8]`, vacío |
+| `struct S { ... }` | `i32` (puntero en arena) o `ref` en WasmGC | Registro inmutable con spread `{ ..s, campo: val }` |
+| `enum E { ... }` | `i32` (puntero `[u32 tag][pad][campos...]`) | Tipo suma algebraico con payloads |
+| `Option<T>`, `Result<T, E>` | `i32` (tag + payload) | `Some(v)`, `None`, `Ok(v)`, `Err(e)` |
+| `[T]` | `i32` (`[u32 len][u32 cap][u32 data_ptr]`) | Lista dinámica con crecimiento 2x |
+| `fn(T1, T2) -> R` | `i32` (puntero a cierre `[table_idx][capturas...]`) | Funciones de primera clase y clausuras `|x: int| x + 1` |
+
+---
+
+## 3. Módulos Multi-archivo y Biblioteca Estándar
+
+- Importación de módulos locales: `import "./state.rt"` (resolución topológica con detección de ciclos).
+- Módulos virtuales integrados:
+  - `import "std/dom"`: `dom_query`, `dom_create`, `dom_create_in`, `dom_append`, `dom_remove`, `dom_set_text`, `dom_set_int`, `dom_on_click`, `dom_on_click_fn`, `dom_set_click_fn`, `dom_set_input_fn`, `dom_set_keydown_fn`, `dom_set_submit_fn`, `dom_clear_fn`, `dom_get_value`, `dom_set_value`, `dom_flush`.
+  - `import "std/ui"`: UI declarativa en WASM (`Attr`, `VNode`, `MountedNode`, `ui_attr`, `ui_el`, `ui_el_attrs`, `ui_leaf`, `ui_btn`, `ui_input`, `ui_form`, `ui_link`, `ui_keyed`, `ui_mount`, `ui_patch`, `ui_render`) con reconciliación sobre el Command Buffer (`cmd_remove_attr`, `cmd_set_prop_value`, `cmd_set_style`).
+  - `import "std/json"`: parser y serializador JSON puro en WASM (`Json`, `Json::Float`, `JsonEntry`, `json_parse`, `json_stringify`, `json_get`, `json_as_str`, `json_as_int`, `json_as_float`, `json_as_bool`).
+  - `import "std/map"`: diccionario `StrMap` (`map_new`, `map_set`, `map_get`, `map_has`, `map_remove`, `map_len`).
+  - `import "std/canvas"`: Canvas 2D (`canvas_get`, `canvas_clear`, `canvas_fill_style`, `canvas_fill_rect`, `canvas_fill_circle`, `canvas_stroke_line`, `canvas_fill_text`).
+  - `import "std/router"`: enrutado SPA por hash y History API (`router_get_hash`, `router_set_hash`, `router_on_change`, `router_get_path`, `router_push`, `router_on_popstate`, `router_query_param`).
+  - `import "std/http"`: `http_get`, `http_request`, `http_post_json`, `http_post_auth`, `storage_get`, `storage_set`, `timer_timeout`, `raf_request`.
+
+---
+
+## 4. Memoria Dinámica, Cadenas, Command Buffer y Depuración
+
+- **Bucles**: `while cond { ... }` y `for item in lista { ... }` (soporta `break`).
+- **Arenas (`pay-as-you-go`)**: `arena_mark()`, `arena_reset()`, doble arena (`arena_use_temp()`, `arena_use_main()`, `arena_reset_temp()`, `arena_used()`, `arena_temp_used()`), crecimiento automático vía `memory.grow`.
+- **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `int_to_str`, `float_to_str`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`.
+- **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`.
+- **Command Buffer DOM**: `cmd_begin()`, `cmd_set_text(h, s)`, `cmd_set_int(h, v)`, `cmd_set_html(h, s)`, `cmd_add_class(h, c)`, `cmd_remove_class(h, c)`, `cmd_set_attr(h, k, v)`, `cmd_clear(h)`, `cmd_create_append_text(p, tag, text, cls)`, `cmd_flush()`.
+- **Depuración y Optimización**:
+  - `assert(cond, "msg")` y `panic("msg")` con línea/columna en modo debug (`rt.__rt_trap`).
+  - Sección Custom `"name"` en modo debug; `--release` la omite y aplica tree-shaking estricto en `.mjs`.
+  - `--source-map` genera Source Map v3 (`<modulo>.wasm.map`).
+  - `--target wasm-gc` emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
+
+## Extensiones v0.5
+
+- **Diagnósticos y Source Maps multi-archivo**: `Span.file_id` identifica el archivo de origen; `Diagnostics::render_all_files` muestra la ruta y línea exacta del módulo importado, y Source Map v3 codifica `src_idx = file_id` en VLQ.
+- **Namespaces y visibilidad (`pub`)**: `import "./mod.rt" as alias` expone únicamente los símbolos marcados con `pub` (`pub fn`, `pub struct`, `pub enum`, `pub const`, `pub mut`) mediante `alias.simbolo`, `alias.Tipo { ... }` y `alias.Enum::Variante`. Los símbolos de un módulo importado solo con alias se renombran higiénicamente (`m<file_id>__<nombre>`). Cada archivo se carga una sola vez, aunque lo importen varios con alias distintos o sin alias, así que su estado y sus tipos son únicos. Entre módulos importados sin alias, un nombre repetido se renombra igual en todos menos en uno, y cada archivo resuelve primero lo suyo, luego lo `pub` y luego el import más directo; usar un nombre que sigue siendo ambiguo es un error, y dos `export` iguales también. Un alias solo existe en el archivo que lo declara; usar el mismo para dos módulos en un archivo es un error.
+- **Ergonomía**:
+  - `continue` en bucles `while` y `for..in`.
+  - Interpolación de cadenas `"hola ${expr}"` (con escape `\${`).
+  - Tuplas `(A, B)`, acceso posicional `.0`/`.1` y desestructuración `let (a, b) = expr`.
+  - Patrones `match` anidados (`Some(Boxed::Val(42))`) con evaluación cortocircuitada en WASM.
+- **Genéricos monomorfizados y `std/list`**: `struct S<T>`, `enum E<T>` y `fn f<T>(...)` se monomorfizan por cada combinación concreta de tipos. `import "std/list"` provee `list_map`, `list_filter`, `list_fold`, `list_any`, `list_find` y `list_reverse`.
+- **Inferencia de retorno en lambdas**: una lambda sin `->` toma el tipo que espera su contexto; si ese tipo depende de un parámetro genérico sin deducir, lo fija su primer `return` o su cuerpo. Un cuerpo que no coincide con el retorno es un error.
+- **Exhaustividad de `match`**: se comprueba por columnas de patrones, también en patrones anidados y con varios campos.
+- **`nombre < a, b > (c)`**: con espacios a ambos lados de `<` y solo nombres dentro se lee como comparación, salvo que `nombre` sea un genérico del mismo archivo.
+- **Textos desde JavaScript**: si una función exportada recibe `str`, el módulo exporta `__rt_alloc_str` y `loadRtModule` devuelve `writeStr(texto)`.
+- **Sistema de proyectos y tests nativos**: manifiesto `rt.toml`, `rtplus new <nombre> [--template app|lib]` y `rtplus test [ruta] [--timeout s] [--target t]` que ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js/V8 (omitidos en builds de producción; `check` y el LSP sí los revisan).
+
+## `std/app`: modelo, update, vista
+
+`import "std/app"` (incluye `std/ui`) provee:
+
+- `app_run<M, G>(selector: str, init: M, update: fn(M, G) -> M, view: fn(M, fn(G)) -> VNode) -> fn(G)`
+- `app_run_fx<M, G>(selector, init, update, view, effect: fn(M, G, fn(G))) -> fn(G)`
+
+`M` es el modelo y `G` el mensaje. Cada `send(msg)` llama a `update`, dibuja con `view` y después ejecuta `effect` con el modelo nuevo. El runtime guarda el estado, así que la app no necesita globales `mut`. La inmutabilidad del modelo es una convención: el compilador todavía permite `push` o `set_at` sobre sus listas.
+
+## Ámbito de nombres
+
+Un nombre local (parámetro, `let`, variable de `for`, patrón de `match` o parámetro de lambda) oculta al símbolo global o del módulo con el mismo nombre, y a un alias de `import`. Excepción al llamar: si la local no es una función, `nombre(...)` llama a la función global, así que `let len = len(xs)` sigue permitiendo `len(ys)`.
+
+## Límites de `int` y listas globales
+
+`str_to_int` devuelve `None` si el texto no cabe en `int` (i32), y `json_parse` devuelve `Err("entero fuera de rango")`. Un literal fuera de rango es un error de compilación, también en patrones de `match`. Cada variable global inicializada con `[]` tiene su propia lista.
+
+## Patrones de `match`
+
+- `p1 | p2` acepta cualquiera de los dos, también dentro de otro patrón: `F::Rect(1 | 2, _)`. Todas las alternativas deben dar los mismos nombres con los mismos tipos.
+- `patrón if condición => ...`: la condición ve los nombres del patrón. Un brazo con condición no cuenta para la exhaustividad.
+- Un identificador suelto que empieza en minúscula es la variante de ese nombre si el tipo la tiene; si no, guarda el valor. Si empieza en mayúscula, siempre es una variante.
+- `return`, `break` y `continue` pueden ser el cuerpo de un brazo sin llaves.
+- Un nombre no puede aparecer dos veces en un patrón.
+
+## Nombres y repeticiones
+
+Los identificadores admiten letras Unicode (`año`, `Niño`). Son errores de compilación los campos, variantes, parámetros y parámetros de tipo repetidos, dos exportaciones con el mismo nombre, exportar `memory` o un nombre que empiece por `__rt_`, y un `struct` o `enum` del que no se puede construir ningún valor (`struct N { next: N }`).
+
+## Constantes globales
+
+El valor inicial de una global puede ser un literal, `None`, `[]` o una expresión con literales y constantes declaradas antes: aritmética, comparaciones, `and`/`or`/`not`, `as`, `+` de textos e interpolación. Se calcula al compilar, con el mismo resultado que al ejecutarse; dividir entre cero es un error.
+
+## Orden de evaluación
+
+Los operandos, argumentos y campos se evalúan de izquierda a derecha, en el orden en que están escritos. En `P { ..base, b: f(), a: g() }` van `base`, `f()` y `g()`.
+
+## Funciones genéricas como valor
+
+El nombre de una función genérica vale como valor donde el contexto fija sus tipos: `let f: fn(int) -> int = id` o `list_map(xs, id)`. Sin contexto es un error.
+
+## Números y textos
+
+`"${x}"` admite `int`, `i64`, `f32`, `float`, `bool` y `str`. `str_to_float` acepta signo, decimales y exponente (`-1.5e3`). `char_to_str(n)` devuelve en UTF-8 el carácter `n`; si `n` no es un carácter Unicode, devuelve U+FFFD. `<`, `<=`, `>` y `>=` ordenan textos por sus bytes UTF-8, que es el orden de sus caracteres Unicode. Una expresión admite hasta 10 000 niveles de anidación.
+
+## Funciones integradas con el mismo nombre
+
+Una función del programa llamada como una integrada (`len`, `str_trim`...) la sustituye solo en los archivos que la ven: el suyo y los que lo importan sin alias. La biblioteca estándar sigue usando la integrada.
+
+## Proxy de desarrollo
+
+`rtplus dev` reenvía a otro servidor las rutas de `rt.toml`: `[dev] proxy = { "/ruta" = "http://host:puerto" }`, o una tabla `[dev.proxy]` con una ruta por línea. El prefijo cubre segmentos completos (`/api` no cubre `/apis`) y gana el más largo. Se conservan método, ruta, cabeceras (también `Host`), cuerpo y respuesta; una ruta en el destino se antepone. Admite WebSocket y respuestas progresivas, no `https`.
+
+## Texto `.wat`
+
+`--wat` y `emit-wat` desensamblan el `.wasm` emitido, así que contienen el módulo completo en ambos targets, con las funciones auxiliares. Los caracteres que WAT no admite en un identificador se escriben con su código: `año` es `$a<f1>o`.
+
+El texto del target `wasm` se ensambla con `wat2wasm` (WABT 1.0.42) y da el mismo módulo, sin la sección `"name"`. Esa versión de WABT no admite los grupos `rec` de `wasm-gc`.
+
+## Igualdad
+
+`==` y `!=` comparan por contenido en ambos targets. Para `struct`, `enum`, `Option`, `Result`, tuplas y listas el compilador genera una función `__rt_eq_<tipo>` por cada tipo comparado (solo si se usa). Comparar un tipo que contiene funciones es un error de compilación. `f32` y `f64` siguen IEEE 754: `NaN != NaN`.
+
+## Formato
+
+`rtplus fmt` y el formateo del LSP solo cambian sangría y espacios, y dejan como máximo una línea en blanco. No reescriben expresiones, así que conservan comentarios, paréntesis, argumentos de tipo, `|>` y los saltos de línea del autor.
+
+## Llamadas de cola
+
+Las llamadas directas e indirectas en posición de cola se emiten como `return_call` (`0x12`) y `return_call_indirect` (`0x13`) en ambos targets. Están activas por defecto; `--no-tail-calls` (`CompileOptions::tail_calls`) vuelve a `call`. Los módulos que las usan requieren un motor con la propuesta *tail call*, así que ya no son WebAssembly 1.0 estricto.
+
+## Extensiones v0.6 (Ola 3)
+
+- **Backend `--target wasm-gc` completo**:
+  - Grupo `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`push`, `pop`, `remove_at`, `clear_list`, `set_at` con `array.new_default` / `array.copy`) y entornos de clausura (`$EnvBase` + `call_indirect` + `__rt_invoke_*`), recolectados automáticamente por V8 sin crecimiento de memoria lineal.
+  - Modelo híbrido: `StringPool`, cadenas dinámicas `str` y Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con el puente `.mjs`.
+- **Reconciliación *keyed* real en `std/ui`**: `dom_insert_before(parent, child, ref_child)` en `std/dom` y el puente `.mjs`; `ui_patch` detecta hijos con `key != ""` y reutiliza/mueve nodos DOM existentes conservando su identidad y estado interno. Los nodos que ya están en orden no se mueven, y si se mueve el que tiene el foco, el puente se lo devuelve.
+- **Nuevos módulos estándar web**:
+  - `import "std/math"`: constantes `PI`, `TAU`, `E`, instrucciones WASM nativas (`math_abs`, `math_sqrt`, `math_floor`, `math_ceil`, `math_round`, `math_trunc`, `math_min`, `math_max`, `math_clamp`) y trigonometría/potencias (`math_sin`, `math_cos`, `math_tan`, `math_atan2`, `math_pow`, `math_log`, `math_exp`, `math_random`).
+  - `import "std/time"`: `time_now_ms`, `perf_now`, `time_format_iso`, `time_set_timeout`, `time_set_interval`, `time_clear_timer`, `raf_request`.
+  - `import "std/ws"`: `ws_connect`, `ws_send`, `ws_close`, `ws_ready_state`.
+
+## Extensiones v0.7 (Ola 4)
+
+- **LSP Completo (`rtplus lsp`)**: `publishDiagnostics` multi-archivo, `hover`, `definition` (navegando entre módulos importados vía `Span.file_id`), `completion` (contexto `alias.` solo símbolos `pub`, campos de `struct`, locales y keywords) y `formatting`.
+- **Generador TypeScript `.d.mts` (`--dts`)**: `rtplus build ... --dts` emite `<modulo>.d.mts`, que es el que TypeScript busca para `<modulo>.mjs`, con `RtExports`, `RtEnvOptions`, `RtModule`, `loadRtModule`, `createRtImports` y `readStr` para integración directa en Astro, React, Angular, Next.js o Vite.
+- **Editores (`editors/`)**: extensión VS Code (`editors/vscode/`) y modo mayor Emacs (`editors/emacs/rt-mode.el` con `eglot`).
+- **Pre-renderizado SSR (`rtplus prerender`)**: ejecuta una app `rt+` en Node.js sobre un DOM virtual serializable a HTML estático (`--entry`, `--root`, `--route`, `--template`, `-o`).
+- **Optimizaciones avanzadas (`opt.rs`)**: plegado extendido de constantes (`i64`, `f64`, `if true`/`if false`, simplificación `and`/`or`) e *inlining* de funciones privadas pequeñas antes del DCE.

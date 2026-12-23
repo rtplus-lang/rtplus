@@ -1,0 +1,206 @@
+pub mod ast;
+pub mod codegen;
+pub mod dev_server;
+pub mod diagnostic;
+pub mod fmt;
+pub mod lexer;
+pub mod loader;
+pub mod lsp;
+pub mod opt;
+pub mod parser;
+pub mod prerender;
+pub mod project;
+pub mod sema;
+pub mod span;
+
+use std::cell::Cell;
+use std::path::Path;
+
+use ast::Program;
+use codegen::runtime_wasm::RuntimeNeeds;
+pub use codegen::wasm_binary::{CompileOptions, Target};
+use diagnostic::Diagnostics;
+use lexer::Token;
+use opt::OptimizeStats;
+use sema::TypedModule;
+use span::SourceFile;
+
+/// Ejecuta `f` con pila de sobra para programas muy anidados: el parser admite miles de
+/// niveles y cada fase recorre el árbol de forma recursiva. La memoria solo se ocupa
+/// según se usa.
+pub fn with_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    const STACK_BYTES: usize = 1 << 30;
+    thread_local!(static DEEP: Cell<bool> = const { Cell::new(false) });
+    if DEEP.get() {
+        return f();
+    }
+    std::thread::scope(|scope| {
+        let run = || {
+            DEEP.set(true);
+            f()
+        };
+        std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(scope, run)
+            .expect("no se pudo crear el hilo de compilación")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+pub struct CompileStats {
+    pub opt: OptimizeStats,
+    pub needs: RuntimeNeeds,
+    pub string_pool_bytes: usize,
+    pub wasm_bytes: usize,
+    pub js_bytes: usize,
+}
+
+pub struct CompileOutput {
+    pub module_name: String,
+    pub wasm_bytes: Vec<u8>,
+    pub wat_text: String,
+    pub js_bridge: String,
+    pub dts_text: String,
+    pub source_map: Option<String>,
+    pub stats: CompileStats,
+}
+
+pub fn lex_source(name: &str, src: &str) -> Result<Vec<Token>, String> {
+    let file = SourceFile::new(name, src);
+    let mut diags = Diagnostics::new();
+    let tokens = lexer::tokenize(src, &mut diags);
+    if diags.has_errors() {
+        Err(diags.render_all(&file))
+    } else {
+        Ok(tokens)
+    }
+}
+
+pub fn parse_source(name: &str, src: &str) -> Result<Program, String> {
+    let file = SourceFile::new(name, src);
+    let mut diags = Diagnostics::new();
+    let tokens = lexer::tokenize(src, &mut diags);
+    let prog = parser::parse(&tokens, &mut diags);
+    if diags.has_errors() {
+        Err(diags.render_all(&file))
+    } else {
+        Ok(prog)
+    }
+}
+
+pub fn check_source(name: &str, src: &str) -> Result<TypedModule, String> {
+    let file = SourceFile::new(name, src);
+    let mut diags = Diagnostics::new();
+    let (prog, _) = loader::load_program_from_str(name, src, None, &mut diags);
+    if diags.has_errors() {
+        return Err(diags.render_all(&file));
+    }
+    let tmod = sema::check(&prog, &mut diags);
+    if diags.has_errors() {
+        Err(diags.render_all(&file))
+    } else {
+        Ok(tmod)
+    }
+}
+
+pub fn format_source(name: &str, src: &str) -> Result<String, String> {
+    parse_source(name, src)?;
+    fmt::format(src)
+}
+
+pub fn compile_source(name: &str, src: &str) -> Result<CompileOutput, String> {
+    compile_source_with_options(name, src, &CompileOptions::default())
+}
+
+pub fn compile_source_with_options(
+    name: &str,
+    src: &str,
+    options: &CompileOptions,
+) -> Result<CompileOutput, String> {
+    with_deep_stack(|| {
+        let mut diags = Diagnostics::new();
+        let (prog, sources) = loader::load_program_from_str(name, src, None, &mut diags);
+        if diags.has_errors() {
+            return Err(diags.render_all_files(&sources));
+        }
+        compile_loaded(prog, sources, name, options, diags)
+    })
+}
+
+pub fn compile_file_with_options(
+    path: &Path,
+    options: &CompileOptions,
+) -> Result<CompileOutput, String> {
+    with_deep_stack(|| {
+        let mut diags = Diagnostics::new();
+        let (prog, sources) = loader::load_program_from_file(path, &mut diags);
+        if diags.has_errors() {
+            return Err(diags.render_all_files(&sources));
+        }
+        let wasm_name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| format!("{}.wasm", s))
+            .unwrap_or_else(|| "module.wasm".to_string());
+        compile_loaded(prog, sources, &wasm_name, options, diags)
+    })
+}
+
+fn compile_loaded(
+    prog: Program,
+    sources: Vec<SourceFile>,
+    wasm_filename: &str,
+    options: &CompileOptions,
+    mut diags: Diagnostics,
+) -> Result<CompileOutput, String> {
+    let mut tmod = sema::check(&prog, &mut diags);
+    if diags.has_errors() {
+        return Err(diags.render_all_files(&sources));
+    }
+
+    let opt_stats = opt::optimize_module(&mut tmod, options.dce);
+    let needs = RuntimeNeeds::analyze(&tmod, options.release);
+    let js_bridge = codegen::js_bridge::generate_with_options(&tmod, options);
+    let dts_text = codegen::dts::generate(&tmod, options);
+
+    let (wasm_bytes, source_map) = match options.target {
+        Target::Wasm => {
+            let mut opts = options.clone();
+            if opts.source_map && opts.source_map_url.is_none() {
+                opts.source_map_url = Some(format!("{}.map", wasm_filename));
+            }
+            let (bytes, entries) = codegen::wasm_binary::emit_with_options(&tmod, &opts);
+            let sm = if options.source_map {
+                Some(codegen::sourcemap::generate_v3(
+                    wasm_filename,
+                    &sources,
+                    &entries,
+                ))
+            } else {
+                None
+            };
+            (bytes, sm)
+        }
+        Target::WasmGc => (codegen::wasm_gc::emit(&tmod, options), None),
+    };
+
+    let wat_text = codegen::wat::emit(&wasm_bytes, &tmod);
+    let stats = CompileStats {
+        opt: opt_stats,
+        needs,
+        string_pool_bytes: tmod.string_pool.bytes.len(),
+        wasm_bytes: wasm_bytes.len(),
+        js_bytes: js_bridge.len(),
+    };
+
+    Ok(CompileOutput {
+        module_name: tmod.name,
+        wasm_bytes,
+        wat_text,
+        js_bridge,
+        dts_text,
+        source_map,
+        stats,
+    })
+}

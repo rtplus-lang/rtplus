@@ -1,0 +1,204 @@
+# 6. Solución de problemas y límites conocidos
+
+La primera parte ayuda con errores habituales. La segunda reúne límites de la versión 0.1.0 que conviene conocer antes de empezar un proyecto.
+
+## Errores al compilar
+
+Cada error indica el archivo, la línea y la columna.
+
+### «no se puede reasignar la variable inmutable»
+
+```rust
+module error_inmutable
+
+export fn sumar() -> int {
+    let total = 0
+    total = total + 1
+    total
+}
+```
+
+Declárala con `let mut total = 0`. Si el error aparece dentro de una función anónima, usa una variable global `mut`: las locales de fuera no se pueden cambiar.
+
+### «operandos de tipos distintos»
+
+```rust
+module error_tipos
+
+export fn texto(n: int) -> str {
+    "Total: " + n
+}
+```
+
+RT+ no convierte tipos por su cuenta. Escribe `"Total: ${n}"`. Entre números, usa `n as float` o `x as int`.
+
+### «no es exhaustivo»
+
+```rust
+module error_match
+
+export fn nombre(n: int) -> str {
+    match n {
+        1 => "uno",
+        2 => "dos",
+    }
+}
+```
+
+`match` debe cubrir todos los casos. Añade `_ => "otro",`. Un brazo con condición, como `n if n > 2`, no cuenta como cubierto.
+
+### «inicializador global inválido»
+
+```rust
+module error_global
+
+mut numeros: [int] = [1, 2, 3]
+```
+
+Una variable global solo puede empezar con un valor simple, una operación con valores y otras constantes, como `60 * MINUTO`, `None` o `[]`. Dale su contenido en `init()`.
+
+### «se esperaba una expresión» al cambiar un campo
+
+```rust
+module error_campo
+
+struct Punto {
+    x: int,
+    y: int,
+}
+
+export fn mover() -> int {
+    let mut p = Punto { x: 1, y: 1 }
+    p.x = 2
+    p.x
+}
+```
+
+Los campos no se reasignan. Declara `let mut p` y crea una copia: `p = Punto { ..p, x: 2 }`.
+
+### «el símbolo ... es privado» o «el módulo ... no contiene»
+
+```rust
+module error_alias
+
+import "std/json" as js
+
+export fn nulo() -> str {
+    js.json_stringify(js.Json::Null)
+}
+```
+
+De la biblioteca estándar, solo `std/list` y las funciones de `std/math` que no dependen de JavaScript admiten `as`. Importa los demás módulos sin alias.
+
+### «ya hay una exportación llamada»
+
+Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en archivos distintos. Los nombres `memory` y los que empiezan por `__rt_` están reservados.
+
+## Problemas al ejecutar
+
+**La página se queda en blanco.** Abre la consola del navegador. Comprueba que:
+
+- abres la página por `http://` y no con doble clic;
+- los nombres de `index.html` coinciden con los de `dist/`: `main.rt` produce `main.wasm` y `main.mjs`;
+- compilaste con `--js`, si usaste `build`;
+- llamas a `init()` y la función lleva `export`;
+- el selector de `dom_query` existe. Si no, devuelve `0` y no se pinta nada, sin avisar.
+
+**La pantalla no cambia.** Falta llamar a `render()` después de cambiar el estado.
+
+**El campo de texto no se vacía.** Falta guardar el texto en el estado y llamar a `render()` mientras se escribe. RT+ compara con la vista anterior, no con lo que hay en el campo.
+
+**La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
+
+**«rt+ trap at 12:5».** Falló un `assert`, se ejecutó un `panic` o se usó un índice fuera de la lista (`bounds/assert trap`). Los números son la línea y la columna.
+
+**Una petición a `/api/...` da 404 o 502 con `rtplus dev`.** Con 404, falta indicar tu servidor en `rt.toml`. Con 502, tu servidor no responde. Mira [Conectar con tu API](05-comandos.md#conectar-con-tu-api).
+
+**«divide by zero».** Una división entera entre cero.
+
+**«no se pudo ejecutar node».** `test` y `prerender` necesitan Node.js en el `PATH`.
+
+**«no se pudo iniciar servidor».** El puerto está ocupado. Usa `--port` con otro número.
+
+**No sé qué está pasando.** Pasa `debug` al cargar el programa y la consola mostrará cada llamada al navegador. No funciona con `--release`:
+
+```js
+const { exports: app } = await loadRtModule("./dist/app.wasm", { debug: true });
+```
+
+Para mostrar tus propios mensajes, declara `import rt.console_log(texto: str)` y llama a `console_log("valor: ${n}")`.
+
+## Límites conocidos
+
+### Memoria
+
+En el modo normal, la memoria que usa cada `render()` no se libera hasta recargar la página. En una vista mínima, 20 000 actualizaciones ocuparon unos 12 MB. No se nota en una aplicación normal, pero evita llamar a `render()` en cada fotograma de una animación. Para eso, usa `std/canvas` o las funciones `cmd_*`.
+
+### Recursión
+
+Una función puede llamarse a sí misma millones de veces si la llamada es lo último que hace:
+
+```rust
+module recursion
+
+fn contar(n: int, total: int) -> int {
+    if n == 0 { total } else { contar(n - 1, total + 1) }
+}
+
+test "cuenta un millón sin desbordar" {
+    assert(contar(1000000, 0) == 1000000, "un millón")
+}
+```
+
+Si queda algo por hacer después, como en `1 + contar(n - 1)`, cada llamada ocupa pila y falla con unas 15 000. Lo mismo ocurre dentro de `json_stringify` y `json_parse` con datos anidados a miles de niveles.
+
+Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores, compila con `rtplus build --no-tail-calls`.
+
+### WasmGC
+
+Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas y estructuras. La misma prueba se quedó en 0,6 MB. Los textos creados mientras la aplicación corre siguen ocupando memoria.
+
+Es el modo más reciente. Con la versión actual del código, los ejemplos del repositorio son válidos y la aplicación del tutorial funciona en Chrome. Si lo usas, prueba tu aplicación completa en ese modo. Hace falta un navegador con WebAssembly GC.
+
+### JSON y números
+
+- `int` va de -2 147 483 648 a 2 147 483 647. Fuera de ese rango, `str_to_int` devuelve `None` y `json_parse` devuelve `Err` para todo el documento. Las fechas en milisegundos y los identificadores grandes envíalos como texto.
+- Al convertir un decimal en texto se conservan cuatro decimales. Afecta a `float_to_str`, a `"${x}"` y a `json_stringify`. A partir de unos 9,2 × 10¹⁸ se escribe con exponente, como `1.5e+20`.
+- Un decimal que no es un número se escribe `NaN`, y uno infinito, `Infinity`. En JSON los dos se escriben `null`.
+- `json_parse` lee `1e5` como decimal. Los números que JSON no admite, como `007` o `1.`, dan `Err`.
+- Leer un decimal de más de 15 cifras o con un exponente muy grande puede variar en la última cifra.
+- `json_parse` devuelve `Err` si un texto lleva un escape que JSON no admite, como `\x`.
+
+### Texto
+
+`str_len`, `str_slice` y `str_index_of` cuentan bytes. Una letra con tilde ocupa dos y un emoji cuatro. No cortes un texto en una posición fija si puede llevar tildes.
+
+### Comparar valores
+
+`==` y `!=` comparan el contenido, también en `struct`, `enum`, `Option`, `Result`, tuplas y listas:
+
+```rust
+module comparar
+
+enum Filtro { Todas, Hechas, Etiqueta(str) }
+
+test "se compara el contenido" {
+    assert(Filtro::Etiqueta("casa") == Filtro::Etiqueta("casa"), "misma etiqueta")
+    assert([1, 2] != [1, 2, 3], "listas distintas")
+}
+```
+
+Una lista larga se recorre entera, así que comparar cuesta más cuantos más datos haya. No se pueden comparar funciones ni valores que las contengan, como un `VNode`: es un error de compilación.
+
+### Diferencias con `--release`
+
+- Los `assert` no se comprueban.
+- Un índice fuera de una lista no detiene el programa: `xs[i]` devuelve un valor incorrecto y `set_at` puede estropear otros datos. Comprueba `i < len(xs)` si el índice puede no existir.
+- Un `panic` detiene el programa, pero sin mensaje ni línea.
+
+### Otros
+
+- `ui_input` solo crea campos de texto. Para otros elementos usa `ui_el_attrs`, y `std/dom` para sus eventos.
+- `std/http` no permite leer cabeceras ni el cuerpo de una respuesta con error.
+
+Volver al [índice](README.md)

@@ -1,0 +1,4043 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rtplus::project::{TestOptions, TestSummary};
+use rtplus::{CompileOptions, Target};
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("rtplus_e2e_{}_{}", tag, nanos));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn run_node(script: &str) -> String {
+    let output = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .expect("node debe estar disponible en PATH");
+
+    if !output.status.success() {
+        panic!(
+            "Node.js falló (status {:?}):\nSTDOUT:\n{}\nSTDERR:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[test]
+fn e2e_math_example_validates_and_runs_in_v8() {
+    let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/math/math.rt"))
+        .expect("leer math.rt");
+    let compiled = rtplus::compile_source("math.rt", &src).expect("compilación exitosa");
+    assert!(compiled.wat_text.contains("(func $fib"));
+
+    let dir = temp_dir("math");
+    let wasm_path = dir.join("math.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const bytes = fs.readFileSync({wasm:?});
+assert.equal(WebAssembly.validate(bytes), true, "WASM debe validar en V8");
+
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{}});
+const e = instance.exports;
+
+assert.equal(e.fib(0), 0);
+assert.equal(e.fib(1), 1);
+assert.equal(e.fib(10), 55);
+assert.equal(e.factorial(0), 1);
+assert.equal(e.factorial(6), 720);
+assert.equal(e.gcd(48, 18), 6);
+assert.ok(Math.abs(e.newton_sqrt(2.0) - Math.SQRT2) < 1e-9);
+assert.equal(e.pipe_demo(3), 22);
+assert.equal(e.bitwise_mix(0x12, 0x05), (0x12 << 4) | (0x05 ^ 0x0F));
+assert.equal(e.sum_i64(3_000_000_000n, 4_000_000_000n), 7_000_000_000n);
+assert.equal(e.greeting_len(), 8);
+console.log("MATH_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+
+    let out = run_node(&script);
+    assert_eq!(out, "MATH_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_control_flow_short_circuit_shadowing_and_memory() {
+    let src = r#"
+module test_cf
+
+mut side_effects: int = 0
+
+fn bump() -> bool {
+    side_effects = side_effects + 1
+    true
+}
+
+export fn test_short_circuit() -> int {
+    side_effects = 0
+    let a = false and bump()
+    let b = true or bump()
+    let c = true and bump()
+    if a or not b or not c {
+        return -1
+    }
+    side_effects
+}
+
+export fn nested_break() -> int {
+    let mut i = 0
+    let mut sum = 0
+    while i < 100 {
+        i = i + 1
+        if i == 6 {
+            break
+        }
+        sum = sum + i
+    }
+    sum
+}
+
+export fn shadow_test() -> int {
+    let x = 10
+    let y = {
+        let x = 25
+        x + 5
+    }
+    x + y
+}
+
+export fn mem_and_str() -> int {
+    mem_store_i32(64, 123456)
+    let v = mem_load_i32(64)
+    let s = "Hola"
+    v + str_len(s) + str_byte(s, 0)
+}
+"#;
+    let compiled = rtplus::compile_source("test_cf.rt", src).expect("compilación exitosa");
+    let dir = temp_dir("cf");
+    let wasm_path = dir.join("test_cf.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const bytes = fs.readFileSync({wasm:?});
+await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.validate(bytes), true);
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{ rt: {{ __rt_trap() {{ throw new Error("trap"); }} }} }});
+const e = instance.exports;
+
+assert.equal(e.test_short_circuit(), 1);
+assert.equal(e.nested_break(), 15);
+assert.equal(e.shadow_test(), 40);
+assert.equal(e.mem_and_str(), 123456 + 4 + 72);
+console.log("CF_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+
+    let out = run_node(&script);
+    assert_eq!(out, "CF_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_counter_web_bridge_with_mock_dom() {
+    let src = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/counter/counter.rt"
+    ))
+    .expect("leer counter.rt");
+    let compiled = rtplus::compile_source("counter.rt", &src).expect("compilación exitosa");
+
+    let dir = temp_dir("counter");
+    let wasm_path = dir.join("counter.wasm");
+    let mjs_path = dir.join("counter.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const makeEl = () => ({{
+  textContent: "",
+  innerHTML: "",
+  listeners: {{}},
+  addEventListener(ev, fn) {{ this.listeners[ev] = fn; }},
+}});
+
+const elements = {{
+  "title": makeEl(),
+  "counter-value": makeEl(),
+  "fib-value": makeEl(),
+  "btn-inc": makeEl(),
+  "btn-reset": makeEl(),
+}};
+
+const mockDoc = {{
+  getElementById(id) {{ return elements[id] ?? null; }},
+}};
+
+const mod = await loadRtModule({wasm:?}, {{ document: mockDoc }});
+mod.exports.init();
+
+assert.equal(elements["title"].textContent, "rt+ — WebAssembly nativo para la web");
+assert.equal(elements["counter-value"].textContent, "0");
+assert.equal(elements["fib-value"].textContent, "0");
+
+for (let i = 0; i < 6; i++) {{
+  elements["btn-inc"].listeners["click"]();
+}}
+assert.equal(elements["counter-value"].textContent, "6");
+assert.equal(elements["fib-value"].textContent, "8");
+
+elements["btn-reset"].listeners["click"]();
+assert.equal(elements["counter-value"].textContent, "0");
+assert.equal(elements["fib-value"].textContent, "0");
+console.log("COUNTER_OK");
+"#,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+
+    let out = run_node(&script);
+    assert_eq!(out, "COUNTER_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn negative_diagnostics_report_file_line_and_reason() {
+    let err1 = rtplus::compile_source("bad.rt", "fn f() -> int { let x = 1\n x = 2\n x }")
+        .err()
+        .expect("debe fallar");
+    assert!(err1.contains("bad.rt:2:"));
+    assert!(err1.contains("inmutable"));
+
+    let err2 = rtplus::compile_source("bad2.rt", "fn f() { break }")
+        .err()
+        .expect("debe fallar");
+    assert!(err2.contains("bad2.rt:1:"));
+    assert!(err2.contains("break"));
+
+    let err3 = rtplus::compile_source("bad3.rt", "fn f(a: int) -> int { a + 1.5 }")
+        .err()
+        .expect("debe fallar");
+    assert!(err3.contains("bad3.rt:1:"));
+}
+
+#[test]
+fn e2e_v02_structs_enums_match_lists_strings_and_closures() {
+    let src = r#"
+module v02_all
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+enum Msg {
+    Inc(int),
+    Reset,
+}
+
+fn apply(f: fn(int) -> int, v: int) -> int {
+    f(v)
+}
+
+export fn test_struct_spread() -> int {
+    let p1 = Point { x: 10, y: 20 }
+    let p2 = Point { ..p1, x: p1.x + 5 }
+    p2.x + p2.y
+}
+
+export fn test_enum_option_match(flag: bool) -> int {
+    let m = if flag { Msg::Inc(7) } else { Msg::Reset }
+    let base = match m {
+        Msg::Inc(v) => v * 2,
+        Msg::Reset => 100,
+    }
+    let opt: Option<int> = if flag { Some(base) } else { None }
+    match opt {
+        Some(n) => n + 1,
+        None => -1,
+    }
+}
+
+export fn test_str_dynamic_and_match() -> int {
+    let mark = arena_mark()
+    let s = "num=" + int_to_str(42)
+    let ok = s == "num=42"
+    let score = match s {
+        "otro" => 0,
+        "num=42" => str_len(s),
+        _ => -1,
+    }
+    arena_reset(mark)
+    if ok { score } else { 0 }
+}
+
+export fn test_list_growth() -> int {
+    let xs = [1, 2]
+    push(xs, 3)
+    push(xs, 4)
+    push(xs, 5)
+    push(xs, 6)
+    set_at(xs, 0, 10)
+    len(xs) * 100 + xs[0] + xs[5]
+}
+
+export fn test_closures(factor: int) -> int {
+    let add_factor = |x: int| -> int x + factor
+    apply(add_factor, 12)
+}
+"#;
+
+    let compiled = rtplus::compile_source("v02_all.rt", src).expect("compilación v0.2");
+    let dir = temp_dir("v02_all");
+    let wasm_path = dir.join("v02_all.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const bytes = fs.readFileSync({wasm:?});
+await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.validate(bytes), true);
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{ rt: {{ __rt_trap() {{ throw new Error("trap"); }} }} }});
+const e = instance.exports;
+
+assert.equal(e.test_struct_spread(), 35);
+assert.equal(e.test_enum_option_match(true), 15);
+assert.equal(e.test_enum_option_match(false), -1);
+assert.equal(e.test_str_dynamic_and_match(), 6);
+assert.equal(e.test_list_growth(), 616);
+assert.equal(e.test_closures(30), 42);
+console.log("V02_ALL_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+
+    assert_eq!(run_node(&script), "V02_ALL_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_tasks_multifile_command_buffer_and_closure_click() {
+    let tasks_path = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/tasks/tasks.rt"
+    ));
+    let opts = CompileOptions {
+        source_map: true,
+        ..CompileOptions::default()
+    };
+    let compiled = rtplus::compile_file_with_options(tasks_path, &opts).expect("compilar tasks.rt");
+    assert!(compiled.source_map.as_ref().unwrap().contains("\"version\": 3"));
+
+    let dir = temp_dir("tasks");
+    let wasm_path = dir.join("tasks.wasm");
+    let mjs_path = dir.join("tasks.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const makeEl = (tag) => ({{
+  tag,
+  textContent: "",
+  className: "",
+  children: [],
+  listeners: {{}},
+  appendChild(c) {{ this.children.push(c); }},
+  addEventListener(ev, fn) {{ this.listeners[ev] = fn; }},
+}});
+
+const bySel = {{
+  "#task-list": makeEl("ul"),
+  "#status": makeEl("span"),
+  "#btn-add": makeEl("button"),
+}};
+
+const mockDoc = {{
+  querySelector(s) {{ return bySel[s] ?? null; }},
+  createElement(tag) {{ return makeEl(tag); }},
+}};
+
+const mod = await loadRtModule({wasm:?}, {{ document: mockDoc }});
+mod.exports.init();
+
+assert.equal(bySel["#status"].textContent, "Todas: 2");
+assert.equal(bySel["#task-list"].children.length, 2);
+assert.equal(bySel["#task-list"].children[0].textContent, "[x] #1 Compilar rt+ a WASM");
+
+bySel["#btn-add"].listeners["click"]();
+assert.equal(bySel["#status"].textContent, "Todas: 3");
+assert.equal(bySel["#task-list"].children.length, 3);
+assert.equal(bySel["#task-list"].children[2].textContent, "[ ] #3 Tarea WebAssembly #3");
+console.log("TASKS_OK");
+"##,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+
+    assert_eq!(run_node(&script), "TASKS_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_debug_name_section_dce_treeshake_and_trap() {
+    let src = r#"
+module opt_test
+
+fn dead_helper(x: int) -> int {
+    x * 999
+}
+
+export fn check_positive(n: int) -> int {
+    assert(n > 0, "debe ser positivo")
+    n + 1
+}
+"#;
+    let dbg = rtplus::compile_source_with_options(
+        "opt_test.rt",
+        src,
+        &CompileOptions::default(),
+    )
+    .expect("debug");
+    let rel = rtplus::compile_source_with_options(
+        "opt_test.rt",
+        src,
+        &CompileOptions {
+            release: true,
+            ..CompileOptions::default()
+        },
+    )
+    .expect("release");
+
+    assert_eq!(dbg.stats.opt.funcs_before, 2);
+    assert_eq!(dbg.stats.opt.funcs_after, 1); // dead_helper eliminada por DCE
+    assert!(dbg.wasm_bytes.windows(4).any(|w| w == b"name"));
+    assert!(!rel.wasm_bytes.windows(4).any(|w| w == b"name"));
+    assert!(rel.wasm_bytes.len() < dbg.wasm_bytes.len());
+    assert!(rel.js_bridge.len() < dbg.js_bridge.len());
+
+    let dir = temp_dir("trap");
+    let wasm_path = dir.join("opt_test.wasm");
+    let mjs_path = dir.join("opt_test.mjs");
+    fs::write(&wasm_path, &dbg.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &dbg.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const mod = await loadRtModule({wasm:?}, {{ console: {{ log() {{}}, error() {{}} }} }});
+assert.equal(mod.exports.check_positive(5), 6);
+assert.throws(() => mod.exports.check_positive(0), /debe ser positivo/);
+console.log("TRAP_OK");
+"#,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "TRAP_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_wasm_gc_target_validates_and_runs_in_v8() {
+    let src = r#"
+module gc_demo
+
+struct Vec2 {
+    x: int,
+    y: int,
+}
+
+export fn sum_vec(a: int, b: int) -> int {
+    let v = Vec2 { x: a, y: b }
+    let xs = [v.x, v.y, 10]
+    v.x + v.y + len(xs)
+}
+"#;
+    let opts = CompileOptions {
+        target: Target::WasmGc,
+        ..CompileOptions::default()
+    };
+    let compiled = rtplus::compile_source_with_options("gc_demo.rt", src, &opts)
+        .expect("compilar wasm-gc");
+
+    let dir = temp_dir("wasm_gc");
+    let wasm_path = dir.join("gc_demo.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const bytes = fs.readFileSync({wasm:?});
+assert.equal(WebAssembly.validate(bytes), true, "WasmGC debe validar en Node v24");
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{}});
+assert.equal(instance.exports.sum_vec(7, 8), 18);
+console.log("WASM_GC_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "WASM_GC_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_fmt_and_lsp_session() {
+    let raw = "module demo\nstruct P{x:int,y:int}\nexport fn f(a:int)->int{let p=P{x:a,y:2}\np.x+p.y}\n";
+    let fmt1 = rtplus::format_source("demo.rt", raw).expect("fmt1");
+    let fmt2 = rtplus::format_source("demo.rt", &fmt1).expect("fmt2");
+    assert_eq!(fmt1, fmt2, "fmt debe ser idempotente");
+
+    // Probar sesión LSP real por stdin/stdout contra el binario compilado o subproceso
+    let bin = env!("CARGO_BIN_EXE_rtplus");
+    let mut child = Command::new(bin)
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn rtplus lsp");
+
+    let req1 = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+    let req2 = r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a.rt","text":"fn f() { break }"}}}"#;
+    let req3 = r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#;
+    let req4 = r#"{"jsonrpc":"2.0","method":"exit"}"#;
+
+    let payload = format!(
+        "Content-Length: {}\r\n\r\n{}Content-Length: {}\r\n\r\n{}Content-Length: {}\r\n\r\n{}Content-Length: {}\r\n\r\n{}",
+        req1.len(),
+        req1,
+        req2.len(),
+        req2,
+        req3.len(),
+        req3,
+        req4.len(),
+        req4
+    );
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"textDocumentSync\":1"));
+    assert!(stdout.contains("publishDiagnostics"));
+    assert!(stdout.contains("break"));
+}
+
+#[test]
+fn e2e_for_in_strings_and_static_none_global() {
+    let src = r#"
+module str_for_demo
+
+mut maybe_total: Option<int> = None
+
+export fn sum_for(limit: int) -> int {
+    let xs = [10, 20, 30, 40]
+    let mut sum = 0
+    for x in xs {
+        if x > limit {
+            break
+        }
+        sum = sum + x
+    }
+    maybe_total = Some(sum)
+    match maybe_total {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+export fn test_str_utils() -> int {
+    let raw = "  hola rtplus!  "
+    let t = str_trim(raw)
+    let sub = str_slice(t, 5, 11)
+    let idx = str_index_of(t, "rtplus")
+    let has = str_contains(t, "hola")
+    let pre = str_starts_with(t, "hola")
+    let parsed = match str_to_int("  -123" |> str_trim) {
+        Some(n) => n,
+        None => 0,
+    }
+    let bad = match str_to_int("12a") {
+        Some(n) => n,
+        None => 99,
+    }
+    if sub == "rtplus" and has and pre {
+        idx * 1000 + parsed + bad
+    } else {
+        -1
+    }
+}
+"#;
+    let compiled = rtplus::compile_source("str_for_demo.rt", src).expect("compilación");
+    let dir = temp_dir("str_for");
+    let wasm_path = dir.join("str_for_demo.wasm");
+    let mjs_path = dir.join("str_for_demo.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const mod = await loadRtModule({wasm:?});
+const e = mod.exports;
+assert.equal(e.sum_for(25), 30);
+assert.equal(e.test_str_utils(), 5 * 1000 - 123 + 99);
+console.log("STR_FOR_OK");
+"#,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "STR_FOR_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_std_json_roundtrip_and_errors() {
+    let src = r#"
+module json_test
+
+import "std/json"
+
+export fn test_json() -> int {
+    let doc = Json::Obj([
+        JsonEntry { key: "app", val: Json::Str("rt+\n\"web\"") },
+        JsonEntry { key: "ver", val: Json::Num(-7) },
+        JsonEntry { key: "ok", val: Json::Bool(true) },
+        JsonEntry { key: "tags", val: Json::Arr([Json::Str("wasm"), Json::Null]) },
+    ])
+    let encoded = json_stringify(doc)
+    match json_parse(encoded) {
+        Ok(parsed) => {
+            let ver = match json_get(parsed, "ver") {
+                Some(v) => match json_as_int(v) {
+                    Some(n) => n,
+                    None => 0,
+                },
+                None => 0,
+            }
+            let ok = match json_get(parsed, "ok") {
+                Some(v) => match json_as_bool(v) {
+                    Some(b) => if b { 1 } else { 0 },
+                    None => 0,
+                },
+                None => 0,
+            }
+            let app_len = match json_get(parsed, "app") {
+                Some(v) => match json_as_str(v) {
+                    Some(s) => str_len(s),
+                    None => 0,
+                },
+                None => 0,
+            }
+            ver * 100 + ok * 10 + app_len
+        },
+        Err(_) => -999,
+    }
+}
+
+export fn test_bad_json() -> int {
+    match json_parse("{\"a\": ") {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}
+"#;
+    let compiled = rtplus::compile_source("json_test.rt", src).expect("compilar json_test");
+    let dir = temp_dir("json_test");
+    let wasm_path = dir.join("json_test.wasm");
+    let mjs_path = dir.join("json_test.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const mod = await loadRtModule({wasm:?});
+assert.equal(mod.exports.test_json(), -7 * 100 + 10 + 9); // "rt+\n\"web\"" = 9 bytes
+assert.equal(mod.exports.test_bad_json(), 1);
+console.log("JSON_OK");
+"#,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "JSON_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_std_ui_diffing_reuses_dom_nodes() {
+    let src = r##"
+module ui_diff_test
+
+import "std/ui"
+
+mut root: int = 0
+mut mounted: Option<MountedNode> = None
+mut step: int = 0
+
+fn render() {
+    let items = if step == 0 {
+        [
+            ui_leaf("li", "item", "Uno"),
+            ui_leaf("li", "item", "Dos"),
+        ]
+    } else {
+        [
+            ui_leaf("li", "item active", "Uno editado"),
+            ui_leaf("li", "item", "Dos"),
+            ui_leaf("li", "item", "Tres"),
+        ]
+    }
+    let tree = ui_el("div", "box", [
+        ui_leaf("h1", "title", "Hola"),
+        ui_el("ul", "list", items),
+    ])
+    mounted = Some(ui_render(root, mounted, tree))
+}
+
+export fn init() {
+    root = dom_query("#root")
+    render()
+}
+
+export fn next_step() {
+    step = 1
+    render()
+}
+"##;
+    let compiled = rtplus::compile_source("ui_diff_test.rt", src).expect("compilar ui_diff");
+    let dir = temp_dir("ui_diff");
+    let wasm_path = dir.join("ui_diff_test.wasm");
+    let mjs_path = dir.join("ui_diff_test.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+let createdCount = 0;
+const makeEl = (tag) => {{
+  createdCount += 1;
+  return {{
+    tag,
+    textContent: "",
+    attrs: {{}},
+    children: [],
+    parent: null,
+    appendChild(c) {{ c.parent = this; this.children.push(c); }},
+    remove() {{ if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); }},
+    setAttribute(k, v) {{ this.attrs[k] = v; }},
+  }};
+}};
+
+const rootEl = makeEl("div");
+createdCount = 0;
+
+const mockDoc = {{
+  querySelector(s) {{ return s === "#root" ? rootEl : null; }},
+  createElement(tag) {{ return makeEl(tag); }},
+}};
+
+const mod = await loadRtModule({wasm:?}, {{ document: mockDoc }});
+mod.exports.init();
+assert.equal(createdCount, 5); // div, h1, ul, li, li
+const firstDiv = rootEl.children[0];
+const firstLi = firstDiv.children[1].children[0];
+assert.equal(firstLi.textContent, "Uno");
+
+mod.exports.next_step();
+// Solo se debe haber creado 1 nodo nuevo (el tercer <li>)!
+assert.equal(createdCount, 6);
+assert.equal(rootEl.children[0], firstDiv);
+assert.equal(firstDiv.children[1].children[0], firstLi);
+assert.equal(firstLi.textContent, "Uno editado");
+assert.equal(firstLi.attrs["class"], "item active");
+assert.equal(firstDiv.children[1].children.length, 3);
+assert.equal(firstDiv.children[1].children[2].textContent, "Tres");
+console.log("UI_DIFF_OK");
+"##,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "UI_DIFF_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_studio_standalone_spa_in_v8() {
+    let studio_path = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/studio/studio.rt"
+    ));
+    let compiled = rtplus::compile_file_with_options(studio_path, &CompileOptions::default())
+        .expect("compilar studio.rt");
+
+    let dir = temp_dir("studio");
+    let wasm_path = dir.join("studio.wasm");
+    let mjs_path = dir.join("studio.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const makeEl = (tag) => ({{
+  tag,
+  value: "",
+  textContent: "",
+  attrs: {{}},
+  children: [],
+  parent: null,
+  listeners: {{}},
+  appendChild(c) {{ c.parent = this; this.children.push(c); }},
+  remove() {{ if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); }},
+  setAttribute(k, v) {{ this.attrs[k] = v; }},
+  addEventListener(ev, fn) {{ this.listeners[ev] = fn; }},
+}});
+
+const canvasDraws = [];
+const mockCtx = {{
+  fillStyle: "",
+  clearRect(x, y, w, h) {{ canvasDraws.push(["clear", w, h]); }},
+  fillRect(x, y, w, h) {{ canvasDraws.push(["rect", this.fillStyle, x, y, w, h]); }},
+  fillText(t, x, y) {{ canvasDraws.push(["text", t]); }},
+}};
+
+const rootEl = makeEl("div");
+const inputEl = makeEl("input");
+const canvasEl = {{ getContext() {{ return mockCtx; }} }};
+
+const store = {{}};
+const mockStorage = {{
+  getItem(k) {{ return store[k] ?? null; }},
+  setItem(k, v) {{ store[k] = v; }},
+}};
+const mockLoc = {{ hash: "#/notes" }};
+const winListeners = {{}};
+const mockWin = {{
+  addEventListener(ev, fn) {{ winListeners[ev] = fn; }},
+}};
+
+const mockDoc = {{
+  querySelector(s) {{
+    if (s === "#app-root") return rootEl;
+    if (s === "#note-input") return inputEl;
+    if (s === "#chart-canvas") return canvasEl;
+    return null;
+  }},
+  createElement(tag) {{ return makeEl(tag); }},
+}};
+
+const mod = await loadRtModule({wasm:?}, {{
+  document: mockDoc,
+  localStorage: mockStorage,
+  location: mockLoc,
+  window: mockWin,
+}});
+
+mod.exports.init();
+
+// 2 notas iniciales en #/notes
+const ul = rootEl.children[0].children[2].children[1];
+assert.equal(ul.children.length, 2);
+
+// Simular escribir una nota y pulsar "Agregar nota"
+inputEl.value = "  Mi nota en rt+  ";
+inputEl.listeners["input"]();
+const addBtn = rootEl.children[0].children[2].children[0];
+addBtn.listeners["click"]();
+
+assert.equal(inputEl.value, "");
+assert.equal(ul.children.length, 3);
+assert.equal(ul.children[2].textContent, "Mi nota en rt+");
+assert.ok(store["rt_studio_notes"].includes("Mi nota en rt+"));
+
+// Navegar a #/chart vía hashchange y verificar dibujo en Canvas 2D
+mockLoc.hash = "#/chart";
+winListeners["hashchange"]();
+assert.ok(canvasDraws.some(d => d[0] === "rect" && d[1] === "#38bdf8"));
+assert.ok(canvasDraws.some(d => d[0] === "text" && d[1] === "Notas: 3"));
+console.log("STUDIO_OK");
+"##,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "STUDIO_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v04_void_drop_lists_floats_and_map() {
+    let src = r#"
+module v04_data
+
+import "std/json"
+import "std/map"
+
+fn helper_ret_int() -> int {
+    42
+}
+
+export fn void_tail_drop() {
+    helper_ret_int()
+}
+
+export fn test_lists_and_floats() -> int {
+    let xs = [10, 20, 30, 40]
+    remove_at(xs, 1) // [10, 30, 40]
+    let popped = match pop(xs) {
+        Some(v) => v,
+        None => -1,
+    }
+    let s = float_to_str(-12.34)
+    let parsed = match str_to_float(s) {
+        Some(x) => (x * 100.0) as int,
+        None => 0,
+    }
+    let j = json_stringify(Json::Float(19.25))
+    let jf = match json_parse(j) {
+        Ok(doc) => match json_as_float(doc) {
+            Some(v) => (v * 100.0) as int,
+            None => 0,
+        },
+        Err(_) => 0,
+    }
+    clear_list(xs)
+    void_tail_drop()
+    popped * 10000 + len(xs) + parsed + jf
+}
+
+export fn test_map() -> int {
+    let m = map_new()
+    map_set(m, "a", "uno")
+    map_set(m, "b", "dos")
+    map_set(m, "a", "uno_v2")
+    map_remove(m, "b")
+    let ok = match map_get(m, "a") {
+        Some(v) => v == "uno_v2",
+        None => false,
+    }
+    if ok and not map_has(m, "b") { map_len(m) } else { -1 }
+}
+"#;
+    let compiled = rtplus::compile_source("v04_data.rt", src).expect("compilar v04_data");
+    let dir = temp_dir("v04_data");
+    let wasm_path = dir.join("v04_data.wasm");
+    let mjs_path = dir.join("v04_data.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const mod = await loadRtModule({wasm:?});
+assert.equal(mod.exports.test_lists_and_floats(), 40 * 10000 + 0 - 1234 + 1925);
+assert.equal(mod.exports.test_map(), 1);
+console.log("V04_DATA_OK");
+"#,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "V04_DATA_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v04_http_post_and_router_history() {
+    let src = r#"
+module v04_net
+
+import "std/http"
+import "std/router"
+
+mut last_resp: str = ""
+mut last_path: str = ""
+
+export fn send_order() {
+    http_post_auth(
+        "/api/orders",
+        "tok_123",
+        "{\"ok\":true}",
+        |resp: str| {
+            last_resp = resp
+        },
+        |code: int| {
+            last_resp = "err:" + int_to_str(code)
+        },
+    )
+}
+
+export fn check_router() -> str {
+    router_push("/carrito?promo=rt50")
+    last_path = router_get_path()
+    match router_query_param(last_path, "promo") {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+export fn get_last_resp() -> str {
+    last_resp
+}
+"#;
+    let compiled = rtplus::compile_source("v04_net.rt", src).expect("compilar v04_net");
+    let dir = temp_dir("v04_net");
+    let wasm_path = dir.join("v04_net.wasm");
+    let mjs_path = dir.join("v04_net.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+let fetched = null;
+const mockFetch = async (url, init) => {{
+  fetched = {{ url, init }};
+  return {{ ok: true, status: 200, async text() {{ return "ORD-99"; }} }};
+}};
+
+const mockLoc = {{ pathname: "/", search: "" }};
+const pushed = [];
+const mockHistory = {{
+  pushState(_s, _t, u) {{ pushed.push(u); }},
+}};
+
+const mod = await loadRtModule({wasm:?}, {{
+  fetch: mockFetch,
+  location: mockLoc,
+  history: mockHistory,
+}});
+
+const promoPtr = mod.exports.check_router();
+assert.equal(mod.readStr(promoPtr), "rt50");
+assert.deepEqual(pushed, ["/carrito?promo=rt50"]);
+
+mod.exports.send_order();
+await new Promise(r => setTimeout(r, 20));
+assert.equal(fetched.url, "/api/orders");
+assert.equal(fetched.init.method, "POST");
+assert.equal(fetched.init.headers["Authorization"], "Bearer tok_123");
+assert.equal(mod.readStr(mod.exports.get_last_resp()), "ORD-99");
+console.log("V04_NET_OK");
+"#,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "V04_NET_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v04_ui_attrs_keys_forms_and_dual_arena() {
+    let src = r##"
+module v04_ui
+
+import "std/ui"
+
+mut root: int = 0
+mut mounted: Option<MountedNode> = None
+mut phase: int = 0
+mut submitted: int = 0
+
+fn render() {
+    arena_use_temp()
+    let attrs = if phase == 0 {
+        [ui_attr("data-state", "open"), ui_attr("title", "inicio")]
+    } else {
+        [ui_attr("data-state", "closed")]
+    }
+    let tree = ui_form("f", || { submitted = submitted + 1 }, [
+        ui_keyed("k-" + int_to_str(phase), ui_el_attrs("div", "box", attrs, [
+            ui_input("inp", "Escribe", "hola", |s: str| {}, |k: str| {}),
+        ])),
+    ])
+    arena_use_main()
+    mounted = Some(ui_render(root, mounted, tree))
+    arena_reset_temp()
+}
+
+export fn init() {
+    root = dom_query("#root")
+    render()
+}
+
+export fn run_50_frames() -> int {
+    phase = 1
+    let mut i = 0
+    while i < 50 {
+        render()
+        i = i + 1
+    }
+    arena_temp_used()
+}
+
+export fn get_submitted() -> int {
+    submitted
+}
+"##;
+    let compiled = rtplus::compile_source("v04_ui.rt", src).expect("compilar v04_ui");
+    let dir = temp_dir("v04_ui");
+    let wasm_path = dir.join("v04_ui.wasm");
+    let mjs_path = dir.join("v04_ui.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const makeEl = (tag) => ({{
+  tag,
+  value: "",
+  textContent: "",
+  attrs: {{}},
+  children: [],
+  parent: null,
+  listeners: {{}},
+  appendChild(c) {{ c.parent = this; this.children.push(c); }},
+  remove() {{ if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); }},
+  setAttribute(k, v) {{ this.attrs[k] = v; }},
+  removeAttribute(k) {{ delete this.attrs[k]; }},
+  addEventListener(ev, fn) {{ this.listeners[ev] = fn; }},
+}});
+
+const rootEl = makeEl("div");
+const mockDoc = {{
+  querySelector(s) {{ return s === "#root" ? rootEl : null; }},
+  createElement(tag) {{ return makeEl(tag); }},
+}};
+
+const mod = await loadRtModule({wasm:?}, {{ document: mockDoc }});
+mod.exports.init();
+const formEl = rootEl.children[0];
+assert.equal(formEl.children[0].attrs["data-state"], "open");
+assert.equal(formEl.children[0].attrs["title"], "inicio");
+
+let prevented = false;
+formEl.listeners["submit"]({{ preventDefault() {{ prevented = true; }} }});
+assert.equal(prevented, true);
+assert.equal(mod.exports.get_submitted(), 1);
+
+const tempUsedAfter = mod.exports.run_50_frames();
+assert.equal(tempUsedAfter, 0);
+assert.equal(formEl.children[0].attrs["data-state"], "closed");
+assert.equal(formEl.children[0].attrs["title"], undefined);
+console.log("V04_UI_OK");
+"##,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "V04_UI_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v04_shop_spa_in_v8() {
+    let shop_path = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/shop/shop.rt"
+    ));
+    let compiled = rtplus::compile_file_with_options(shop_path, &CompileOptions::default())
+        .expect("compilar shop.rt");
+
+    let dir = temp_dir("shop");
+    let wasm_path = dir.join("shop.wasm");
+    let mjs_path = dir.join("shop.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+const makeEl = (tag) => ({{
+  tag,
+  value: "",
+  textContent: "",
+  attrs: {{}},
+  children: [],
+  parent: null,
+  listeners: {{}},
+  appendChild(c) {{ c.parent = this; this.children.push(c); }},
+  remove() {{ if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); }},
+  setAttribute(k, v) {{ this.attrs[k] = v; }},
+  removeAttribute(k) {{ delete this.attrs[k]; }},
+  addEventListener(ev, fn) {{ this.listeners[ev] = fn; }},
+}});
+
+const rootEl = makeEl("div");
+const mockDoc = {{
+  querySelector(s) {{ return s === "#shop-root" ? rootEl : null; }},
+  createElement(tag) {{ return makeEl(tag); }},
+}};
+const mockLoc = {{ pathname: "/productos", search: "" }};
+const mockHistory = {{ pushState() {{}} }};
+let postBody = null;
+const mockFetch = async (_u, init) => {{
+  postBody = JSON.parse(init.body);
+  return {{ ok: true, status: 200, async text() {{ return "OK-777"; }} }};
+}};
+
+const mod = await loadRtModule({wasm:?}, {{
+  document: mockDoc,
+  location: mockLoc,
+  history: mockHistory,
+  fetch: mockFetch,
+}});
+
+mod.exports.init();
+const shopDiv = rootEl.children[0];
+const grid = shopDiv.children[2].children[1];
+assert.equal(grid.children.length, 3);
+
+// Añadir producto 1 y producto 2 al carrito
+grid.children[0].children[2].listeners["click"]();
+grid.children[1].children[2].listeners["click"]();
+
+// Navegar a /carrito?promo=rt
+const navCartBtn = shopDiv.children[1].children[1];
+assert.equal(navCartBtn.textContent, "Carrito (2)");
+navCartBtn.listeners["click"]();
+
+const cartSection = shopDiv.children[2];
+assert.equal(cartSection.children[0].textContent, "Promo activa: rt");
+assert.equal(cartSection.children[1].children.length, 2);
+
+// Quitar el primer producto del carrito usando remove_at
+cartSection.children[1].children[0].children[1].listeners["click"]();
+assert.equal(cartSection.children[1].children.length, 1);
+
+// Enviar pedido por POST JSON
+const formEl = cartSection.children[3];
+formEl.listeners["submit"]({{ preventDefault() {{}} }});
+await new Promise(r => setTimeout(r, 20));
+assert.equal(postBody.items.length, 1);
+assert.equal(postBody.items[0].name, "Monitor 4K");
+assert.equal(cartSection.children[4].textContent, "Pedido confirmado: OK-777");
+console.log("SHOP_OK");
+"##,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "SHOP_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v05_file_id_and_module_namespaces() {
+    let dir = temp_dir("v05_ns");
+    fs::write(
+        dir.join("a.rt"),
+        r#"module a
+fn helper() -> i32 { 10 }
+pub const BASE: i32 = 100
+pub struct Punto { x: i32, y: i32 }
+pub enum Estado { Activo, Inactivo }
+pub fn calc(v: i32) -> i32 { helper() + BASE + v }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b.rt"),
+        r#"module b
+fn helper() -> i32 { 25 }
+pub fn calc(v: i32) -> i32 { helper() * v }
+"#,
+    )
+    .unwrap();
+    let main_path = dir.join("main.rt");
+    fs::write(
+        &main_path,
+        r#"module main
+import "./a.rt" as a
+import "./b.rt" as b
+
+export fn run() -> i32 {
+    let p = a.Punto { x: 2, y: 3 }
+    let s = match a.Estado::Activo {
+        a.Estado::Activo => 1,
+        _ => 0,
+    }
+    a.calc(p.x + p.y) + b.calc(2) + s
+}
+"#,
+    )
+    .unwrap();
+
+    let opts = CompileOptions {
+        source_map: true,
+        ..CompileOptions::default()
+    };
+    let compiled = rtplus::compile_file_with_options(&main_path, &opts)
+        .expect("compilación multi-archivo con namespaces debe funcionar");
+    let sm = compiled.source_map.as_ref().expect("source map");
+    assert!(sm.contains("a.rt"));
+    assert!(sm.contains("b.rt"));
+    assert!(sm.contains("main.rt"));
+
+    let wasm_path = dir.join("main.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const bytes = fs.readFileSync({wasm:?});
+await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.validate(bytes), true);
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{}});
+assert.equal(instance.exports.run(), 166);
+console.log("NS_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "NS_OK");
+
+    let bad_path = dir.join("bad.rt");
+    fs::write(
+        &bad_path,
+        r#"module bad
+import "./a.rt" as a
+export fn fail() -> i32 { a.helper() }
+"#,
+    )
+    .unwrap();
+    let err = rtplus::compile_file_with_options(&bad_path, &CompileOptions::default())
+        .err()
+        .expect("acceder a símbolo privado debe fallar");
+    assert!(err.contains("bad.rt"));
+    assert!(err.contains("privado") || err.contains("helper"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v05_continue_interpolation_tuples_nested_match() {
+    let src = r#"
+module erg
+
+enum Boxed {
+    Val(i32),
+    Txt(str),
+    Empty,
+}
+
+fn par() -> (i32, str) {
+    (7, "rt")
+}
+
+export fn sum_odds_while(limit: i32) -> i32 {
+    let mut i = 0
+    let mut acc = 0
+    while i < limit {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        acc = acc + i
+    }
+    acc
+}
+
+export fn sum_odds_for(xs: [i32]) -> i32 {
+    let mut acc = 0
+    for x in xs {
+        if x % 2 == 0 {
+            continue
+        }
+        acc = acc + x
+    }
+    acc
+}
+
+export fn run_for_test() -> i32 {
+    let xs = [1, 2, 3, 4, 5, 6, 7]
+    sum_odds_for(xs)
+}
+
+export fn test_interp() -> str {
+    let nombre = "Ana"
+    let n = 5
+    "hola ${nombre}, n=${n}, esc=\${ok}"
+}
+
+export fn test_tuple() -> i32 {
+    let t = par()
+    let (a, b) = t
+    a + str_len(b) + t.0
+}
+
+fn eval_nested(opt: Option<Boxed>) -> i32 {
+    match opt {
+        Some(Boxed::Val(42)) => 100,
+        Some(Boxed::Val(n)) => n,
+        Some(Boxed::Txt("ok")) => 77,
+        Some(Boxed::Txt(_)) => 55,
+        Some(Boxed::Empty) => 1,
+        None => -1,
+        _ => 0,
+    }
+}
+
+export fn test_nested_match() -> i32 {
+    let a = eval_nested(Some(Boxed::Val(42)))
+    let b = eval_nested(Some(Boxed::Val(9)))
+    let c = eval_nested(Some(Boxed::Txt("ok")))
+    let d = eval_nested(Some(Boxed::Txt("no")))
+    let e = eval_nested(Some(Boxed::Empty))
+    let f = eval_nested(None)
+    a + b + c + d + e + f
+}
+"#;
+    let compiled = rtplus::compile_source("erg.rt", src).expect("compilar erg.rt");
+    let dir = temp_dir("v05_erg");
+    let wasm_path = dir.join("erg.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const bytes = fs.readFileSync({wasm:?});
+await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.validate(bytes), true);
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{
+  rt: {{ __rt_trap() {{ throw new Error("trap"); }} }}
+}});
+const e = instance.exports;
+const td = new TextDecoder();
+const readStr = (p) => {{
+  const dv = new DataView(e.memory.buffer);
+  const len = dv.getUint32(p, true);
+  return td.decode(new Uint8Array(e.memory.buffer, p + 4, len));
+}};
+assert.equal(e.sum_odds_while(6), 9); // 1 + 3 + 5
+assert.equal(e.run_for_test(), 16);   // 1 + 3 + 5 + 7
+assert.equal(readStr(e.test_interp()), "hola Ana, n=5, esc=${{ok}}");
+assert.equal(e.test_tuple(), 16);     // 7 + 2 + 7
+assert.equal(e.test_nested_match(), 100 + 9 + 77 + 55 + 1 - 1);
+console.log("ERG_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "ERG_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v05_generics_and_std_list_pipelines() {
+    let src = r#"
+module gen
+import "std/list"
+
+struct Par<A, B> {
+    first: A,
+    second: B,
+}
+
+enum Caja<T> {
+    Llena(T),
+    Vacia,
+}
+
+fn identidad<T>(x: T) -> T {
+    x
+}
+
+export fn run() -> i32 {
+    let p = Par<i32, str> { first: 10, second: "hola" }
+    let c = Caja<i32>::Llena(identidad<i32>(p.first + str_len(p.second)))
+    let base = match c {
+        Caja::Llena(v) => v,
+        Caja::Vacia => 0,
+    }
+
+    let xs = [1, 2, 3, 4, 5]
+    let suma_pares_doble = xs
+        |> list_filter(_, |x: i32| -> bool { x % 2 == 0 })
+        |> list_map(_, |x: i32| -> i32 { x * 10 })
+        |> list_reverse(_)
+        |> list_fold(_, 0, |acc: i32, x: i32| -> i32 { acc + x })
+
+    let tiene_cuatro = list_any(xs, |x: i32| -> bool { x == 4 })
+    let encontrado = match list_find(xs, |x: i32| -> bool { x > 3 }) {
+        Some(v) => v,
+        None => 0,
+    }
+    let bonus = if tiene_cuatro { 1 } else { 0 }
+    base + suma_pares_doble + encontrado + bonus
+}
+"#;
+    let compiled = rtplus::compile_source("gen.rt", src).expect("compilar gen.rt");
+    let dir = temp_dir("v05_gen");
+    let wasm_path = dir.join("gen.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const bytes = fs.readFileSync({wasm:?});
+await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.validate(bytes), true);
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{
+  rt: {{ __rt_trap() {{ throw new Error("trap"); }} }}
+}});
+// base = 10 + 4 = 14; suma_pares_doble = 20 + 40 = 60; encontrado = 4; bonus = 1 => 79
+assert.equal(instance.exports.run(), 79);
+console.log("GEN_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "GEN_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v05_project_new_and_native_rtplus_test() {
+    let dir = temp_dir("v05_proj");
+
+    let app_dir = rtplus::project::create_new_project(&dir, "mi_app", "app").expect("new app");
+    let (cfg_app, _) = rtplus::project::ProjectConfig::load(&app_dir)
+        .expect("load rt.toml")
+        .expect("rt.toml existe");
+    assert_eq!(cfg_app.name, "mi_app");
+    assert_eq!(cfg_app.entry, "src/main.rt");
+    let opts = TestOptions::default();
+    let summary = |passed, failed| TestSummary { passed, failed, broken: 0 };
+    let ran = rtplus::project::run_tests(Some(&app_dir), &opts).expect("run_tests app");
+    assert_eq!(ran, summary(1, 0));
+
+    let lib_dir = rtplus::project::create_new_project(&dir, "mi_lib", "lib").expect("new lib");
+    let ran = rtplus::project::run_tests(Some(&lib_dir), &opts).expect("run_tests lib");
+    assert_eq!(ran, summary(1, 0));
+
+    // Verificar que compile_source normal NO exporta __rt_test_* (pay-as-you-go)
+    let lib_src = fs::read_to_string(lib_dir.join("src/lib.rt")).unwrap();
+    let compiled_prod = rtplus::compile_source("lib.rt", &lib_src).expect("compile prod");
+    assert!(!compiled_prod.wat_text.contains("__rt_test_"));
+
+    // Verificar que un test que falla reporta failed == 1
+    let fail_rt = dir.join("fail.rt");
+    fs::write(
+        &fail_rt,
+        r#"module fail_mod
+test "debe fallar" {
+    assert(1 == 2, "uno no es dos")
+}
+"#,
+    )
+    .unwrap();
+    let ran = rtplus::project::run_tests(Some(&fail_rt), &opts).expect("run_tests fail");
+    assert_eq!(ran, summary(0, 1));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v06_wasm_gc_structs_enums_lists_closures_and_match() {
+    let src = r#"
+module gc_full
+
+struct Punto {
+    x: i32,
+    y: i32,
+}
+
+enum Expr {
+    Num(i32),
+    Par(Punto),
+    Wrap(Option<Expr>),
+}
+
+fn eval(e: Expr) -> i32 {
+    match e {
+        Expr::Num(n) => n,
+        Expr::Par(p) => p.x + p.y,
+        Expr::Wrap(Some(Expr::Num(42))) => 1000,
+        Expr::Wrap(Some(inner)) => eval(inner) + 1,
+        Expr::Wrap(None) => -1,
+        _ => 0,
+    }
+}
+
+fn aplicar(f: fn(i32) -> i32, x: i32) -> i32 {
+    f(x)
+}
+
+export fn run_all() -> i32 {
+    let mut xs: [i32] = [10, 20]
+    push(xs, 30)
+    push(xs, 40)
+    set_at(xs, 1, 25)
+    remove_at(xs, 0)
+    let popped = match pop(xs) {
+        Some(v) => v,
+        None => 0,
+    }
+    let suma_lista = xs[0] + xs[1] + popped // 25 + 30 + 40 = 95
+    clear_list(xs)
+    let len_vacia = len(xs)
+
+    let t = (7, "ok")
+    let (ta, tb) = t
+    let tup_val = ta + str_len(tb) + t.0 // 7 + 2 + 7 = 16
+
+    let factor = 3
+    let fn_cap = |v: i32| -> i32 { v * factor + 1 }
+    let clos_val = aplicar(fn_cap, 5) // 16
+
+    let e1 = eval(Expr::Wrap(Some(Expr::Num(42)))) // 1000
+    let e2 = eval(Expr::Wrap(Some(Expr::Par(Punto { x: 4, y: 6 })))) // 11
+    let e3 = eval(Expr::Wrap(None)) // -1
+
+    let s = "hola_" + int_to_str(len_vacia)
+    let str_ok = if s == "hola_0" { 5 } else { 0 }
+
+    let res: Result<i32, str> = Ok(9)
+    let r_val = match res {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+
+    suma_lista + tup_val + clos_val + e1 + e2 + e3 + str_ok + r_val
+}
+"#;
+    let opts = CompileOptions {
+        target: Target::WasmGc,
+        ..CompileOptions::default()
+    };
+    let compiled = rtplus::compile_source_with_options("gc_full.rt", src, &opts)
+        .expect("compilar gc_full.rt con --target wasm-gc");
+    let dir = temp_dir("v06_gc_full");
+    let wasm_path = dir.join("gc_full.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const bytes = fs.readFileSync({wasm:?});
+await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.validate(bytes), true, "WasmGC debe validar en V8");
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{
+  rt: {{ __rt_trap() {{ throw new Error("trap"); }} }}
+}});
+// 95 + 16 + 16 + 1000 + 11 - 1 + 5 + 9 = 1151
+assert.equal(instance.exports.run_all(), 1151);
+console.log("GC_FULL_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "GC_FULL_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v06_wasm_gc_long_session_no_linear_memory_growth() {
+    let src = r#"
+module gc_stress
+
+struct Item {
+    id: i32,
+    val: i32,
+}
+
+export fn stress(iters: i32) -> i32 {
+    let mut i = 0
+    let mut acc = 0
+    while i < iters {
+        let xs: [Item] = []
+        push(xs, Item { id: i, val: i + 1 })
+        push(xs, Item { id: i + 1, val: i + 2 })
+        let f = |k: i32| -> i32 { xs[0].val + k }
+        let opt = pop(xs)
+        let v = match opt {
+            Some(it) => it.val + f(1),
+            None => 0,
+        }
+        acc = (acc + v) % 1000003
+        i = i + 1
+    }
+    acc
+}
+"#;
+    let opts = CompileOptions {
+        target: Target::WasmGc,
+        ..CompileOptions::default()
+    };
+    let compiled = rtplus::compile_source_with_options("gc_stress.rt", src, &opts)
+        .expect("compilar gc_stress.rt");
+    let dir = temp_dir("v06_gc_stress");
+    let wasm_path = dir.join("gc_stress.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const bytes = fs.readFileSync({wasm:?});
+await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.validate(bytes), true);
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{
+  rt: {{ __rt_trap() {{ throw new Error("trap"); }} }}
+}});
+const memBefore = instance.exports.memory.buffer.byteLength;
+const res = instance.exports.stress(5000);
+const memAfter = instance.exports.memory.buffer.byteLength;
+assert.ok(res > 0);
+assert.equal(memBefore, 65536);
+assert.equal(memAfter, memBefore, "WasmGC no debe crecer memoria lineal para structs/listas/clausuras");
+console.log("GC_STRESS_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "GC_STRESS_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v06_std_ui_keyed_reconciliation_moves_and_reuses_dom() {
+    let src = r##"
+module ui_keyed_test
+import "std/dom"
+import "std/ui"
+
+mut mounted: Option<MountedNode> = None
+
+fn render_keys(keys: [str]) {
+    let root = dom_query("#root")
+    let children: [VNode] = []
+    for k in keys {
+        push(children, ui_keyed(k, ui_leaf("li", "item", "item_" + k)))
+    }
+    let tree = ui_el("ul", "list", children)
+    mounted = Some(ui_render(root, mounted, tree))
+}
+
+export fn step1() {
+    render_keys(["A", "B", "C"])
+}
+
+export fn step2() {
+    render_keys(["C", "A", "D"])
+}
+"##;
+    let compiled = rtplus::compile_source("ui_keyed_test.rt", src).expect("compilar ui_keyed_test");
+    let dir = temp_dir("v06_ui_keyed");
+    let wasm_path = dir.join("ui_keyed_test.wasm");
+    let mjs_path = dir.join("ui_keyed_test.mjs");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+let nextId = 1;
+const makeEl = (tag) => ({{
+  id: nextId++,
+  tag,
+  textContent: "",
+  attrs: {{}},
+  children: [],
+  parent: null,
+  removed: false,
+  appendChild(c) {{
+    if (c.parent) c.parent.children = c.parent.children.filter(x => x !== c);
+    c.parent = this;
+    this.children.push(c);
+  }},
+  insertBefore(c, ref) {{
+    if (c.parent) c.parent.children = c.parent.children.filter(x => x !== c);
+    c.parent = this;
+    if (!ref) {{ this.children.push(c); return; }}
+    const idx = this.children.indexOf(ref);
+    if (idx >= 0) this.children.splice(idx, 0, c);
+    else this.children.push(c);
+  }},
+  remove() {{
+    this.removed = true;
+    if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this);
+    this.parent = null;
+  }},
+  setAttribute(k, v) {{ this.attrs[k] = v; }},
+  removeAttribute(k) {{ delete this.attrs[k]; }},
+}});
+
+const rootEl = makeEl("div");
+const mockDoc = {{
+  querySelector(s) {{ return s === "#root" ? rootEl : null; }},
+  createElement(tag) {{ return makeEl(tag); }},
+}};
+
+const mod = await loadRtModule({wasm:?}, {{ document: mockDoc }});
+mod.exports.step1();
+const ul = rootEl.children[0];
+assert.equal(ul.children.length, 3);
+const nodeA = ul.children[0];
+const nodeB = ul.children[1];
+const nodeC = ul.children[2];
+nodeA._marker = "KEEP_A";
+nodeC._marker = "KEEP_C";
+
+mod.exports.step2();
+assert.equal(ul.children.length, 3);
+assert.equal(nodeB.removed, true, "B debe desmontarse");
+assert.equal(ul.children[0], nodeC, "C debe moverse al índice 0 reutilizando el mismo nodo DOM");
+assert.equal(ul.children[1], nodeA, "A debe moverse al índice 1 reutilizando el mismo nodo DOM");
+assert.equal(ul.children[0]._marker, "KEEP_C");
+assert.equal(ul.children[1]._marker, "KEEP_A");
+assert.equal(ul.children[2].textContent, "item_D");
+console.log("UI_KEYED_OK");
+"##,
+        mjs_url = mjs_url,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "UI_KEYED_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v06_std_math_time_and_ws() {
+    let src = r#"
+module web_std
+import "std/math"
+import "std/time"
+import "std/ws"
+
+mut ws_h: int = 0
+mut ws_events: str = ""
+mut timer_hits: int = 0
+
+export fn check_math() -> float {
+    let a = math_floor(3.9) + math_ceil(2.1) + math_round(2.6) + math_trunc(-1.9)
+    let b = math_min(10.0, 4.0) + math_max(1.0, 5.0) + math_clamp(15.0, 0.0, 8.0)
+    let c = math_pow(2.0, 3.0) + math_sqrt(9.0) + math_abs(-2.0)
+    a + b + c
+}
+
+export fn check_time() -> str {
+    let now = time_now_ms()
+    let iso = time_format_iso(now)
+    let id = time_set_interval(5, || {
+        timer_hits = timer_hits + 1
+    })
+    let _t = time_set_timeout(1, || {
+        time_clear_timer(id)
+    })
+    iso
+}
+
+export fn get_timer_hits() -> int {
+    timer_hits
+}
+
+export fn start_ws() -> int {
+    ws_h = ws_connect(
+        "wss://echo.rt",
+        || {
+            ws_events = ws_events + "open|"
+            let _ok = ws_send(ws_h, "hola")
+        },
+        |msg: str| {
+            ws_events = ws_events + "msg:" + msg + "|"
+        },
+        |code: int| {
+            ws_events = ws_events + "close:" + int_to_str(code)
+        }
+    )
+    ws_ready_state(ws_h)
+}
+
+export fn stop_ws() {
+    ws_close(ws_h)
+}
+
+export fn get_ws_events() -> str {
+    ws_events
+}
+"#;
+
+    for (tag, target) in [("wasm", Target::Wasm), ("wasm_gc", Target::WasmGc)] {
+        let opts = CompileOptions {
+            target,
+            ..CompileOptions::default()
+        };
+        let compiled = rtplus::compile_source_with_options("web_std.rt", src, &opts)
+            .unwrap_or_else(|e| panic!("compilar web_std ({}): {}", tag, e));
+        let dir = temp_dir(&format!("v06_web_std_{}", tag));
+        let wasm_path = dir.join("web_std.wasm");
+        let mjs_path = dir.join("web_std.mjs");
+        fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+        fs::write(&mjs_path, &compiled.js_bridge).unwrap();
+
+        let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+        let script = format!(
+            r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs_url:?};
+
+let lastWs = null;
+class MockWS {{
+  constructor(url) {{
+    this.url = url;
+    this.readyState = 0;
+    this.sent = [];
+    lastWs = this;
+  }}
+  send(m) {{ this.sent.push(m); }}
+  close() {{ this.readyState = 3; this.onclose?.({{ code: 1000 }}); }}
+}}
+
+const mod = await loadRtModule({wasm:?}, {{ WebSocket: MockWS }});
+// 3+3+3-1 + 4+5+8 + 8+3+2 = 8 + 17 + 13 = 38
+assert.equal(mod.exports.check_math(), 38);
+
+const iso = mod.readStr(mod.exports.check_time());
+assert.ok(iso.includes("T") && iso.endsWith("Z"), "ISO válido: " + iso);
+await new Promise(r => setTimeout(r, 35));
+assert.ok(mod.exports.get_timer_hits() <= 1, "interval cancelado por timeout");
+
+assert.equal(mod.exports.start_ws(), 0);
+lastWs.readyState = 1;
+lastWs.onopen();
+assert.deepEqual(lastWs.sent, ["hola"]);
+lastWs.onmessage({{ data: "eco" }});
+mod.exports.stop_ws();
+assert.equal(mod.readStr(mod.exports.get_ws_events()), "open|msg:eco|close:1000");
+console.log("WEB_STD_OK");
+"#,
+            mjs_url = mjs_url,
+            wasm = wasm_path.to_string_lossy()
+        );
+        assert_eq!(run_node(&script), "WEB_STD_OK");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn e2e_v07_lsp_hover_definition_completion_and_formatting() {
+    let dir = temp_dir("v07_lsp");
+    let lib_path = dir.join("lib.rt");
+    let main_path = dir.join("main.rt");
+    fs::write(
+        &lib_path,
+        "module lib\npub struct Item { id: int }\npub fn doble(x: int) -> int { x * 2 }\n",
+    )
+    .unwrap();
+    let main_src = "module main\nimport \"./lib.rt\" as lib\nexport fn run() -> int {\n    let v = lib.doble(21)\n    lib.\n    v\n}\n";
+    fs::write(&main_path, main_src).unwrap();
+
+    let main_uri = format!("file://{}", fs::canonicalize(&main_path).unwrap().to_string_lossy());
+    let lib_uri = format!("file://{}", fs::canonicalize(&lib_path).unwrap().to_string_lossy());
+
+    let msg_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#.to_string();
+    let msg_open = format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":{:?},"languageId":"rtplus","version":1,"text":{:?}}}}}}}"#,
+        main_uri, main_src
+    );
+    let msg_hover = format!(
+        r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{{"textDocument":{{"uri":{:?}}},"position":{{"line":3,"character":17}}}}}}"#,
+        main_uri
+    );
+    let msg_def = format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"textDocument/definition","params":{{"textDocument":{{"uri":{:?}}},"position":{{"line":3,"character":17}}}}}}"#,
+        main_uri
+    );
+    let msg_comp = format!(
+        r#"{{"jsonrpc":"2.0","id":4,"method":"textDocument/completion","params":{{"textDocument":{{"uri":{:?}}},"position":{{"line":4,"character":8}}}}}}"#,
+        main_uri
+    );
+    let msg_fmt = format!(
+        r#"{{"jsonrpc":"2.0","id":5,"method":"textDocument/formatting","params":{{"textDocument":{{"uri":{:?}}}}}}}"#,
+        main_uri
+    );
+    let msg_shut = r#"{"jsonrpc":"2.0","id":6,"method":"shutdown"}"#.to_string();
+    let msg_exit = r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string();
+
+    let mut payload = String::new();
+    for m in [
+        msg_init, msg_open, msg_hover, msg_def, msg_comp, msg_fmt, msg_shut, msg_exit,
+    ] {
+        payload.push_str(&format!("Content-Length: {}\r\n\r\n{}", m.len(), m));
+    }
+
+    let bin = env!("CARGO_BIN_EXE_rtplus");
+    let mut child = Command::new(bin)
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn rtplus lsp");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"hoverProvider\":true"));
+    assert!(stdout.contains("fn doble(x: int) -> int"));
+    assert!(stdout.contains(&lib_uri));
+    assert!(stdout.contains("\"label\":\"Item\""));
+    assert!(stdout.contains("\"label\":\"doble\""));
+    assert!(stdout.contains("\"newText\":"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_v07_dts_generation_matches_exports_and_bridge() {
+    let src = r#"
+module dts_mod
+import "std/dom"
+export fn suma(a: i32, b: i32) -> i32 { a + b }
+export fn grande(x: i64) -> i64 { x + 1i64 }
+export fn saludar(s: str) { dom_set_text("out", s) }
+"#;
+    let out_wasm = rtplus::compile_source("dts_mod.rt", src).expect("compile dts wasm");
+    assert!(out_wasm.dts_text.contains("export interface RtExports"));
+    assert!(out_wasm
+        .dts_text
+        .contains("suma(a_0: number, b_1: number): number;"));
+    assert!(out_wasm
+        .dts_text
+        .contains("grande(x_0: bigint): bigint;"));
+    assert!(out_wasm
+        .dts_text
+        .contains("saludar(s_0: number /* str ptr */): void;"));
+    assert!(out_wasm
+        .dts_text
+        .contains("export function loadRtModule("));
+    assert!(out_wasm
+        .dts_text
+        .contains("export function readStr(memory: WebAssembly.Memory, ptr: number): string;"));
+
+    let out_gc = rtplus::compile_source_with_options(
+        "dts_mod.rt",
+        src,
+        &CompileOptions {
+            target: Target::WasmGc,
+            ..CompileOptions::default()
+        },
+    )
+    .expect("compile dts wasm-gc");
+    assert!(out_gc.dts_text.contains("export interface RtModule"));
+}
+
+#[test]
+fn e2e_v07_prerender_ssr_shop_spa_to_html() {
+    let shop_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/shop/shop.rt");
+    let opts = rtplus::prerender::PrerenderOptions {
+        entry_fn: "init".to_string(),
+        root_selector: "#shop-root".to_string(),
+        route: "/productos".to_string(),
+        target: Target::Wasm,
+    };
+    let html = rtplus::prerender::prerender_file(&shop_path, &opts)
+        .expect("prerender de shop.rt debe funcionar");
+    assert!(html.contains("<div"), "HTML SSR: {}", html);
+    assert!(html.contains("Monitor 4K"));
+    assert!(html.contains("<button"));
+
+    let tpl = "<html><body><div id=\"shop-root\"></div></body></html>";
+    let full = rtplus::prerender::inject_into_template(tpl, "#shop-root", &html);
+    assert!(full.contains("<div id=\"shop-root\"><div"));
+    assert!(full.contains("Monitor 4K"));
+}
+
+#[test]
+fn e2e_v07_opt_inlining_and_extended_const_folding() {
+    let src = r#"
+module opt_v07
+
+fn doble(x: i32) -> i32 {
+    x + x
+}
+
+fn inc_doble(x: i32) -> i32 {
+    doble(x) + 1
+}
+
+export fn run(x: i32) -> i32 {
+    let c64 = if 10i64 + 32i64 == 42i64 { 1 } else { 0 }
+    let cf64 = if 1.5 + 2.5 == 4.0 { 2 } else { 0 }
+    let b = if (true and (x > 0)) or false { 10 } else { 20 }
+    inc_doble(x) + c64 + cf64 + b
+}
+"#;
+    let compiled = rtplus::compile_source("opt_v07.rt", src).expect("compilar opt_v07");
+    assert!(
+        compiled.stats.opt.inlined_calls >= 2,
+        "se esperaba inlining, got {}",
+        compiled.stats.opt.inlined_calls
+    );
+    assert!(
+        compiled.stats.opt.folded_exprs >= 4,
+        "se esperaba plegado extendido, got {}",
+        compiled.stats.opt.folded_exprs
+    );
+    assert_eq!(compiled.stats.opt.funcs_after, 1, "helpers eliminados por DCE");
+
+    let dir = temp_dir("v07_opt");
+    let wasm_path = dir.join("opt_v07.wasm");
+    fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const bytes = fs.readFileSync({wasm:?});
+assert.equal(WebAssembly.validate(bytes), true);
+const {{ instance }} = await WebAssembly.instantiate(bytes, {{}});
+assert.equal(instance.exports.run(5), 24); // (5*2+1) + 1 + 2 + 10 = 24
+assert.equal(instance.exports.run(-1), 22); // (-2+1) + 1 + 2 + 20 = 22
+console.log("OPT_OK");
+"#,
+        wasm = wasm_path.to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "OPT_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Servidor `rtplus dev` en un proceso aparte que se detiene al salir de la prueba.
+struct DevServer {
+    child: std::process::Child,
+    port: u16,
+}
+
+impl Drop for DevServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl DevServer {
+    /// Arranca `rtplus dev [args] --port <libre>` en `cwd` y espera a que responda.
+    fn start(cwd: &Path, args: &[&str]) -> Self {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+            .arg("dev")
+            .args(args)
+            .args(["--port", &port.to_string()])
+            .current_dir(cwd)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let server = DevServer { child, port };
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                return server;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("el servidor dev no respondió en el puerto {}", port);
+    }
+
+    fn open(&self, method: &str, path: &str) -> std::net::TcpStream {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        write!(s, "{} {} HTTP/1.1\r\nHost: localhost\r\n\r\n", method, path).unwrap();
+        s
+    }
+
+    fn request(&self, method: &str, path: &str) -> (u16, String) {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        self.open(method, path).read_to_end(&mut raw).unwrap();
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        let status = text.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, text)
+    }
+
+    /// Indica si llega el aviso de recarga tras ejecutar `change`.
+    fn reloads_after(&self, change: impl FnOnce()) -> bool {
+        use std::io::{BufRead, BufReader};
+        let mut lines = BufReader::new(self.open("GET", "/__rt_reload")).lines();
+        // La cabecera completa confirma que el servidor ya está escuchando cambios.
+        while lines.next().unwrap().unwrap() != "" {}
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        change();
+        matches!(lines.next(), Some(Ok(l)) if l == "data: reload")
+    }
+}
+
+#[test]
+fn e2e_new_app_template_works_when_served_by_dev() {
+    let dir = temp_dir("new_app");
+    let proj = rtplus::project::create_new_project(&dir, "mi_app", "app").unwrap();
+    // Sin archivo: el valor de --port no debe tomarse como archivo de entrada.
+    let server = DevServer::start(&proj, &[]);
+
+    let (status, html) = server.request("GET", "/");
+    assert_eq!(status, 200);
+    assert!(html.contains("id=\"contador\""));
+    assert_eq!(server.request("GET", "/dist/main.wasm").0, 200);
+    assert_eq!(server.request("GET", "/dist/main.mjs").0, 200);
+
+    // Ejecuta el <script type="module"> real de la plantilla con un DOM mínimo.
+    let start = html.find("<script type=\"module\">").unwrap() + "<script type=\"module\">".len();
+    let end = start + html[start..].find("</script>").unwrap();
+    let app = proj.join("app_prueba.mjs");
+    fs::write(&app, &html[start..end]).unwrap();
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+const els = {{ contador: {{ textContent: "" }}, btn: {{ addEventListener(_, f) {{ this.click = f; }} }} }};
+globalThis.document = {{ getElementById: (id) => els[id] ?? null, querySelector: () => null }};
+process.chdir({proj:?}); // En Node el puente lee ./dist/main.wasm del disco.
+await import({app:?});
+assert.equal(String(els.contador.textContent), "0");
+els.btn.click();
+els.btn.click();
+assert.equal(String(els.contador.textContent), "2");
+console.log("ok");
+"#,
+        proj = proj.display().to_string(),
+        app = format!("file://{}", app.display())
+    );
+    assert_eq!(run_node(&script), "ok");
+    drop(server);
+
+    // También al indicar el archivo desde fuera del proyecto.
+    let outside = DevServer::start(&dir, &["mi_app/src/main.rt"]);
+    assert_eq!(outside.request("GET", "/").0, 200);
+    assert_eq!(outside.request("GET", "/dist/main.mjs").0, 200);
+    drop(outside);
+    assert!(!proj.join("src/dist").exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn e2e_dev_server_client_routes_and_live_reload() {
+    let dir = temp_dir("dev_routes");
+    let proj = rtplus::project::create_new_project(&dir, "rutas", "app").unwrap();
+    fs::create_dir_all(proj.join("css")).unwrap();
+    fs::write(proj.join("css/app.css"), "body {}").unwrap();
+    fs::write(dir.join("secreto"), "fuera del proyecto").unwrap();
+    let server = DevServer::start(&proj, &[]);
+
+    let (status, body) = server.request("GET", "/productos?x=1");
+    assert_eq!(status, 200);
+    assert!(body.contains("id=\"contador\"") && !body.contains("<base"));
+    let (status, body) = server.request("GET", "/productos/7");
+    assert_eq!(status, 200);
+    assert!(body.contains("<head><base href=\"/\">"));
+
+    for (method, path) in [
+        ("GET", "/dist/falta.mjs"),
+        ("GET", "/api/items"),
+        ("POST", "/productos"),
+    ] {
+        assert_eq!(server.request(method, path).0, 404, "{} {}", method, path);
+    }
+    assert!(!server.request("GET", "/../secreto").1.contains("fuera del proyecto"));
+
+    let edit = |rel: &str, extra: &str| {
+        let p = proj.join(rel);
+        let old = fs::read_to_string(&p).unwrap();
+        fs::write(&p, old + extra).unwrap();
+    };
+    assert!(server.reloads_after(|| edit("index.html", "<!-- x -->")));
+    assert!(server.reloads_after(|| edit("css/app.css", "p {}")));
+    assert!(server.reloads_after(|| edit("src/main.rt", "\nexport fn nueva() -> i32 { 7 }\n")));
+    assert!(
+        String::from_utf8_lossy(&fs::read(proj.join("dist/main.wasm")).unwrap()).contains("nueva")
+    );
+    drop(server);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn e2e_wasm_gc_examples_and_dom_without_closures_validate() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = temp_dir("wasm_gc_examples");
+
+    // Sin clausuras: los helpers `__rt_invoke_*` igual necesitan una tabla declarada.
+    let no_closures = dir.join("no_closures.rt");
+    fs::write(
+        &no_closures,
+        r#"module no_closures
+import "std/dom"
+
+export fn paint(h: int) {
+    cmd_begin()
+    cmd_set_text(h, "hola")
+    cmd_set_attr(h, "data-n", "7")
+    cmd_flush()
+}
+"#,
+    )
+    .unwrap();
+
+    let inputs = [
+        root.join("examples/counter/counter.rt"),
+        root.join("examples/math/math.rt"),
+        root.join("examples/tasks/tasks.rt"),
+        root.join("examples/studio/studio.rt"),
+        root.join("examples/shop/shop.rt"),
+        no_closures.clone(),
+    ];
+    for input in &inputs {
+        let opts = CompileOptions {
+            target: Target::WasmGc,
+            ..CompileOptions::default()
+        };
+        let out = rtplus::compile_file_with_options(input, &opts)
+            .unwrap_or_else(|_| panic!("compilar {} con wasm-gc", input.display()));
+        let stem = input.file_stem().unwrap().to_string_lossy();
+        let wasm_path = dir.join(format!("{}.wasm", stem));
+        fs::write(&wasm_path, &out.wasm_bytes).unwrap();
+        fs::write(dir.join(format!("{}.mjs", stem)), &out.js_bridge).unwrap();
+        // El constructor lanza el error de V8, más útil que `validate`.
+        let script = format!(
+            r#"
+import fs from "node:fs";
+new WebAssembly.Module(fs.readFileSync({:?}));
+console.log("VALID");
+"#,
+            wasm_path.to_string_lossy()
+        );
+        assert_eq!(run_node(&script), "VALID", "{}", input.display());
+    }
+
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import {{ createRtImports }} from {mjs:?};
+
+const el = {{ textContent: "", attrs: {{}}, setAttribute(k, v) {{ this.attrs[k] = v; }} }};
+let instance = null;
+const imports = createRtImports(() => instance, {{ document: {{ createElement: () => el }} }});
+({{ instance }} = await WebAssembly.instantiate(fs.readFileSync({wasm:?}), imports));
+const h = imports.rt.dom_create(0);
+instance.exports.paint(h);
+assert.equal(el.textContent, "hola");
+assert.equal(el.attrs["data-n"], "7");
+console.log("PAINT_OK");
+"#,
+        mjs = dir.join("no_closures.mjs").to_string_lossy(),
+        wasm = dir.join("no_closures.wasm").to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "PAINT_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_std_app_model_update_view_in_both_targets() {
+    // Mini DOM suficiente para `std/ui` (crear, insertar, quitar y disparar eventos).
+    const DOM: &str = r#"
+class El {
+  constructor(t) { this.tag = t; this.kids = []; this.on = {}; this.attrs = {}; this.value = ""; this.textContent = ""; }
+  appendChild(c) { this.insertBefore(c, null); }
+  insertBefore(c, r) { c.remove(); c.parent = this; const i = r ? this.kids.indexOf(r) : -1; i < 0 ? this.kids.push(c) : this.kids.splice(i, 0, c); }
+  remove() { if (this.parent) { this.parent.kids = this.parent.kids.filter(k => k !== this); this.parent = null; } }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(k, f) { (this.on[k] ??= []).push(f); }
+  fire(k, ev = {}) { for (const f of this.on[k] ?? []) f(ev); }
+  all(cls, out = []) { if ((this.attrs.class ?? "").split(" ").includes(cls)) out.push(this); for (const k of this.kids) k.all(cls, out); return out; }
+}
+const store = new Map();
+const mount = async (mjs, wasm) => {
+  const { loadRtModule } = await import(mjs);
+  const root = new El("root");
+  const mod = await loadRtModule(new Uint8Array(fs.readFileSync(wasm)), {
+    document: { querySelector: () => root, createElement: (t) => new El(t) },
+    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+  });
+  mod.exports.init();
+  return { root, mod };
+};
+"#;
+    // `effect` puede enviar mensajes, y `init` puede usar el `send` devuelto.
+    let fx_src = r##"
+module fx
+import "std/app"
+
+enum Msg { Inc, Double }
+
+fn update(n: int, msg: Msg) -> int {
+    match msg {
+        Msg::Inc => n + 1,
+        Msg::Double => n * 2,
+    }
+}
+
+fn view(n: int, _send: fn(Msg)) -> VNode {
+    ui_leaf("p", "count", int_to_str(n))
+}
+
+fn effect(n: int, msg: Msg, send: fn(Msg)) {
+    match msg {
+        Msg::Inc => if n < 10 { send(Msg::Double) },
+        Msg::Double => {},
+    }
+}
+
+export fn init() {
+    let send = app_run_fx("#root", 3, update, view, effect)
+    send(Msg::Inc)
+    app_run("#root", 100, update, view)
+}
+"##;
+    // Funciones globales llamadas `update`, `view` y `effect` no deben colarse en el runtime.
+    let names_src = r##"
+module names
+import "std/app"
+
+enum Msg { Inc }
+
+fn update(n: int, _m: Msg) -> int { n + 100 }
+fn view(_n: int, _s: fn(Msg)) -> VNode { ui_leaf("p", "count", "global") }
+fn effect(_n: int, _m: Msg, _s: fn(Msg)) { panic("effect global") }
+fn my_update(n: int, _m: Msg) -> int { n + 1 }
+fn my_view(n: int, _s: fn(Msg)) -> VNode { ui_leaf("p", "count", "mine ${n}") }
+
+export fn init() {
+    let send = app_run("#root", 0, my_update, my_view)
+    send(Msg::Inc)
+}
+"##;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
+    for (tag, target) in [("wasm", Target::Wasm), ("wasm_gc", Target::WasmGc)] {
+        let dir = temp_dir(&format!("std_app_{}", tag));
+        let fx_path = dir.join("fx.rt");
+        fs::write(&fx_path, fx_src).unwrap();
+        let names_path = dir.join("names.rt");
+        fs::write(&names_path, names_src).unwrap();
+        for input in [root.join("examples/notes/notes.rt"), fx_path.clone(), names_path] {
+            let opts = CompileOptions {
+                target,
+                ..CompileOptions::default()
+            };
+            let out = rtplus::compile_file_with_options(&input, &opts)
+                .unwrap_or_else(|_| panic!("compilar {} ({})", input.display(), tag));
+            let stem = input.file_stem().unwrap().to_string_lossy();
+            fs::write(dir.join(format!("{}.wasm", stem)), &out.wasm_bytes).unwrap();
+            fs::write(dir.join(format!("{}.mjs", stem)), &out.js_bridge).unwrap();
+        }
+
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+{dom}
+const dir = {dir:?};
+const open = () => mount(dir + "/notes.mjs", dir + "/notes.wasm");
+let {{ root }} = await open();
+const texts = () => root.all("toggle").map((e) => e.textContent);
+const status = () => root.all("status")[0].textContent;
+const add = (t) => {{ const i = root.all("draft")[0]; i.value = t; i.fire("input"); root.all("add-form")[0].fire("submit"); }};
+
+add("uno"); add("  "); add("dos"); add("piñata €"); 
+assert.deepEqual(texts(), ["uno", "dos", "piñata €"]);
+assert.equal(root.all("draft")[0].value, "", "el borrador se limpia");
+assert.equal(status(), "Pendientes: 3");
+const last = root.all("note")[2];
+root.all("toggle")[2].fire("click");
+assert.equal(status(), "Pendientes: 2");
+root.all("remove")[0].fire("click");
+assert.deepEqual(texts(), ["dos", "piñata €"]);
+assert.equal(root.all("note")[1], last, "ui_keyed conserva el nodo DOM");
+
+({{ root }} = await open());
+assert.deepEqual(texts(), ["dos", "piñata €"], "se restaura desde localStorage");
+assert.equal(root.all("done").length, 1);
+
+const fx = await mount(dir + "/fx.mjs", dir + "/fx.wasm");
+assert.deepEqual(fx.root.all("count").map((e) => e.textContent), ["8", "100"], "(3+1)*2 y app independiente");
+const names = await mount(dir + "/names.mjs", dir + "/names.wasm");
+assert.deepEqual(names.root.all("count").map((e) => e.textContent), ["mine 1"]);
+console.log("APP_OK");
+"#,
+            dom = DOM,
+            dir = dir.to_string_lossy()
+        );
+        assert_eq!(run_node(&script), "APP_OK", "{}", tag);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn e2e_tail_calls_do_not_grow_the_stack_in_both_targets() {
+    // Un caso por cada forma de posición de cola.
+    let src = r#"
+module tail
+
+enum L { Nil, Cons(int, L) }
+
+mut hits: int = 0
+
+fn count(n: int, acc: int) -> int {
+    if n == 0 { acc } else { count(n - 1, acc + 1) }
+}
+fn is_even(n: int) -> bool { if n == 0 { true } else { is_odd(n - 1) } }
+fn is_odd(n: int) -> bool { if n == 0 { false } else { is_even(n - 1) } }
+
+fn build(n: int, l: L) -> L { if n == 0 { l } else { build(n - 1, L::Cons(n, l)) } }
+fn size(l: L, acc: int) -> int {
+    match l {
+        L::Nil => acc,
+        L::Cons(_, rest) => size(rest, acc + 1),
+    }
+}
+
+fn early(n: int) -> int {
+    while true {
+        if n > 0 { return early(n - 1) }
+        break
+    }
+    7
+}
+
+fn all_down(n: int) -> bool { n == 0 or (n > 0 and all_down(n - 1)) }
+
+fn tick(n: int) {
+    if n > 0 {
+        hits = hits + 1
+        tick(n - 1)
+    }
+}
+
+// Llamada indirecta: `go` viaja como valor y `step` la invoca.
+fn step(n: int, k: fn(int) -> int) -> int { if n == 0 { 42 } else { k(n - 1) } }
+fn go(n: int) -> int { step(n, go) }
+
+fn down<T>(x: T, n: int) -> T { if n == 0 { x } else { down(x, n - 1) } }
+
+export fn t_count(n: int) -> int { count(n, 0) }
+export fn t_mutual(n: int) -> bool { is_even(n) }
+export fn t_match(n: int) -> int { size(build(n, L::Nil), 0) }
+export fn t_return(n: int) -> int { early(n) }
+export fn t_logic(n: int) -> bool { all_down(n) }
+export fn t_void(n: int) -> int {
+    hits = 0
+    tick(n)
+    hits
+}
+export fn t_closure(n: int) -> int { go(n) }
+export fn t_generic(n: int) -> int { down(5, n) }
+
+fn deep(n: int) -> int { if n == 0 { 0 } else { 1 + deep(n - 1) } }
+export fn t_not_tail(n: int) -> int { deep(n) }
+"#;
+
+    for (tag, target) in [("wasm", Target::Wasm), ("wasm_gc", Target::WasmGc)] {
+        for tail_calls in [true, false] {
+            let opts = CompileOptions {
+                target,
+                tail_calls,
+                ..CompileOptions::default()
+            };
+            let out = rtplus::compile_source_with_options("tail.rt", src, &opts)
+                .unwrap_or_else(|e| panic!("compilar tail.rt ({}): {}", tag, e));
+            assert_eq!(out.wat_text.contains("return_call"), tail_calls);
+            assert_eq!(out.wat_text.contains("return_call_indirect"), tail_calls);
+
+            let dir = temp_dir(&format!("tail_{}_{}", tag, tail_calls));
+            let wasm_path = dir.join("tail.wasm");
+            fs::write(&wasm_path, &out.wasm_bytes).unwrap();
+            fs::write(dir.join("tail.mjs"), &out.js_bridge).unwrap();
+            let script = format!(
+                r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const load = async () => (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})))).exports;
+const N = 1_000_000;
+const cases = [
+  ["t_count", N], ["t_mutual", 1], ["t_match", N], ["t_return", 7],
+  ["t_logic", 1], ["t_void", N], ["t_closure", 42], ["t_generic", 5],
+];
+if ({tail}) {{
+  for (const [name, want] of cases) assert.equal((await load())[name](N), want, name);
+}} else {{
+  for (const [name, want] of cases) assert.equal((await load())[name](10), name.match(/count|match|void/) ? 10 : want, name);
+  const e = await load();
+  assert.throws(() => e.t_count(N), RangeError);
+}}
+const e = await load();
+assert.equal(e.t_not_tail(100), 100);
+assert.throws(() => e.t_not_tail(N), RangeError);
+console.log("TAIL_OK");
+"#,
+                mjs = dir.join("tail.mjs").to_string_lossy(),
+                wasm = wasm_path.to_string_lossy(),
+                tail = tail_calls
+            );
+            assert_eq!(run_node(&script), "TAIL_OK", "{} tail={}", tag, tail_calls);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[test]
+fn e2e_local_names_shadow_global_and_module_symbols_in_both_targets() {
+    let dir = temp_dir("shadowing");
+    fs::write(
+        dir.join("lib.rt"),
+        r#"
+pub mut total: int = 0
+
+fn twice(_x: int) -> int { 1000 }
+
+pub fn apply(twice: fn(int) -> int) -> int { twice(1) }
+pub fn local_value() -> int {
+    let twice = 5
+    twice
+}
+pub fn loop_and_match() -> int {
+    let mut sum = 0
+    for twice in [1, 2] { sum = sum + twice }
+    match Some(3) {
+        Some(twice) => sum + twice,
+        None => 0,
+    }
+}
+pub fn add_total() -> int {
+    total = total + 1
+    total
+}
+pub fn lambda_param() -> int { apply(|twice: int| twice + 4) }
+"#,
+    )
+    .unwrap();
+    let main_path = dir.join("main.rt");
+    fs::write(
+        &main_path,
+        r#"
+module main
+import "std/list"
+import "./lib.rt" as lib
+
+struct Box { val: int }
+
+fn f(_x: int) -> int { 1000 }
+fn pred(_x: int) -> bool { false }
+fn apply_f(f: fn(int) -> int) -> int { f(1) }
+
+export fn param() -> int { apply_f(|n: int| n + 1) }
+export fn let_bound() -> int {
+    let f = |n: int| n + 2
+    f(1)
+}
+export fn captured() -> int {
+    let f = |n: int| n + 3
+    let g = || f(1)
+    g()
+}
+// Una local que no es función no oculta a la función global.
+export fn not_a_fn() -> int {
+    let f = 5
+    f(f)
+}
+export fn std_list() -> int {
+    len(list_filter(list_map([1, 2, 3], |n: int| -> int { n * 2 }), |n: int| -> bool { n > 2 }))
+}
+export fn module_param() -> int { lib.apply(|n: int| n * 7) }
+export fn module_value() -> int { lib.local_value() }
+export fn module_binds() -> int { lib.loop_and_match() }
+export fn module_assign() -> int { lib.add_total() }
+export fn module_lambda() -> int { lib.lambda_param() }
+export fn alias_name_as_local() -> int {
+    let lib = Box { val: 9 }
+    lib.val
+}
+"#,
+    )
+    .unwrap();
+
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = CompileOptions {
+            target,
+            ..CompileOptions::default()
+        };
+        let out = rtplus::compile_file_with_options(&main_path, &opts)
+            .unwrap_or_else(|e| panic!("compilar main.rt: {}", e));
+        let wasm_path = dir.join("main.wasm");
+        fs::write(&wasm_path, &out.wasm_bytes).unwrap();
+        fs::write(dir.join("main.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})))).exports;
+const want = {{
+  param: 2, let_bound: 3, captured: 4, not_a_fn: 1000, std_list: 2,
+  module_param: 7, module_value: 5, module_binds: 6, module_assign: 1,
+  module_lambda: 5, alias_name_as_local: 9,
+}};
+for (const [name, value] of Object.entries(want)) assert.equal(e[name](), value, name);
+console.log("SHADOW_OK");
+"#,
+            mjs = dir.join("main.mjs").to_string_lossy(),
+            wasm = wasm_path.to_string_lossy()
+        );
+        assert_eq!(run_node(&script), "SHADOW_OK");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_global_lists_are_independent_and_big_ints_are_rejected() {
+    let src = r#"
+module limits
+import "std/json"
+
+struct P { v: int }
+
+mut xs: [int] = []
+mut ys: [int] = []
+mut ps: [P] = []
+mut names: [str] = []
+const fixed: [int] = []
+
+export fn lists() -> int {
+    push(xs, 1)
+    push(xs, 2)
+    push(ps, P { v: 3 })
+    push(fixed, 4)
+    len(ys) * 1000 + len(names) * 100 + len(xs) * 10 + len(ps)
+}
+
+fn parsed(t: str) -> str {
+    match str_to_int(t) {
+        Some(v) => int_to_str(v),
+        None => "none",
+    }
+}
+
+fn json(t: str) -> str {
+    match json_parse(t) {
+        Ok(v) => json_stringify(v),
+        Err(e) => e,
+    }
+}
+
+test "str_to_int en los limites de int" {
+    assert(parsed("2147483647") == "2147483647", "max")
+    assert(parsed("2147483648") == "none", "max + 1")
+    assert(parsed("-2147483648") == "-2147483648", "min")
+    assert(parsed("-2147483649") == "none", "min - 1")
+    assert(parsed("4294967297") == "none", "no da la vuelta")
+    assert(parsed("1790000000000") == "none", "milisegundos")
+    assert(parsed("0000000000042") == "42", "ceros a la izquierda")
+}
+
+export fn t_int() -> bool {
+    parsed("2147483647") == "2147483647" and parsed("2147483648") == "none"
+        and parsed("-2147483648") == "-2147483648" and parsed("-2147483649") == "none"
+        and parsed("4294967297") == "none" and parsed("0000000000042") == "42"
+}
+export fn t_json() -> bool {
+    json("[2147483647]") == "[2147483647]" and str_contains(json("{\"id\":4294967297}"), "fuera de rango")
+}
+"#;
+
+    for (tag, target) in [("wasm", Target::Wasm), ("wasm_gc", Target::WasmGc)] {
+        let opts = CompileOptions {
+            target,
+            ..CompileOptions::default()
+        };
+        let out = rtplus::compile_source_with_options("limits.rt", src, &opts)
+            .unwrap_or_else(|e| panic!("compilar limits.rt ({}): {}", tag, e));
+        let dir = temp_dir(&format!("limits_{}", tag));
+        fs::write(dir.join("l.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("l.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})))).exports;
+assert.equal(e.lists(), 21, "cada lista global es independiente");
+assert.equal(e.t_int(), 1, "str_to_int");
+assert.equal(e.t_json(), 1, "json_parse");
+console.log("LIMITS_OK");
+"#,
+            mjs = dir.join("l.mjs").to_string_lossy(),
+            wasm = dir.join("l.wasm").to_string_lossy()
+        );
+        assert_eq!(run_node(&script), "LIMITS_OK", "{}", tag);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Un literal fuera de rango en un patrón de `match` también es un error.
+    let bad = "module b\nexport fn h(x: int) -> int { match x { 4294967297 => 1, _ => 0, } }\n";
+    let err = rtplus::compile_source("bad.rt", bad).err().expect("debe fallar");
+    assert!(err.contains("fuera de rango"), "{}", err);
+}
+
+#[test]
+fn e2e_fmt_write_keeps_comments_and_meaning() {
+    let src = "// uno\nmodule f\n/* dos */\nexport fn g(a:int)->int{\n// tres\n(a+1)*2 // cuatro\n}\n";
+    let dir = temp_dir("fmt_write");
+    let path = dir.join("f.rt");
+    fs::write(&path, src).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("fmt")
+        .arg(&path)
+        .arg("--write")
+        .status()
+        .expect("rtplus fmt");
+    assert!(status.success());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "// uno\nmodule f\n/* dos */\nexport fn g(a: int) -> int {\n    // tres\n    (a + 1) * 2 // cuatro\n}\n"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_equality_set_at_dead_lambdas_and_diverging_branches_in_both_targets() {
+    let src = r#"
+module fixes
+
+enum F { Todas, Hechas, N(int, str) }
+enum L { Nil, C(int, L) }
+struct P { x: int, y: float, n: str }
+struct V { ps: [P], o: Option<P> }
+
+mut xs: [int] = []
+
+fn p(x: int) -> P { P { x: x, y: 1.5, n: "n${x}" } }
+fn v(x: int) -> V { V { ps: [p(1), p(x)], o: Some(p(3)) } }
+fn mk(n: int, l: L) -> L { if n == 0 { l } else { mk(n - 1, L::C(n, l)) } }
+fn has<T>(ts: [T], t: T) -> bool {
+    for x in ts { if x == t { return true } }
+    false
+}
+fn div(n: int) -> Result<int, str> { if n > 0 { Ok(n) } else { Err("m" + "al") } }
+
+export fn eq_enum() -> bool {
+    let f = F::Todas
+    f == F::Todas and not (f != F::Todas) and f != F::Hechas
+        and F::N(1, "a" + "b") == F::N(1, "ab") and F::N(1, "a") != F::N(1, "b")
+        and mk(5000, L::Nil) == mk(5000, L::Nil) and mk(3, L::Nil) != mk(4, L::Nil)
+}
+export fn eq_data() -> bool {
+    let o: Option<int> = Some(3)
+    v(2) == v(2) and v(2) != v(4) and (1, "a") == (1, "a") and (1, "a") != (1, "b")
+        and [1, 2] == [1, 2] and [1, 2] != [1, 2, 3] and [1.5] != [2.5]
+        and o == Some(3) and o != None and div(0) == Err("mal") and div(1) != div(2)
+        and has([p(1), p(2)], p(2)) and not has([p(1)], p(2))
+}
+
+fn grow(ys: [int]) -> int {
+    let mut i = 0
+    while i < 10 { push(ys, 5)
+        i = i + 1 }
+    9
+}
+export fn set_grow() -> int {
+    let ys = [1, 2]
+    set_at(ys, 0, grow(ys))
+    ys[0]
+}
+export fn set_out(i: int) { set_at([1, 2], i, 7) }
+
+fn ap(f: fn(int) -> int) -> int { f(1) }
+fn dead() -> int { ap(|x: int| -> int { x + 100 }) }
+export fn lambdas() -> int { ap(|x: int| -> int { x + 18 }) }
+
+fn drop_last() { pop(xs) }
+export fn void_tail() -> int {
+    push(xs, 1)
+    push(xs, 2)
+    drop_last()
+    len(xs)
+}
+
+fn both(a: int) -> int { if a > 0 { return 1 } else { return 2 } }
+fn arm(o: Option<int>) -> int {
+    let r = match o { None => { return 9 }, Some(x) => x }
+    r
+}
+fn never_local(a: bool) -> float {
+    if a { let x = { return 1.5 }
+        let z = 3.0
+        return z }
+    let w = 5.5
+    w
+}
+export fn diverge() -> int {
+    both(1) * 1000 + both(0) * 100 + arm(None) * 10 + (never_local(true) + never_local(false)) as int
+}
+"#;
+    for (tag, target) in [("wasm", Target::Wasm), ("wasm_gc", Target::WasmGc)] {
+        for release in [false, true] {
+            let opts = CompileOptions {
+                target,
+                release,
+                ..CompileOptions::default()
+            };
+            let out = rtplus::compile_source_with_options("fixes.rt", src, &opts)
+                .unwrap_or_else(|e| panic!("compilar fixes.rt ({}): {}", tag, e));
+            let dir = temp_dir(&format!("fixes_{}_{}", tag, release));
+            fs::write(dir.join("f.wasm"), &out.wasm_bytes).unwrap();
+            fs::write(dir.join("f.mjs"), &out.js_bridge).unwrap();
+            let script = format!(
+                r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports;
+assert.equal(e.eq_enum(), 1, "enums por contenido");
+assert.equal(e.eq_data(), 1, "datos por contenido");
+assert.equal(e.set_grow(), 9, "set_at tras reubicar la lista");
+assert.equal(e.lambdas(), 19, "tabla reindexada");
+assert.equal(e.void_tail(), 1, "valor descartado al integrar");
+assert.equal(e.diverge(), 1297, "ramas que terminan en return");
+if (!{release}) for (const i of [2, -1]) assert.throws(() => e.set_out(i), /trap/, "set_at " + i);
+console.log("FIXES_OK");
+"#,
+                mjs = dir.join("f.mjs").to_string_lossy(),
+                wasm = dir.join("f.wasm").to_string_lossy(),
+            );
+            assert_eq!(run_node(&script), "FIXES_OK", "{} release={}", tag, release);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    let bad = "module b\nstruct Q { f: fn(int) -> int }\nexport fn t(a: int) -> bool { let q = Q { f: |x: int| -> int { x + a } }\n q == q }\n";
+    let err = rtplus::compile_source("bad.rt", bad).err().expect("debe fallar");
+    assert!(err.contains("contienen funciones"), "{}", err);
+}
+
+#[test]
+fn e2e_ui_keyed_keeps_focus_and_only_moves_what_changed() {
+    let src = r##"
+module focus
+import "std/dom"
+import "std/ui"
+
+mut mounted: Option<MountedNode> = None
+
+fn show(keys: [str]) {
+    let children: [VNode] = []
+    for k in keys {
+        push(children, ui_keyed(k, ui_input(k, "", "", |_s: str| {}, |_k: str| {})))
+    }
+    mounted = Some(ui_render(dom_query("#root"), mounted, ui_el("main", "", children)))
+}
+
+export fn abc() { show(["a", "b", "c"]) }
+export fn xabc() { show(["x", "a", "b", "c"]) }
+export fn bca() { show(["b", "c", "a"]) }
+"##;
+    let compiled = rtplus::compile_source("focus.rt", src).expect("compilar focus");
+    let dir = temp_dir("ui_focus");
+    fs::write(dir.join("f.wasm"), &compiled.wasm_bytes).unwrap();
+    fs::write(dir.join("f.mjs"), &compiled.js_bridge).unwrap();
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+// Como el navegador: insertar un nodo que ya está en la página le quita el foco.
+const doc = {{ activeElement: null, moves: 0, querySelector: () => root, createElement: (t) => el(t) }};
+const el = (tag) => ({{
+  tag, attrs: {{}}, children: [], parent: null,
+  contains(n) {{ return n === this || this.children.some((c) => c.contains(n)); }},
+  focus() {{ doc.activeElement = this; }},
+  addEventListener() {{}},
+  detach(c) {{
+    if (!c.parent) return;
+    doc.moves++;
+    if (c.contains(doc.activeElement)) doc.activeElement = null;
+    c.parent.children.splice(c.parent.children.indexOf(c), 1);
+  }},
+  appendChild(c) {{ this.detach(c); c.parent = this; this.children.push(c); }},
+  insertBefore(c, r) {{ this.detach(c); c.parent = this; this.children.splice(this.children.indexOf(r), 0, c); }},
+  remove() {{ this.parent?.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }},
+  setAttribute(k, v) {{ this.attrs[k] = v; }},
+}});
+const root = el("div");
+globalThis.document = doc;
+const {{ loadRtModule }} = await import({mjs:?});
+const app = (await loadRtModule({wasm:?}, {{ document: doc }})).exports;
+const order = () => root.children[0].children.map((c) => c.attrs.class).join("");
+app.abc();
+const [a] = root.children[0].children;
+a.focus();
+app.abc();
+app.xabc();
+assert.equal(order(), "xabc");
+assert.equal(doc.moves, 0, "lo que ya está en orden no se mueve");
+assert.equal(doc.activeElement, a);
+app.bca();
+assert.equal(order(), "bca");
+assert.equal(doc.activeElement, a, "el foco vuelve si se mueve su nodo");
+app.abc();
+assert.equal(order(), "abc");
+assert.equal(doc.activeElement, a);
+console.log("FOCUS_OK");
+"##,
+        mjs = dir.join("f.mjs").to_string_lossy(),
+        wasm = dir.join("f.wasm").to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "FOCUS_OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_import_aliases_are_per_file_and_modules_load_once() {
+    let dir = temp_dir("aliases");
+    let files = [
+        // `u` es x.rt aquí e y.rt en b.rt; store.rt se importa con dos alias y sin alias.
+        ("main.rt", "module main\nimport \"./x.rt\" as u\nimport \"./b.rt\" as b\nimport \"./store.rt\" as st\nimport \"./plain.rt\"\n\
+          export fn who() -> int { u.f() * 10 + b.g() }\n\
+          export fn count() -> int {\n    st.bump()\n    b.bump()\n    plain_bump()\n    st.get()\n}\n\
+          export fn types() -> int { st.value(b.make()) }\n\
+          test \"main\" { assert(who() == 12, \"alias\") }\n"),
+        ("x.rt", "module x\npub fn f() -> int { 1 }\n"),
+        ("y.rt", "module y\nfn dos() -> int { 2 }\npub fn f() -> int { dos() }\ntest \"y\" { assert(dos() == 2, \"privada\") }\n"),
+        ("b.rt", "module b\nimport \"./y.rt\" as u\nimport \"./store.rt\" as s\n\
+          pub fn g() -> int { u.f() }\npub fn bump() { s.bump() }\npub fn make() -> s.P { s.P { v: 5 } }\n"),
+        ("store.rt", "module store\npub struct P { v: int }\nmut n: int = 0\n\
+          pub fn bump() { n = n + 1 }\npub fn get() -> int { n }\npub fn value(p: P) -> int { p.v }\n"),
+        ("plain.rt", "module plain\nimport \"./store.rt\"\nfn plain_bump() { bump() }\n"),
+        ("leak.rt", "module leak\nimport \"./b.rt\" as b\nexport fn t() -> int { u.f() + b.g() }\n"),
+        ("twice.rt", "module twice\nimport \"./x.rt\" as a\nimport \"./y.rt\" as a\nexport fn t() -> int { a.f() }\n"),
+        ("private.rt", "module private\nimport \"./y.rt\" as y\nexport fn t() -> int { y.dos() }\n"),
+    ];
+    for (name, src) in files {
+        fs::write(dir.join(name), src).unwrap();
+    }
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = CompileOptions {
+            target,
+            ..CompileOptions::default()
+        };
+        let out = rtplus::compile_file_with_options(&dir.join("main.rt"), &opts)
+            .unwrap_or_else(|e| panic!("compilar main.rt: {}", e));
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ instance }} = await WebAssembly.instantiate(fs.readFileSync({wasm:?}), {{}});
+const e = instance.exports;
+assert.equal(e.who(), 12, "cada archivo usa su alias");
+assert.equal(e.count(), 3, "un solo estado");
+assert.equal(e.types(), 5, "un solo tipo");
+console.log("ALIAS_OK");
+"#,
+            wasm = dir.join("m.wasm").to_string_lossy()
+        );
+        assert_eq!(run_node(&script), "ALIAS_OK");
+    }
+    for (file, expected) in [
+        ("leak.rt", "'u'"),
+        ("twice.rt", "ya se usa para otro módulo"),
+        ("private.rt", "privado"),
+    ] {
+        let err = rtplus::compile_file_with_options(&dir.join(file), &CompileOptions::default())
+            .err()
+            .unwrap_or_else(|| panic!("{} debe fallar", file));
+        assert!(err.contains(expected), "{}: {}", file, err);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("test")
+        .arg(dir.join("main.rt"))
+        .output()
+        .expect("rtplus test");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("2 pasaron"), "{}", text);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Compila `src` en los dos targets y ejecuta `checks` con `e` (exports), `m` (módulo),
+/// `str` (lee un texto) y `assert` disponibles. `env` son las opciones de `loadRtModule`.
+fn check_in_both_targets(tag: &str, src: &str, env: &str, checks: &str) {
+    let dir = temp_dir(tag);
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = CompileOptions {
+            target,
+            ..CompileOptions::default()
+        };
+        let out = rtplus::compile_source_with_options("m.rt", src, &opts)
+            .unwrap_or_else(|e| panic!("compilar {} ({:?}): {}", tag, target, e));
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs:?};
+{env}
+const m = await loadRtModule({wasm:?}, env);
+const e = m.exports, str = (p) => m.readStr(p);
+{checks}
+console.log("OK");
+process.exit(0);
+"#,
+            mjs = dir.join("m.mjs").to_string_lossy(),
+            wasm = dir.join("m.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "{} ({:?})", tag, target);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn expect_compile_error(src: &str, expected: &str) {
+    let err = rtplus::compile_source("m.rt", src)
+        .err()
+        .unwrap_or_else(|| panic!("debe fallar: {}", src));
+    assert!(err.contains(expected), "{}\n{}", src, err);
+}
+
+#[test]
+fn e2e_lambda_returns_i64_match_comparisons_and_nested_exhaustiveness() {
+    let src = r#"
+module m
+import "std/list"
+
+enum E { A(Option<int>), B }
+enum P { P(bool, Option<bool>) }
+struct Box<T> { v: T }
+
+fn comp<A, B, C>(a: A, f: fn(A) -> B, g: fn(B) -> C) -> C { g(f(a)) }
+fn dup<T>(xs: [T]) -> [(T, T)] { list_map(xs, |v: T| (v, v)) }
+fn two(p: bool, q: bool) -> int { (if p { 10 } else { 0 }) + (if q { 1 } else { 0 }) }
+fn id<T>(x: T) -> T { x }
+
+export fn floats() -> float { list_map([2], |x: int| (x as float) * 2.5)[0] }
+export fn texts() -> str { list_map([2], |x: int| "${x}-x")[0] }
+export fn early() -> float {
+    let ys = list_map([1, 5], |x: int| {
+        if x > 3 { return 2.5 }
+        4.5
+    })
+    ys[0] + ys[1]
+}
+export fn chained() -> int { comp(4, |x: int| x as float + 0.5, |y: float| (y * 4.0) as int + 3) }
+export fn in_generic() -> int { len(dup(["a", "b"])) }
+
+export fn big(x: i64) -> int { match x { 5000000000i64 => 20, 1i64 => 1, _ => 0 } }
+export fn big_nested(x: i64) -> int { match Some(x) { Some(7) => 9, Some(_) => 1, None => 0 } }
+
+export fn compare(a: int, b: int, c: int) -> int {
+    if (a < b) and c > (a) { two(a < b, c > (a)) } else { 0 - 1 }
+}
+export fn explicit() -> int { id<int>(1) + id < int > (2) + Box<int> { v: 3 }.v + id < Box<int> > (Box<int> { v: 4 }).v }
+
+fn e(x: E) -> int { match x { E::A(Some(n)) => n, E::A(None) => 20, E::B => 3 } }
+fn p(x: P) -> int {
+    match x { P::P(true, _) => 1, P::P(false, Some(true)) => 2, P::P(_, None) => 3, P::P(_, Some(false)) => 4 }
+}
+export fn nested() -> int { e(E::A(Some(100))) + e(E::A(None)) + e(E::B) }
+export fn columns() -> int {
+    p(P::P(true, None)) * 1000 + p(P::P(false, Some(true))) * 100 + p(P::P(false, None)) * 10 + p(P::P(false, Some(false)))
+}
+"#;
+    check_in_both_targets(
+        "lang",
+        src,
+        "const env = {};",
+        r#"
+assert.equal(e.floats(), 5);
+assert.equal(str(e.texts()), "2-x");
+assert.equal(e.early(), 7);
+assert.equal(e.chained(), 21);
+assert.equal(e.in_generic(), 2);
+assert.deepEqual([5000000000n, 705032704n, 1n, 4294967297n].map((x) => e.big(x)), [20, 0, 1, 0]);
+assert.deepEqual([7n, 4294967303n].map((x) => e.big_nested(x)), [9, 1]);
+assert.equal(e.compare(1, 2, 3), 11);
+assert.equal(e.explicit(), 10);
+assert.equal(e.nested(), 123);
+assert.equal(e.columns(), 1234);
+"#,
+    );
+
+    expect_compile_error(
+        "module m\nimport \"std/list\"\nexport fn t() -> int { len(list_map([2], |x: int| -> int { 2.5 })) }",
+        "la función anónima devuelve 'float'",
+    );
+    for arms in ["Some(3) => 1, None => 2", "Some(_) => 1"] {
+        let src = format!("module m\nexport fn t() -> int {{ match Some(3) {{ {} }} }}", arms);
+        expect_compile_error(&src, "no es exhaustivo");
+    }
+    for src in [
+        "module m\nstruct B<T> { v: T }\nfn f<T>(x: T, n: int) -> int { if n == 0 { 0 } else { f(B { v: x }, n - 1) } }\nexport fn t() -> int { f(1, 3) }",
+        "module m\nstruct N<T> { next: Option<N<N<T> > > }\nexport fn t() -> int { let n: Option<N<int> > = None\n 1 }",
+    ] {
+        expect_compile_error(src, "con un tipo cada vez mayor");
+    }
+}
+
+#[test]
+fn e2e_same_names_in_several_files_do_not_clash() {
+    let dir = temp_dir("names");
+    for (name, src) in [
+        ("main.rt", "module main\nimport \"./a.rt\"\nimport \"./b.rt\"\nimport \"std/ui\"\n\
+          struct Attr { n: int }\nfn dom_query(_s: str) -> int { 4 }\nfn local() -> int { 1000 }\n\
+          export fn sum() -> int { fa() * 10 + fb() + local() }\n\
+          export fn picks_pub() -> int { shared() }\n\
+          export fn std_names() -> int {\n    let _v = ui_input(\"c\", \"p\", \"v\", |_s: str| {}, |_s: str| {})\n    Attr { n: 3 }.n + dom_query(\"x\")\n}\n"),
+        ("a.rt", "module a\nstruct Caja { n: int }\nmut total: int = 3\nfn helper() -> int { Caja { n: total }.n }\n\
+          fn local() -> int { 1 }\nfn shared() -> int { 1 }\npub fn fa() -> int { helper() * local() }\n"),
+        ("b.rt", "module b\nenum Caja { X(int), Y }\nmut total: int = 7\n\
+          fn helper() -> int { match Caja::X(total) { Caja::X(n) => n, Caja::Y => 0 } }\n\
+          pub fn shared() -> int { 2 }\npub fn fb() -> int { helper() }\n"),
+        ("ambiguous.rt", "module amb\nimport \"./a.rt\"\nimport \"./b.rt\"\nexport fn t() -> int { helper() }\n"),
+        ("exports.rt", "module exp\nimport \"./x.rt\"\nexport fn x() -> int { 1 }\n"),
+        ("x.rt", "module x\nexport fn x() -> int { 2 }\n"),
+    ] {
+        fs::write(dir.join(name), src).unwrap();
+    }
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = CompileOptions {
+            target,
+            ..CompileOptions::default()
+        };
+        let out = rtplus::compile_file_with_options(&dir.join("main.rt"), &opts)
+            .unwrap_or_else(|e| panic!("compilar main.rt: {}", e));
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from {mjs:?};
+const e = (await loadRtModule({wasm:?})).exports;
+assert.equal(e.sum(), 1037, "cada archivo usa lo suyo");
+assert.equal(e.picks_pub(), 2, "gana lo público");
+assert.equal(e.std_names(), 7, "los nombres de std quedan libres");
+console.log("OK");
+"#,
+            mjs = dir.join("m.mjs").to_string_lossy(),
+            wasm = dir.join("m.wasm").to_string_lossy()
+        );
+        assert_eq!(run_node(&script), "OK");
+    }
+    for (file, expected) in [
+        ("ambiguous.rt", "está en a.rt y en b.rt"),
+        ("exports.rt", "función duplicada 'x'"),
+    ] {
+        let err = rtplus::compile_file_with_options(&dir.join(file), &CompileOptions::default())
+            .err()
+            .unwrap_or_else(|| panic!("{} debe fallar", file));
+        assert!(err.contains(expected), "{}: {}", file, err);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_json_escapes_and_unusual_floats() {
+    let src = r#"
+module m
+import "std/json"
+
+export fn quote(s: str) -> str { json_stringify(Json::Str(s)) }
+export fn read(s: str) -> str {
+    match json_parse(s) { Ok(Json::Str(t)) => t, Ok(_) => "otro", Err(e) => e }
+}
+export fn show(x: float) -> str { "${x}" }
+export fn num(x: float) -> str { json_stringify(Json::Float(x)) }
+"#;
+    check_in_both_targets(
+        "json",
+        src,
+        "const env = {};",
+        r#"
+const w = (s) => m.writeStr(s);
+let all = "";
+for (let i = 0; i < 300; i++) all += String.fromCodePoint(i);
+all += "€😀";
+assert.equal(JSON.parse(str(e.quote(w(all)))), all, "JSON válido con cualquier carácter");
+const ascii = '"' + [...all].map((c) => [...Array(c.length).keys()].map((i) => "\\u" + c.charCodeAt(i).toString(16).padStart(4, "0")).join("")).join("") + '"';
+assert.equal(str(e.read(w(ascii))), all, "\\uXXXX");
+assert.equal(str(e.read(w('"\\b\\f\\n\\r\\t\\/\\\\\\""'))), "\b\f\n\r\t/\\\"");
+assert.equal(str(e.read(w('"\\ud83dz\\uDE00"'))), "\ufffdz\ufffd", "mitades sueltas");
+assert.match(str(e.read(w('"\\u12"'))), /inválido/);
+assert.match(str(e.read(w('"\\x"'))), /desconocido/);
+
+const show = (x) => str(e.show(x));
+for (const x of [0, -1.5, 0.0001, 12345.6789, 9e14, -1e15, 2 ** 53, NaN, Infinity, -Infinity, 1e21, 1e100, 1.5e300])
+  assert.equal(show(x), String(x));
+assert.equal(show(900000000000000.125), "900000000000000.125");
+assert.equal(show(2 ** 62), "4611686018427387904");
+assert.equal(show(-1.7976931348623157e308), "-1.7977e+308");
+assert.equal(show(9.99999e20), "1e+21", "redondeo que añade una cifra");
+assert.deepEqual([NaN, -Infinity, 2.5].map((x) => str(e.num(x))), ["null", "null", "2.5"]);
+"#,
+    );
+}
+
+#[test]
+fn e2e_ui_events_text_svg_select_and_host_failures() {
+    let src = r##"
+module m
+import "std/ui"
+import "std/http"
+
+mut mounted: Option<MountedNode> = None
+mut log: str = ""
+
+fn show(v: VNode) { mounted = Some(ui_render(dom_query("#app"), mounted, v)) }
+fn field(on: bool) -> VNode {
+    let base = ui_leaf("button", "", "x")
+    if not on { return base }
+    VNode {
+        ..base,
+        on_click: Some(|| { log = log + "c" }),
+        on_input: Some(|_s: str| { log = log + "i" }),
+        on_keydown: Some(|_k: str| { log = log + "k" }),
+        on_submit: Some(|| { log = log + "s" }),
+    }
+}
+export fn events(on: bool) { show(field(on)) }
+export fn text(n: int) {
+    if n == 0 { show(ui_leaf("div", "", "cargando")) } else {
+        show(ui_el("div", "", [ui_leaf("b", "", "hijo")]))
+    }
+}
+export fn svg() {
+    show(ui_el("svg", "", [ui_el("g", "", [ui_el("foreignObject", "", [ui_leaf("p", "", "")])])]))
+}
+fn opt(v: str) -> VNode { ui_el_attrs("option", "", [ui_attr("value", v)], []) }
+export fn choose(n: int) {
+    let opts = [opt("a")]
+    if n > 1 { push(opts, opt("b")) }
+    show(VNode { ..ui_el("select", "", opts), value: "b" })
+}
+export fn get(url: str) {
+    http_get(url, |t: str| { log = log + "ok"
+        assert(t == "", "fallo propio") }, |c: int| { log = log + "err${c}" })
+}
+export fn save() -> int {
+    storage_set("k", "v")
+    str_len(storage_get("k"))
+}
+export fn take_log() -> str {
+    let l = log
+    log = ""
+    l
+}
+"##;
+    let env = r#"
+const SVG = "http://www.w3.org/2000/svg";
+const el = (t, ns) => ({
+  localName: t, namespaceURI: ns, attrs: {}, kids: [], on: {}, _text: "", _value: "",
+  addEventListener(k, f) { (this.on[k] ??= []).push(f); },
+  fire(k) { let stopped = false; this.on[k]?.forEach((f) => f({ key: "a", preventDefault() { stopped = true; } })); return stopped; },
+  appendChild(c) { this.kids.push(c); c.parent = this; },
+  insertBefore(c, r) { this.kids.splice(this.kids.indexOf(r), 0, c); c.parent = this; },
+  remove() { this.parent.kids = this.parent.kids.filter((x) => x !== this); },
+  setAttribute(k, v) { this.attrs[k] = v; },
+  removeAttribute(k) { delete this.attrs[k]; },
+  set textContent(t) { this._text = t; this.kids = []; },
+  // Como en el navegador: un `select` ignora un valor que no está entre sus opciones.
+  set value(v) { if (t !== "select" || this.kids.some((o) => o.attrs.value === v)) this._value = v; },
+});
+let root = el("div", "html");
+const document = {
+  querySelector: () => root,
+  createElement: (t) => el(t, "html"),
+  createElementNS: (ns, t) => el(t, ns),
+};
+const warnings = [], rejected = [];
+process.on("unhandledRejection", (r) => rejected.push(r.message));
+const full = () => { throw new Error("lleno"); };
+const env = {
+  document,
+  console: { log() {}, error() {}, warn: (w) => warnings.push(w) },
+  localStorage: { setItem: full, getItem: full },
+  fetch: async (u) => {
+    if (u === "/caida") throw new Error("sin red");
+    return { ok: u !== "/404", status: u === "/404" ? 404 : 200, text: async () => "cuerpo" };
+  },
+};
+"#;
+    let checks = r#"
+const log = () => str(e.take_log());
+const fire = () => ["click", "input", "keydown", "submit"].map((k) => root.kids[0].fire(k));
+e.events(1);
+assert.deepEqual(fire(), [false, false, false, true]);
+assert.equal(log(), "ciks");
+e.events(0);
+assert.deepEqual(fire(), [false, false, false, false], "sin on_submit no se frena el envío");
+assert.equal(log(), "", "los eventos retirados no se ejecutan");
+e.events(1);
+fire();
+assert.equal(log(), "ciks", "y se pueden volver a poner una sola vez");
+
+e.text(0);
+const div = root.kids[0];
+assert.equal(div._text, "cargando");
+e.text(1);
+assert.deepEqual([root.kids[0] === div, div._text, div.kids.map((k) => k._text)], [true, "", ["hijo"]]);
+e.text(0);
+assert.deepEqual([div._text, div.kids.length], ["cargando", 0]);
+
+e.svg();
+const ns = [];
+for (let n = root.kids[0]; n; n = n.kids[0]) ns.push([n.localName, n.namespaceURI]);
+assert.deepEqual(ns, [["svg", SVG], ["g", SVG], ["foreignObject", SVG], ["p", "html"]]);
+
+e.choose(2);
+assert.equal(root.kids[0]._value, "b", "valor inicial");
+e.text(0);
+e.choose(1);
+assert.equal(root.kids[0]._value, "");
+e.choose(2);
+assert.equal(root.kids[0]._value, "b", "las opciones llegan después");
+
+const get = async (u) => { e.get(m.writeStr(u)); await new Promise((r) => setTimeout(r, 5)); return log(); };
+assert.equal(await get("/caida"), "err0");
+assert.equal(await get("/404"), "err404");
+assert.equal(await get("/bien"), "ok", "un fallo en on_ok no llama a on_err");
+assert.equal(rejected.length, 1);
+assert.match(rejected[0], /fallo propio/);
+
+assert.equal(e.save(), 0, "la función sigue aunque falle el almacenamiento");
+assert.deepEqual(warnings, ["storage_set: lleno", "storage_get: lleno"]);
+"#;
+    check_in_both_targets("ui_host", src, env, checks);
+}
+
+#[test]
+fn e2e_tools_write_str_dts_prerender_timers_and_dev_server() {
+    // Sin parámetros `str` exportados no se paga nada.
+    let plain = rtplus::compile_source("m.rt", "module m\nexport fn t() -> int { 1 }").unwrap();
+    assert!(!plain.js_bridge.contains("writeStr") && !plain.dts_text.contains("writeStr"));
+    let takes = rtplus::compile_source("m.rt", "module m\nexport fn t(s: str) -> int { str_len(s) }").unwrap();
+    assert!(takes.dts_text.contains("writeStr(text: string): number;"));
+
+    let dir = temp_dir("tools");
+    let bin = env!("CARGO_BIN_EXE_rtplus");
+    let web = dir.join("web");
+    fs::create_dir_all(web.join("sub dir")).unwrap();
+    fs::create_dir_all(dir.join("shared")).unwrap();
+    fs::write(dir.join("shared/s.rt"), "module s\nfn sv() -> int { 1 }\n").unwrap();
+    fs::write(
+        web.join("main.rt"),
+        "module main\nimport \"../shared/s.rt\"\nimport \"std/ui\"\nimport \"std/time\"\n\
+         fn opt(v: str) -> VNode { ui_el_attrs(\"option\", \"\", [ui_attr(\"value\", v)], []) }\n\
+         export fn init() {\n    time_set_interval(1000, || {})\n    raf_request(|| {})\n\
+         \x20   ui_render(dom_query(\"#app\"), None, VNode { ..ui_el(\"select\", \"\", [opt(\"a\"), opt(\"b\")]), value: \"b\" })\n}\n",
+    )
+    .unwrap();
+    fs::write(web.join("index.html"), "<html><body>hola</body></html>").unwrap();
+    fs::write(web.join("i.svg"), "<svg/>").unwrap();
+    fs::write(web.join("sub dir/ñ.txt"), "contenido").unwrap();
+    fs::write(web.join("x.js"), "1").unwrap();
+    fs::write(dir.join("secreto.txt"), "no").unwrap();
+
+    let html = rtplus::prerender::prerender_file(
+        &web.join("main.rt"),
+        &rtplus::prerender::PrerenderOptions::default(),
+    )
+    .expect("prerender con temporizadores");
+    assert_eq!(
+        html,
+        "<select><option value=\"a\"></option><option value=\"b\" selected=\"\"></option></select>"
+    );
+
+    let built = Command::new(bin)
+        .args(["build", "--js", "--dts", "--out-dir"])
+        .arg(dir.join("out"))
+        .arg(web.join("main.rt"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert!(dir.join("out/main.d.mts").is_file(), "TypeScript busca .d.mts para un .mjs");
+
+    let server = DevServer::start(&web, &["main.rt"]);
+    assert!(server.request("GET", "/i.svg").1.contains("Content-Type: image/svg+xml"));
+    assert!(server.request("GET", "/sub%20dir/%C3%B1.txt").1.ends_with("contenido"));
+    assert_eq!(server.request("GET", "/%2e%2e/secreto.txt").0, 404);
+    assert_eq!(server.request("GET", "/..%2fsecreto.txt").0, 404);
+    assert!(server.reloads_after(|| fs::write(web.join("x.js"), "22").unwrap()), ".js");
+    assert!(
+        server.reloads_after(|| {
+            fs::write(dir.join("shared/s.rt"), "module s\nfn sv() -> int { 22 }\n").unwrap()
+        }),
+        "../shared"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_nested_generics_guards_alternatives_and_early_return_arms() {
+    let src = r#"
+module m
+struct P<T> { v: T }
+enum F { Circ(int), Cuad(int), Rect(int, int), nada }
+struct Niño { año: int }
+const A: int = 4 + 4 * 8
+const B: str = "n" + "=${A}"
+
+fn id<T>(x: T) -> T { x }
+fn mapa<X, Y>(xs: [X], f: fn(X) -> Y) -> [Y] {
+    let out: [Y] = []
+    for x in xs { push(out, f(x)) }
+    out
+}
+fn lado(f: F) -> int {
+    match f {
+        F::Circ(n) | F::Cuad(n) if n > 10 => 100 + n,
+        F::Circ(n) | F::Cuad(n) | F::Rect(n, 1 | 2) => n,
+        nada => 7,
+        _ => return -1,
+    }
+}
+fn cuenta(n: int) -> int { match n { 0 => 0, k if k > 0 => cuenta(k - 1), resto => resto } }
+
+export fn nested() -> int {
+    let x: Option<Option<int>> = Some(Some(1))
+    let p = P<P<P<int>>> { v: P<P<int>> { v: P<int> { v: 2 } } }
+    let a = match x { Some(Some(n)) => n, _ => 0 }
+    let y: Option<int>= None
+    a + p.v.v.v + (32 >> 2 >> 1) + (match y { Some(n) => n, None => 0 })
+}
+export fn alternatives() -> str {
+    "${lado(F::Circ(11))} ${lado(F::Cuad(3))} ${lado(F::Rect(5, 2))} ${lado(F::Rect(5, 3))} ${lado(F::nada)} ${cuenta(9)} ${cuenta(-4)}"
+}
+export fn loops() -> int {
+    let mut i = 0
+    let mut s = 0
+    while true {
+        i = i + 1
+        match i { 1 => continue, 5 => break, _ => { s = s + i } }
+    }
+    s
+}
+export fn misc() -> str {
+    let t = (1, (2, (3, 5)))
+    let menor: int = -2147483648
+    let grande: i64 = -9223372036854775808
+    let corto: f32 = 1.5
+    let niño = Niño { año: 3 }
+    let f: fn(str) -> str = id
+    "${t.1.0}${t.1.1.1} ${menor} ${grande} ${corto} ${niño.año} ${B} ${f("z")}${len(mapa([1, 2], id))} ${"a" < "aa"} ${"b" <= "a"}"
+}
+"#;
+    check_in_both_targets(
+        "syntax",
+        src,
+        "const env = {};",
+        r#"
+assert.equal(e.nested(), 7);
+assert.equal(str(e.alternatives()), "111 3 5 -1 7 0 -4");
+assert.equal(e.loops(), 9);
+assert.equal(str(e.misc()), "25 -2147483648 -9223372036854775808 1.5 3 n=36 z2 true false");
+"#,
+    );
+    for (body, expected) in [
+        ("export fn t() -> int { match true { true if 1 == 1 => 1, false => 2 } }", "no es exhaustivo"),
+        ("enum F { A(int), B(int) }\nexport fn t(f: F) -> int { match f { F::A(n) | F::B(m) => 1 } }", "los mismos nombres"),
+        ("export fn t() -> int { 2147483648 }", "fuera de rango"),
+        ("const A: int = 4 / 0", "cero"),
+    ] {
+        expect_compile_error(&format!("module m\n{}", body), expected);
+    }
+}
+
+#[test]
+fn e2e_repeated_names_exports_and_impossible_structs_are_errors() {
+    for (body, expected) in [
+        ("struct P { a: int, a: int }", "'a'"),
+        ("enum P { A, A }", "'A'"),
+        ("fn f(a: int, a: int) -> int { a }", "'a'"),
+        ("struct P { a: int }\nfn f() -> P { P { a: 1, a: 2 } }", "'a'"),
+        ("enum F { A(int, int) }\nfn f(x: F) -> int { match x { F::A(n, n) => n } }", "el mismo nombre a dos valores"),
+        ("struct N { next: N }", "'N'"),
+        ("struct A { b: (int, B) }\nenum B { X(A) }", "'A'"),
+        ("fn a() -> int { 1 }\nexport fn t() -> int { 1 }\nexport a as \"t\"", "'t'"),
+        ("export fn memory() -> int { 1 }", "'memory'"),
+        ("export fn __rt_x() -> int { 1 }", "'__rt_x'"),
+    ] {
+        expect_compile_error(&format!("module m\n{}", body), expected);
+    }
+    // Los recursivos que sí se pueden construir siguen valiendo.
+    rtplus::compile_source(
+        "m.rt",
+        "module m\nstruct A { b: Option<A>, l: [A] }\nenum L { Fin, Mas(L) }\nexport fn t() -> A { A { b: None, l: [] } }",
+    )
+    .expect("recursivos construibles");
+}
+
+#[test]
+fn e2e_struct_fields_run_in_written_order_and_std_conversions() {
+    let src = r#"
+module m
+import "std/json"
+import "std/router"
+struct P { a: int, b: int, c: int }
+mut log: str = ""
+fn n(x: str, v: int) -> int { log = log + x
+    v }
+export fn order() -> str {
+    let p = P { c: n("a", 2), a: n("b", 3), b: n("c", 1) }
+    let q = P { ..p, c: n("d", 7), a: n("e", 8) }
+    "${log} ${p.a}${p.b}${p.c} ${q.a}${q.b}${q.c}"
+}
+export fn float(s: str) -> float { match str_to_float(s) { Some(x) => x, None => 0.0 / 0.0 } }
+export fn chars() -> str {
+    char_to_str(65) + char_to_str(233) + char_to_str(8364) + char_to_str(128512) + char_to_str(-1) + char_to_str(55296)
+}
+export fn json(s: str) -> str { match json_parse(s) { Ok(j) => json_stringify(j), Err(_) => "error" } }
+export fn param(path: str) -> str { match router_query_param(path, "x") { Some(v) => v, None => "-" } }
+"#;
+    check_in_both_targets(
+        "conversions",
+        src,
+        "const env = {};",
+        r##"
+assert.equal(str(e.order()), "abcde 312 817");
+for (const t of ["1e5", "-1.5E-3", "1e22", "0.1", "3.14159", "+7", "1.", ".5", "0e999", "1e-7", "123456789012345"])
+  assert.equal(e.float(m.writeStr(t)), Number(t), t);
+assert.equal(e.float(m.writeStr("1e999")), Infinity);
+for (const t of ["", "1e", "e5", "1e+", "1e5x", "-", ".", "1.2.3"])
+  assert.ok(Number.isNaN(e.float(m.writeStr(t))), t);
+assert.equal(str(e.chars()), "Aé€😀\ufffd\ufffd");
+const json = (t) => str(e.json(m.writeStr(t)));
+for (const t of ["007", "-01", "1.", "-", "1e", "[1,]"]) assert.equal(json(t), "error", t);
+assert.equal(json("[0, -0.5, 1e5, 2.5E1]"), "[0,-0.5,100000,25]");
+const raw = "\"ñ€😀\\n\\\"\\u0001\"";
+assert.equal(json(raw), raw);
+assert.equal(json("\"\\ud83d\\ude00\\ud83d\""), "\"😀\ufffd\"");
+const param = (t) => str(e.param(m.writeStr(t)));
+assert.equal(param("/a?x=1#top"), "1");
+assert.equal(param("#/r?y=2&x=3"), "3");
+assert.equal(param("/a?y=1#x=3"), "-");
+"##,
+    );
+}
+
+#[test]
+fn e2e_wat_is_the_emitted_module_in_both_targets() {
+    let src = "module m\nstruct P { a: int, s: str }\nfn f(p: P) -> str { \"${p.a}\" + p.s }\n\
+               export fn año() -> str { f(P { a: 1, s: \"\\\"ñ\" }) }\n";
+    for (target, expected) in [
+        (Target::Wasm, "i32.load"),
+        (Target::WasmGc, "struct.new"),
+    ] {
+        for release in [false, true] {
+            let opts = CompileOptions { target, release, ..CompileOptions::default() };
+            let wat = rtplus::compile_source_with_options("m.rt", src, &opts).unwrap().wat_text;
+            assert!(wat.contains(expected), "{}", wat);
+            assert!(!wat.contains("sin traducir"), "{}", wat);
+            // El ensamblador necesita las auxiliares definidas, no solo llamadas.
+            for line in wat.lines().filter_map(|l| l.trim().strip_prefix("call ")) {
+                assert!(wat.contains(&format!("(func {} ", line)), "{} no está definida", line);
+            }
+            assert!(wat.contains("(export \"a\\c3\\b1o\" (func $a<f1>o))"), "{}", wat);
+            assert!(wat.contains("\\22\\c3\\b1"), "{}", wat);
+        }
+    }
+}
+
+#[test]
+fn e2e_huge_expressions_compile_or_report_the_limit() {
+    let sum = vec!["a"; 4000].join(" + ");
+    let nested = |n: usize| format!("{}1{}", "(".repeat(n), ")".repeat(n));
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = CompileOptions { target, ..CompileOptions::default() };
+        let src = format!(
+            "module m\nexport fn s(a: str) -> int {{ str_len({}) }}\nexport fn p() -> int {{ {} }}",
+            sum,
+            nested(3000)
+        );
+        rtplus::compile_source_with_options("m.rt", &src, &opts).expect("expresión grande");
+    }
+    expect_compile_error(
+        &format!("module m\nexport fn p() -> int {{ {} }}", nested(50_000)),
+        "el límite son 10000 niveles",
+    );
+}
+
+#[test]
+fn e2e_cli_checks_tests_options_and_projects() {
+    let dir = temp_dir("cli");
+    let bin = env!("CARGO_BIN_EXE_rtplus");
+    let run = |cwd: &Path, args: &[&str]| {
+        let out = Command::new(bin).current_dir(cwd).args(args).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text.into_owned())
+    };
+
+    // `check` revisa los `test`, y `test` sigue tras un archivo roto o una prueba sin fin.
+    let t = dir.join("t");
+    fs::create_dir(&t).unwrap();
+    fs::write(
+        t.join("a.rt"),
+        "test \"fin\" { while true {} }\ntest \"mal\" { assert(1 == 2, \"no\") }\ntest \"bien\" { assert(1 == 1, \"x\") }\n",
+    )
+    .unwrap();
+    fs::write(t.join("b.rt"), "test \"tipos\" { let x: int = \"a\" }\n").unwrap();
+    fs::write(t.join("c.rt"), "test \"otra\" { assert(1 == 1, \"x\") }\n").unwrap();
+    let (ok, text) = run(&t, &["check", "b.rt"]);
+    assert!(!ok && text.contains("se esperaba 'int'"), "{}", text);
+    for target in ["wasm", "wasm-gc"] {
+        let (ok, text) = run(&t, &["test", ".", "--timeout", "1", "--target", target]);
+        assert!(!ok && text.contains("FAIL fin: no terminó en 1 s"), "{}", text);
+        assert!(text.contains("2 pasaron, 2 fallaron, 1 archivo(s) con errores"), "{}", text);
+    }
+
+    for args in [
+        &["check", "t/c.rt", "--nada"][..],
+        &["build", "t/c.rt", "--out-dir"],
+        &["build", "t/c.rt", "--target", "otro"],
+        &["test", "t/c.rt", "--timeout", "x"],
+    ] {
+        assert!(!run(&dir, args).0, "{:?}", args);
+    }
+
+    for name in ["mi app", "año", "3d", "fn"] {
+        for template in ["lib", "app"] {
+            let at = dir.join(format!("{}-{}", name, template));
+            fs::create_dir(&at).unwrap();
+            let (ok, text) = run(&at, &["new", name, "--template", template]);
+            assert!(ok, "{}", text);
+            let (ok, text) = run(&at.join(name), &["test"]);
+            assert!(ok && text.contains("1 pasaron, 0 fallaron"), "{} {}: {}", name, template, text);
+        }
+    }
+
+    // `build` desde otra carpeta usa el `rt.toml` del proyecto, y uno inválido es un error.
+    let project = dir.join("año-app/año");
+    let entry = project.join("src/main.rt");
+    let (ok, text) = run(&dir, &["build", entry.to_str().unwrap()]);
+    assert!(ok && project.join("dist/main.wasm").is_file(), "{}", text);
+    fs::write(project.join("rt.toml"), "[build]\nport = muchos\n").unwrap();
+    let (ok, text) = run(&dir, &["build", entry.to_str().unwrap()]);
+    assert!(!ok && text.contains("rt.toml:2: puerto inválido"), "{}", text);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_prerender_follows_the_dom_for_text_html_and_clear() {
+    let dir = temp_dir("prerender_dom");
+    let file = dir.join("m.rt");
+    fs::write(
+        &file,
+        r##"module m
+import "std/dom"
+export fn html() { dom_set_html("app", "<b>hola</b> &amp;") }
+export fn text() { dom_set_text("app", "1 < 2") }
+export fn clear() {
+    let r = dom_query("#app")
+    dom_set_html("app", "<i>fuera</i>")
+    cmd_clear(r)
+    cmd_create_append_text(r, "p", "uno", "x y")
+    cmd_flush()
+}
+export fn mixed() {
+    let r = dom_query("#app")
+    dom_set_text("app", "texto ")
+    let p = dom_create("p")
+    dom_append(r, p)
+    dom_append(p, dom_create("span"))
+    cmd_set_int(p, 7)
+    cmd_flush()
+}
+"##,
+    )
+    .unwrap();
+    for (entry, expected) in [
+        ("html", "<b>hola</b> &amp;"),
+        ("text", "1 &lt; 2"),
+        ("clear", "<p class=\"x y\">uno</p>"),
+        ("mixed", "texto <p>7</p>"),
+    ] {
+        let opts = rtplus::prerender::PrerenderOptions {
+            entry_fn: entry.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(rtplus::prerender::prerender_file(&file, &opts).unwrap(), expected);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_dev_proxy_forwards_requests_events_and_websockets() {
+    let dir = temp_dir("proxy");
+    fs::write(dir.join("main.rt"), "module main\nexport fn t() -> int { 1 }\n").unwrap();
+    fs::write(dir.join("index.html"), "<html><body>inicio</body></html>").unwrap();
+    let script = format!(
+        r##"
+import assert from "node:assert/strict";
+import http from "node:http";
+import net from "node:net";
+import fs from "node:fs";
+import crypto from "node:crypto";
+import {{ spawn }} from "node:child_process";
+
+const seen = [];
+let finishEvents;
+const backend = http.createServer((q, r) => {{
+  seen.push(q.headers);
+  if (q.url === "/api/eventos") {{
+    r.writeHead(200, {{ "content-type": "text/event-stream" }});
+    r.write("data: uno\n\n");
+    finishEvents = () => r.end("data: dos\n\n");
+    return;
+  }}
+  const parts = [];
+  q.on("data", (d) => parts.push(d)).on("end", () => {{
+    const body = Buffer.concat(parts);
+    r.writeHead(q.url.includes("falla") ? 418 : 200, {{ "set-cookie": ["a=1", "b=2"], "x-ruta": encodeURIComponent(q.url) }});
+    r.write(`${{q.method}} ${{body.length}} `);
+    r.end(crypto.createHash("sha1").update(body).digest("hex"));
+  }});
+}});
+backend.on("upgrade", (q, sock) => {{
+  const key = crypto.createHash("sha1").update(q.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${{key}}\r\n\r\n`);
+  // Devuelve lo recibido (texto corto y enmascarado).
+  sock.on("data", (d) => {{
+    if ((d[0] & 15) !== 1) return sock.end();
+    const n = d[1] & 127, mask = d.subarray(2, 6);
+    const text = Buffer.from(d.subarray(6, 6 + n)).map((b, i) => b ^ mask[i % 4]);
+    sock.write(Buffer.concat([Buffer.from([0x81, n]), text]));
+  }}).on("error", () => {{}});
+}});
+const listen = (s) => new Promise((r) => s.listen(0, "127.0.0.1", () => r(s.address().port)));
+const target = await listen(backend);
+const free = net.createServer(), dead = net.createServer();
+const [port, closed] = [await listen(free), await listen(dead)];
+await Promise.all([free, dead].map((s) => new Promise((r) => s.close(r))));
+
+fs.writeFileSync({toml:?}, `[build]
+entry = "main.rt"
+[dev]
+proxy = {{ "/api" = "http://127.0.0.1:${{target}}", "/viejo" = "http://localhost:${{target}}/base/" }}
+[dev.proxy]
+"/api/caido" = "http://127.0.0.1:${{closed}}" # el prefijo más largo gana
+`);
+const dev = spawn({bin:?}, ["dev", "--port", String(port)], {{ cwd: {dir:?}, stdio: "ignore" }});
+try {{
+  const base = `http://127.0.0.1:${{port}}`;
+  for (let i = 0; ; i++) {{
+    try {{ await fetch(base); break; }} catch (e) {{ if (i > 100) throw e; await new Promise((r) => setTimeout(r, 50)); }}
+  }}
+  const route = (r) => decodeURIComponent(r.headers.get("x-ruta"));
+
+  let r = await fetch(base + "/api/a%20b?x=1&y=%C3%B1", {{ headers: {{ "x-mia": "si" }} }});
+  assert.equal(r.status, 200);
+  assert.equal(route(r), "/api/a%20b?x=1&y=%C3%B1");
+  assert.deepEqual(r.headers.getSetCookie(), ["a=1", "b=2"]);
+  assert.equal(seen.at(-1)["x-mia"], "si");
+  assert.equal(seen.at(-1).host, `127.0.0.1:${{port}}`);
+  assert.match(await r.text(), /^GET 0 /);
+
+  const big = crypto.randomBytes(3_000_000);
+  const sha = crypto.createHash("sha1").update(big).digest("hex");
+  for (const extra of [{{ body: big }}, {{ body: new Blob([big]).stream(), duplex: "half" }}]) {{
+    r = await fetch(base + "/api/falla", {{ method: "POST", ...extra }});
+    assert.equal(r.status, 418);
+    assert.equal(await r.text(), `POST 3000000 ${{sha}}`);
+  }}
+
+  r = await fetch(base + "/viejo/z");
+  assert.equal(route(r), "/base/viejo/z");
+  r = await fetch(base + "/api/caido/x");
+  assert.equal(r.status, 502);
+  assert.match(await r.text(), /no se pudo conectar/);
+  // El resto sigue siendo del servidor de desarrollo.
+  for (const path of ["/", "/apis", "/viejos"]) assert.match(await (await fetch(base + path)).text(), /inicio/);
+
+  // Los eventos llegan según salen, no al terminar.
+  r = await fetch(base + "/api/eventos");
+  const reader = r.body.getReader();
+  const next = async () => new TextDecoder().decode((await reader.read()).value);
+  assert.equal(await next(), "data: uno\n\n");
+  finishEvents();
+  assert.equal(await next(), "data: dos\n\n");
+  assert.equal((await reader.read()).done, true);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${{port}}/api/ws`);
+  const reply = await new Promise((ok, fail) => {{
+    ws.onopen = () => ws.send("hola");
+    ws.onmessage = (e) => ok(e.data);
+    ws.onerror = () => fail(new Error("ws"));
+  }});
+  assert.equal(reply, "hola");
+  console.log("OK");
+}} finally {{
+  dev.kill();
+}}
+process.exit(0);
+"##,
+        toml = dir.join("rt.toml").to_string_lossy(),
+        bin = env!("CARGO_BIN_EXE_rtplus"),
+        dir = dir.to_string_lossy(),
+    );
+    assert_eq!(run_node(&script), "OK");
+
+    use rtplus::project::ProjectConfig;
+    let hosts = |target: &str| {
+        ProjectConfig::parse(&format!("[dev.proxy]\n\"/api\" = \"{}\"", target))
+            .map(|c| format!("{}|{}", c.proxy[0].host, c.proxy[0].base))
+    };
+    assert_eq!(hosts("http://api.test").unwrap(), "api.test:80|");
+    assert_eq!(hosts("http://[::1]:3000/v1/").unwrap(), "[::1]:3000|/v1");
+    assert_eq!(hosts("http://[::1]").unwrap(), "[::1]:80|");
+    for bad in ["https://a.test", "a.test:80", "http://", "http://:80", "http://a:x", "http://a b", "http://u@a"] {
+        assert!(hosts(bad).unwrap_err().starts_with("rt.toml:2: "), "{}", bad);
+    }
+    for bad in ["proxy = \"http://a\"", "proxy = { \"api\" = \"http://a\" }", "proxy = { \"/api\" }"] {
+        let err = ProjectConfig::parse(&format!("[dev]\n{}", bad)).unwrap_err();
+        assert!(err.starts_with("rt.toml:2: "), "{}: {}", bad, err);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_builtin_names_generic_literals_and_replaced_tags() {
+    // `len` del programa no afecta a `std/json`, y un literal genérico se comprueba una vez.
+    let src = r#"
+module m
+import "std/json"
+import "std/ui"
+struct P<T> { v: T }
+fn len(x: int) -> int { x * 10 }
+export fn own() -> int { len(4) }
+export fn json() -> str { json_stringify(Json::Arr([Json::Num(1), Json::Num(2)])) }
+export fn nested() -> int {
+    let p = P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: P { v: 7 } } } } } } } } } } } } } } } } } } } } } } } }
+    p.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v
+}
+"#;
+    let start = std::time::Instant::now();
+    check_in_both_targets(
+        "builtin_names",
+        src,
+        "const env = {};",
+        r#"
+assert.equal(e.own(), 40);
+assert.equal(str(e.json()), "[1,2]");
+assert.equal(e.nested(), 7);
+"#,
+    );
+    assert!(start.elapsed().as_secs() < 20, "comprobar anidados no debe ser exponencial");
+    let err = rtplus::compile_source("m.rt", "module m\nstruct P<T> { v: T }\nexport fn t() -> int { P { v: nada }.v }")
+        .err()
+        .unwrap();
+    assert_eq!(err.matches("'nada'").count(), 1, "{}", err);
+
+    // Un elemento sin clave que cambia de etiqueta conserva su sitio.
+    let dir = temp_dir("tags con espacio ñ");
+    let file = dir.join("m.rt");
+    fs::write(
+        &file,
+        r##"module m
+import "std/ui"
+import rt.console_log(s: str)
+fn vista(tag: str) -> VNode { ui_el("main", "", [ui_leaf(tag, "", "a"), ui_leaf("i", "", "b")]) }
+export fn init() {
+    let r = dom_query("#app")
+    let m = ui_render(r, None, vista("p"))
+    let _n = ui_render(r, Some(m), vista("b"))
+    console_log("mensaje")
+}
+"##,
+    )
+    .unwrap();
+    let html = rtplus::prerender::prerender_file(&file, &Default::default()).unwrap();
+    assert_eq!(html, "<main><b>a</b><i>b</i></main>");
+
+    // El editor manda las rutas con los espacios y tildes codificados.
+    fs::write(dir.join("otro.rt"), "module otro\nfn ayuda() -> int { 1 }\n").unwrap();
+    let encoded: String = dir
+        .to_str()
+        .unwrap()
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"/_-.".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) })
+        .collect();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for msg in [
+        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file://{}/n.rt","languageId":"rt","version":1,"text":"import \"./otro.rt\"\nfn t() -> int {{ ayuda() }}\n"}}}}}}"#, encoded),
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"textDocument/definition","params":{{"textDocument":{{"uri":"file://{}/n.rt"}},"position":{{"line":1,"character":18}}}}}}"#, encoded),
+        r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string(),
+    ] {
+        write!(input, "Content-Length: {}\r\n\r\n{}", msg.len(), msg).unwrap();
+    }
+    drop(input);
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("\"diagnostics\":[]"), "{}", out);
+    assert!(out.contains(&format!("file://{}/otro.rt", encoded)), "{}", out);
+    let _ = fs::remove_dir_all(&dir);
+}

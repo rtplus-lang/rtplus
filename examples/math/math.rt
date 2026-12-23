@@ -1,0 +1,75 @@
+module math
+
+export fn fib(n: int) -> int {
+    if n <= 1 {
+        n
+    } else {
+        fib(n - 1) + fib(n - 2)
+    }
+}
+
+export fn factorial(n: int) -> int {
+    let mut acc = 1
+    let mut i = 2
+    while i <= n {
+        acc = acc * i
+        i = i + 1
+    }
+    acc
+}
+
+export fn gcd(a: int, b: int) -> int {
+    let mut x = a
+    let mut y = b
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    x
+}
+
+export fn newton_sqrt(x: float) -> float {
+    if x <= 0.0 {
+        return 0.0
+    }
+    let mut guess = x / 2.0
+    let mut iter = 0
+    while iter < 40 {
+        let next = 0.5 * (guess + x / guess)
+        if abs_f64(next - guess) < 1.0e-12 {
+            guess = next
+            break
+        }
+        guess = next
+        iter = iter + 1
+    }
+    guess
+}
+
+fn double(x: int) -> int {
+    x * 2
+}
+
+fn add(a: int, b: int) -> int {
+    a + b
+}
+
+export fn pipe_demo(n: int) -> int {
+    n
+        |> double
+        |> add(_, 5)
+        |> double
+}
+
+export fn bitwise_mix(a: int, b: int) -> int {
+    ((a & 0xFF) << 4) | (b ^ 0x0F)
+}
+
+export fn sum_i64(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+export fn greeting_len() -> int {
+    str_len("rt+ wasm")
+}

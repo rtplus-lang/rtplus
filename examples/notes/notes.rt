@@ -1,0 +1,142 @@
+module notes
+
+import "std/app"
+import "std/ui"
+import "std/list"
+import "std/json"
+import "std/http"
+
+struct Note {
+    id: int,
+    text: str,
+    done: bool,
+}
+
+struct Model {
+    next_id: int,
+    draft: str,
+    notes: [Note],
+}
+
+enum Msg {
+    Draft(str),
+    Add,
+    Toggle(int),
+    Remove(int),
+}
+
+// --- update: función pura, devuelve siempre un modelo nuevo ---
+
+fn add_note(notes: [Note], note: Note) -> [Note] {
+    let out = list_map(notes, |n: Note| -> Note { n })
+    push(out, note)
+    out
+}
+
+fn update(m: Model, msg: Msg) -> Model {
+    match msg {
+        Msg::Draft(text) => Model { ..m, draft: text },
+        Msg::Add => {
+            let text = str_trim(m.draft)
+            if text == "" {
+                m
+            } else {
+                Model {
+                    next_id: m.next_id + 1,
+                    draft: "",
+                    notes: add_note(m.notes, Note { id: m.next_id, text: text, done: false }),
+                }
+            }
+        },
+        Msg::Toggle(id) => Model {
+            ..m,
+            notes: list_map(m.notes, |n: Note| -> Note {
+                if n.id == id { Note { ..n, done: not n.done } } else { n }
+            }),
+        },
+        Msg::Remove(id) => Model {
+            ..m,
+            notes: list_filter(m.notes, |n: Note| -> bool { n.id != id }),
+        },
+    }
+}
+
+// --- view: función pura del modelo ---
+
+fn view_note(n: Note, send: fn(Msg)) -> VNode {
+    let cls = if n.done { "note done" } else { "note" }
+    ui_keyed("note-" + int_to_str(n.id), ui_el("li", cls, [
+        ui_btn("toggle", n.text, || send(Msg::Toggle(n.id))),
+        ui_btn("remove", "Quitar", || send(Msg::Remove(n.id))),
+    ]))
+}
+
+fn view(m: Model, send: fn(Msg)) -> VNode {
+    let pending = len(list_filter(m.notes, |n: Note| -> bool { not n.done }))
+    ui_el("div", "notes", [
+        ui_leaf("h1", "title", "Notas"),
+        ui_form("add-form", || send(Msg::Add), [
+            ui_input("draft", "Nueva nota...", m.draft, |s: str| send(Msg::Draft(s)), |_k: str| {}),
+            ui_btn("add", "Añadir", || {}),
+        ]),
+        ui_el("ul", "list", list_map(m.notes, |n: Note| -> VNode { view_note(n, send) })),
+        ui_leaf("p", "status", "Pendientes: ${pending}"),
+    ])
+}
+
+// --- efectos: lo único que habla con el navegador ---
+
+fn note_to_json(n: Note) -> Json {
+    Json::Obj([
+        JsonEntry { key: "text", val: Json::Str(n.text) },
+        JsonEntry { key: "done", val: Json::Bool(n.done) },
+    ])
+}
+
+fn save(m: Model, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Draft(_) => {},
+        _ => storage_set("rt-notes", json_stringify(Json::Arr(list_map(m.notes, |n: Note| -> Json { note_to_json(n) })))),
+    }
+}
+
+fn note_from_json(id: int, j: Json) -> Note {
+    let text = match json_get(j, "text") {
+        Some(Json::Str(s)) => s,
+        _ => "",
+    }
+    let done = match json_get(j, "done") {
+        Some(Json::Bool(b)) => b,
+        _ => false,
+    }
+    Note { id: id, text: text, done: done }
+}
+
+fn load() -> [Note] {
+    let out: [Note] = []
+    match json_parse(storage_get("rt-notes")) {
+        Ok(Json::Arr(items)) => {
+            for j in items {
+                push(out, note_from_json(len(out), j))
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+export fn init() {
+    let notes = load()
+    let start = Model { next_id: len(notes), draft: "", notes: notes }
+    app_run_fx("#notes-root", start, update, view, save)
+}
+
+test "update no modifica el modelo anterior" {
+    let a = Model { next_id: 0, draft: "leche", notes: [] }
+    let b = update(a, Msg::Add)
+    let c = update(b, Msg::Toggle(0))
+    assert(len(a.notes) == 0, "a intacto")
+    assert(len(b.notes) == 1, "b tiene la nota")
+    assert(not b.notes[0].done, "b sigue pendiente")
+    assert(c.notes[0].done, "c hecha")
+}

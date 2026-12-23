@@ -1,0 +1,1163 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use crate::ast::{BinaryOp, UnaryOp};
+use crate::sema::{
+    ExportKind, TypedBlock, TypedExpr, TypedExprKind, TypedFunc, TypedModule, TypedStmt, Type,
+};
+
+#[derive(Debug, Clone, Default)]
+pub struct OptimizeStats {
+    pub funcs_before: usize,
+    pub funcs_after: usize,
+    pub folded_exprs: usize,
+    pub inlined_calls: usize,
+}
+
+pub fn optimize_module(module: &mut TypedModule, run_dce: bool) -> OptimizeStats {
+    let funcs_before = module.funcs.len();
+    let mut folded_exprs = 0usize;
+
+    for f in &mut module.funcs {
+        folded_exprs += fold_block(&mut f.body);
+    }
+
+    let mut inlined_calls = 0usize;
+    if run_dce {
+        for _ in 0..2 {
+            let inl = inline_small_funcs(module);
+            if inl == 0 {
+                break;
+            }
+            inlined_calls += inl;
+        }
+        if inlined_calls > 0 {
+            for f in &mut module.funcs {
+                folded_exprs += fold_block(&mut f.body);
+            }
+        }
+    }
+
+    if run_dce {
+        eliminate_dead_code(module);
+    }
+
+    OptimizeStats {
+        funcs_before,
+        funcs_after: module.funcs.len(),
+        folded_exprs,
+        inlined_calls,
+    }
+}
+
+fn fold_block(block: &mut TypedBlock) -> usize {
+    let mut count = 0;
+    let mut new_stmts = Vec::with_capacity(block.stmts.len());
+    for mut s in std::mem::take(&mut block.stmts) {
+        match &mut s {
+            TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {
+                count += fold_expr(value);
+            }
+            TypedStmt::While { cond, body, .. } => {
+                count += fold_expr(cond);
+                count += fold_block(body);
+                if matches!(cond.kind, TypedExprKind::I32Const(0)) {
+                    count += 1;
+                    continue;
+                }
+            }
+            TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => {
+                count += fold_expr(e);
+            }
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+        }
+        new_stmts.push(s);
+    }
+    block.stmts = new_stmts;
+    if let Some(t) = &mut block.tail {
+        count += fold_expr(t);
+    }
+    count
+}
+
+fn fold_expr(expr: &mut TypedExpr) -> usize {
+    let mut count = 0;
+    match &mut expr.kind {
+        TypedExprKind::Unary { op, expr: inner } => {
+            count += fold_expr(inner);
+            match (*op, &inner.kind) {
+                (UnaryOp::Neg, TypedExprKind::I32Const(v)) => {
+                    expr.kind = TypedExprKind::I32Const(v.wrapping_neg());
+                    count += 1;
+                }
+                (UnaryOp::Neg, TypedExprKind::I64Const(v)) => {
+                    expr.kind = TypedExprKind::I64Const(v.wrapping_neg());
+                    count += 1;
+                }
+                (UnaryOp::Neg, TypedExprKind::F64Const(v)) => {
+                    expr.kind = TypedExprKind::F64Const(-*v);
+                    count += 1;
+                }
+                (UnaryOp::Not, TypedExprKind::I32Const(v)) => {
+                    expr.kind = TypedExprKind::I32Const(if *v == 0 { 1 } else { 0 });
+                    count += 1;
+                }
+                _ => {}
+            }
+        }
+        TypedExprKind::Binary {
+            op,
+            lhs,
+            rhs,
+            operand_ty,
+        } => {
+            count += fold_expr(lhs);
+            count += fold_expr(rhs);
+            if *operand_ty == Type::I32 || *operand_ty == Type::Bool {
+                if let (TypedExprKind::I32Const(a), TypedExprKind::I32Const(b)) =
+                    (&lhs.kind, &rhs.kind)
+                {
+                    let res = match op {
+                        BinaryOp::Add => Some(a.wrapping_add(*b)),
+                        BinaryOp::Sub => Some(a.wrapping_sub(*b)),
+                        BinaryOp::Mul => Some(a.wrapping_mul(*b)),
+                        BinaryOp::Div if *b != 0 => Some(a.wrapping_div(*b)),
+                        BinaryOp::Mod if *b != 0 => Some(a.wrapping_rem(*b)),
+                        BinaryOp::Eq => Some(i32::from(a == b)),
+                        BinaryOp::NotEq => Some(i32::from(a != b)),
+                        BinaryOp::Lt => Some(i32::from(a < b)),
+                        BinaryOp::LtEq => Some(i32::from(a <= b)),
+                        BinaryOp::Gt => Some(i32::from(a > b)),
+                        BinaryOp::GtEq => Some(i32::from(a >= b)),
+                        BinaryOp::BitAnd => Some(a & b),
+                        BinaryOp::BitOr => Some(a | b),
+                        BinaryOp::BitXor => Some(a ^ b),
+                        BinaryOp::Shl => Some(a.wrapping_shl(*b as u32)),
+                        BinaryOp::Shr => Some(a.wrapping_shr(*b as u32)),
+                        BinaryOp::And => Some(i32::from(*a != 0 && *b != 0)),
+                        BinaryOp::Or => Some(i32::from(*a != 0 || *b != 0)),
+                        _ => None,
+                    };
+                    if let Some(val) = res {
+                        expr.kind = TypedExprKind::I32Const(val);
+                        count += 1;
+                    }
+                } else if *op == BinaryOp::And {
+                    if matches!(lhs.kind, TypedExprKind::I32Const(0)) {
+                        expr.kind = TypedExprKind::I32Const(0);
+                        count += 1;
+                    } else if matches!(lhs.kind, TypedExprKind::I32Const(v) if v != 0) {
+                        let rhs_owned = std::mem::replace(
+                            rhs.as_mut(),
+                            TypedExpr {
+                                kind: TypedExprKind::I32Const(0),
+                                ty: Type::I32,
+                                span: expr.span,
+                            },
+                        );
+                        *expr = rhs_owned;
+                        count += 1;
+                    }
+                } else if *op == BinaryOp::Or {
+                    if matches!(lhs.kind, TypedExprKind::I32Const(v) if v != 0) {
+                        expr.kind = TypedExprKind::I32Const(1);
+                        count += 1;
+                    } else if matches!(lhs.kind, TypedExprKind::I32Const(0)) {
+                        let rhs_owned = std::mem::replace(
+                            rhs.as_mut(),
+                            TypedExpr {
+                                kind: TypedExprKind::I32Const(0),
+                                ty: Type::I32,
+                                span: expr.span,
+                            },
+                        );
+                        *expr = rhs_owned;
+                        count += 1;
+                    }
+                }
+            } else if *operand_ty == Type::I64 {
+                if let (TypedExprKind::I64Const(a), TypedExprKind::I64Const(b)) =
+                    (&lhs.kind, &rhs.kind)
+                {
+                    match op {
+                        BinaryOp::Add => { expr.kind = TypedExprKind::I64Const(a.wrapping_add(*b)); count += 1; }
+                        BinaryOp::Sub => { expr.kind = TypedExprKind::I64Const(a.wrapping_sub(*b)); count += 1; }
+                        BinaryOp::Mul => { expr.kind = TypedExprKind::I64Const(a.wrapping_mul(*b)); count += 1; }
+                        BinaryOp::Div if *b != 0 => { expr.kind = TypedExprKind::I64Const(a.wrapping_div(*b)); count += 1; }
+                        BinaryOp::Mod if *b != 0 => { expr.kind = TypedExprKind::I64Const(a.wrapping_rem(*b)); count += 1; }
+                        BinaryOp::BitAnd => { expr.kind = TypedExprKind::I64Const(a & b); count += 1; }
+                        BinaryOp::BitOr => { expr.kind = TypedExprKind::I64Const(a | b); count += 1; }
+                        BinaryOp::BitXor => { expr.kind = TypedExprKind::I64Const(a ^ b); count += 1; }
+                        BinaryOp::Shl => { expr.kind = TypedExprKind::I64Const(a.wrapping_shl(*b as u32)); count += 1; }
+                        BinaryOp::Shr => { expr.kind = TypedExprKind::I64Const(a.wrapping_shr(*b as u32)); count += 1; }
+                        BinaryOp::Eq => { expr.kind = TypedExprKind::I32Const(i32::from(a == b)); count += 1; }
+                        BinaryOp::NotEq => { expr.kind = TypedExprKind::I32Const(i32::from(a != b)); count += 1; }
+                        BinaryOp::Lt => { expr.kind = TypedExprKind::I32Const(i32::from(a < b)); count += 1; }
+                        BinaryOp::LtEq => { expr.kind = TypedExprKind::I32Const(i32::from(a <= b)); count += 1; }
+                        BinaryOp::Gt => { expr.kind = TypedExprKind::I32Const(i32::from(a > b)); count += 1; }
+                        BinaryOp::GtEq => { expr.kind = TypedExprKind::I32Const(i32::from(a >= b)); count += 1; }
+                        _ => {}
+                    }
+                }
+            } else if *operand_ty == Type::F64 {
+                if let (TypedExprKind::F64Const(a), TypedExprKind::F64Const(b)) =
+                    (&lhs.kind, &rhs.kind)
+                {
+                    match op {
+                        BinaryOp::Add => { expr.kind = TypedExprKind::F64Const(a + b); count += 1; }
+                        BinaryOp::Sub => { expr.kind = TypedExprKind::F64Const(a - b); count += 1; }
+                        BinaryOp::Mul => { expr.kind = TypedExprKind::F64Const(a * b); count += 1; }
+                        BinaryOp::Div if *b != 0.0 => { expr.kind = TypedExprKind::F64Const(a / b); count += 1; }
+                        BinaryOp::Eq => { expr.kind = TypedExprKind::I32Const(i32::from(a == b)); count += 1; }
+                        BinaryOp::NotEq => { expr.kind = TypedExprKind::I32Const(i32::from(a != b)); count += 1; }
+                        BinaryOp::Lt => { expr.kind = TypedExprKind::I32Const(i32::from(a < b)); count += 1; }
+                        BinaryOp::LtEq => { expr.kind = TypedExprKind::I32Const(i32::from(a <= b)); count += 1; }
+                        BinaryOp::Gt => { expr.kind = TypedExprKind::I32Const(i32::from(a > b)); count += 1; }
+                        BinaryOp::GtEq => { expr.kind = TypedExprKind::I32Const(i32::from(a >= b)); count += 1; }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        TypedExprKind::StrConcat { lhs, rhs } | TypedExprKind::StrEq { lhs, rhs, .. } => {
+            count += fold_expr(lhs);
+            count += fold_expr(rhs);
+        }
+        TypedExprKind::Cast { expr: inner, .. } => count += fold_expr(inner),
+        TypedExprKind::Call { args, .. } | TypedExprKind::IntrinsicCall { args, .. } => {
+            for a in args {
+                count += fold_expr(a);
+            }
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            count += fold_expr(callee);
+            for a in args {
+                count += fold_expr(a);
+            }
+        }
+        TypedExprKind::StructNew { fields, .. } | TypedExprKind::TagNew { fields, .. } => {
+            for (_, _, e) in fields {
+                count += fold_expr(e);
+            }
+        }
+        TypedExprKind::FieldGet { target, .. } => count += fold_expr(target),
+        TypedExprKind::ListNew { elems, .. } => {
+            for e in elems {
+                count += fold_expr(e);
+            }
+        }
+        TypedExprKind::ListGet { target, index, .. } => {
+            count += fold_expr(target);
+            count += fold_expr(index);
+        }
+        TypedExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            count += fold_expr(scrutinee);
+            for arm in arms {
+                count += fold_expr(&mut arm.body);
+            }
+        }
+        TypedExprKind::ClosureNew { captures, .. } => {
+            for (_, _, e) in captures {
+                count += fold_expr(e);
+            }
+        }
+        TypedExprKind::Assert { cond, .. } => count += fold_expr(cond),
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            count += fold_expr(cond);
+            count += fold_block(then_branch);
+            if let Some(eb) = else_branch {
+                count += fold_expr(eb);
+            }
+            if let TypedExprKind::I32Const(v) = cond.kind {
+                if v != 0 {
+                    let blk = std::mem::replace(
+                        then_branch,
+                        TypedBlock {
+                            stmts: Vec::new(),
+                            tail: None,
+                            ty: Type::Void,
+                        },
+                    );
+                    expr.kind = TypedExprKind::Block(blk);
+                    count += 1;
+                } else if let Some(eb) = else_branch.take() {
+                    *expr = *eb;
+                    count += 1;
+                } else {
+                    expr.kind = TypedExprKind::Block(TypedBlock {
+                        stmts: Vec::new(),
+                        tail: None,
+                        ty: Type::Void,
+                    });
+                    count += 1;
+                }
+            }
+        }
+        TypedExprKind::Block(blk) => count += fold_block(blk),
+        TypedExprKind::I32Const(_)
+        | TypedExprKind::I64Const(_)
+        | TypedExprKind::F32Const(_)
+        | TypedExprKind::F64Const(_)
+        | TypedExprKind::StrPtr(_)
+        | TypedExprKind::LocalGet(_)
+        | TypedExprKind::GlobalGet(_)
+        | TypedExprKind::Panic { .. } => {}
+    }
+    count
+}
+
+fn eliminate_dead_code(module: &mut TypedModule) {
+    let imp_count = module.imports.len() as u32;
+    let mut live_funcs: HashSet<u32> = HashSet::new();
+    let mut queue: VecDeque<u32> = VecDeque::new();
+
+    for exp in &module.exports {
+        if let ExportKind::Func(idx) = exp.kind {
+            if live_funcs.insert(idx) {
+                queue.push_back(idx);
+            }
+        }
+    }
+
+    while let Some(fidx) = queue.pop_front() {
+        if fidx >= imp_count {
+            let user_idx = (fidx - imp_count) as usize;
+            if let Some(f) = module.funcs.get(user_idx) {
+                let mut refs = Vec::new();
+                collect_block_calls(&f.body, &module.fn_table, &mut refs);
+                for r in refs {
+                    if live_funcs.insert(r) {
+                        queue.push_back(r);
+                    }
+                }
+            }
+        }
+    }
+
+    // Reconstruir lista de funciones definidas y mapa de reindexación
+    let mut remap: HashMap<u32, u32> = HashMap::new();
+    for i in 0..imp_count {
+        remap.insert(i, i);
+    }
+
+    let old_funcs = std::mem::take(&mut module.funcs);
+    let mut new_funcs = Vec::new();
+    for (i, f) in old_funcs.into_iter().enumerate() {
+        let old_idx = imp_count + i as u32;
+        if live_funcs.contains(&old_idx) {
+            let new_idx = imp_count + new_funcs.len() as u32;
+            remap.insert(old_idx, new_idx);
+            new_funcs.push(f);
+        }
+    }
+    module.funcs = new_funcs;
+
+    for exp in &mut module.exports {
+        if let ExportKind::Func(idx) = &mut exp.kind {
+            if let Some(&new_idx) = remap.get(idx) {
+                *idx = new_idx;
+            }
+        }
+    }
+    // La tabla también se poda: una entrada muerta apuntaría a una función que ya no existe.
+    let mut table_remap: HashMap<u32, u32> = HashMap::new();
+    let mut new_table = Vec::new();
+    for (old_tidx, fidx) in module.fn_table.iter().enumerate() {
+        if let Some(&new_idx) = remap.get(fidx) {
+            table_remap.insert(old_tidx as u32, new_table.len() as u32);
+            new_table.push(new_idx);
+        }
+    }
+    module.fn_table = new_table;
+    let remap = Remap {
+        funcs: remap,
+        table: table_remap,
+    };
+    for f in &mut module.funcs {
+        remap_block(&mut f.body, &remap);
+    }
+}
+
+fn collect_block_calls(block: &TypedBlock, fn_table: &[u32], out: &mut Vec<u32>) {
+    for s in &block.stmts {
+        match s {
+            TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {
+                collect_expr_calls(value, fn_table, out);
+            }
+            TypedStmt::While { cond, body, .. } => {
+                collect_expr_calls(cond, fn_table, out);
+                collect_block_calls(body, fn_table, out);
+            }
+            TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => {
+                collect_expr_calls(e, fn_table, out);
+            }
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+        }
+    }
+    if let Some(t) = &block.tail {
+        collect_expr_calls(t, fn_table, out);
+    }
+}
+
+fn collect_expr_calls(expr: &TypedExpr, fn_table: &[u32], out: &mut Vec<u32>) {
+    match &expr.kind {
+        TypedExprKind::Call { func_idx, args } => {
+            out.push(*func_idx);
+            for a in args {
+                collect_expr_calls(a, fn_table, out);
+            }
+        }
+        TypedExprKind::ClosureNew {
+            table_idx,
+            captures,
+        } => {
+            if let Some(&fidx) = fn_table.get(*table_idx as usize) {
+                out.push(fidx);
+            }
+            for (_, _, e) in captures {
+                collect_expr_calls(e, fn_table, out);
+            }
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            collect_expr_calls(callee, fn_table, out);
+            for a in args {
+                collect_expr_calls(a, fn_table, out);
+            }
+        }
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. } => collect_expr_calls(e, fn_table, out),
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet {
+            target: lhs,
+            index: rhs,
+            ..
+        } => {
+            collect_expr_calls(lhs, fn_table, out);
+            collect_expr_calls(rhs, fn_table, out);
+        }
+        TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
+            for a in args {
+                collect_expr_calls(a, fn_table, out);
+            }
+        }
+        TypedExprKind::StructNew { fields, .. } | TypedExprKind::TagNew { fields, .. } => {
+            for (_, _, e) in fields {
+                collect_expr_calls(e, fn_table, out);
+            }
+        }
+        TypedExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_expr_calls(scrutinee, fn_table, out);
+            for arm in arms {
+                collect_expr_calls(&arm.body, fn_table, out);
+            }
+        }
+        TypedExprKind::Assert { cond, .. } => collect_expr_calls(cond, fn_table, out),
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_expr_calls(cond, fn_table, out);
+            collect_block_calls(then_branch, fn_table, out);
+            if let Some(eb) = else_branch {
+                collect_expr_calls(eb, fn_table, out);
+            }
+        }
+        TypedExprKind::Block(blk) => collect_block_calls(blk, fn_table, out),
+        _ => {}
+    }
+}
+
+struct Remap {
+    funcs: HashMap<u32, u32>,
+    table: HashMap<u32, u32>,
+}
+
+fn remap_block(block: &mut TypedBlock, remap: &Remap) {
+    for s in &mut block.stmts {
+        match s {
+            TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {
+                remap_expr(value, remap);
+            }
+            TypedStmt::While { cond, body, .. } => {
+                remap_expr(cond, remap);
+                remap_block(body, remap);
+            }
+            TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => remap_expr(e, remap),
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+        }
+    }
+    if let Some(t) = &mut block.tail {
+        remap_expr(t, remap);
+    }
+}
+
+fn remap_expr(expr: &mut TypedExpr, remap: &Remap) {
+    match &mut expr.kind {
+        TypedExprKind::Call { func_idx, args } => {
+            if let Some(&new_idx) = remap.funcs.get(func_idx) {
+                *func_idx = new_idx;
+            }
+            for a in args {
+                remap_expr(a, remap);
+            }
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            remap_expr(callee, remap);
+            for a in args {
+                remap_expr(a, remap);
+            }
+        }
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. } => remap_expr(e, remap),
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet {
+            target: lhs,
+            index: rhs,
+            ..
+        } => {
+            remap_expr(lhs, remap);
+            remap_expr(rhs, remap);
+        }
+        TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
+            for a in args {
+                remap_expr(a, remap);
+            }
+        }
+        TypedExprKind::StructNew { fields, .. } | TypedExprKind::TagNew { fields, .. } => {
+            for (_, _, e) in fields {
+                remap_expr(e, remap);
+            }
+        }
+        TypedExprKind::ClosureNew {
+            table_idx,
+            captures,
+        } => {
+            if let Some(&new_idx) = remap.table.get(table_idx) {
+                *table_idx = new_idx;
+            }
+            for (_, _, e) in captures {
+                remap_expr(e, remap);
+            }
+        }
+        TypedExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            remap_expr(scrutinee, remap);
+            for arm in arms {
+                remap_expr(&mut arm.body, remap);
+            }
+        }
+        TypedExprKind::Assert { cond, .. } => remap_expr(cond, remap),
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            remap_expr(cond, remap);
+            remap_block(then_branch, remap);
+            if let Some(eb) = else_branch {
+                remap_expr(eb, remap);
+            }
+        }
+        TypedExprKind::Block(blk) => remap_block(blk, remap),
+        _ => {}
+    }
+}
+
+fn inline_small_funcs(module: &mut TypedModule) -> usize {
+    let imp_count = module.imports.len() as u32;
+    let mut protected: HashSet<u32> = HashSet::new();
+    for exp in &module.exports {
+        if let ExportKind::Func(idx) = exp.kind {
+            protected.insert(idx);
+        }
+    }
+    for &tidx in &module.fn_table {
+        protected.insert(tidx);
+    }
+
+    let mut candidates: HashMap<u32, TypedFunc> = HashMap::new();
+    for (i, f) in module.funcs.iter().enumerate() {
+        let fidx = imp_count + i as u32;
+        if protected.contains(&fidx) || f.is_closure_fn {
+            continue;
+        }
+        if f.body.stmts.is_empty() {
+            if let Some(tail) = &f.body.tail {
+                if !expr_contains_return(tail)
+                    && !expr_calls_func(tail, fidx)
+                    && expr_node_count(tail) <= 12
+                {
+                    candidates.insert(fidx, f.clone());
+                }
+            }
+        }
+    }
+
+    if candidates.is_empty() {
+        return 0;
+    }
+
+    let mut total_inlined = 0usize;
+    for (i, caller) in module.funcs.iter_mut().enumerate() {
+        let caller_idx = imp_count + i as u32;
+        let mut body = std::mem::replace(
+            &mut caller.body,
+            TypedBlock {
+                stmts: Vec::new(),
+                tail: None,
+                ty: Type::Void,
+            },
+        );
+        total_inlined += inline_in_block(
+            &mut body,
+            caller_idx,
+            &candidates,
+            &mut caller.locals,
+            &mut caller.local_names,
+            caller.params.len() as u32,
+        );
+        caller.body = body;
+    }
+    total_inlined
+}
+
+fn inline_in_block(
+    block: &mut TypedBlock,
+    caller_idx: u32,
+    candidates: &HashMap<u32, TypedFunc>,
+    caller_locals: &mut Vec<Type>,
+    caller_local_names: &mut Vec<String>,
+    caller_param_len: u32,
+) -> usize {
+    let mut count = 0;
+    for s in &mut block.stmts {
+        match s {
+            TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {
+                count += inline_in_expr(
+                    value,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+            TypedStmt::While { cond, body, .. } => {
+                count += inline_in_expr(
+                    cond,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+                count += inline_in_block(
+                    body,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+            TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => {
+                count += inline_in_expr(
+                    e,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+        }
+    }
+    if let Some(t) = &mut block.tail {
+        count += inline_in_expr(
+            t,
+            caller_idx,
+            candidates,
+            caller_locals,
+            caller_local_names,
+            caller_param_len,
+        );
+    }
+    count
+}
+
+fn inline_in_expr(
+    expr: &mut TypedExpr,
+    caller_idx: u32,
+    candidates: &HashMap<u32, TypedFunc>,
+    caller_locals: &mut Vec<Type>,
+    caller_local_names: &mut Vec<String>,
+    caller_param_len: u32,
+) -> usize {
+    let mut count = 0;
+    match &mut expr.kind {
+        TypedExprKind::Call { func_idx, args } => {
+            for a in args.iter_mut() {
+                count += inline_in_expr(
+                    a,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+            let fidx = *func_idx;
+            if fidx != caller_idx {
+                if let Some(callee) = candidates.get(&fidx) {
+                    if args.len() == callee.params.len() {
+                        let base = caller_param_len + caller_locals.len() as u32;
+                        for (pty, pname) in callee.params.iter().zip(&callee.param_names) {
+                            caller_locals.push(pty.clone());
+                            caller_local_names.push(format!("__inl_{}", pname));
+                        }
+                        for (lty, lname) in callee.locals.iter().zip(&callee.local_names) {
+                            caller_locals.push(lty.clone());
+                            caller_local_names.push(format!("__inl_{}", lname));
+                        }
+                        let mut stmts = Vec::with_capacity(args.len());
+                        for (pi, arg) in std::mem::take(args).into_iter().enumerate() {
+                            let span = arg.span;
+                            stmts.push(TypedStmt::LocalSet {
+                                idx: base + pi as u32,
+                                value: arg,
+                                span,
+                            });
+                        }
+                        let mut inlined_tail = *callee.body.tail.as_ref().unwrap().clone();
+                        shift_expr_locals(&mut inlined_tail, base);
+                        // Una función `void` descarta el valor de su última expresión.
+                        let tail = if callee.ret == Type::Void {
+                            stmts.push(TypedStmt::Expr(inlined_tail));
+                            None
+                        } else {
+                            Some(Box::new(inlined_tail))
+                        };
+                        expr.kind = TypedExprKind::Block(TypedBlock {
+                            stmts,
+                            tail,
+                            ty: callee.ret.clone(),
+                        });
+                        count += 1;
+                    }
+                }
+            }
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            count += inline_in_expr(
+                callee,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+            for a in args {
+                count += inline_in_expr(
+                    a,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+        }
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. }
+        | TypedExprKind::Assert { cond: e, .. } => {
+            count += inline_in_expr(
+                e,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+        }
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet {
+            target: lhs,
+            index: rhs,
+            ..
+        } => {
+            count += inline_in_expr(
+                lhs,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+            count += inline_in_expr(
+                rhs,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+        }
+        TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
+            for a in args {
+                count += inline_in_expr(
+                    a,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+        }
+        TypedExprKind::StructNew { fields, .. }
+        | TypedExprKind::TagNew { fields, .. }
+        | TypedExprKind::ClosureNew {
+            captures: fields, ..
+        } => {
+            for (_, _, e) in fields {
+                count += inline_in_expr(
+                    e,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+        }
+        TypedExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            count += inline_in_expr(
+                scrutinee,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+            for arm in arms {
+                count += inline_in_expr(
+                    &mut arm.body,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+        }
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            count += inline_in_expr(
+                cond,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+            count += inline_in_block(
+                then_branch,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+            if let Some(eb) = else_branch {
+                count += inline_in_expr(
+                    eb,
+                    caller_idx,
+                    candidates,
+                    caller_locals,
+                    caller_local_names,
+                    caller_param_len,
+                );
+            }
+        }
+        TypedExprKind::Block(blk) => {
+            count += inline_in_block(
+                blk,
+                caller_idx,
+                candidates,
+                caller_locals,
+                caller_local_names,
+                caller_param_len,
+            );
+        }
+        _ => {}
+    }
+    count
+}
+
+fn shift_block_locals(block: &mut TypedBlock, shift: u32) {
+    for s in &mut block.stmts {
+        match s {
+            TypedStmt::LocalSet { idx, value, .. } => {
+                *idx += shift;
+                shift_expr_locals(value, shift);
+            }
+            TypedStmt::GlobalSet { value, .. } => shift_expr_locals(value, shift),
+            TypedStmt::While { cond, body, .. } => {
+                shift_expr_locals(cond, shift);
+                shift_block_locals(body, shift);
+            }
+            TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => shift_expr_locals(e, shift),
+            _ => {}
+        }
+    }
+    if let Some(t) = &mut block.tail {
+        shift_expr_locals(t, shift);
+    }
+}
+
+fn shift_expr_locals(expr: &mut TypedExpr, shift: u32) {
+    match &mut expr.kind {
+        TypedExprKind::LocalGet(idx) => *idx += shift,
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. }
+        | TypedExprKind::Assert { cond: e, .. } => shift_expr_locals(e, shift),
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet {
+            target: lhs,
+            index: rhs,
+            ..
+        } => {
+            shift_expr_locals(lhs, shift);
+            shift_expr_locals(rhs, shift);
+        }
+        TypedExprKind::Call { args, .. }
+        | TypedExprKind::IntrinsicCall { args, .. }
+        | TypedExprKind::ListNew { elems: args, .. } => {
+            for a in args {
+                shift_expr_locals(a, shift);
+            }
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            shift_expr_locals(callee, shift);
+            for a in args {
+                shift_expr_locals(a, shift);
+            }
+        }
+        TypedExprKind::StructNew { fields, .. }
+        | TypedExprKind::TagNew { fields, .. }
+        | TypedExprKind::ClosureNew {
+            captures: fields, ..
+        } => {
+            for (_, _, e) in fields {
+                shift_expr_locals(e, shift);
+            }
+        }
+        TypedExprKind::Match {
+            scrutinee,
+            scrutinee_local,
+            arms,
+        } => {
+            *scrutinee_local += shift;
+            shift_expr_locals(scrutinee, shift);
+            for arm in arms {
+                for b in &mut arm.bindings {
+                    b.0 += shift;
+                }
+                shift_expr_locals(&mut arm.body, shift);
+            }
+        }
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            shift_expr_locals(cond, shift);
+            shift_block_locals(then_branch, shift);
+            if let Some(eb) = else_branch {
+                shift_expr_locals(eb, shift);
+            }
+        }
+        TypedExprKind::Block(blk) => shift_block_locals(blk, shift),
+        _ => {}
+    }
+}
+
+fn expr_contains_return(expr: &TypedExpr) -> bool {
+    match &expr.kind {
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. }
+        | TypedExprKind::Assert { cond: e, .. } => expr_contains_return(e),
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet {
+            target: lhs,
+            index: rhs,
+            ..
+        } => expr_contains_return(lhs) || expr_contains_return(rhs),
+        TypedExprKind::Call { args, .. }
+        | TypedExprKind::IntrinsicCall { args, .. }
+        | TypedExprKind::ListNew { elems: args, .. } => args.iter().any(expr_contains_return),
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            expr_contains_return(callee) || args.iter().any(expr_contains_return)
+        }
+        TypedExprKind::StructNew { fields, .. }
+        | TypedExprKind::TagNew { fields, .. }
+        | TypedExprKind::ClosureNew {
+            captures: fields, ..
+        } => fields.iter().any(|(_, _, e)| expr_contains_return(e)),
+        TypedExprKind::Match {
+            scrutinee, arms, ..
+        } => expr_contains_return(scrutinee) || arms.iter().any(|a| expr_contains_return(&a.body)),
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_contains_return(cond)
+                || block_contains_return(then_branch)
+                || else_branch.as_deref().is_some_and(expr_contains_return)
+        }
+        TypedExprKind::Block(blk) => block_contains_return(blk),
+        _ => false,
+    }
+}
+
+fn block_contains_return(block: &TypedBlock) -> bool {
+    block.stmts.iter().any(|s| match s {
+        TypedStmt::Return(_, _) => true,
+        TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {
+            expr_contains_return(value)
+        }
+        TypedStmt::While { cond, body, .. } => {
+            expr_contains_return(cond) || block_contains_return(body)
+        }
+        TypedStmt::Expr(e) => expr_contains_return(e),
+        _ => false,
+    }) || block.tail.as_deref().is_some_and(expr_contains_return)
+}
+
+fn expr_calls_func(expr: &TypedExpr, target: u32) -> bool {
+    match &expr.kind {
+        TypedExprKind::Call { func_idx, args } => {
+            *func_idx == target || args.iter().any(|a| expr_calls_func(a, target))
+        }
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. }
+        | TypedExprKind::Assert { cond: e, .. } => expr_calls_func(e, target),
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet {
+            target: lhs,
+            index: rhs,
+            ..
+        } => expr_calls_func(lhs, target) || expr_calls_func(rhs, target),
+        TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
+            args.iter().any(|a| expr_calls_func(a, target))
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            expr_calls_func(callee, target) || args.iter().any(|a| expr_calls_func(a, target))
+        }
+        TypedExprKind::StructNew { fields, .. }
+        | TypedExprKind::TagNew { fields, .. }
+        | TypedExprKind::ClosureNew {
+            captures: fields, ..
+        } => fields.iter().any(|(_, _, e)| expr_calls_func(e, target)),
+        TypedExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            expr_calls_func(scrutinee, target)
+                || arms.iter().any(|a| expr_calls_func(&a.body, target))
+        }
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_calls_func(cond, target)
+                || then_branch.tail.as_deref().is_some_and(|t| expr_calls_func(t, target))
+                || else_branch
+                    .as_deref()
+                    .is_some_and(|e| expr_calls_func(e, target))
+        }
+        TypedExprKind::Block(blk) => blk.tail.as_deref().is_some_and(|t| expr_calls_func(t, target)),
+        _ => false,
+    }
+}
+
+fn expr_node_count(expr: &TypedExpr) -> usize {
+    match &expr.kind {
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. }
+        | TypedExprKind::Assert { cond: e, .. } => 1 + expr_node_count(e),
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet {
+            target: lhs,
+            index: rhs,
+            ..
+        } => 1 + expr_node_count(lhs) + expr_node_count(rhs),
+        TypedExprKind::Call { args, .. }
+        | TypedExprKind::IntrinsicCall { args, .. }
+        | TypedExprKind::ListNew { elems: args, .. } => {
+            1 + args.iter().map(expr_node_count).sum::<usize>()
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            1 + expr_node_count(callee) + args.iter().map(expr_node_count).sum::<usize>()
+        }
+        TypedExprKind::StructNew { fields, .. }
+        | TypedExprKind::TagNew { fields, .. }
+        | TypedExprKind::ClosureNew {
+            captures: fields, ..
+        } => 1 + fields.iter().map(|(_, _, e)| expr_node_count(e)).sum::<usize>(),
+        TypedExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            1 + expr_node_count(scrutinee)
+                + arms.iter().map(|a| expr_node_count(&a.body)).sum::<usize>()
+        }
+        TypedExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            1 + expr_node_count(cond)
+                + then_branch.tail.as_deref().map_or(0, expr_node_count)
+                + else_branch.as_deref().map_or(0, expr_node_count)
+        }
+        TypedExprKind::Block(blk) => 1 + blk.tail.as_deref().map_or(0, expr_node_count),
+        _ => 1,
+    }
+}

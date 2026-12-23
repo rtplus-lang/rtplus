@@ -1,0 +1,24 @@
+struct Task {
+    id: int,
+    title: str,
+    done: bool,
+}
+
+enum Filter {
+    All,
+    Pending,
+    Done,
+}
+
+fn format_task_line(t: Task) -> str {
+    let prefix = if t.done { "[x] #" } else { "[ ] #" }
+    prefix + int_to_str(t.id) + " " + t.title
+}
+
+fn filter_label(f: Filter) -> str {
+    match f {
+        Filter::All => "Todas",
+        Filter::Pending => "Pendientes",
+        Filter::Done => "Completadas",
+    }
+}

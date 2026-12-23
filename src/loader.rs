@@ -1,0 +1,1845 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::ast::{
+    Block, Expr, ExprKind, Pattern, Program, Stmt, TopLevel, TypeName,
+};
+use crate::diagnostic::Diagnostics;
+use crate::lexer;
+use crate::parser;
+use crate::sema::Intrinsic;
+use crate::span::{SourceFile, Span};
+
+const STD_DOM_SRC: &str = r#"
+import rt.dom_query(selector: str) -> int
+import rt.dom_create(tag: str) -> int
+import rt.dom_create_in(parent: int, tag: str) -> int
+import rt.dom_append(parent: int, child: int)
+import rt.dom_insert_before(parent: int, child: int, ref_child: int)
+import rt.dom_remove(handle: int)
+import rt.dom_set_text(id: str, text: str)
+import rt.dom_set_int(id: str, val: int)
+import rt.dom_set_float(id: str, val: float)
+import rt.dom_set_html(id: str, html: str)
+import rt.dom_add_class(id: str, cls: str)
+import rt.dom_remove_class(id: str, cls: str)
+import rt.dom_on_click(id: str, handler: str)
+import rt.dom_on_click_fn(handle: int, cb: fn())
+import rt.dom_set_click_fn(handle: int, cb: fn())
+import rt.dom_set_input_fn(handle: int, cb: fn(str))
+import rt.dom_set_keydown_fn(handle: int, cb: fn(str))
+import rt.dom_set_submit_fn(handle: int, cb: fn())
+import rt.dom_clear_fn(handle: int, kind: int)
+import rt.dom_get_value(handle: int) -> str
+import rt.dom_set_value(handle: int, val: str)
+import rt.dom_on_input(id: str, handler: str)
+import rt.dom_flush(ptr: int, len: int)
+"#;
+
+const STD_HTTP_SRC: &str = r#"
+import rt.http_get(url: str, on_ok: fn(str), on_err: fn(int))
+import rt.http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))
+import rt.storage_get(key: str) -> str
+import rt.storage_set(key: str, val: str)
+import rt.timer_timeout(ms: int, cb: fn())
+import rt.raf_request(cb: fn())
+
+fn http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int)) {
+    http_request("POST", url, "{\"Content-Type\":\"application/json\"}", body, on_ok, on_err)
+}
+
+fn http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int)) {
+    let hdr = "{\"Content-Type\":\"application/json\",\"Authorization\":\"Bearer " + token + "\"}"
+    http_request("POST", url, hdr, body, on_ok, on_err)
+}
+"#;
+
+const STD_CANVAS_SRC: &str = r#"
+import rt.canvas_get(selector: str) -> int
+import rt.canvas_clear(ctx: int, w: int, h: int)
+import rt.canvas_fill_style(ctx: int, color: str)
+import rt.canvas_fill_rect(ctx: int, x: int, y: int, w: int, h: int)
+import rt.canvas_fill_circle(ctx: int, x: int, y: int, r: int)
+import rt.canvas_stroke_line(ctx: int, x1: int, y1: int, x2: int, y2: int, w: int)
+import rt.canvas_fill_text(ctx: int, text: str, x: int, y: int)
+"#;
+
+const STD_ROUTER_SRC: &str = r##"
+import rt.router_get_hash() -> str
+import rt.router_set_hash(hash: str)
+import rt.router_on_change(cb: fn(str))
+import rt.router_get_path() -> str
+import rt.router_push(path: str)
+import rt.router_on_popstate(cb: fn(str))
+
+fn router_query_param(path: str, key: str) -> Option<str> {
+    let q = str_index_of(path, "?")
+    if q < 0 {
+        return None
+    }
+    let after = str_slice(path, q + 1, str_len(path))
+    let hash = str_index_of(after, "#")
+    let query = if hash < 0 { after } else { str_slice(after, 0, hash) }
+    let needle = key + "="
+    let mut pos = 0
+    let qlen = str_len(query)
+    while pos < qlen {
+        let rest = str_slice(query, pos, qlen)
+        let amp = str_index_of(rest, "&")
+        let part = if amp < 0 { rest } else { str_slice(rest, 0, amp) }
+        if str_starts_with(part, needle) {
+            return Some(str_slice(part, str_len(needle), str_len(part)))
+        }
+        if amp < 0 {
+            break
+        }
+        pos = pos + amp + 1
+    }
+    None
+}
+"##;
+
+const STD_MAP_SRC: &str = r#"
+struct MapEntry {
+    key: str,
+    val: str,
+}
+
+struct StrMap {
+    entries: [MapEntry],
+}
+
+fn map_new() -> StrMap {
+    let empty: [MapEntry] = []
+    StrMap { entries: empty }
+}
+
+fn map_set(m: StrMap, key: str, val: str) {
+    let mut i = 0
+    while i < len(m.entries) {
+        if m.entries[i].key == key {
+            set_at(m.entries, i, MapEntry { key: key, val: val })
+            return
+        }
+        i = i + 1
+    }
+    push(m.entries, MapEntry { key: key, val: val })
+}
+
+fn map_get(m: StrMap, key: str) -> Option<str> {
+    for e in m.entries {
+        if e.key == key {
+            return Some(e.val)
+        }
+    }
+    None
+}
+
+fn map_has(m: StrMap, key: str) -> bool {
+    for e in m.entries {
+        if e.key == key {
+            return true
+        }
+    }
+    false
+}
+
+fn map_remove(m: StrMap, key: str) {
+    let mut i = 0
+    while i < len(m.entries) {
+        if m.entries[i].key == key {
+            remove_at(m.entries, i)
+            return
+        }
+        i = i + 1
+    }
+}
+
+fn map_len(m: StrMap) -> int {
+    len(m.entries)
+}
+"#;
+
+const STD_UI_SRC: &str = r#"
+import "std/dom"
+
+struct Attr {
+    name: str,
+    val: str,
+}
+
+struct VNode {
+    tag: str,
+    key: str,
+    cls: str,
+    text: str,
+    value: str,
+    attrs: [Attr],
+    children: [VNode],
+    on_click: Option<fn()>,
+    on_input: Option<fn(str)>,
+    on_keydown: Option<fn(str)>,
+    on_submit: Option<fn()>,
+}
+
+struct MountedNode {
+    handle: int,
+    tag: str,
+    key: str,
+    cls: str,
+    text: str,
+    value: str,
+    attrs: [Attr],
+    children: [MountedNode],
+    has_click: bool,
+    has_input: bool,
+    has_keydown: bool,
+    has_submit: bool,
+}
+
+fn ui_attr(name: str, val: str) -> Attr {
+    Attr { name: name, val: val }
+}
+
+fn ui_el(tag: str, cls: str, children: [VNode]) -> VNode {
+    let ea: [Attr] = []
+    VNode {
+        tag: tag, key: "", cls: cls, text: "", value: "",
+        attrs: ea, children: children,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None,
+    }
+}
+
+fn ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode {
+    VNode {
+        tag: tag, key: "", cls: cls, text: "", value: "",
+        attrs: attrs, children: children,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None,
+    }
+}
+
+fn ui_leaf(tag: str, cls: str, text: str) -> VNode {
+    let ea: [Attr] = []
+    let ec: [VNode] = []
+    VNode {
+        tag: tag, key: "", cls: cls, text: text, value: "",
+        attrs: ea, children: ec,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None,
+    }
+}
+
+fn ui_btn(cls: str, text: str, cb: fn()) -> VNode {
+    let ea: [Attr] = []
+    let ec: [VNode] = []
+    VNode {
+        tag: "button", key: "", cls: cls, text: text, value: "",
+        attrs: ea, children: ec,
+        on_click: Some(cb), on_input: None, on_keydown: None, on_submit: None,
+    }
+}
+
+fn ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydown: fn(str)) -> VNode {
+    let attrs = [
+        Attr { name: "type", val: "text" },
+        Attr { name: "placeholder", val: placeholder },
+    ]
+    let ec: [VNode] = []
+    VNode {
+        tag: "input", key: "", cls: cls, text: "", value: value,
+        attrs: attrs, children: ec,
+        on_click: None, on_input: Some(on_input), on_keydown: Some(on_keydown), on_submit: None,
+    }
+}
+
+fn ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode {
+    let ea: [Attr] = []
+    VNode {
+        tag: "form", key: "", cls: cls, text: "", value: "",
+        attrs: ea, children: children,
+        on_click: None, on_input: None, on_keydown: None, on_submit: Some(on_submit),
+    }
+}
+
+fn ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode {
+    let attrs = [Attr { name: "href", val: href }]
+    let ec: [VNode] = []
+    VNode {
+        tag: "a", key: "", cls: cls, text: text, value: "",
+        attrs: attrs, children: ec,
+        on_click: Some(on_click), on_input: None, on_keydown: None, on_submit: None,
+    }
+}
+
+fn ui_keyed(key: str, node: VNode) -> VNode {
+    VNode { ..node, key: key }
+}
+
+fn ui_find_attr(attrs: [Attr], name: str) -> Option<str> {
+    for a in attrs {
+        if a.name == name {
+            return Some(a.val)
+        }
+    }
+    None
+}
+
+// Conecta los eventos de `node`, quita los que ya no tiene y anota cuáles quedan.
+fn ui_mounted(h: int, node: VNode, children: [MountedNode], old: Option<MountedNode>) -> MountedNode {
+    let (had_click, had_input, had_keydown, had_submit) = match old {
+        Some(o) => (o.has_click, o.has_input, o.has_keydown, o.has_submit),
+        None => (false, false, false, false),
+    }
+    let has_click = match node.on_click {
+        Some(cb) => {
+            dom_set_click_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_click and not has_click {
+        dom_clear_fn(h, 0)
+    }
+    let has_input = match node.on_input {
+        Some(cb) => {
+            dom_set_input_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_input and not has_input {
+        dom_clear_fn(h, 1)
+    }
+    let has_keydown = match node.on_keydown {
+        Some(cb) => {
+            dom_set_keydown_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_keydown and not has_keydown {
+        dom_clear_fn(h, 2)
+    }
+    let has_submit = match node.on_submit {
+        Some(cb) => {
+            dom_set_submit_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_submit and not has_submit {
+        dom_clear_fn(h, 3)
+    }
+    MountedNode {
+        handle: h,
+        tag: node.tag,
+        key: node.key,
+        cls: node.cls,
+        text: node.text,
+        value: node.value,
+        attrs: node.attrs,
+        children: children,
+        has_click: has_click,
+        has_input: has_input,
+        has_keydown: has_keydown,
+        has_submit: has_submit,
+    }
+}
+
+// Si las opciones de un `select` cambian, hay que volver a aplicarle su valor.
+fn ui_same_options(old: [MountedNode], next: [VNode]) -> bool {
+    if len(old) != len(next) {
+        return false
+    }
+    let mut i = 0
+    while i < len(old) {
+        let o = old[i]
+        let n = next[i]
+        if o.key != n.key or o.text != n.text or o.attrs != n.attrs {
+            return false
+        }
+        if not ui_same_options(o.children, n.children) {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+fn ui_mount_before(parent: int, node: VNode, ref_handle: int) -> MountedNode {
+    let h = dom_create_in(parent, node.tag)
+    if ref_handle != 0 {
+        dom_insert_before(parent, h, ref_handle)
+    } else {
+        dom_append(parent, h)
+    }
+    if node.cls != "" {
+        cmd_set_attr(h, "class", node.cls)
+    }
+    for a in node.attrs {
+        cmd_set_attr(h, a.name, a.val)
+    }
+    if len(node.children) == 0 and node.text != "" {
+        cmd_set_text(h, node.text)
+    }
+    let mounted_children: [MountedNode] = []
+    for child in node.children {
+        push(mounted_children, ui_mount_before(h, child, 0))
+    }
+    // Después de los hijos: un `select` necesita tener ya sus opciones.
+    if node.value != "" {
+        cmd_set_prop_value(h, node.value)
+    }
+    ui_mounted(h, node, mounted_children, None)
+}
+
+fn ui_mount(parent: int, node: VNode) -> MountedNode {
+    ui_mount_before(parent, node, 0)
+}
+
+fn ui_unmount(node: MountedNode) {
+    for child in node.children {
+        ui_unmount(child)
+    }
+    dom_remove(node.handle)
+}
+
+fn ui_patch_same(old: MountedNode, next: VNode) -> MountedNode {
+    let h = old.handle
+    if old.cls != next.cls {
+        if next.cls == "" {
+            cmd_remove_attr(h, "class")
+        } else {
+            cmd_set_attr(h, "class", next.cls)
+        }
+    }
+    for old_a in old.attrs {
+        match ui_find_attr(next.attrs, old_a.name) {
+            Some(_) => {},
+            None => cmd_remove_attr(h, old_a.name),
+        }
+    }
+    for next_a in next.attrs {
+        let changed = match ui_find_attr(old.attrs, next_a.name) {
+            Some(ov) => ov != next_a.val,
+            None => true,
+        }
+        if changed {
+            cmd_set_attr(h, next_a.name, next_a.val)
+        }
+    }
+    // El texto de un elemento con hijos no se muestra.
+    let old_text = if len(old.children) == 0 { old.text } else { "" }
+    let next_text = if len(next.children) == 0 { next.text } else { "" }
+    if old_text != next_text {
+        cmd_set_text(h, next_text)
+        if len(next.children) > 0 {
+            // El borrado tiene que llegar antes que los hijos nuevos.
+            cmd_flush()
+        }
+    }
+
+    let mut has_keys = false
+    for oc in old.children {
+        if oc.key != "" {
+            has_keys = true
+            break
+        }
+    }
+    if not has_keys {
+        for nc in next.children {
+            if nc.key != "" {
+                has_keys = true
+                break
+            }
+        }
+    }
+
+    let old_len = len(old.children)
+    let next_len = len(next.children)
+    let patched: [MountedNode] = []
+
+    if not has_keys {
+        let min_len = if old_len < next_len { old_len } else { next_len }
+        let mut i = 0
+        while i < min_len {
+            push(patched, ui_patch(h, old.children[i], next.children[i]))
+            i = i + 1
+        }
+        while i < next_len {
+            push(patched, ui_mount_before(h, next.children[i], 0))
+            i = i + 1
+        }
+        let mut j = next_len
+        while j < old_len {
+            ui_unmount(old.children[j])
+            j = j + 1
+        }
+    } else {
+        let used: [bool] = []
+        let mut u = 0
+        while u < old_len {
+            push(used, false)
+            u = u + 1
+        }
+        let match_idx: [int] = []
+        let mut ni = 0
+        while ni < next_len {
+            let nc = next.children[ni]
+            let mut found = -1
+            let mut oi = 0
+            while oi < old_len {
+                if not used[oi] {
+                    let oc = old.children[oi]
+                    if oc.tag == nc.tag and oc.key == nc.key {
+                        set_at(used, oi, true)
+                        found = oi
+                        break
+                    }
+                }
+                oi = oi + 1
+            }
+            push(match_idx, found)
+            ni = ni + 1
+        }
+        let mut oi = 0
+        while oi < old_len {
+            if not used[oi] {
+                ui_unmount(old.children[oi])
+            }
+            oi = oi + 1
+        }
+        let rev_patched: [MountedNode] = []
+        let mut next_ref = 0
+        // Los hijos que ya están en orden no se tocan: mover un nodo le quita el foco.
+        let mut last_kept = old_len
+        let mut rk = next_len
+        while rk > 0 {
+            rk = rk - 1
+            let mi = match_idx[rk]
+            let m = if mi >= 0 {
+                let p = ui_patch_same(old.children[mi], next.children[rk])
+                if mi < last_kept {
+                    last_kept = mi
+                } else {
+                    dom_insert_before(h, p.handle, next_ref)
+                }
+                p
+            } else {
+                ui_mount_before(h, next.children[rk], next_ref)
+            }
+            push(rev_patched, m)
+            next_ref = m.handle
+        }
+        let mut fk = len(rev_patched)
+        while fk > 0 {
+            fk = fk - 1
+            push(patched, rev_patched[fk])
+        }
+    }
+
+    let reset_select = next.tag == "select" and next.value != "" and not ui_same_options(old.children, next.children)
+    if old.value != next.value or reset_select {
+        cmd_set_prop_value(h, next.value)
+    }
+    ui_mounted(h, next, patched, Some(old))
+}
+
+fn ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode {
+    if old.tag != next.tag or old.key != next.key {
+        // El nuevo ocupa el sitio del anterior.
+        let m = ui_mount_before(parent, next, old.handle)
+        ui_unmount(old)
+        return m
+    }
+    ui_patch_same(old, next)
+}
+
+fn ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode {
+    cmd_begin()
+    let mounted = match prev {
+        Some(old) => ui_patch(root_handle, old, next),
+        None => ui_mount(root_handle, next),
+    }
+    cmd_flush()
+    mounted
+}
+"#;
+
+const STD_APP_SRC: &str = r#"
+import "std/ui"
+
+// Estado del runtime: listas de un elemento usadas como celdas mutables.
+// Es la única mutación; `update` y `view` del usuario pueden ser puras.
+struct AppRt<M, G> {
+    root: int,
+    model: [M],
+    mounted: [Option<MountedNode>],
+    update: fn(M, G) -> M,
+    view: fn(M, fn(G)) -> VNode,
+    effect: fn(M, G, fn(G)),
+}
+
+fn app_draw<M, G>(rt_app: AppRt<M, G>, send: fn(G)) {
+    let view = rt_app.view
+    set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, rt_app.mounted[0], view(rt_app.model[0], send))))
+}
+
+fn app_step<M, G>(rt_app: AppRt<M, G>, msg: G) {
+    let update = rt_app.update
+    let effect = rt_app.effect
+    let send = |m: G| app_step<M, G>(rt_app, m)
+    set_at(rt_app.model, 0, update(rt_app.model[0], msg))
+    app_draw<M, G>(rt_app, send)
+    effect(rt_app.model[0], msg, send)
+}
+
+// Monta la app y devuelve `send`, para conectar router, timers o sockets.
+// `effect` se ejecuta después de dibujar, con el modelo nuevo y el mensaje.
+pub fn app_run_fx<M, G>(
+    selector: str,
+    init: M,
+    update: fn(M, G) -> M,
+    view: fn(M, fn(G)) -> VNode,
+    effect: fn(M, G, fn(G)),
+) -> fn(G) {
+    let none: Option<MountedNode> = None
+    let rt_app = AppRt<M, G> {
+        root: dom_query(selector),
+        model: [init],
+        mounted: [none],
+        update: update,
+        view: view,
+        effect: effect,
+    }
+    let send = |m: G| app_step<M, G>(rt_app, m)
+    app_draw<M, G>(rt_app, send)
+    send
+}
+
+pub fn app_run<M, G>(
+    selector: str,
+    init: M,
+    update: fn(M, G) -> M,
+    view: fn(M, fn(G)) -> VNode,
+) -> fn(G) {
+    app_run_fx<M, G>(selector, init, update, view, |_m: M, _g: G, _s: fn(G)| {})
+}
+"#;
+
+const STD_JSON_SRC: &str = r#"
+struct JsonEntry {
+    key: str,
+    val: Json,
+}
+
+enum Json {
+    Null,
+    Bool(bool),
+    Num(int),
+    Float(float),
+    Str(str),
+    Arr([Json]),
+    Obj([JsonEntry]),
+}
+
+struct JsonRes {
+    ok: bool,
+    val: Json,
+    pos: int,
+    err: str,
+}
+
+fn json_hex_digit(n: int) -> str {
+    char_to_str(if n < 10 { 48 + n } else { 87 + n })
+}
+
+// Valor de las 4 cifras hexadecimales que empiezan en `pos`, o -1.
+fn json_hex4(s: str, pos: int) -> int {
+    if pos + 4 > str_len(s) {
+        return -1
+    }
+    let mut v = 0
+    let mut i = pos
+    while i < pos + 4 {
+        let b = str_byte(s, i)
+        let mut d = -1
+        if b >= 48 and b <= 57 {
+            d = b - 48
+        } else if b >= 97 and b <= 102 {
+            d = b - 87
+        } else if b >= 65 and b <= 70 {
+            d = b - 55
+        }
+        if d < 0 {
+            return -1
+        }
+        v = v * 16 + d
+        i = i + 1
+    }
+    v
+}
+
+fn json_escape(s: str) -> str {
+    let n = str_len(s)
+    let mut out = "\""
+    // Lo que no necesita escape se copia por tramos: `from` es donde empieza el actual.
+    let mut from = 0
+    let mut i = 0
+    while i < n {
+        let b = str_byte(s, i)
+        if b < 32 or b == 34 or b == 92 {
+            let esc = if b == 34 { "\\\"" }
+                else if b == 92 { "\\\\" }
+                else if b == 10 { "\\n" }
+                else if b == 9 { "\\t" }
+                else if b == 13 { "\\r" }
+                else { "\\u00" + json_hex_digit(b / 16) + json_hex_digit(b % 16) }
+            out = out + str_slice(s, from, i) + esc
+            from = i + 1
+        }
+        i = i + 1
+    }
+    out + str_slice(s, from, n) + "\""
+}
+
+fn json_stringify(j: Json) -> str {
+    match j {
+        Json::Null => "null",
+        Json::Bool(b) => if b { "true" } else { "false" },
+        Json::Num(n) => int_to_str(n),
+        // JSON no tiene NaN ni infinitos: se escriben como `null`, igual que en JavaScript.
+        Json::Float(x) => if x - x == 0.0 { float_to_str(x) } else { "null" },
+        Json::Str(s) => json_escape(s),
+        Json::Arr(xs) => {
+            let mut out = "["
+            let mut i = 0
+            while i < len(xs) {
+                if i > 0 { out = out + "," }
+                out = out + json_stringify(xs[i])
+                i = i + 1
+            }
+            out + "]"
+        },
+        Json::Obj(entries) => {
+            let mut out = "{"
+            let mut i = 0
+            while i < len(entries) {
+                if i > 0 { out = out + "," }
+                let e = entries[i]
+                out = out + json_escape(e.key) + ":" + json_stringify(e.val)
+                i = i + 1
+            }
+            out + "}"
+        },
+    }
+}
+
+fn json_skip_ws(s: str, start_pos: int) -> int {
+    let mut pos = start_pos
+    let n = str_len(s)
+    while pos < n {
+        let b = str_byte(s, pos)
+        if b == 32 or b == 9 or b == 10 or b == 13 {
+            pos = pos + 1
+        } else {
+            break
+        }
+    }
+    pos
+}
+
+fn json_err(pos: int, msg: str) -> JsonRes {
+    JsonRes { ok: false, val: Json::Null, pos: pos, err: msg }
+}
+
+fn json_ok(val: Json, pos: int) -> JsonRes {
+    JsonRes { ok: true, val: val, pos: pos, err: "" }
+}
+
+fn json_parse_str_raw(s: str, start_pos: int) -> JsonRes {
+    let n = str_len(s)
+    let mut i = start_pos + 1
+    let mut out = ""
+    // Lo que no lleva escape se copia por tramos: `from` es donde empieza el actual.
+    let mut from = i
+    while i < n {
+        let b = str_byte(s, i)
+        if b == 34 {
+            return json_ok(Json::Str(out + str_slice(s, from, i)), i + 1)
+        }
+        if b == 92 {
+            let at = i
+            i = i + 1
+            if i >= n { return json_err(i, "escape sin terminar") }
+            let esc = str_byte(s, i)
+            let mut c = 0
+            if esc == 110 { c = 10 }
+            else if esc == 116 { c = 9 }
+            else if esc == 114 { c = 13 }
+            else if esc == 98 { c = 8 }
+            else if esc == 102 { c = 12 }
+            else if esc == 34 or esc == 92 or esc == 47 { c = esc }
+            else if esc == 117 {
+                c = json_hex4(s, i + 1)
+                if c < 0 { return json_err(i, "escape \\u inválido en cadena JSON") }
+                i = i + 4
+                if c >= 55296 and c <= 57343 {
+                    // Los caracteres fuera del plano básico llegan como dos mitades. Una mitad
+                    // suelta no es un carácter: `char_to_str` la cambia por U+FFFD.
+                    let paired = c < 56320 and i + 2 < n and str_byte(s, i + 1) == 92 and str_byte(s, i + 2) == 117
+                    let low = if paired { json_hex4(s, i + 3) } else { -1 }
+                    if low >= 56320 and low <= 57343 {
+                        c = 65536 + (c - 55296) * 1024 + (low - 56320)
+                        i = i + 6
+                    }
+                }
+            }
+            else { return json_err(i, "escape desconocido en cadena JSON") }
+            out = out + str_slice(s, from, at) + char_to_str(c)
+            from = i + 1
+        }
+        i = i + 1
+    }
+    json_err(start_pos, "cadena JSON sin cerrar")
+}
+
+// Posición tras las cifras que empiezan en `pos`.
+fn json_skip_digits(s: str, pos: int) -> int {
+    let mut i = pos
+    while i < str_len(s) and str_byte(s, i) >= 48 and str_byte(s, i) <= 57 {
+        i = i + 1
+    }
+    i
+}
+
+fn json_parse_num(s: str, start_pos: int) -> JsonRes {
+    let n = str_len(s)
+    let first = if str_byte(s, start_pos) == 45 { start_pos + 1 } else { start_pos }
+    let mut i = json_skip_digits(s, first)
+    if i == first {
+        return json_err(start_pos, "número JSON inválido")
+    }
+    if str_byte(s, first) == 48 and i > first + 1 {
+        return json_err(start_pos, "un número JSON no puede empezar por 0")
+    }
+    let mut is_float = false
+    if i < n and str_byte(s, i) == 46 {
+        let end = json_skip_digits(s, i + 1)
+        if end == i + 1 {
+            return json_err(end, "faltan decimales en un número JSON")
+        }
+        i = end
+        is_float = true
+    }
+    if i < n and (str_byte(s, i) == 101 or str_byte(s, i) == 69) {
+        let mut from = i + 1
+        if from < n and (str_byte(s, from) == 43 or str_byte(s, from) == 45) {
+            from = from + 1
+        }
+        let end = json_skip_digits(s, from)
+        if end == from {
+            return json_err(end, "falta el exponente en un número JSON")
+        }
+        i = end
+        is_float = true
+    }
+    let raw = str_slice(s, start_pos, i)
+    if is_float {
+        match str_to_float(raw) {
+            Some(x) => json_ok(Json::Float(x), i),
+            None => json_err(start_pos, "flotante JSON inválido"),
+        }
+    } else {
+        match str_to_int(raw) {
+            Some(num) => json_ok(Json::Num(num), i),
+            None => json_err(start_pos, "entero fuera de rango"),
+        }
+    }
+}
+
+fn json_parse_val(s: str, pos0: int) -> JsonRes {
+    let pos = json_skip_ws(s, pos0)
+    let n = str_len(s)
+    if pos >= n {
+        return json_err(pos, "fin inesperado de JSON")
+    }
+    let b = str_byte(s, pos)
+    if b == 34 {
+        return json_parse_str_raw(s, pos)
+    }
+    if b == 123 {
+        return json_parse_obj(s, pos)
+    }
+    if b == 91 {
+        return json_parse_arr(s, pos)
+    }
+    if b == 116 and pos + 4 <= n and str_slice(s, pos, pos + 4) == "true" {
+        return json_ok(Json::Bool(true), pos + 4)
+    }
+    if b == 102 and pos + 5 <= n and str_slice(s, pos, pos + 5) == "false" {
+        return json_ok(Json::Bool(false), pos + 5)
+    }
+    if b == 110 and pos + 4 <= n and str_slice(s, pos, pos + 4) == "null" {
+        return json_ok(Json::Null, pos + 4)
+    }
+    if b == 45 or (b >= 48 and b <= 57) {
+        return json_parse_num(s, pos)
+    }
+    json_err(pos, "token JSON inesperado")
+}
+
+fn json_parse_arr(s: str, pos0: int) -> JsonRes {
+    let n = str_len(s)
+    let mut pos = json_skip_ws(s, pos0 + 1)
+    let items: [Json] = []
+    if pos < n and str_byte(s, pos) == 93 {
+        return json_ok(Json::Arr(items), pos + 1)
+    }
+    while pos < n {
+        let r = json_parse_val(s, pos)
+        if not r.ok { return r }
+        push(items, r.val)
+        pos = json_skip_ws(s, r.pos)
+        if pos < n and str_byte(s, pos) == 44 {
+            pos = pos + 1
+        } else if pos < n and str_byte(s, pos) == 93 {
+            return json_ok(Json::Arr(items), pos + 1)
+        } else {
+            return json_err(pos, "se esperaba ',' o ']' en array JSON")
+        }
+    }
+    json_err(pos0, "array JSON sin cerrar")
+}
+
+fn json_parse_obj(s: str, pos0: int) -> JsonRes {
+    let n = str_len(s)
+    let mut pos = json_skip_ws(s, pos0 + 1)
+    let entries: [JsonEntry] = []
+    if pos < n and str_byte(s, pos) == 125 {
+        return json_ok(Json::Obj(entries), pos + 1)
+    }
+    while pos < n {
+        pos = json_skip_ws(s, pos)
+        if pos >= n or str_byte(s, pos) != 34 {
+            return json_err(pos, "se esperaba clave string en objeto JSON")
+        }
+        let kr = json_parse_str_raw(s, pos)
+        if not kr.ok { return kr }
+        let key_str = match kr.val {
+            Json::Str(k) => k,
+            _ => "",
+        }
+        pos = json_skip_ws(s, kr.pos)
+        if pos >= n or str_byte(s, pos) != 58 {
+            return json_err(pos, "se esperaba ':' tras clave JSON")
+        }
+        let vr = json_parse_val(s, pos + 1)
+        if not vr.ok { return vr }
+        push(entries, JsonEntry { key: key_str, val: vr.val })
+        pos = json_skip_ws(s, vr.pos)
+        if pos < n and str_byte(s, pos) == 44 {
+            pos = pos + 1
+        } else if pos < n and str_byte(s, pos) == 125 {
+            return json_ok(Json::Obj(entries), pos + 1)
+        } else {
+            return json_err(pos, "se esperaba ',' o '}' en objeto JSON")
+        }
+    }
+    json_err(pos0, "objeto JSON sin cerrar")
+}
+
+fn json_parse(src: str) -> Result<Json, str> {
+    let r = json_parse_val(src, 0)
+    if not r.ok {
+        return Err(r.err)
+    }
+    let tail = json_skip_ws(src, r.pos)
+    if tail != str_len(src) {
+        return Err("contenido extra tras JSON")
+    }
+    Ok(r.val)
+}
+
+fn json_get(obj: Json, key: str) -> Option<Json> {
+    match obj {
+        Json::Obj(entries) => {
+            for e in entries {
+                if e.key == key {
+                    return Some(e.val)
+                }
+            }
+            None
+        },
+        _ => None,
+    }
+}
+
+fn json_as_str(j: Json) -> Option<str> {
+    match j {
+        Json::Str(s) => Some(s),
+        _ => None,
+    }
+}
+
+fn json_as_int(j: Json) -> Option<int> {
+    match j {
+        Json::Num(n) => Some(n),
+        _ => None,
+    }
+}
+
+fn json_as_float(j: Json) -> Option<float> {
+    match j {
+        Json::Float(x) => Some(x),
+        Json::Num(n) => Some(n as float),
+        _ => None,
+    }
+}
+
+fn json_as_bool(j: Json) -> Option<bool> {
+    match j {
+        Json::Bool(b) => Some(b),
+        _ => None,
+    }
+}
+"#;
+
+const STD_MATH_SRC: &str = r#"
+pub const PI: float = 3.141592653589793
+pub const TAU: float = 6.283185307179586
+pub const E: float = 2.718281828459045
+
+import rt.math_sin(x: float) -> float
+import rt.math_cos(x: float) -> float
+import rt.math_tan(x: float) -> float
+import rt.math_atan2(y: float, x: float) -> float
+import rt.math_pow(a: float, b: float) -> float
+import rt.math_log(x: float) -> float
+import rt.math_exp(x: float) -> float
+import rt.math_random() -> float
+
+pub fn math_abs(x: float) -> float { abs_f64(x) }
+pub fn math_sqrt(x: float) -> float { sqrt_f64(x) }
+pub fn math_floor(x: float) -> float { floor_f64(x) }
+pub fn math_ceil(x: float) -> float { ceil_f64(x) }
+pub fn math_round(x: float) -> float { round_f64(x) }
+pub fn math_trunc(x: float) -> float { trunc_f64(x) }
+pub fn math_min(a: float, b: float) -> float { min_f64(a, b) }
+pub fn math_max(a: float, b: float) -> float { max_f64(a, b) }
+pub fn math_clamp(x: float, lo: float, hi: float) -> float {
+    min_f64(max_f64(x, lo), hi)
+}
+"#;
+
+const STD_TIME_SRC: &str = r#"
+import rt.time_now_ms() -> float
+import rt.perf_now() -> float
+import rt.time_format_iso(ms: float) -> str
+import rt.time_set_timeout(ms: int, cb: fn()) -> int
+import rt.time_set_interval(ms: int, cb: fn()) -> int
+import rt.time_clear_timer(id: int)
+import rt.raf_request(cb: fn())
+"#;
+
+const STD_WS_SRC: &str = r#"
+import rt.ws_connect(url: str, on_open: fn(), on_msg: fn(str), on_close: fn(int)) -> int
+import rt.ws_send(handle: int, msg: str) -> bool
+import rt.ws_close(handle: int)
+import rt.ws_ready_state(handle: int) -> int
+"#;
+
+const STD_LIST_SRC: &str = r#"
+pub fn list_map<A, B>(xs: [A], f: fn(A) -> B) -> [B] {
+    let out: [B] = []
+    for x in xs {
+        push(out, f(x))
+    }
+    out
+}
+
+pub fn list_filter<T>(xs: [T], pred: fn(T) -> bool) -> [T] {
+    let out: [T] = []
+    for x in xs {
+        if pred(x) {
+            push(out, x)
+        }
+    }
+    out
+}
+
+pub fn list_fold<T, Acc>(xs: [T], init: Acc, f: fn(Acc, T) -> Acc) -> Acc {
+    let mut acc = init
+    for x in xs {
+        acc = f(acc, x)
+    }
+    acc
+}
+
+pub fn list_any<T>(xs: [T], pred: fn(T) -> bool) -> bool {
+    for x in xs {
+        if pred(x) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn list_find<T>(xs: [T], pred: fn(T) -> bool) -> Option<T> {
+    for x in xs {
+        if pred(x) {
+            return Some(x)
+        }
+    }
+    None
+}
+
+pub fn list_reverse<T>(xs: [T]) -> [T] {
+    let out: [T] = []
+    let mut i = len(xs) - 1
+    while i >= 0 {
+        push(out, xs[i])
+        i = i - 1
+    }
+    out
+}
+"#;
+
+pub fn load_program_from_file(
+    entry_path: &Path,
+    diags: &mut Diagnostics,
+) -> (Program, Vec<SourceFile>) {
+    let mut loader = Loader::new(diags);
+    let canonical = fs::canonicalize(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
+    loader.load_file(&canonical, Span::dummy());
+    loader.finish()
+}
+
+pub fn load_program_from_str(
+    name: &str,
+    src: &str,
+    base_dir: Option<&Path>,
+    diags: &mut Diagnostics,
+) -> (Program, Vec<SourceFile>) {
+    let mut loader = Loader::new(diags);
+    loader.load_source(name, src, base_dir);
+    loader.finish()
+}
+
+/// Un archivo cargado. Su posición en `Loader::modules` es su `file_id`.
+struct Module {
+    /// Cómo nombrar el archivo en un mensaje.
+    label: String,
+    prog: Program,
+    /// Un elemento por cada `ModImport` del archivo, en orden.
+    imports: Vec<ModuleImport>,
+}
+
+struct ModuleImport {
+    alias: Option<String>,
+    /// `None` si el archivo no se pudo cargar.
+    target: Option<usize>,
+}
+
+/// Carga en dos pasos. Primero lee cada archivo una sola vez y anota quién importa a
+/// quién; después decide los nombres finales y une todos los símbolos en un programa.
+struct Loader<'a> {
+    loaded: HashMap<String, usize>,
+    visiting: HashSet<String>,
+    sources: Vec<SourceFile>,
+    modules: Vec<Option<Module>>,
+    diags: &'a mut Diagnostics,
+}
+
+impl<'a> Loader<'a> {
+    fn new(diags: &'a mut Diagnostics) -> Self {
+        Self {
+            loaded: HashMap::new(),
+            visiting: HashSet::new(),
+            sources: Vec::new(),
+            modules: Vec::new(),
+            diags,
+        }
+    }
+
+    fn load_file(&mut self, path: &Path, import_span: Span) -> Option<usize> {
+        let key = path.to_string_lossy().to_string();
+        if let Some(&id) = self.loaded.get(&key) {
+            return Some(id);
+        }
+        if self.visiting.contains(&key) {
+            self.diags.error(
+                format!("ciclo de importación detectado en '{}'", path.display()),
+                import_span,
+            );
+            return None;
+        }
+        let src = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.diags.error(
+                    format!("no se pudo leer el módulo '{}': {}", path.display(), e),
+                    import_span,
+                );
+                return None;
+            }
+        };
+        self.visiting.insert(key.clone());
+        let id = self.load_source(&key, &src, path.parent());
+        self.visiting.remove(&key);
+        self.loaded.insert(key, id);
+        Some(id)
+    }
+
+    fn load_virtual(&mut self, name: &str, src: &str) -> usize {
+        if let Some(&id) = self.loaded.get(name) {
+            return id;
+        }
+        let id = self.load_source(name, src, None);
+        self.loaded.insert(name.to_string(), id);
+        id
+    }
+
+    fn load_source(&mut self, name: &str, src: &str, base_dir: Option<&Path>) -> usize {
+        let id = self.sources.len();
+        self.sources.push(SourceFile::new(name, src));
+        self.modules.push(None);
+        let tokens = lexer::tokenize_with_file(src, id as u32, self.diags);
+        let prog = parser::parse(&tokens, self.diags);
+        let mut imports: Vec<ModuleImport> = Vec::new();
+        for item in &prog.items {
+            let TopLevel::ModImport { path, alias, span } = item else {
+                continue;
+            };
+            let target = self.load_import(path, base_dir, *span);
+            if let (Some(name), Some(target)) = (alias, target) {
+                let clash = imports.iter().any(|i| {
+                    i.alias.as_ref() == Some(name) && i.target.is_some_and(|t| t != target)
+                });
+                if clash {
+                    self.diags.error(
+                        format!("el alias '{}' ya se usa para otro módulo en este archivo", name),
+                        *span,
+                    );
+                }
+            }
+            imports.push(ModuleImport {
+                alias: alias.clone(),
+                target,
+            });
+        }
+        self.modules[id] = Some(Module {
+            label: match Path::new(name).file_name() {
+                Some(file) if !name.starts_with("std/") => file.to_string_lossy().to_string(),
+                _ => name.to_string(),
+            },
+            prog,
+            imports,
+        });
+        id
+    }
+
+    fn load_import(&mut self, path: &str, base_dir: Option<&Path>, span: Span) -> Option<usize> {
+        let std_src = match path {
+            "std/dom" => STD_DOM_SRC,
+            "std/http" => STD_HTTP_SRC,
+            "std/canvas" => STD_CANVAS_SRC,
+            "std/router" => STD_ROUTER_SRC,
+            "std/map" => STD_MAP_SRC,
+            "std/list" => STD_LIST_SRC,
+            "std/math" => STD_MATH_SRC,
+            "std/time" => STD_TIME_SRC,
+            "std/ws" => STD_WS_SRC,
+            "std/ui" => STD_UI_SRC,
+            "std/app" => STD_APP_SRC,
+            "std/json" => STD_JSON_SRC,
+            _ => {
+                let target = match base_dir {
+                    Some(dir) => {
+                        let mut target = dir.join(path);
+                        if target.extension().is_none() {
+                            target.set_extension("rt");
+                        }
+                        target
+                    }
+                    None => PathBuf::from(path),
+                };
+                let canon = fs::canonicalize(&target).unwrap_or(target);
+                return self.load_file(&canon, span);
+            }
+        };
+        Some(self.load_virtual(path, std_src))
+    }
+
+    fn finish(self) -> (Program, Vec<SourceFile>) {
+        let mut modules: Vec<Module> = self.modules.into_iter().flatten().collect();
+        let module_name = modules.first().and_then(|m| m.prog.module_name.clone());
+
+        // Un `import` sin alias trae los nombres tal cual, así que basta con uno para que
+        // el módulo los conserve. Si solo se importa con alias, se renombran.
+        let mut plain: HashSet<usize> = HashSet::from([0]);
+        for m in &modules {
+            plain.extend(m.imports.iter().filter(|i| i.alias.is_none()).filter_map(|i| i.target));
+        }
+        let names = final_names(&modules, &plain);
+        let symbols: Vec<HashMap<String, (bool, String)>> = modules
+            .iter()
+            .zip(&names)
+            .map(|(m, names)| {
+                module_defs(&m.prog)
+                    .into_iter()
+                    .filter(|d| d.host.is_none())
+                    .map(|d| (d.name.to_string(), (d.is_pub, names[&(d.kind, d.name.to_string())].clone())))
+                    .collect()
+            })
+            .collect();
+        let mut renames: Vec<HashMap<String, String>> =
+            (0..modules.len()).map(|id| module_renames(&modules, &names, id)).collect();
+        // Una función llamada como una del lenguaje (`len`) solo la tapa donde se ve.
+        for (_, name) in names.iter().flat_map(|n| n.iter()).filter(|((k, n), f)| {
+            *k == DefKind::Func && n == *f && Intrinsic::from_name(n).is_some()
+        }) {
+            for (id, renames) in renames.iter_mut().enumerate() {
+                if !sees(&modules, id, name) {
+                    renames.entry(name.clone()).or_insert_with(|| format!("{}{}", INTRINSIC_PREFIX, name));
+                }
+            }
+        }
+
+        let mut module_aliases: HashMap<u32, HashMap<String, HashMap<String, (bool, String)>>> =
+            HashMap::new();
+        for (id, m) in modules.iter().enumerate() {
+            for imp in &m.imports {
+                if let (Some(alias), Some(target)) = (&imp.alias, imp.target) {
+                    module_aliases
+                        .entry(id as u32)
+                        .or_default()
+                        .insert(alias.clone(), symbols[target].clone());
+                }
+            }
+        }
+
+        let mut merge = Merge {
+            renames,
+            emitted: HashSet::new(),
+            seen_host_imports: HashSet::new(),
+            items: Vec::new(),
+        };
+        if !modules.is_empty() {
+            merge.emit(&mut modules, 0);
+        }
+        (
+            Program {
+                module_name,
+                items: merge.items,
+                module_aliases,
+            },
+            self.sources,
+        )
+    }
+}
+
+/// Los tipos, las variables y las funciones no chocan entre sí aunque se llamen igual.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DefKind {
+    Type,
+    Global,
+    Func,
+}
+
+struct Def<'a> {
+    kind: DefKind,
+    name: &'a str,
+    is_pub: bool,
+    exported: bool,
+    /// Módulo y campo de un `import rt.x(...)`. Dos iguales son la misma función.
+    host: Option<(&'a str, &'a str)>,
+}
+
+fn module_defs(prog: &Program) -> Vec<Def<'_>> {
+    let def = |kind, name, is_pub| Def { kind, name, is_pub, exported: false, host: None };
+    prog.items
+        .iter()
+        .filter_map(|item| match item {
+            TopLevel::Struct(s) => Some(def(DefKind::Type, &s.name, s.is_pub)),
+            TopLevel::Enum(e) => Some(def(DefKind::Type, &e.name, e.is_pub)),
+            TopLevel::Global(g) => Some(def(DefKind::Global, &g.name, g.is_pub)),
+            TopLevel::Func(f) => Some(Def {
+                exported: f.exported,
+                ..def(DefKind::Func, &f.name, f.is_pub || f.exported)
+            }),
+            TopLevel::Import(i) => Some(Def {
+                host: Some((&i.module, &i.field)),
+                ..def(DefKind::Func, &i.local_name, true)
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+type Names = HashMap<(DefKind, String), String>;
+
+/// Nombre final de cada símbolo, por módulo. Los módulos que solo se importan con alias
+/// llevan el prefijo higiénico `m<file_id>__`. En los demás solo lo llevan los que chocan
+/// con otro archivo: el nombre original se lo queda la función exportada, si la hay, o si
+/// no el archivo de entrada, luego el que lo marca `pub` y luego el primero cargado.
+fn final_names(modules: &[Module], plain: &HashSet<usize>) -> Vec<Names> {
+    let defs: Vec<Vec<Def>> = modules.iter().map(|m| module_defs(&m.prog)).collect();
+    let mut host_owner: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    // Quién define cada nombre original: (preferencia, dueño).
+    let mut claims: HashMap<(DefKind, &str), Vec<(u8, usize)>> = HashMap::new();
+    for (id, defs) in defs.iter().enumerate() {
+        for d in defs {
+            let owner = match d.host {
+                Some((module, field)) => *host_owner.entry((module, field, d.name)).or_insert(id),
+                None if !plain.contains(&id) => continue,
+                None => id,
+            };
+            let rank = match d {
+                _ if d.exported => 0,
+                _ if owner == 0 => 1,
+                _ if d.is_pub => 2,
+                _ => 3,
+            };
+            claims.entry((d.kind, d.name)).or_default().push((rank, owner));
+        }
+    }
+    defs.iter()
+        .enumerate()
+        .map(|(id, defs)| {
+            defs.iter()
+                .map(|d| {
+                    let owner = d.host.map_or(id, |(m, f)| host_owner[&(m, f, d.name)]);
+                    let keeps = (d.host.is_some() || plain.contains(&id)) && {
+                        let claims = &claims[&(d.kind, d.name)];
+                        let best = claims.iter().min().map(|c| c.1);
+                        // Dos exports iguales no se pueden arreglar: queda el error de duplicado.
+                        best == Some(owner) || claims.contains(&(0, owner))
+                    };
+                    let name = if keeps {
+                        d.name.to_string()
+                    } else {
+                        format!("m{}__{}", owner, d.name)
+                    };
+                    ((d.kind, d.name.to_string()), name)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Qué nombres hay que cambiar dentro de un módulo: los suyos y los de sus imports sin
+/// alias que han recibido otro nombre. Lo propio tapa a lo importado.
+/// Marca de una llamada a la función del lenguaje, aunque haya otra con su nombre. El espacio
+/// impide que coincida con un nombre del programa.
+pub const INTRINSIC_PREFIX: &str = "rt ";
+
+/// Indica si `name` está definido en el módulo `id` o en los que importa sin alias.
+fn sees(modules: &[Module], id: usize, name: &str) -> bool {
+    let mut seen = HashSet::from([id]);
+    let mut todo = vec![id];
+    while let Some(m) = todo.pop() {
+        if module_defs(&modules[m].prog).iter().any(|d| d.kind == DefKind::Func && d.name == name) {
+            return true;
+        }
+        let plain = modules[m].imports.iter().filter(|i| i.alias.is_none());
+        todo.extend(plain.filter_map(|i| i.target).filter(|t| seen.insert(*t)));
+    }
+    false
+}
+
+fn module_renames(modules: &[Module], names: &[Names], id: usize) -> HashMap<String, String> {
+    let own = &names[id];
+    let mut found: HashMap<(DefKind, String), Vec<(usize, usize, String)>> = HashMap::new();
+    let mut seen = HashSet::from([id]);
+    let mut level = vec![id];
+    let mut depth = 0;
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for target in level.iter().flat_map(|&m| &modules[m].imports).filter(|i| i.alias.is_none()) {
+            if let Some(t) = target.target.filter(|t| seen.insert(*t)) {
+                next.push(t);
+            }
+        }
+        for &m in &next {
+            for d in module_defs(&modules[m].prog) {
+                let key = (d.kind, d.name.to_string());
+                if !own.contains_key(&key) {
+                    let final_name = names[m][&key].clone();
+                    // Gana lo público y, a igualdad, el import más directo.
+                    let rank = if d.is_pub { depth } else { depth + modules.len() };
+                    found.entry(key).or_default().push((rank, m, final_name));
+                }
+            }
+        }
+        level = next;
+        depth += 1;
+    }
+
+    let mut out: HashMap<String, String> = HashMap::new();
+    for ((_, name), candidates) in found {
+        let best = candidates.iter().map(|c| c.0).min();
+        let mut top: Vec<&(usize, usize, String)> =
+            candidates.iter().filter(|c| Some(c.0) == best).collect();
+        top.sort();
+        top.dedup_by(|a, b| a.2 == b.2);
+        let target = if let [only] = top[..] {
+            only.2.clone()
+        } else {
+            // No es un identificador válido, así que usarlo da un error que lo explica.
+            let files: Vec<String> = top.iter().map(|c| modules[c.1].label.clone()).collect();
+            format!("{} (está en {}; usa un alias para distinguirlos)", name, files.join(" y en "))
+        };
+        if target != name {
+            out.insert(name, target);
+        }
+    }
+    for ((_, name), final_name) in own {
+        if final_name != name {
+            out.insert(name.clone(), final_name.clone());
+        }
+    }
+    out
+}
+
+struct Merge {
+    /// Por módulo, los nombres que cambian: original -> final.
+    renames: Vec<HashMap<String, String>>,
+    emitted: HashSet<usize>,
+    seen_host_imports: HashSet<(String, String, String)>,
+    items: Vec<TopLevel>,
+}
+
+impl Merge {
+    /// Añade los símbolos del módulo, con los de cada import en el lugar del `import`.
+    fn emit(&mut self, modules: &mut [Module], id: usize) {
+        if !self.emitted.insert(id) {
+            return;
+        }
+        let rename = std::mem::take(&mut self.renames[id]);
+        let items = std::mem::take(&mut modules[id].prog.items);
+        let imports = std::mem::take(&mut modules[id].imports);
+        let mut targets = imports.into_iter().map(|i| i.target);
+        for mut item in items {
+            if let TopLevel::ModImport { .. } = item {
+                if let Some(target) = targets.next().flatten() {
+                    self.emit(modules, target);
+                }
+                continue;
+            }
+            if !rename.is_empty() {
+                mangle_toplevel(&mut item, &rename);
+            }
+            self.push_item(item);
+        }
+    }
+
+    fn push_item(&mut self, item: TopLevel) {
+        if let TopLevel::Import(imp) = &item {
+            let key = (
+                imp.module.clone(),
+                imp.field.clone(),
+                imp.local_name.clone(),
+            );
+            if !self.seen_host_imports.insert(key) {
+                return;
+            }
+        }
+        self.items.push(item);
+    }
+}
+
+fn mangle_toplevel(item: &mut TopLevel, map: &HashMap<String, String>) {
+    // Un parámetro de tipo tapa al tipo del mismo nombre.
+    let type_params = match item {
+        TopLevel::Struct(s) => &s.type_params,
+        TopLevel::Enum(e) => &e.type_params,
+        TopLevel::Func(f) => &f.type_params,
+        _ => &Vec::new(),
+    };
+    let mut without = HashMap::new();
+    let map = if type_params.iter().any(|t| map.contains_key(t)) {
+        without.extend(map.iter().filter(|(k, _)| !type_params.contains(k)).map(|(k, v)| (k.clone(), v.clone())));
+        &without
+    } else {
+        map
+    };
+    match item {
+        TopLevel::Import(i) => {
+            if let Some(m) = map.get(&i.local_name) {
+                i.local_name = m.clone();
+            }
+            for p in &mut i.params {
+                mangle_type(&mut p.ty, map);
+            }
+            mangle_type(&mut i.ret, map);
+        }
+        TopLevel::Struct(s) => {
+            if let Some(m) = map.get(&s.name) {
+                s.name = m.clone();
+            }
+            for f in &mut s.fields {
+                mangle_type(&mut f.ty, map);
+            }
+        }
+        TopLevel::Enum(e) => {
+            if let Some(m) = map.get(&e.name) {
+                e.name = m.clone();
+            }
+            for v in &mut e.variants {
+                for f in &mut v.fields {
+                    mangle_type(f, map);
+                }
+            }
+        }
+        TopLevel::Global(g) => {
+            if let Some(m) = map.get(&g.name) {
+                g.name = m.clone();
+            }
+            mangle_type(&mut g.ty, map);
+            mangle_expr(&mut g.init, map, &HashSet::new());
+        }
+        TopLevel::Func(f) => {
+            if let Some(m) = map.get(&f.name) {
+                f.name = m.clone();
+            }
+            for p in &mut f.params {
+                mangle_type(&mut p.ty, map);
+            }
+            mangle_type(&mut f.ret, map);
+            let locals = f.params.iter().map(|p| p.name.clone()).collect();
+            mangle_block(&mut f.body, map, &locals);
+        }
+        TopLevel::Export(e) => {
+            if let Some(m) = map.get(&e.target) {
+                e.target = m.clone();
+            }
+        }
+        TopLevel::Test(t) => mangle_block(&mut t.body, map, &HashSet::new()),
+        _ => {}
+    }
+}
+
+fn mangle_type(ty: &mut TypeName, map: &HashMap<String, String>) {
+    match ty {
+        TypeName::Named(n) => {
+            if let Some(m) = map.get(n) {
+                *n = m.clone();
+            }
+        }
+        TypeName::Generic(n, args) => {
+            if let Some(m) = map.get(n) {
+                *n = m.clone();
+            }
+            for a in args {
+                mangle_type(a, map);
+            }
+        }
+        TypeName::List(inner) | TypeName::Option(inner) => mangle_type(inner, map),
+        TypeName::Result(ok, err) => {
+            mangle_type(ok, map);
+            mangle_type(err, map);
+        }
+        TypeName::Tuple(elems) => {
+            for e in elems {
+                mangle_type(e, map);
+            }
+        }
+        TypeName::Fn { params, ret } => {
+            for p in params {
+                mangle_type(p, map);
+            }
+            mangle_type(ret, map);
+        }
+        _ => {}
+    }
+}
+
+/// Renombra las referencias a símbolos del módulo. `locals` son los nombres ligados
+/// en el ámbito actual: ocultan al símbolo del módulo y no se renombran.
+fn mangle_block(blk: &mut Block, map: &HashMap<String, String>, locals: &HashSet<String>) {
+    let mut locals = locals.clone();
+    for s in &mut blk.stmts {
+        match s {
+            Stmt::Let { name, ty, init, .. } => {
+                if let Some(t) = ty {
+                    mangle_type(t, map);
+                }
+                mangle_expr(init, map, &locals);
+                locals.insert(name.clone());
+            }
+            Stmt::LetTuple { names, init, .. } => {
+                mangle_expr(init, map, &locals);
+                locals.extend(names.iter().cloned());
+            }
+            Stmt::Assign { name, value, .. } => {
+                if !locals.contains(name) {
+                    if let Some(m) = map.get(name) {
+                        *name = m.clone();
+                    }
+                }
+                mangle_expr(value, map, &locals);
+            }
+            Stmt::Expr(e) => mangle_expr(e, map, &locals),
+            Stmt::While { cond, body, .. } => {
+                mangle_expr(cond, map, &locals);
+                mangle_block(body, map, &locals);
+            }
+            Stmt::For { var, iter, body, .. } => {
+                mangle_expr(iter, map, &locals);
+                let mut inner = locals.clone();
+                inner.insert(var.clone());
+                mangle_block(body, map, &inner);
+            }
+            Stmt::Return { value: Some(v), .. } => mangle_expr(v, map, &locals),
+            _ => {}
+        }
+    }
+    if let Some(t) = &mut blk.tail {
+        mangle_expr(t, map, &locals);
+    }
+}
+
+fn mangle_expr(expr: &mut Expr, map: &HashMap<String, String>, locals: &HashSet<String>) {
+    match &mut expr.kind {
+        ExprKind::Var(n) => {
+            if let Some(m) = map.get(n).filter(|_| !locals.contains(n)) {
+                *n = m.clone();
+            }
+        }
+        ExprKind::StrInterp(parts) | ExprKind::TupleLit(parts) | ExprKind::ListLit(parts) => {
+            for p in parts {
+                mangle_expr(p, map, locals);
+            }
+        }
+        ExprKind::Unary(_, e)
+        | ExprKind::FieldAccess { target: e, .. }
+        | ExprKind::TupleIndex { target: e, .. }
+        | ExprKind::Panic { msg: e } => mangle_expr(e, map, locals),
+        ExprKind::Cast(e, ty) => {
+            mangle_expr(e, map, locals);
+            mangle_type(ty, map);
+        }
+        ExprKind::Binary(_, l, r)
+        | ExprKind::Index { target: l, index: r }
+        | ExprKind::Assert { cond: l, msg: r } => {
+            mangle_expr(l, map, locals);
+            mangle_expr(r, map, locals);
+        }
+        ExprKind::Call {
+            callee,
+            type_args,
+            args,
+        } => {
+            mangle_expr(callee, map, locals);
+            for t in type_args {
+                mangle_type(t, map);
+            }
+            for a in args {
+                mangle_expr(a, map, locals);
+            }
+        }
+        ExprKind::StructLit {
+            name,
+            type_args,
+            spread,
+            fields,
+        } => {
+            if let Some(m) = map.get(name) {
+                *name = m.clone();
+            }
+            for t in type_args {
+                mangle_type(t, map);
+            }
+            if let Some(s) = spread {
+                mangle_expr(s, map, locals);
+            }
+            for (_, v) in fields {
+                mangle_expr(v, map, locals);
+            }
+        }
+        ExprKind::EnumLit {
+            enum_name,
+            type_args,
+            args,
+            ..
+        } => {
+            if let Some(m) = map.get(enum_name) {
+                *enum_name = m.clone();
+            }
+            for t in type_args {
+                mangle_type(t, map);
+            }
+            for a in args {
+                mangle_expr(a, map, locals);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            mangle_expr(scrutinee, map, locals);
+            for arm in arms {
+                mangle_pattern(&mut arm.pattern, map);
+                let mut inner = locals.clone();
+                pattern_names(&arm.pattern, &mut inner);
+                if let Some(g) = &mut arm.guard {
+                    mangle_expr(g, map, &inner);
+                }
+                mangle_expr(&mut arm.body, map, &inner);
+            }
+        }
+        ExprKind::Lambda { params, ret, body } => {
+            for p in params.iter_mut() {
+                mangle_type(&mut p.ty, map);
+            }
+            if let Some(r) = ret {
+                mangle_type(r, map);
+            }
+            let mut inner = locals.clone();
+            inner.extend(params.iter().map(|p| p.name.clone()));
+            mangle_expr(body, map, &inner);
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            mangle_expr(cond, map, locals);
+            mangle_block(then_branch, map, locals);
+            if let Some(eb) = else_branch {
+                mangle_expr(eb, map, locals);
+            }
+        }
+        ExprKind::Block(b) => mangle_block(b, map, locals),
+        _ => {}
+    }
+}
+
+fn pattern_names(pat: &Pattern, out: &mut HashSet<String>) {
+    out.extend(pat.as_loose_name().map(str::to_string));
+    match pat {
+        Pattern::Bind(name) => {
+            out.insert(name.clone());
+        }
+        Pattern::Enum { subpats, .. } | Pattern::Or(subpats) => {
+            for sp in subpats {
+                pattern_names(sp, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn mangle_pattern(pat: &mut Pattern, map: &HashMap<String, String>) {
+    let subpats = match pat {
+        Pattern::Enum { enum_name, subpats, .. } => {
+            if let Some(m) = enum_name.as_ref().and_then(|en| map.get(en)) {
+                *enum_name = Some(m.clone());
+            }
+            subpats
+        }
+        Pattern::Or(alts) => alts,
+        _ => return,
+    };
+    for sp in subpats {
+        mangle_pattern(sp, map);
+    }
+}

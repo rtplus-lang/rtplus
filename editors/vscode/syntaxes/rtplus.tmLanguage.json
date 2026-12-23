@@ -1,0 +1,110 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "rt+",
+  "scopeName": "source.rtplus",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.rtplus",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.rtplus",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [
+            { "include": "#comments" }
+          ]
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.rtplus",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.rtplus",
+          "match": "\\\\(\\$\\{|u\\{[0-9a-fA-F]+\\}|.)"
+        },
+        {
+          "name": "meta.embedded.expression.rtplus",
+          "begin": "\\$\\{",
+          "end": "\\}",
+          "patterns": [
+            { "include": "$self" }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.rtplus",
+          "match": "\\b(if|else|while|for|in|match|break|continue|return)\\b"
+        },
+        {
+          "name": "keyword.declaration.rtplus",
+          "match": "\\b(module|import|as|pub|export|fn|struct|enum|let|mut|const|test)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.rtplus",
+          "match": "\\b(and|or|not)\\b"
+        },
+        {
+          "name": "constant.language.rtplus",
+          "match": "\\b(true|false|Some|None|Ok|Err)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.rtplus",
+          "match": "\\b(int|i32|i64|f32|float|f64|bool|str|void|never|Option|Result)\\b"
+        },
+        {
+          "name": "entity.name.type.rtplus",
+          "match": "\\b\\p{Lu}[\\p{L}\\p{N}_]*\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.rtplus",
+          "match": "\\b0x[0-9a-fA-F_]+(i32|i64)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.rtplus",
+          "match": "\\b[0-9][0-9_]*\\.[0-9_]+(f32|f64)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.rtplus",
+          "match": "\\b[0-9][0-9_]*(i32|i64|f32|f64)?\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.pipe.rtplus",
+          "match": "\\|>"
+        },
+        {
+          "name": "keyword.operator.arrow.rtplus",
+          "match": "(->|=>|::|\\.\\.)"
+        }
+      ]
+    }
+  }
+}

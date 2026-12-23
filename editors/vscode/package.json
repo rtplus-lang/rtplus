@@ -1,0 +1,34 @@
+{
+  "name": "rtplus",
+  "displayName": "rt+ (Rufus y Tito Mejorado)",
+  "description": "Soporte de sintaxis y LSP para el lenguaje rt+ (.rt)",
+  "version": "0.7.0",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "rtplus",
+        "aliases": [
+          "rt+",
+          "rtplus"
+        ],
+        "extensions": [
+          ".rt"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rtplus",
+        "scopeName": "source.rtplus",
+        "path": "./syntaxes/rtplus.tmLanguage.json"
+      }
+    ]
+  }
+}

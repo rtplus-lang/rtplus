@@ -1,0 +1,627 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use crate::codegen::wasm_binary::{self, CompileOptions, Target};
+use crate::codegen::wasm_gc;
+use crate::diagnostic::Diagnostics;
+use crate::lexer::{self, TokenKind};
+use crate::loader;
+use crate::opt;
+use crate::sema;
+
+/// Rutas que `rtplus dev` reenvía a otro servidor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyRule {
+    /// Inicio de la ruta, como `/api`.
+    pub prefix: String,
+    /// Dirección y puerto: `127.0.0.1:3000`.
+    pub host: String,
+    /// Ruta que se antepone a la original; vacía casi siempre.
+    pub base: String,
+}
+
+impl ProxyRule {
+    fn parse(prefix: &str, target: &str) -> Result<Self, String> {
+        if !prefix.starts_with('/') {
+            return Err(format!("la ruta '{}' de proxy debe empezar por '/'", prefix));
+        }
+        let Some(rest) = target.strip_prefix("http://") else {
+            return Err(format!("el destino '{}' de proxy debe empezar por 'http://'", target));
+        };
+        let (host, base) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let port = host.rsplit_once(':').filter(|(h, _)| !h.is_empty() && !h.ends_with(':'));
+        let valid = !host.is_empty()
+            && !rest.contains(|c: char| c.is_whitespace() || matches!(c, '@' | '?' | '#'))
+            && port.map_or(!host.contains(':') || host.ends_with(']'), |(_, p)| p.parse::<u16>().is_ok());
+        if !valid {
+            return Err(format!("destino de proxy inválido '{}'", target));
+        }
+        let has_port = port.is_some_and(|(h, _)| !h.contains(':') || h.ends_with(']'));
+        Ok(Self {
+            prefix: prefix.to_string(),
+            host: if has_port { host.to_string() } else { format!("{}:80", host) },
+            base: base.trim_end_matches('/').to_string(),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectConfig {
+    pub name: String,
+    pub version: String,
+    pub entry: String,
+    pub out_dir: String,
+    pub template: String,
+    pub port: u16,
+    pub release: bool,
+    pub proxy: Vec<ProxyRule>,
+}
+
+impl Default for ProjectConfig {
+    fn default() -> Self {
+        Self {
+            name: "app".to_string(),
+            version: "0.1.0".to_string(),
+            entry: "src/main.rt".to_string(),
+            out_dir: "dist".to_string(),
+            template: "app".to_string(),
+            port: 8080,
+            release: false,
+            proxy: Vec::new(),
+        }
+    }
+}
+
+/// Quita el comentario final; un `#` entre comillas no lo empieza.
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '#' if !quoted => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Contenido de un texto entre comillas, sin la de apertura. `None` si no cierra al final.
+fn unescape(rest: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    loop {
+        match chars.next()? {
+            '"' => return chars.next().is_none().then_some(out),
+            '\\' => out.push(match chars.next()? {
+                'n' => '\n',
+                't' => '\t',
+                c => c,
+            }),
+            c => out.push(c),
+        }
+    }
+}
+
+/// Parte `a = 1, b = 2` por las comas que no están entre comillas.
+fn split_pairs(table: &str) -> Vec<&str> {
+    let mut quoted = false;
+    let mut escaped = false;
+    table
+        .split(|c| {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                _ => return c == ',' && !quoted,
+            }
+            false
+        })
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// `"/api" = "http://…"`, con comillas en las dos partes.
+fn proxy_pair(pair: &str) -> Result<ProxyRule, String> {
+    let quoted = |s: &str| s.trim().strip_prefix('"').and_then(unescape);
+    let (prefix, target) = pair
+        .split_once('=')
+        .and_then(|(k, v)| Some((quoted(k)?, quoted(v)?)))
+        .ok_or_else(|| format!("se esperaba \"/ruta\" = \"http://servidor\" y hay '{}'", pair))?;
+    ProxyRule::parse(&prefix, &target)
+}
+
+impl ProjectConfig {
+    pub fn parse(src: &str) -> Result<Self, String> {
+        let mut cfg = Self::default();
+        let mut section = String::new();
+        for (idx, raw_line) in src.lines().enumerate() {
+            let line = strip_comment(raw_line).trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].trim().to_string();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                return Err(format!("rt.toml:{}: línea inválida '{}'", idx + 1, line));
+            };
+            let key = k.trim();
+            let val = v.trim();
+            let unquoted = match val.strip_prefix('"') {
+                Some(rest) => unescape(rest).ok_or_else(|| {
+                    format!("rt.toml:{}: texto mal cerrado {}", idx + 1, val)
+                })?,
+                None => val.to_string(),
+            };
+            let unquoted = unquoted.as_str();
+            let at_line = |e: String| format!("rt.toml:{}: {}", idx + 1, e);
+            match (section.as_str(), key) {
+                ("dev", "proxy") => {
+                    let table = val
+                        .strip_prefix('{')
+                        .and_then(|v| v.strip_suffix('}'))
+                        .ok_or_else(|| at_line("proxy debe ser { \"/ruta\" = \"http://servidor\" }".to_string()))?;
+                    for pair in split_pairs(table) {
+                        cfg.proxy.push(proxy_pair(pair).map_err(at_line)?);
+                    }
+                }
+                ("dev.proxy", _) => cfg.proxy.push(proxy_pair(line).map_err(at_line)?),
+                ("package", "name") => cfg.name = unquoted.to_string(),
+                ("package", "version") => cfg.version = unquoted.to_string(),
+                ("package", "template") => cfg.template = unquoted.to_string(),
+                ("build", "entry") | ("package", "entry") => cfg.entry = unquoted.to_string(),
+                ("build", "out_dir") => cfg.out_dir = unquoted.to_string(),
+                ("build", "port") => {
+                    cfg.port = unquoted
+                        .parse::<u16>()
+                        .map_err(|_| format!("rt.toml:{}: puerto inválido '{}'", idx + 1, val))?;
+                }
+                ("build", "release") => {
+                    cfg.release = match unquoted {
+                        "true" => true,
+                        "false" => false,
+                        _ => {
+                            return Err(format!(
+                                "rt.toml:{}: booleano inválido '{}'",
+                                idx + 1,
+                                val
+                            ));
+                        }
+                    };
+                }
+                _ => {}
+            }
+        }
+        Ok(cfg)
+    }
+
+    pub fn load(dir: &Path) -> Result<Option<(Self, PathBuf)>, String> {
+        let toml_path = dir.join("rt.toml");
+        if !toml_path.exists() {
+            return Ok(None);
+        }
+        let src = fs::read_to_string(&toml_path)
+            .map_err(|e| format!("no se pudo leer '{}': {}", toml_path.display(), e))?;
+        let cfg = Self::parse(&src).map_err(|e| {
+            // `parse` nombra el archivo sin su carpeta.
+            e.replacen("rt.toml", &toml_path.display().to_string(), 1)
+        })?;
+        Ok(Some((cfg, toml_path)))
+    }
+
+    /// Configuración del proyecto que contiene `entry` y su carpeta raíz, relativa si es la
+    /// actual.
+    pub fn for_entry(entry: &Path) -> Result<Option<(Self, PathBuf)>, String> {
+        let Some(root) = find_project_root(entry) else {
+            return Ok(None);
+        };
+        let cwd = std::env::current_dir().and_then(fs::canonicalize).ok();
+        let root = if cwd.as_ref() == Some(&root) { PathBuf::new() } else { root };
+        Ok(Self::load(&root)?.map(|(cfg, _)| (cfg, root)))
+    }
+}
+
+/// Raíz del proyecto (directorio con `rt.toml`) más cercana que contiene `entry`.
+pub fn find_project_root(entry: &Path) -> Option<PathBuf> {
+    let full = fs::canonicalize(entry).ok()?;
+    full.ancestors()
+        .skip(1)
+        .find(|d| d.join("rt.toml").is_file())
+        .map(Path::to_path_buf)
+}
+
+/// Convierte un nombre de proyecto en un identificador válido para `module`.
+fn module_ident(name: &str) -> String {
+    let mut ident: String = name
+        .chars()
+        .map(|c| if lexer::is_ident_continue(c) { c } else { '_' })
+        .collect();
+    if !ident.starts_with(lexer::is_ident_start) {
+        ident.insert(0, '_');
+    }
+    // Una palabra reservada o un `_` suelto tampoco valen.
+    let tokens = lexer::tokenize(&ident, &mut Diagnostics::new());
+    if !matches!(tokens[0].kind, TokenKind::Ident(_)) {
+        ident.push_str("_lib");
+    }
+    ident
+}
+
+pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result<PathBuf, String> {
+    if template != "app" && template != "lib" {
+        return Err(format!(
+            "plantilla desconocida '{}': usa 'app' o 'lib'",
+            template
+        ));
+    }
+    let proj_dir = base_dir.join(name);
+    // `apps/tienda` crea las carpetas, pero el proyecto se llama `tienda`.
+    let Some(name) = Path::new(name).file_name().and_then(|n| n.to_str()) else {
+        return Err(format!("'{}' no sirve como nombre de proyecto", name));
+    };
+    if proj_dir.exists() {
+        return Err(format!("el directorio '{}' ya existe", proj_dir.display()));
+    }
+    let src_dir = proj_dir.join("src");
+    fs::create_dir_all(&src_dir)
+        .map_err(|e| format!("no se pudo crear '{}': {}", src_dir.display(), e))?;
+
+    let entry = if template == "app" {
+        "src/main.rt"
+    } else {
+        "src/lib.rt"
+    };
+    let toml = format!(
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\nport = 8080\nrelease = false\n",
+        name.replace('\\', "\\\\").replace('"', "\\\""),
+        template,
+        entry
+    );
+    fs::write(proj_dir.join("rt.toml"), toml)
+        .map_err(|e| format!("error escribiendo rt.toml: {}", e))?;
+
+    if template == "app" {
+        let main_rt = r##"module app
+
+import "std/dom"
+
+mut cuenta: i32 = 0
+
+export fn incrementar() -> i32 {
+    cuenta = cuenta + 1
+    dom_set_int("contador", cuenta)
+    cuenta
+}
+
+export fn main() {
+    dom_set_int("contador", cuenta)
+}
+
+test "incrementar actualiza cuenta" {
+    let v = incrementar()
+    assert(v == 1, "incrementar debe devolver 1")
+}
+"##;
+        let index_html = format!(
+            r#"<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>{name}</title>
+</head>
+<body>
+  <h1>{name}</h1>
+  <p>Cuenta: <span id="contador">0</span></p>
+  <button id="btn">+1</button>
+  <script type="module">
+    import {{ loadRtModule }} from "./dist/main.mjs";
+    const {{ exports: app }} = await loadRtModule("./dist/main.wasm");
+    app.main();
+    document.getElementById("btn").addEventListener("click", () => app.incrementar());
+  </script>
+</body>
+</html>
+"#,
+            name = name.replace('&', "&amp;").replace('<', "&lt;")
+        );
+        fs::write(src_dir.join("main.rt"), main_rt)
+            .map_err(|e| format!("error escribiendo src/main.rt: {}", e))?;
+        fs::write(proj_dir.join("index.html"), index_html)
+            .map_err(|e| format!("error escribiendo index.html: {}", e))?;
+    } else {
+        let lib_rt = format!(
+            r#"module {name}
+
+pub fn sumar(a: i32, b: i32) -> i32 {{
+    a + b
+}}
+
+pub fn es_par(n: i32) -> bool {{
+    n % 2 == 0
+}}
+
+test "sumar y es_par" {{
+    assert(sumar(20, 22) == 42, "20 + 22 == 42")
+    assert(es_par(42), "42 es par")
+    assert(not es_par(7), "7 es impar")
+}}
+"#,
+            name = module_ident(name)
+        );
+        fs::write(src_dir.join("lib.rt"), lib_rt)
+            .map_err(|e| format!("error escribiendo src/lib.rt: {}", e))?;
+    }
+
+    Ok(proj_dir)
+}
+
+fn collect_rt_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|x| x.path())).collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if matches!(fname, "dist" | "target" | ".git" | "node_modules") {
+                continue;
+            }
+            collect_rt_files(&p, out);
+        } else if p.extension().and_then(|s| s.to_str()) == Some("rt") {
+            out.push(p);
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TestOptions {
+    pub target: Target,
+    /// Tiempo máximo de cada bloque `test`.
+    pub timeout: Duration,
+}
+
+impl Default for TestOptions {
+    fn default() -> Self {
+        Self {
+            target: Target::Wasm,
+            timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TestSummary {
+    pub passed: usize,
+    pub failed: usize,
+    /// Archivos que no compilan o cuyas pruebas no se pudieron ejecutar.
+    pub broken: usize,
+}
+
+pub fn run_tests(path_opt: Option<&Path>, opts: &TestOptions) -> Result<TestSummary, String> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    match path_opt {
+        Some(p) if p.is_file() => files.push(p.to_path_buf()),
+        Some(p) if p.is_dir() => {
+            if let Some((cfg, _)) = ProjectConfig::load(p)? {
+                let entry = p.join(&cfg.entry);
+                if entry.exists() {
+                    files.push(entry);
+                }
+            }
+            if files.is_empty() {
+                collect_rt_files(p, &mut files);
+            }
+        }
+        Some(p) => {
+            return Err(format!("no existe la ruta '{}'", p.display()));
+        }
+        None => {
+            let cwd = Path::new(".");
+            if let Some((cfg, _)) = ProjectConfig::load(cwd)? {
+                let entry = cwd.join(&cfg.entry);
+                if entry.exists() {
+                    files.push(entry);
+                }
+            }
+            if files.is_empty() {
+                collect_rt_files(cwd, &mut files);
+            }
+        }
+    }
+
+    if files.is_empty() {
+        return Err("no se encontraron archivos .rt para probar".to_string());
+    }
+
+    let mut summary = TestSummary::default();
+    for file in &files {
+        if let Err(e) = run_file_tests(file, opts, &mut summary) {
+            eprintln!("Error en {}:\n{}", file.display(), e.trim_end());
+            summary.broken += 1;
+        }
+    }
+    Ok(summary)
+}
+
+fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) -> Result<(), String> {
+    let mut diags = Diagnostics::new();
+    let (prog, sources) = loader::load_program_from_file(file, &mut diags);
+    if diags.has_errors() {
+        return Err(diags.render_all_files(&sources));
+    }
+    let (mut tmod, tests) = sema::check_with_tests(&prog, true, &mut diags);
+    if diags.has_errors() {
+        return Err(diags.render_all_files(&sources));
+    }
+    if tests.is_empty() {
+        return Ok(());
+    }
+
+    let mut import_mods: HashSet<String> = HashSet::new();
+    for imp in &tmod.imports {
+        import_mods.insert(imp.module.clone());
+    }
+
+    opt::optimize_module(&mut tmod, true);
+    let compile_opts = CompileOptions {
+        target: opts.target,
+        ..CompileOptions::default()
+    };
+    let wasm_bytes = match opts.target {
+        Target::Wasm => wasm_binary::emit_with_options(&tmod, &compile_opts).0,
+        Target::WasmGc => wasm_gc::emit(&tmod, &compile_opts),
+    };
+
+    let tmp_wasm = std::env::temp_dir().join(format!(
+        "rtplus_test_{}_{}.wasm",
+        std::process::id(),
+        summary.passed + summary.failed
+    ));
+    fs::write(&tmp_wasm, &wasm_bytes)
+        .map_err(|e| format!("no se pudo escribir wasm temporal: {}", e))?;
+
+    let extra_mods: String = import_mods
+        .iter()
+        .filter(|m| m.as_str() != "rt")
+        .map(|m| format!("\"{}\": stubProxy", m.replace('"', "\\\"")))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let exports: Vec<String> = tests.iter().map(|(_, exp)| format!("{:?}", exp)).collect();
+    let runner_js = format!(
+        r#"const fs = require("fs");
+const bytes = fs.readFileSync({wasm_path:?});
+let memory;
+const td = new TextDecoder();
+const readStr = (ptr) => {{
+  if (!ptr || !memory) return "";
+  const view = new DataView(memory.buffer);
+  const len = view.getUint32(ptr, true);
+  return td.decode(new Uint8Array(memory.buffer, ptr + 4, len));
+}};
+const stubProxy = new Proxy({{}}, {{ get: () => () => 0 }});
+const rtProxy = new Proxy({{
+  __rt_trap(msgPtr, line, col) {{
+    const msg = readStr(msgPtr) || "trap";
+    throw new Error(`${{msg}} (línea ${{line}}:${{col}})`);
+  }},
+  dom_flush() {{}}
+}}, {{
+  get(target, prop) {{
+    if (prop in target) return target[prop];
+    return () => 0;
+  }}
+}});
+// Una línea por prueba: vacía si pasa, o `!` y el motivo. Se escribe sin esperar para que
+// llegue aunque la siguiente prueba no acabe nunca.
+const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
+(async () => {{
+  const {{ instance }} = await WebAssembly.instantiate(bytes, {{ rt: rtProxy{extra_comma}{extra_mods} }});
+  memory = instance.exports.memory;
+  const tests = [{tests}];
+  for (const exp of tests.slice(Number(process.argv[1]))) {{
+    try {{
+      instance.exports[exp]();
+      report("");
+    }} catch (err) {{
+      report("!" + (err && err.message ? err.message : err));
+    }}
+  }}
+}})().catch((e) => {{ console.error(e); process.exit(2); }});
+"#,
+        wasm_path = tmp_wasm.to_string_lossy(),
+        extra_comma = if extra_mods.is_empty() { "" } else { ", " },
+        extra_mods = extra_mods,
+        tests = exports.join(",")
+    );
+
+    println!("Tests en {}:", file.display());
+    let result = run_in_node(&runner_js, &tests, opts.timeout, summary);
+    let _ = fs::remove_file(&tmp_wasm);
+    result
+}
+
+/// Ejecuta las pruebas en Node.js. Si una se pasa de tiempo, corta el proceso y sigue con
+/// la siguiente en otro.
+fn run_in_node(
+    runner_js: &str,
+    tests: &[(String, String)],
+    timeout: Duration,
+    summary: &mut TestSummary,
+) -> Result<(), String> {
+    let mut next = 0;
+    while next < tests.len() {
+        let mut child = Command::new("node")
+            .arg("-e")
+            .arg(runner_js)
+            .arg(next.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("no se pudo ejecutar node: {}", e))?;
+
+        let (send, lines) = mpsc::channel();
+        let stdout = BufReader::new(child.stdout.take().expect("stdout está redirigido"));
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut stderr = child.stderr.take().expect("stderr está redirigido");
+        let errors = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = stderr.read_to_end(&mut text);
+            String::from_utf8_lossy(&text).into_owned()
+        });
+
+        let mut timed_out = false;
+        while next < tests.len() {
+            let name = &tests[next].0;
+            match lines.recv_timeout(timeout) {
+                Ok(line) => match line.strip_prefix('!') {
+                    None => {
+                        println!("  PASS {}", name);
+                        summary.passed += 1;
+                    }
+                    Some(reason) => {
+                        println!("  FAIL {}: {}", name, reason);
+                        summary.failed += 1;
+                    }
+                },
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    println!("  FAIL {}: no terminó en {} s", name, timeout.as_secs_f64());
+                    summary.failed += 1;
+                    timed_out = true;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            next += 1;
+            if timed_out {
+                break;
+            }
+        }
+        if timed_out {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(|e| format!("error esperando a node: {}", e))?;
+        if next < tests.len() && !timed_out {
+            let text = errors.join().unwrap_or_default();
+            return Err(format!("la ejecución se interrumpió ({}):\n{}", status, text));
+        }
+    }
+    Ok(())
+}

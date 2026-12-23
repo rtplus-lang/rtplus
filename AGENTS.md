@@ -1,0 +1,169 @@
+# AGENTS.md — Guía Técnica del Compilador `rt+`
+
+Este documento describe la arquitectura, invariantes, contratos internos y reglas de verificación de **`rt+` (Rufus y Tito Mejorado)** para agentes de código y mantenedores.
+
+---
+
+## 1. Invariantes del Proyecto
+
+1. **Cero dependencias externas en Rust**: `[dependencies]` en `Cargo.toml` debe permanecer vacío (`edition = "2024"`). Todo (lexer, parser, sema, opt, LEB128, emisor `.wasm`, WasmGC, WAT, Source Map v3, `.d.mts`, micro-puente `.mjs`, servidor HTTP dev, `prerender` SSR, `rt.toml`/`rtplus test` y LSP JSON-RPC) está implementado sobre `std`.
+2. **Compilación limpia**: `cargo build --all-targets` debe terminar con **0 errores y 0 advertencias**.
+3. **Validación real en V8 / Node.js**: cualquier cambio en `src/codegen/` o `src/sema.rs` debe pasar `WebAssembly.validate` y ejecutarse en Node.js mediante `tests/e2e_wasm.rs`.
+4. **Principio *pay-as-you-go***: los módulos que no usan memoria dinámica, listas, Command Buffer o clausuras no deben recibir helpers internos `__rt_*` ni imports innecesarios en `.wasm` o `.mjs`.
+5. **Compatibilidad hacia atrás con v0.1**: `examples/math/math.rt` y `examples/counter/counter.rt` deben seguir compilando y validando sin regresiones.
+
+---
+
+## 2. Pipeline y Mapa de Archivos
+
+```text
+archivo.rt (y sus imports)
+  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 11 std/*)
+        └─► lexer.rs   (tokens + Span.file_id + "${...}" + preceded_by_newline)
+              └─► parser.rs  (recursivo descendente + Pratt + desazucarado |>)
+                    └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
+                          └─► opt.rs  (plegado extendido + inlining + DCE BFS + reindexación)
+                                ├─► codegen/wasm_binary.rs  (--target wasm + runtime_wasm.rs + "name")
+                                ├─► codegen/wasm_gc.rs      (--target wasm-gc: rec/sub/0x5F/0x5E)
+                                │     └─► codegen/wat.rs    (texto .wat, a partir del binario)
+                                ├─► codegen/sourcemap.rs    (Source Map v3 multi-archivo VLQ)
+                                ├─► codegen/dts.rs          (definiciones TypeScript .d.mts)
+                                └─► codegen/js_bridge.rs    (.mjs tree-shaken)
+```
+
+### Inventario Completo
+
+| Ruta | Responsabilidad |
+|---|---|
+| `Cargo.toml` | Manifiesto `rtplus` v0.1.0, `edition = "2024"`, cero dependencias |
+| `docs/spec.md` | Especificación formal del lenguaje, tipos, ABI y puente `"rt"` |
+| `src/span.rs` | `Span { start, end, line, col, file_id }` y `SourceFile` |
+| `src/diagnostic.rs` | `Severity`, `Diagnostic`, `Diagnostics` con renderizado GNU multi-archivo (`render_all_files`) |
+| `src/lexer.rs` | Tokenizador manual (`//`, `/* /* */ */`, escapes `\u{...}`, `\${`, interpolación `${...}`, sufijos, `preceded_by_newline`) |
+| `src/ast.rs` | Nodos AST (`Program`, `TopLevel`, `TypeName`, `Block`, `Stmt`, `Expr`, `Pattern`) |
+| `src/parser.rs` | Parser Pratt, desazucarado de `\|>` con `_`, `allow_struct_lit` para `if`/`while`/`match` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/math`, `std/time`, `std/ws` |
+| `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
+| `src/opt.rs` | Plegado de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`) + *inlining* de funciones pequeñas + DCE BFS desde `exports` |
+| `src/codegen/mod.rs` | Agregador de submódulos de generación de código |
+| `src/codegen/leb128.rs` | Codificadores `u32`, `i32`, `i64` LEB128, `f32`/`f64` IEEE 754 LE y `write_name` |
+| `src/codegen/runtime_wasm.rs` | `RuntimeNeeds::analyze` y cuerpos WASM de `__rt_alloc`, `__rt_memcpy`, `__rt_str_*`, `__rt_int_to_str`, `__rt_char_to_str`, `__rt_list_push_{4,8}`, `__rt_cmd_flush`, `__rt_invoke_*`, `__rt_alloc_str` |
+| `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
+| `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
+| `src/codegen/wasm_gc.rs` | Backend completo `--target wasm-gc` con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
+| `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
+| `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
+| `src/codegen/dts.rs` | Generador TypeScript `.d.mts` (`--dts`) para integración en Astro/React/Angular/Vite |
+| `src/codegen/js_bridge.rs` | Generador ES Module `.mjs` con tree-shaking estricto por imports, DOM handles, `dom_flush`, `http_get`, `__rt_trap` y modo `--release` |
+| `src/fmt.rs` | Formateador idempotente sobre los tokens originales: solo cambia espacios y verifica que los tokens no cambien |
+| `src/dev_server.rs` | Servidor HTTP local con `std::net::TcpListener` y recarga SSE (`/__rt_reload`) al cambiar `.rt`/`.html`/`.css`, fallback a `index.html` en rutas de cliente y proxy HTTP/WebSocket (`[dev] proxy`) |
+| `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |
+| `src/prerender.rs` | Pre-renderizado SSR (`rtplus prerender`) sobre DOM virtual serializable en Node.js |
+| `src/project.rs` | Manifiesto `rt.toml`, `rtplus new` (plantillas `app`/`lib`) y runner nativo `rtplus test` sobre Node.js/V8 |
+| `src/lib.rs` | API pública (`CompileOptions`, `CompileOutput`, `compile_source*`, `compile_file_with_options`, `format_source`) |
+| `src/main.rs` | CLI: `lex`, `parse`, `check`, `emit-wat`, `build`, `stats`, `fmt`, `dev`, `new`, `test`, `prerender`, `lsp` |
+| `examples/math/math.rt` | Módulo puro WASM (`fib`, `factorial`, `gcd`, `newton_sqrt`, `\|>`, `i64`, `str_len`) |
+| `examples/counter/` | App web v0.1 (`counter.rt`, `index.html`, `dist/`) |
+| `examples/tasks/` | App web multi-archivo v0.2 (`state.rt`, `tasks.rt`, `index.html`, `dist/`) |
+| `examples/notes/` | App con `std/app` (`update`/`view` puras, `app_run_fx` para `localStorage`, bloques `test`) |
+| `examples/studio/` | SPA standalone v0.3 (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`) |
+| `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
+| `editors/vscode/` | Extensión TextMate para `.rt` (`package.json`, `language-configuration.json`, `rtplus.tmLanguage.json`) |
+| `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
+| `tests/e2e_wasm.rs` | Suite E2E (54 pruebas) ejecutada en Node.js / V8 |
+
+---
+
+## 3. Contratos Internos Críticos
+
+### 3.1 Mapa de Memoria Lineal (Backend `wasm`)
+
+```text
+[0 .. 16)              : Zona reservada
+[16 .. 1024)           : Command Buffer DOM (capacidad 1008 bytes; auto-flush al llenarse)
+[1024 .. data_end)     : StringPool estático deduplicado ([u32 len LE][bytes UTF-8][pad a 4B])
+[end_offset .. heap)   : Arena dinámica (__rt_heap_ptr, alineado a 8B, crece con memory.grow)
+```
+
+- **Command Buffer (`dom_flush(ptr, len)`)**:
+  - `1` (`9 B`): `SET_TEXT(handle: i32, str_ptr: i32)`
+  - `2` (`9 B`): `SET_INT(handle: i32, val: i32)`
+  - `3` (`9 B`): `SET_HTML(handle: i32, str_ptr: i32)`
+  - `4` (`9 B`): `ADD_CLASS(handle: i32, cls_ptr: i32)`
+  - `5` (`9 B`): `REMOVE_CLASS(handle: i32, cls_ptr: i32)`
+  - `6` (`13 B`): `SET_ATTR(handle: i32, key_ptr: i32, val_ptr: i32)`
+  - `7` (`5 B`): `CLEAR(handle: i32)`
+  - `8` (`17 B`): `CREATE_APPEND_TEXT(parent: i32, tag_ptr: i32, text_ptr: i32, cls_ptr: i32)`
+  - `9` (`9 B`): `REMOVE_ATTR(handle: i32, key_ptr: i32)`
+  - `10` (`9 B`): `SET_PROP_VALUE(handle: i32, val_ptr: i32)`
+  - `11` (`13 B`): `SET_STYLE(handle: i32, prop_ptr: i32, val_ptr: i32)`
+
+### 3.2 Layouts de Datos en Memoria
+- **`str`**: puntero `i32` a `[u32 len][UTF-8 bytes]`.
+- **`struct`**: campos alineados a 4 u 8 bytes según tamaño; tamaño total alineado a 8 bytes.
+- **`enum` / `Option<T>` / `Result<T, E>`**: `[u32 tag (offset 0)][pad (4..8)][payloads desde offset 8]`.
+  - `Option<T>`: `0 = None`, `1 = Some`, 16 bytes.
+  - `Result<T, E>`: `0 = Ok`, `1 = Err`, 16 bytes.
+- **Listas `[T]`**: cabecera de 12 bytes `[u32 len][u32 cap][u32 data_ptr]`; `push` duplica capacidad (`max(4, cap * 2)`).
+- **Clausuras `fn(...) -> ...`**: `[u32 table_idx][capturas...]`. Toda función en `fn_table` recibe `env_ptr: i32` como parámetro `0` (tanto lambdas lifted `__rt_lambda_*` como wrappers de funciones nombradas `__rt_wrap_*`).
+
+### 3.3 Modelo Híbrido WasmGC (`--target wasm-gc`)
+- **Heap GC nativo (grupo `rec` `0x4E` + subtipado `0x50`/`0x4F`)**: todos los `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`$list_T = (struct (mut i32) (mut (ref null $arr_T)))`) y entornos de clausura (`$EnvBase` + subtipos finales) viven en el heap GC de V8.
+- **Memoria lineal compartida**: `StringPool`, cadenas dinámicas `str` y el Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con `js_bridge.rs` y `dom_flush`.
+
+---
+
+## 4. Trampas a Evitar al Modificar el Compilador
+
+1. **Nunca compartir locales scratch en `wasm_binary.rs`**: usa siempre `self.alloc_scratch(Type::I32)` fresco en cada `ListNew`, `StructNew`, `TagNew`, `ClosureNew`, `ListGet`, `ListSetAt`, `CallIndirect` y `emit_cmd_write_header`. Reutilizar un mismo local provoca corrupción cuando se anidan expresiones (ej. `[Task { ... }, Task { ... }]`).
+2. **Pila WASM balanceada**: toda `TypedStmt::Expr(e)` con `e.ty != Void && e.ty != Never` (y el `tail` de un `while`) debe emitir `drop` (`0x1A`).
+3. **`break` y `continue` anidados**: nunca hardcodear `br 1`/`br 0`; calcular siempre la profundidad desde `control_stack` hasta el `ControlFrame::WhileBreak` (`break_depth`) o `ControlFrame::WhileLoop` (`continue_depth`) más cercano.
+4. **Reglas de nueva línea y lookahead en `parser.rs`**:
+   - `(` y `-` binarios no continúan una expresión tras salto de línea (`preceded_by_newline == true`); `|>` sí continúa pipelines multilínea.
+   - Pasar `allow_struct_lit = false` al parsear condiciones de `if`/`while` y scrutinee de `match` para evitar ambigüedad con `{ ... }`.
+5. **Reindexación de funciones en `opt.rs` y `wasm_binary.rs`**:
+   - El orden de índices en WASM es `[imports usuario] + [extra_imports (__rt_trap, dom_flush)] + [funciones usuario] + [helpers runtime __rt_*]`.
+   - Cualquier cambio en `extra_imports` debe reflejarse mediante `remap_func_idx` en `Call`, `Export` y `Element`.
+6. **Backend `wasm_gc.rs`**:
+   - Todos los tipos GC (`struct`, `enum`, `Option`, `Result`, listas y clausuras) deben emitirse dentro del grupo `rec` (`0x4E`) antes de las firmas de función (`0x60`), usando `0x50` (base no final) y `0x4F` (subtipo final).
+   - `Option::None` (que `sema.rs` baja como `I32Const(none_ptr)` con `ty: Type::Option(_)`) debe emitirse como `i32.const 0; struct.new $none_tidx`; la navegación en `match` usa `GcPathStep` con `ref.cast` (`0xFB 0x17`) + `struct.get`.
+7. **Inlining en `opt.rs`**:
+   - Solo se hace *inlining* de funciones privadas (no exportadas, no en `fn_table`, no `is_closure_fn`, no recursivas, sin `Return` temprano y `<= 12` nodos).
+   - `shift_expr_locals` debe desplazar todos los índices locales (`LocalGet`, `LocalSet`, `Match.scrutinee_local` y `MatchArm.bindings[k].0`) al bloque del *caller*.
+8. **Expresiones `never`**: un `if`, `match` o bloque de tipo `Never` no deja valor en la pila; `emit_expr` añade `unreachable` detrás en ambos backends. Las locales `Never` ocupan índice (se emiten como `i32`).
+9. **Igualdad de tipos compuestos**: no comparar punteros ni referencias. `sema.rs` baja `==` a `__rt_eq_*` (`eq_func`), IR tipado normal compartido por los dos backends.
+10. **DCE y `fn_table`**: al eliminar funciones hay que podar la tabla y reindexar `ClosureNew.table_idx`.
+11. **Alias de `import`**: `Program.module_aliases` va por `file_id`. Al resolver `alias.nombre` se usa el `file_id` del `Span` de la referencia, así que un nodo AST sintético con `alias.` necesita un span de su archivo.
+12. **Nombres repetidos entre archivos**: `loader.rs` (`final_names`, `module_renames`) decide qué símbolo conserva su nombre y renombra el resto a `m<file_id>__nombre`. Los `import rt.x` idénticos cuentan como uno solo. Un nombre ambiguo se sustituye por un texto que no es identificador, para que `sema.rs` lo muestre en el error.
+13. **Orden en `std/ui`**: `cmd_*` se aplaza hasta el flush y `dom_*` es inmediato. Lo que deba ocurrir antes de insertar hijos necesita `cmd_flush()`, y el `value` de un `select` va después de sus opciones.
+14. **Genéricos recursivos**: `enter_generic` limita a 16 las instancias anidadas del mismo genérico; cada nivel gasta mucha pila en depuración.
+
+15. **Instrucciones nuevas en los backends**: `wat.rs` lee el binario, así que cada opcode nuevo necesita su línea en `instruction`; si falta, el texto queda cortado con «sin traducir».
+16. **Funciones auxiliares en RT+**: `Checker::builtin(src)` añade al módulo una función escrita en RT+ (`STR_CMP`, `I64_TO_STR`, `STR_TO_FLOAT`) la primera vez que se usa. Sus spans van con `BUILTIN_FILE` y línea 0, y dentro los intrínsecos ganan a las funciones del usuario con el mismo nombre. Prefiérelo a escribir bytes a mano.
+17. **`match` con `|` y condiciones**: `lower_match` los convierte en IR ya existente; los backends y `opt.rs` no saben de ellos.
+18. **Nombres de funciones integradas**: `loader.rs` marca con `INTRINSIC_PREFIX` las llamadas de los módulos que no ven una función del programa con ese nombre; `sema.rs` quita la marca y usa la integrada.
+19. **Recursión del compilador**: parser, sema, optimizador y backends recorren el árbol con recursión. `with_deep_stack` ejecuta la compilación en un hilo de 1 GiB y `MAX_DEPTH` (parser) limita la profundidad. Una entrada pública nueva que compile debe pasar por él.
+
+---
+
+## 5. Comandos de Verificación
+
+```bash
+# Compilación estricta (0 warnings)
+cargo build --all-targets
+
+# Suite completa: 13 unitarias + 54 E2E en Node.js / V8
+cargo test
+
+# Inspección de estadísticas, DCE, inlining y tamaños
+cargo run -- stats examples/counter/counter.rt
+
+# Build producción tree-shaken y builds con WAT + JS + Source Map + .d.mts + WasmGC
+cargo run -- build examples/counter/counter.rt --out-dir examples/counter/dist --js --release
+cargo run -- build examples/tasks/tasks.rt --out-dir examples/tasks/dist --wat --js --dts --source-map
+cargo run -- build examples/math/math.rt --target wasm-gc --out-dir /tmp/rtplus_gc_check
+
+# Tests nativos y SSR estático
+cargo run -- test examples/
+cargo run -- prerender examples/shop/shop.rt --entry init --root "#shop-root" --route "/productos"
+```

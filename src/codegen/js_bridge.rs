@@ -1,0 +1,391 @@
+use std::collections::HashSet;
+
+use crate::codegen::runtime_wasm::RuntimeNeeds;
+use crate::codegen::wasm_binary::CompileOptions;
+use crate::sema::TypedModule;
+
+pub fn generate(module: &TypedModule) -> String {
+    generate_with_options(module, &CompileOptions::default())
+}
+
+/// Genera un micro-puente ES Module (`.mjs`) con tree-shaking estricto por imports reales.
+pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> String {
+    let needs = RuntimeNeeds::analyze(module, options.release);
+    let mut used: HashSet<String> = module
+        .imports
+        .iter()
+        .filter(|i| i.module == "rt")
+        .map(|i| i.field.clone())
+        .collect();
+    if needs.trap {
+        used.insert("__rt_trap".to_string());
+    }
+    if needs.cmd_buf {
+        used.insert("dom_flush".to_string());
+    }
+
+    let uses_handles = used.iter().any(|f| {
+        matches!(
+            f.as_str(),
+            "dom_query"
+                | "dom_create"
+                | "dom_create_in"
+                | "dom_append"
+                | "dom_insert_before"
+                | "dom_remove"
+                | "dom_on_click_fn"
+                | "dom_set_click_fn"
+                | "dom_set_input_fn"
+                | "dom_set_keydown_fn"
+                | "dom_set_submit_fn"
+                | "dom_clear_fn"
+                | "dom_get_value"
+                | "dom_set_value"
+                | "dom_flush"
+                | "canvas_get"
+                | "canvas_clear"
+                | "canvas_fill_style"
+                | "canvas_fill_rect"
+                | "canvas_fill_circle"
+                | "canvas_stroke_line"
+                | "canvas_fill_text"
+                | "ws_connect"
+                | "ws_send"
+                | "ws_close"
+                | "ws_ready_state"
+        )
+    });
+    let uses_by_id = used.iter().any(|f| {
+        matches!(
+            f.as_str(),
+            "dom_set_text"
+                | "dom_set_int"
+                | "dom_set_float"
+                | "dom_set_html"
+                | "dom_add_class"
+                | "dom_remove_class"
+                | "dom_on_click"
+                | "dom_on_input"
+        )
+    });
+    let uses_write_str = needs.alloc_str_export;
+
+    let uses_timers = used.contains("time_set_timeout")
+        || used.contains("time_set_interval")
+        || used.contains("time_clear_timer");
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "// rt+ micro-bridge for \"{}\" ({})\nconst dec = new TextDecoder(\"utf-8\");\n",
+        module.name,
+        if options.release { "release" } else { "debug" }
+    ));
+    out.push_str(
+        "export function readStr(memory, ptr) {\n  if (!memory || !ptr) return \"\";\n  const len = new DataView(memory.buffer).getUint32(ptr, true);\n  return dec.decode(new Uint8Array(memory.buffer, ptr + 4, len));\n}\n",
+    );
+
+    if uses_write_str {
+        out.push_str(
+            "const enc = new TextEncoder();\nfunction writeStr(instance, str) {\n  const bytes = enc.encode(str);\n  const ptr = instance.exports.__rt_alloc_str(bytes.length);\n  new Uint8Array(instance.exports.memory.buffer, ptr + 4, bytes.length).set(bytes);\n  return ptr;\n}\n",
+        );
+    }
+
+    out.push_str("export function createRtImports(getInstance, env = {}) {\n");
+    out.push_str("  const doc = env.document ?? globalThis.document;\n");
+    out.push_str("  const con = env.console ?? globalThis.console;\n");
+    out.push_str("  const mem = () => getInstance()?.exports?.memory;\n");
+
+    if uses_by_id {
+        out.push_str("  const byId = (p) => doc ? doc.getElementById(readStr(mem(), p)) : null;\n");
+    }
+    if uses_handles {
+        out.push_str("  const handles = [null];\n  const reg = (el) => el ? (handles.push(el) - 1) : 0;\n");
+    }
+    if uses_timers {
+        out.push_str("  const timers = new Map();\n  let nextTimerId = 1;\n");
+    }
+
+    if used.contains("http_get") || used.contains("http_request") {
+        // Solo un fallo de red llama a `errCb(0)`; un fallo dentro de `okCb` sigue su curso.
+        out.push_str("  const httpDone = async (go, okCb, errCb) => { let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };\n");
+    }
+
+    out.push_str("  const rt = {\n");
+    if used.contains("dom_set_text") {
+        out.push_str("    dom_set_text(id, t) { const e = byId(id); if (e) e.textContent = readStr(mem(), t); },\n");
+    }
+    if used.contains("dom_set_int") {
+        out.push_str("    dom_set_int(id, v) { const e = byId(id); if (e) e.textContent = String(v); },\n");
+    }
+    if used.contains("dom_set_float") {
+        out.push_str("    dom_set_float(id, v) { const e = byId(id); if (e) e.textContent = String(v); },\n");
+    }
+    if used.contains("dom_set_html") {
+        out.push_str("    dom_set_html(id, h) { const e = byId(id); if (e) e.innerHTML = readStr(mem(), h); },\n");
+    }
+    if used.contains("dom_add_class") {
+        out.push_str("    dom_add_class(id, c) { const e = byId(id); e?.classList?.add(readStr(mem(), c)); },\n");
+    }
+    if used.contains("dom_remove_class") {
+        out.push_str("    dom_remove_class(id, c) { const e = byId(id); e?.classList?.remove(readStr(mem(), c)); },\n");
+    }
+    if used.contains("dom_on_click") {
+        out.push_str("    dom_on_click(id, h) { const e = byId(id), fnName = readStr(mem(), h); if (e) e.addEventListener(\"click\", () => getInstance()?.exports?.[fnName]?.()); },\n");
+    }
+    if used.contains("dom_on_input") {
+        out.push_str("    dom_on_input(id, h) { const e = byId(id), fnName = readStr(mem(), h); if (e) e.addEventListener(\"input\", () => getInstance()?.exports?.[fnName]?.()); },\n");
+    }
+    if used.contains("dom_query") {
+        out.push_str("    dom_query(sel) { return doc ? reg(doc.querySelector(readStr(mem(), sel))) : 0; },\n");
+    }
+    if used.contains("dom_create") {
+        out.push_str("    dom_create(tag) { return doc ? reg(doc.createElement(readStr(mem(), tag))) : 0; },\n");
+    }
+    if used.contains("dom_create_in") {
+        // Dentro de un SVG los elementos necesitan su espacio de nombres para dibujarse.
+        out.push_str("    dom_create_in(p, tag) { if (!doc) return 0; const t = readStr(mem(), tag), pe = handles[p], ns = t === \"svg\" ? \"http://www.w3.org/2000/svg\" : pe?.localName !== \"foreignObject\" && pe?.namespaceURI?.endsWith(\"/svg\") ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },\n");
+    }
+    if used.contains("dom_append") {
+        out.push_str("    dom_append(p, c) { handles[p]?.appendChild?.(handles[c]); },\n");
+    }
+    if used.contains("dom_insert_before") {
+        out.push_str("    dom_insert_before(p, c, r) { const pe = handles[p], ce = handles[c], re = r ? handles[r] : null; if (pe && ce) { const act = globalThis.document?.activeElement, foc = act && ce.contains?.(act); if (re && typeof pe.insertBefore === \"function\") pe.insertBefore(ce, re); else pe.appendChild?.(ce); if (foc && document.activeElement !== act) act.focus?.({ preventScroll: true }); } },\n");
+    }
+    if used.contains("dom_remove") {
+        out.push_str("    dom_remove(h) { handles[h]?.remove?.(); handles[h] = null; },\n");
+    }
+    if used.contains("dom_on_click_fn") {
+        out.push_str("    dom_on_click_fn(h, cb) { handles[h]?.addEventListener(\"click\", () => getInstance()?.exports?.__rt_invoke_void(cb)); },\n");
+    }
+    if used.contains("dom_set_click_fn") {
+        out.push_str("    dom_set_click_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtClickCb = cb; if (!e.__rtClickBound) { e.__rtClickBound = true; e.addEventListener(\"click\", () => { if (e.__rtClickCb != null) getInstance()?.exports?.__rt_invoke_void(e.__rtClickCb); }); } },\n");
+    }
+    if used.contains("dom_set_input_fn") {
+        out.push_str("    dom_set_input_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtInputCb = cb; if (!e.__rtInputBound) { e.__rtInputBound = true; e.addEventListener(\"input\", () => { if (e.__rtInputCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtInputCb, writeStr(i, e.value ?? \"\")); }); } },\n");
+    }
+    if used.contains("dom_set_keydown_fn") {
+        out.push_str("    dom_set_keydown_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtKeyCb = cb; if (!e.__rtKeyBound) { e.__rtKeyBound = true; e.addEventListener(\"keydown\", (ev) => { if (e.__rtKeyCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtKeyCb, writeStr(i, ev?.key ?? \"\")); }); } },\n");
+    }
+    if used.contains("dom_set_submit_fn") {
+        out.push_str("    dom_set_submit_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtSubCb = cb; if (!e.__rtSubBound) { e.__rtSubBound = true; e.addEventListener(\"submit\", (ev) => { if (e.__rtSubCb == null) return; ev?.preventDefault?.(); getInstance()?.exports?.__rt_invoke_void(e.__rtSubCb); }); } },\n");
+    }
+    if used.contains("dom_clear_fn") {
+        out.push_str("    dom_clear_fn(h, k) { const e = handles[h]; if (e) e[[\"__rtClickCb\", \"__rtInputCb\", \"__rtKeyCb\", \"__rtSubCb\"][k]] = null; },\n");
+    }
+    if used.contains("dom_get_value") {
+        out.push_str("    dom_get_value(h) { return writeStr(getInstance(), handles[h]?.value ?? \"\"); },\n");
+    }
+    if used.contains("dom_set_value") {
+        out.push_str("    dom_set_value(h, v) { const e = handles[h]; if (e) e.value = readStr(mem(), v); },\n");
+    }
+    if used.contains("canvas_get") {
+        out.push_str("    canvas_get(sel) { const el = doc?.querySelector(readStr(mem(), sel)); return el ? reg(el.getContext(\"2d\")) : 0; },\n");
+    }
+    if used.contains("canvas_clear") {
+        out.push_str("    canvas_clear(ctx, w, h) { handles[ctx]?.clearRect(0, 0, w, h); },\n");
+    }
+    if used.contains("canvas_fill_style") {
+        out.push_str("    canvas_fill_style(ctx, c) { const x = handles[ctx]; if (x) x.fillStyle = readStr(mem(), c); },\n");
+    }
+    if used.contains("canvas_fill_rect") {
+        out.push_str("    canvas_fill_rect(ctx, x, y, w, h) { handles[ctx]?.fillRect(x, y, w, h); },\n");
+    }
+    if used.contains("canvas_fill_circle") {
+        out.push_str("    canvas_fill_circle(ctx, x, y, r) { const c = handles[ctx]; if (c) { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); } },\n");
+    }
+    if used.contains("canvas_stroke_line") {
+        out.push_str("    canvas_stroke_line(ctx, x1, y1, x2, y2, w) { const c = handles[ctx]; if (c) { c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); } },\n");
+    }
+    if used.contains("canvas_fill_text") {
+        out.push_str("    canvas_fill_text(ctx, t, x, y) { handles[ctx]?.fillText(readStr(mem(), t), x, y); },\n");
+    }
+    if used.contains("router_get_hash") {
+        out.push_str("    router_get_hash() { const l = env.location ?? globalThis.location; return writeStr(getInstance(), l?.hash ?? \"\"); },\n");
+    }
+    if used.contains("router_set_hash") {
+        out.push_str("    router_set_hash(h) { const l = env.location ?? globalThis.location; if (l) l.hash = readStr(mem(), h); },\n");
+    }
+    if used.contains("router_on_change") {
+        out.push_str("    router_on_change(cb) { const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"hashchange\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? \"\")); }); },\n");
+    }
+    if used.contains("router_get_path") {
+        out.push_str("    router_get_path() { const l = env.location ?? globalThis.location; return writeStr(getInstance(), (l?.pathname ?? \"/\") + (l?.search ?? \"\")); },\n");
+    }
+    if used.contains("router_push") {
+        out.push_str("    router_push(p) { const path = readStr(mem(), p); (env.history ?? globalThis.history)?.pushState?.({}, \"\", path); const l = env.location; if (l && typeof l === \"object\") { const q = path.indexOf(\"?\"); l.pathname = q >= 0 ? path.slice(0, q) : path; l.search = q >= 0 ? path.slice(q) : \"\"; } },\n");
+    }
+    if used.contains("router_on_popstate") {
+        out.push_str("    router_on_popstate(cb) { const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"popstate\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? \"/\") + (l?.search ?? \"\"))); }); },\n");
+    }
+    if used.contains("dom_flush") {
+        out.push_str(
+            r#"    dom_flush(ptr, len) {
+      const m = mem(), dv = new DataView(m.buffer);
+      let off = ptr, end = ptr + len;
+      while (off < end) {
+        const op = dv.getUint8(off), h = dv.getInt32(off + 1, true), el = handles[h];
+        if (op === 1) { if (el) el.textContent = readStr(m, dv.getInt32(off + 5, true)); off += 9; }
+        else if (op === 2) { if (el) el.textContent = String(dv.getInt32(off + 5, true)); off += 9; }
+        else if (op === 3) { if (el) el.innerHTML = readStr(m, dv.getInt32(off + 5, true)); off += 9; }
+        else if (op === 4) { el?.classList?.add(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
+        else if (op === 5) { el?.classList?.remove(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
+        else if (op === 6) { el?.setAttribute?.(readStr(m, dv.getInt32(off + 5, true)), readStr(m, dv.getInt32(off + 9, true))); off += 13; }
+        else if (op === 7) { if (el) el.textContent = ""; off += 5; }
+        else if (op === 8) {
+          if (doc && el) {
+            const c = doc.createElement(readStr(m, dv.getInt32(off + 5, true)));
+            c.textContent = readStr(m, dv.getInt32(off + 9, true));
+            const cls = readStr(m, dv.getInt32(off + 13, true));
+            if (cls) c.className = cls;
+            el.appendChild(c);
+          }
+          off += 17;
+        } else if (op === 9) {
+          el?.removeAttribute?.(readStr(m, dv.getInt32(off + 5, true)));
+          off += 9;
+        } else if (op === 10) {
+          if (el) el.value = readStr(m, dv.getInt32(off + 5, true));
+          off += 9;
+        } else if (op === 11) {
+          if (el?.style) el.style[readStr(m, dv.getInt32(off + 5, true))] = readStr(m, dv.getInt32(off + 9, true));
+          off += 13;
+        } else break;
+      }
+    },
+"#,
+        );
+    }
+    if used.contains("http_get") {
+        out.push_str(
+            "    http_get(urlPtr, okCb, errCb) { const url = readStr(mem(), urlPtr), fn = env.fetch ?? globalThis.fetch; httpDone(() => fn(url), okCb, errCb); },\n",
+        );
+    }
+    if used.contains("http_request") {
+        out.push_str(
+            "    http_request(mPtr, urlPtr, hdrPtr, bodyPtr, okCb, errCb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdrRaw = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; const headers = hdrRaw ? JSON.parse(hdrRaw) : {}; httpDone(() => fn(url, { method, headers, body: body || undefined }), okCb, errCb); },\n",
+        );
+    }
+    if used.contains("storage_get") {
+        out.push_str("    storage_get(k) { let v; try { v = (env.localStorage ?? globalThis.localStorage)?.getItem(readStr(mem(), k)); } catch (e) { con?.warn?.(`storage_get: ${e.message}`); } return writeStr(getInstance(), v ?? \"\"); },\n");
+    }
+    if used.contains("storage_set") {
+        out.push_str("    storage_set(k, v) { try { (env.localStorage ?? globalThis.localStorage)?.setItem(readStr(mem(), k), readStr(mem(), v)); } catch (e) { con?.warn?.(`storage_set: ${e.message}`); } },\n");
+    }
+    if used.contains("timer_timeout") {
+        out.push_str("    timer_timeout(ms, cb) { setTimeout(() => getInstance()?.exports?.__rt_invoke_void(cb), ms); },\n");
+    }
+    if used.contains("raf_request") {
+        out.push_str("    raf_request(cb) { requestAnimationFrame(() => getInstance()?.exports?.__rt_invoke_void(cb)); },\n");
+    }
+    if used.contains("console_log") {
+        out.push_str("    console_log(p) { con?.log(readStr(mem(), p)); },\n");
+    }
+    if used.contains("console_log_i32") {
+        out.push_str("    console_log_i32(v) { con?.log(v); },\n");
+    }
+    if used.contains("console_log_f64") {
+        out.push_str("    console_log_f64(v) { con?.log(v); },\n");
+    }
+    if used.contains("perf_now") {
+        out.push_str("    perf_now() { return (env.performance ?? globalThis.performance)?.now() ?? Date.now(); },\n");
+    }
+    if used.contains("math_sin") {
+        out.push_str("    math_sin(x) { return Math.sin(x); },\n");
+    }
+    if used.contains("math_cos") {
+        out.push_str("    math_cos(x) { return Math.cos(x); },\n");
+    }
+    if used.contains("math_tan") {
+        out.push_str("    math_tan(x) { return Math.tan(x); },\n");
+    }
+    if used.contains("math_atan2") {
+        out.push_str("    math_atan2(y, x) { return Math.atan2(y, x); },\n");
+    }
+    if used.contains("math_pow") {
+        out.push_str("    math_pow(a, b) { return Math.pow(a, b); },\n");
+    }
+    if used.contains("math_log") {
+        out.push_str("    math_log(x) { return Math.log(x); },\n");
+    }
+    if used.contains("math_exp") {
+        out.push_str("    math_exp(x) { return Math.exp(x); },\n");
+    }
+    if used.contains("math_random") {
+        out.push_str("    math_random() { return Math.random(); },\n");
+    }
+    if used.contains("time_now_ms") {
+        out.push_str("    time_now_ms() { return (env.Date ?? globalThis.Date).now(); },\n");
+    }
+    if used.contains("time_format_iso") {
+        out.push_str("    time_format_iso(ms) { const D = env.Date ?? globalThis.Date; return writeStr(getInstance(), new D(ms).toISOString()); },\n");
+    }
+    if used.contains("time_set_timeout") {
+        out.push_str("    time_set_timeout(ms, cb) { const st = env.setTimeout ?? globalThis.setTimeout; const id = nextTimerId++; const raw = st(() => { timers.delete(id); getInstance()?.exports?.__rt_invoke_void(cb); }, ms); timers.set(id, { kind: 0, raw }); return id; },\n");
+    }
+    if used.contains("time_set_interval") {
+        out.push_str("    time_set_interval(ms, cb) { const si = env.setInterval ?? globalThis.setInterval; const id = nextTimerId++; const raw = si(() => { getInstance()?.exports?.__rt_invoke_void(cb); }, ms); timers.set(id, { kind: 1, raw }); return id; },\n");
+    }
+    if used.contains("time_clear_timer") {
+        out.push_str("    time_clear_timer(id) { const t = timers.get(id); if (!t) return; timers.delete(id); if (t.kind === 0) (env.clearTimeout ?? globalThis.clearTimeout)(t.raw); else (env.clearInterval ?? globalThis.clearInterval)(t.raw); },\n");
+    }
+    if used.contains("ws_connect") {
+        out.push_str("    ws_connect(urlPtr, onOpen, onMsg, onClose) { const WS = env.WebSocket ?? globalThis.WebSocket; if (!WS) return 0; const ws = new WS(readStr(mem(), urlPtr)); const h = reg(ws); ws.onopen = () => getInstance()?.exports?.__rt_invoke_void(onOpen); ws.onmessage = (ev) => { const i = getInstance(); i?.exports?.__rt_invoke_str(onMsg, writeStr(i, String(ev?.data ?? \"\"))); }; ws.onclose = (ev) => getInstance()?.exports?.__rt_invoke_i32(onClose, ev?.code ?? 1000); return h; },\n");
+    }
+    if used.contains("ws_send") {
+        out.push_str("    ws_send(h, msgPtr) { const ws = handles[h]; if (!ws || ws.readyState !== 1) return 0; ws.send(readStr(mem(), msgPtr)); return 1; },\n");
+    }
+    if used.contains("ws_close") {
+        out.push_str("    ws_close(h) { handles[h]?.close?.(); },\n");
+    }
+    if used.contains("ws_ready_state") {
+        out.push_str("    ws_ready_state(h) { return handles[h]?.readyState ?? 3; },\n");
+    }
+    if used.contains("__rt_trap") {
+        out.push_str("    __rt_trap(msgPtr, line, col) { const m = msgPtr ? readStr(mem(), msgPtr) : \"bounds/assert trap\"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },\n");
+    }
+    out.push_str("  };\n");
+
+    if !options.release {
+        out.push_str("  if (env.debug) {\n    for (const k of Object.keys(rt)) {\n      const orig = rt[k];\n      rt[k] = (...a) => { con?.log(`[rt+ ${k}]`, ...a); return orig(...a); };\n    }\n  }\n");
+    }
+    out.push_str("  return { rt, ...(env.extraImports ?? {}) };\n}\n");
+
+    let loader = if options.release {
+        r#"export async function loadRtModule(src, options = {}) {
+  let instance = null;
+  const imports = createRtImports(() => instance, options);
+  const res = (src instanceof Uint8Array || src instanceof ArrayBuffer)
+    ? await WebAssembly.instantiate(src, imports)
+    : await WebAssembly.instantiateStreaming(fetch(src), imports);
+  instance = res.instance;
+  return { instance, exports: instance.exports, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+}
+"#
+    } else {
+        r#"export async function loadRtModule(src, options = {}) {
+  let instance = null;
+  const imports = createRtImports(() => instance, options);
+  let res;
+  if (src instanceof Uint8Array || src instanceof ArrayBuffer) {
+    res = await WebAssembly.instantiate(src, imports);
+  } else if (typeof process !== "undefined" && process.versions?.node) {
+    const fs = await import("node:fs/promises");
+    res = await WebAssembly.instantiate(await fs.readFile(src), imports);
+  } else if (typeof WebAssembly.instantiateStreaming === "function") {
+    try { res = await WebAssembly.instantiateStreaming(fetch(src), imports); }
+    catch { res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports); }
+  } else {
+    res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports);
+  }
+  instance = res.instance;
+  return { instance, exports: instance.exports, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+}
+"#
+    };
+    out.push_str(&loader.replace(
+        "@WS@",
+        if uses_write_str { ", writeStr: (s) => writeStr(instance, s)" } else { "" },
+    ));
+
+    out
+}

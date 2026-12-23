@@ -1,0 +1,141 @@
+use crate::span::{SourceFile, Span};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub message: String,
+    pub span: Span,
+    pub hint: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn error(message: impl Into<String>, span: Span) -> Self {
+        Self {
+            severity: Severity::Error,
+            message: message.into(),
+            span,
+            hint: None,
+        }
+    }
+
+    pub fn warning(message: impl Into<String>, span: Span) -> Self {
+        Self {
+            severity: Severity::Warning,
+            message: message.into(),
+            span,
+            hint: None,
+        }
+    }
+
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Renderiza el diagnóstico en formato estilo GNU con línea fuente y subrayado.
+    pub fn render(&self, file: &SourceFile) -> String {
+        let sev = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        let mut out = format!(
+            "{}:{}:{}: {}: {}\n",
+            file.name, self.span.line, self.span.col, sev, self.message
+        );
+
+        let line_str = file.line_text(self.span.line);
+        if !line_str.is_empty() {
+            let line_num = self.span.line.to_string();
+            let pad = " ".repeat(line_num.len());
+            out.push_str(&format!(" {} | {}\n", line_num, line_str));
+
+            let col_offset = self.span.col.saturating_sub(1) as usize;
+            let caret_pad = " ".repeat(col_offset.min(line_str.len()));
+            let span_len = self.span.end.saturating_sub(self.span.start).max(1);
+            let max_len = line_str.len().saturating_sub(col_offset).max(1);
+            let tilde_count = span_len.min(max_len).saturating_sub(1);
+            let marker = format!("^{}", "~".repeat(tilde_count));
+            out.push_str(&format!(" {} | {}{}\n", pad, caret_pad, marker));
+        }
+
+        if let Some(hint) = &self.hint {
+            out.push_str(&format!("nota: {}\n", hint));
+        }
+
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Diagnostics {
+    items: Vec<Diagnostic>,
+}
+
+impl Diagnostics {
+    pub fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    pub fn push(&mut self, diag: Diagnostic) {
+        self.items.push(diag);
+    }
+
+    pub fn error(&mut self, message: impl Into<String>, span: Span) {
+        self.items.push(Diagnostic::error(message, span));
+    }
+
+    pub fn error_with_hint(
+        &mut self,
+        message: impl Into<String>,
+        span: Span,
+        hint: impl Into<String>,
+    ) {
+        self.items
+            .push(Diagnostic::error(message, span).with_hint(hint));
+    }
+
+    pub fn has_errors(&self) -> bool {
+        self.items
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    }
+
+    pub fn items(&self) -> &[Diagnostic] {
+        &self.items
+    }
+
+    pub fn truncate(&mut self, len: usize) {
+        self.items.truncate(len);
+    }
+
+    pub fn into_items(self) -> Vec<Diagnostic> {
+        self.items
+    }
+
+    pub fn render_all(&self, file: &SourceFile) -> String {
+        let mut out = String::new();
+        for d in &self.items {
+            out.push_str(&d.render(file));
+        }
+        out
+    }
+
+    pub fn render_all_files(&self, files: &[SourceFile]) -> String {
+        let fallback = SourceFile::new("<input>", "");
+        let mut out = String::new();
+        for d in &self.items {
+            let f = files
+                .get(d.span.file_id as usize)
+                .or_else(|| files.first())
+                .unwrap_or(&fallback);
+            out.push_str(&d.render(f));
+        }
+        out
+    }
+}

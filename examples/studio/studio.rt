@@ -1,0 +1,152 @@
+module studio
+
+import "std/ui"
+import "std/json"
+import "std/canvas"
+import "std/router"
+import "std/http"
+
+mut root_handle: int = 0
+mut input_handle: int = 0
+mut canvas_ctx: int = 0
+mut mounted: Option<MountedNode> = None
+mut current_route: str = "#/notes"
+mut draft_text: str = ""
+mut notes: [str] = []
+
+fn save_notes() {
+    let items: [Json] = []
+    for n in notes {
+        push(items, Json::Str(n))
+    }
+    let obj = Json::Obj([JsonEntry { key: "notes", val: Json::Arr(items) }])
+    storage_set("rt_studio_notes", json_stringify(obj))
+}
+
+fn load_notes() {
+    let raw = storage_get("rt_studio_notes")
+    if str_len(raw) == 0 {
+        notes = ["Aprender rt+ standalone", "Renderizar UI declarativa en WASM"]
+        return
+    }
+    match json_parse(raw) {
+        Ok(doc) => match json_get(doc, "notes") {
+            Some(val) => match val {
+                Json::Arr(xs) => {
+                    let loaded: [str] = []
+                    for item in xs {
+                        match json_as_str(item) {
+                            Some(s) => push(loaded, s),
+                            None => {},
+                        }
+                    }
+                    notes = loaded
+                },
+                _ => {},
+            },
+            None => {},
+        },
+        Err(_) => {},
+    }
+}
+
+fn draw_chart() {
+    if canvas_ctx == 0 {
+        return
+    }
+    canvas_clear(canvas_ctx, 320, 120)
+    canvas_fill_style(canvas_ctx, "#0f172a")
+    canvas_fill_rect(canvas_ctx, 0, 0, 320, 120)
+    let mut i = 0
+    for n in notes {
+        let h = str_len(n) * 3
+        let bar_h = if h > 90 { 90 } else { h }
+        let x = 16 + i * 44
+        canvas_fill_style(canvas_ctx, "#38bdf8")
+        canvas_fill_rect(canvas_ctx, x, 105 - bar_h, 30, bar_h)
+        i = i + 1
+    }
+    canvas_fill_style(canvas_ctx, "#e2e8f0")
+    canvas_fill_text(canvas_ctx, "Notas: " + int_to_str(len(notes)), 12, 18)
+}
+
+fn add_note() {
+    let clean = str_trim(draft_text)
+    if str_len(clean) == 0 {
+        return
+    }
+    push(notes, clean)
+    draft_text = ""
+    if input_handle != 0 {
+        dom_set_value(input_handle, "")
+    }
+    save_notes()
+    render_app()
+}
+
+fn nav_to(route: str) {
+    current_route = route
+    router_set_hash(route)
+    render_app()
+}
+
+fn build_view() -> VNode {
+    let nav = ui_el("nav", "tabs", [
+        ui_btn("tab", "Notas", || nav_to("#/notes")),
+        ui_btn("tab", "Gráfica", || nav_to("#/chart")),
+    ])
+
+    let content = if current_route == "#/chart" {
+        ui_el("section", "panel", [
+            ui_leaf("p", "hint", "Gráfica 2D renderizada en <canvas> desde WebAssembly (" + int_to_str(len(notes)) + " notas)"),
+        ])
+    } else {
+        let rows: [VNode] = []
+        for n in notes {
+            push(rows, ui_leaf("li", "note-item", n))
+        }
+        ui_el("section", "panel", [
+            ui_btn("primary", "Agregar nota", || add_note()),
+            ui_el("ul", "note-list", rows),
+        ])
+    }
+
+    ui_el("div", "studio-app", [
+        ui_leaf("h2", "heading", "rt+ Studio (" + current_route + ")"),
+        nav,
+        content,
+    ])
+}
+
+fn render_app() {
+    let next = build_view()
+    mounted = Some(ui_render(root_handle, mounted, next))
+    if current_route == "#/chart" {
+        draw_chart()
+    }
+}
+
+export fn init() {
+    root_handle = dom_query("#app-root")
+    input_handle = dom_query("#note-input")
+    canvas_ctx = canvas_get("#chart-canvas")
+
+    let initial_hash = router_get_hash()
+    if str_starts_with(initial_hash, "#/") {
+        current_route = initial_hash
+    }
+
+    load_notes()
+    if input_handle != 0 {
+        dom_set_input_fn(input_handle, |val: str| {
+            draft_text = val
+        })
+    }
+    router_on_change(|h: str| {
+        if str_starts_with(h, "#/") {
+            current_route = h
+            render_app()
+        }
+    })
+    render_app()
+}

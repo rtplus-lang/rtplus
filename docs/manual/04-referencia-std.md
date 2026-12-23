@@ -1,0 +1,723 @@
+# 4. Referencia de la biblioteca estándar
+
+Los módulos se importan con `import "std/nombre"` y sus funciones quedan disponibles directamente.
+
+| Módulo | Para qué sirve |
+|---|---|
+| [`std/ui`](#stdui) | Interfaces que se actualizan solas a partir del estado |
+| [`std/app`](#stdapp) | Aplicaciones sin variables globales: modelo, mensajes y vista |
+| [`std/dom`](#stddom) | Acceso directo a la página |
+| [`std/http`](#stdhttp) | Peticiones de red y almacenamiento del navegador |
+| [`std/json`](#stdjson) | Leer y escribir JSON |
+| [`std/router`](#stdrouter) | Rutas y navegación |
+| [`std/list`](#stdlist) | Transformar y buscar en listas |
+| [`std/map`](#stdmap) | Diccionario de texto a texto |
+| [`std/math`](#stdmath) | Matemáticas |
+| [`std/time`](#stdtime) | Reloj y temporizadores |
+| [`std/canvas`](#stdcanvas) | Dibujo 2D |
+| [`std/ws`](#stdws) | WebSockets |
+| [Funciones integradas](#funciones-integradas) | Texto y listas, sin importar nada |
+
+`Option<T>` significa que el resultado puede faltar: `Some(valor)` o `None`. `Result<T, E>` es `Ok(valor)` o `Err(error)`. Ambos se leen con `match`.
+
+## std/ui
+
+Incluye `std/dom`, así que no hace falta importar los dos.
+
+### Crear elementos
+
+| Función | Resultado |
+|---|---|
+| `ui_el(tag: str, cls: str, children: [VNode]) -> VNode` | Elemento con hijos |
+| `ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode` | Elemento con atributos e hijos |
+| `ui_leaf(tag: str, cls: str, text: str) -> VNode` | Elemento con texto |
+| `ui_btn(cls: str, text: str, cb: fn()) -> VNode` | Botón |
+| `ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydown: fn(str)) -> VNode` | Campo de texto |
+| `ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode` | Formulario; no recarga la página al enviarse |
+| `ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode` | Enlace |
+| `ui_attr(name: str, val: str) -> Attr` | Atributo para `ui_el_attrs` |
+| `ui_keyed(key: str, node: VNode) -> VNode` | El mismo elemento, con una clave |
+
+`cls` es la clase CSS. Usa `""` si no hay ninguna. `on_input` recibe el texto completo del campo y `on_keydown` el nombre de la tecla, como `"Enter"` o `"Escape"`.
+
+También puedes crear SVG con `ui_el` y `ui_el_attrs`, empezando por la etiqueta `svg`. Para un `select`, copia el elemento y añade `value` y `on_input`:
+
+```rust
+module demo_select
+
+import "std/ui"
+
+mut color: str = "azul"
+
+fn opcion(valor: str) -> VNode {
+    VNode { ..ui_leaf("option", "", valor), attrs: [ui_attr("value", valor)] }
+}
+
+fn selector() -> VNode {
+    VNode {
+        ..ui_el("select", "", [opcion("rojo"), opcion("azul")]),
+        value: color,
+        on_input: Some(|s: str| { color = s }),
+    }
+}
+
+export fn init() {
+    let _v = ui_render(dom_query("#app"), None, selector())
+}
+```
+
+### Mostrar en la página
+
+| Función | Resultado |
+|---|---|
+| `ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode` | Pinta la vista o la actualiza. Es la que usarás normalmente |
+| `ui_mount(parent: int, node: VNode) -> MountedNode` | Añade un elemento nuevo |
+| `ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode` | Actualiza un elemento ya montado |
+
+`ui_mount` y `ui_patch` deben ir entre `cmd_begin()` y `cmd_flush()`. `ui_render` ya lo hace.
+
+### Ejemplo
+
+```rust
+module demo_ui
+
+import "std/ui"
+
+mut raiz: int = 0
+mut montado: Option<MountedNode> = None
+mut nombre: str = ""
+mut avisos: int = 0
+
+fn boton_seguro(clase: str, texto: str, al_pulsar: fn()) -> VNode {
+    VNode { ..ui_btn(clase, texto, al_pulsar), attrs: [ui_attr("type", "button")] }
+}
+
+fn vista() -> VNode {
+    let filas: [VNode] = []
+    for color in ["rojo", "verde", "azul"] {
+        push(filas, ui_keyed(color, ui_leaf("li", "", color)))
+    }
+    ui_el("section", "demo", [
+        ui_leaf("h2", "titulo", "Hola, ${nombre}"),
+        ui_el_attrs("div", "caja", [
+            ui_attr("role", "status"),
+            ui_attr("style", "color: teal"),
+        ], [ui_leaf("span", "", "Avisos: ${avisos}")]),
+        ui_form("datos", || {
+            avisos = avisos + 1
+            render()
+        }, [
+            ui_input("nombre", "Tu nombre", nombre, |texto: str| {
+                nombre = texto
+                render()
+            }, |tecla: str| {
+                if tecla == "Escape" {
+                    nombre = ""
+                    render()
+                }
+            }),
+            boton_seguro("limpiar", "Limpiar", || {
+                nombre = ""
+                render()
+            }),
+            ui_btn("enviar", "Enviar", || {}),
+        ]),
+        ui_link("ayuda", "#/ayuda", "Ayuda", || {}),
+        ui_el("ul", "", filas),
+    ])
+}
+
+fn render() {
+    montado = Some(ui_render(raiz, montado, vista()))
+}
+
+export fn init() {
+    raiz = dom_query("#app")
+    render()
+}
+```
+
+Detalles que conviene conocer:
+
+- Un `ui_btn` dentro de un `ui_form` envía el formulario. `boton_seguro` muestra cómo evitarlo con `type="button"`.
+- El texto se inserta como texto, nunca como HTML. Es seguro mostrar lo que escribe el usuario.
+- `ui_link` no cancela la navegación normal del enlace. Va bien con direcciones `#/...`. Con una como `/productos` el navegador recarga la página; usa un `ui_btn` con `router_push`.
+
+## std/app
+
+Organiza la aplicación en tres piezas e incluye `std/ui`:
+
+- **Modelo**: un valor con todo el estado, normalmente un `struct`.
+- **`update`**: recibe el modelo y un mensaje, y devuelve el modelo nuevo.
+- **`view`**: recibe el modelo y una función `send`, y devuelve la vista. Los botones y campos llaman a `send(mensaje)`.
+
+| Función | Efecto |
+|---|---|
+| `app_run<M, G>(selector: str, init: M, update: fn(M, G) -> M, view: fn(M, fn(G)) -> VNode) -> fn(G)` | Pinta la aplicación dentro de `selector` y la mantiene al día. Devuelve `send` |
+| `app_run_fx<M, G>(selector: str, init: M, update: fn(M, G) -> M, view: fn(M, fn(G)) -> VNode, effect: fn(M, G, fn(G))) -> fn(G)` | Igual, y llama a `effect` después de pintar cada mensaje |
+
+`M` es el tipo del modelo y `G` el de los mensajes. `effect` recibe el modelo ya actualizado, el mensaje y `send`. Es el sitio para guardar datos o hacer peticiones.
+
+```rust
+module demo_app
+
+import "std/app"
+import "std/http"
+
+struct Modelo {
+    cuenta: int,
+    nombre: str,
+}
+
+enum Msg { Sumar(int), Nombre(str), Reiniciar }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Sumar(n) => Modelo { ..m, cuenta: m.cuenta + n },
+        Msg::Nombre(texto) => Modelo { ..m, nombre: texto },
+        Msg::Reiniciar => Modelo { ..m, cuenta: 0 },
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_input("nombre", "Tu nombre", m.nombre, |s: str| send(Msg::Nombre(s)), |_k: str| {}),
+        ui_leaf("p", "", "${m.nombre}: ${m.cuenta}"),
+        ui_btn("sumar", "Sumar", || send(Msg::Sumar(1))),
+        ui_btn("reiniciar", "Reiniciar", || send(Msg::Reiniciar)),
+    ])
+}
+
+fn guardar(m: Modelo, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Sumar(_) | Msg::Reiniciar => storage_set("cuenta", int_to_str(m.cuenta)),
+        Msg::Nombre(_) => {},
+    }
+}
+
+export fn init() {
+    let cuenta = match str_to_int(storage_get("cuenta")) {
+        Some(n) => n,
+        None => 0,
+    }
+    app_run_fx("#app", Modelo { cuenta: cuenta, nombre: "Ana" }, update, view, guardar)
+}
+
+test "sumar y reiniciar" {
+    let m = update(Modelo { cuenta: 2, nombre: "Ana" }, Msg::Sumar(3))
+    assert(m.cuenta == 5, "2 + 3")
+    assert(update(m, Msg::Reiniciar).cuenta == 0, "a cero")
+}
+```
+
+- Devuelve siempre un modelo nuevo. Si `update` hace `push` o `set_at` sobre una lista del modelo, cambia también el anterior; crea otra con `list_map` o `list_filter`.
+- Un campo de texto necesita su propio mensaje, como `Nombre`, para que el modelo sepa lo que hay escrito.
+- Para avisar desde fuera de la vista, guarda lo que devuelve `app_run`: `let send = app_run(...)` y después `router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))`.
+- Si `selector` no existe, no se pinta nada.
+
+Hay una aplicación completa en [`examples/notes`](../../examples/notes/notes.rt).
+
+## std/dom
+
+Hay dos formas de señalar un elemento. Algunas funciones reciben su **`id`**, sin `#`. Otras reciben un **identificador numérico** que devuelven `dom_query` o `dom_create`; `0` significa que no se encontró.
+
+| Con el `id` del elemento | Efecto |
+|---|---|
+| `dom_set_text(id: str, text: str)` | Cambia el texto |
+| `dom_set_int(id: str, val: int)` | Muestra un entero |
+| `dom_set_float(id: str, val: float)` | Muestra un decimal |
+| `dom_set_html(id: str, html: str)` | Cambia el HTML. No lo uses con texto del usuario |
+| `dom_add_class(id: str, cls: str)` | Añade una clase |
+| `dom_remove_class(id: str, cls: str)` | Quita una clase |
+| `dom_on_click(id: str, handler: str)` | Al hacer clic, llama a la función exportada con ese nombre |
+| `dom_on_input(id: str, handler: str)` | Igual, al escribir |
+
+| Con identificador numérico | Efecto |
+|---|---|
+| `dom_query(selector: str) -> int` | Busca con un selector CSS |
+| `dom_create(tag: str) -> int` | Crea un elemento |
+| `dom_create_in(parent: int, tag: str) -> int` | Igual, para añadirlo dentro de `parent`. Necesario para dibujar SVG |
+| `dom_append(parent: int, child: int)` | Lo añade al final |
+| `dom_insert_before(parent: int, child: int, ref_child: int)` | Lo inserta antes de otro |
+| `dom_remove(handle: int)` | Lo elimina |
+| `dom_get_value(handle: int) -> str` | Lee el valor de un campo |
+| `dom_set_value(handle: int, val: str)` | Cambia el valor de un campo |
+| `dom_on_click_fn(handle: int, cb: fn())` | Añade una función al clic |
+| `dom_set_click_fn(handle: int, cb: fn())` | Fija la función del clic y reemplaza la anterior |
+| `dom_set_input_fn(handle: int, cb: fn(str))` | Al escribir |
+| `dom_set_keydown_fn(handle: int, cb: fn(str))` | Al pulsar una tecla |
+| `dom_set_submit_fn(handle: int, cb: fn())` | Al enviar un formulario |
+| `dom_clear_fn(handle: int, kind: int)` | Quita la función fijada con `dom_set_*_fn`: `0` clic, `1` escribir, `2` tecla, `3` enviar |
+
+### Cambios en bloque
+
+Las funciones `cmd_*` agrupan varios cambios y los aplican juntos. No necesitan `import`, pero sí un identificador de `std/dom`. Empieza con `cmd_begin()` y termina con `cmd_flush()`.
+
+| Función | Efecto |
+|---|---|
+| `cmd_set_text(h, texto)`, `cmd_set_int(h, n)`, `cmd_set_html(h, html)` | Cambian el contenido |
+| `cmd_add_class(h, clase)`, `cmd_remove_class(h, clase)` | Cambian las clases |
+| `cmd_set_attr(h, nombre, valor)`, `cmd_remove_attr(h, nombre)` | Cambian los atributos |
+| `cmd_set_prop_value(h, valor)` | Cambia el valor de un campo |
+| `cmd_set_style(h, propiedad, valor)` | Cambia un estilo |
+| `cmd_clear(h)` | Vacía el elemento |
+| `cmd_create_append_text(padre, etiqueta, texto, clase)` | Crea un hijo con texto |
+
+```rust
+module demo_dom
+
+import "std/dom"
+
+export fn init() {
+    let lista = dom_query("#app")
+    let campo = dom_create("input")
+    dom_append(lista, campo)
+    dom_set_value(campo, "hola")
+
+    cmd_begin()
+    cmd_set_attr(campo, "placeholder", "Escribe algo")
+    cmd_create_append_text(lista, "p", "Primera línea", "linea")
+    cmd_create_append_text(lista, "p", "Segunda línea", "linea")
+    cmd_set_style(lista, "color", "teal")
+    cmd_flush()
+
+    dom_set_keydown_fn(campo, |tecla: str| {
+        if tecla == "Enter" {
+            cmd_begin()
+            cmd_create_append_text(lista, "p", dom_get_value(campo), "linea")
+            cmd_flush()
+        }
+    })
+}
+```
+
+## std/http
+
+| Función | Efecto |
+|---|---|
+| `http_get(url: str, on_ok: fn(str), on_err: fn(int))` | Petición GET |
+| `http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int))` | POST con cuerpo JSON |
+| `http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int))` | Igual, con cabecera `Authorization: Bearer` |
+| `http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))` | Cualquier método; las cabeceras son un objeto JSON en texto |
+| `storage_get(key: str) -> str` | Lee de `localStorage`; `""` si no existe |
+| `storage_set(key: str, val: str)` | Guarda en `localStorage`. Si está lleno o bloqueado, avisa en la consola y el programa sigue |
+| `timer_timeout(ms: int, cb: fn())` | Ejecuta una vez tras una espera |
+| `raf_request(cb: fn())` | Ejecuta antes del siguiente repintado |
+
+`on_ok` recibe el cuerpo de la respuesta. `on_err` recibe el código HTTP, o `0` si no hubo conexión. Un fallo dentro de `on_ok` aparece en la consola y no llama a `on_err`.
+
+```rust
+module demo_http
+
+import "std/dom"
+import "std/http"
+import "std/json"
+
+fn mostrar(texto: str) {
+    dom_set_text("app", texto)
+}
+
+fn primer_nombre(respuesta: str) -> str {
+    match json_parse(respuesta) {
+        Ok(doc) => match doc {
+            Json::Arr(items) => {
+                if len(items) == 0 {
+                    return "lista vacía"
+                }
+                match json_get(items[0], "nombre") {
+                    Some(v) => match json_as_str(v) {
+                        Some(s) => s,
+                        None => "nombre no es texto",
+                    },
+                    None => "sin nombre",
+                }
+            },
+            _ => "se esperaba una lista",
+        },
+        Err(motivo) => "JSON inválido: ${motivo}",
+    }
+}
+
+export fn leer() {
+    http_get(
+        "/api/usuarios",
+        |cuerpo: str| mostrar(primer_nombre(cuerpo)),
+        |codigo: int| mostrar("Error ${codigo}"),
+    )
+}
+
+export fn crear() {
+    let datos = Json::Obj([JsonEntry { key: "nombre", val: Json::Str("Berta") }])
+    http_post_json(
+        "/api/usuarios",
+        json_stringify(datos),
+        |cuerpo: str| mostrar("Creado: ${cuerpo}"),
+        |codigo: int| mostrar("Error ${codigo}"),
+    )
+}
+
+export fn fallar() {
+    http_get("/api/error", |cuerpo: str| mostrar(cuerpo), |codigo: int| mostrar("Error ${codigo}"))
+}
+
+export fn visitas() -> int {
+    let antes = match str_to_int(storage_get("visitas")) {
+        Some(n) => n,
+        None => 0,
+    }
+    storage_set("visitas", int_to_str(antes + 1))
+    antes + 1
+}
+```
+
+`rtplus dev` no incluye una API: las rutas bajo `/api/` responden 404 hasta que indiques en `rt.toml` [a qué servidor enviarlas](05-comandos.md#conectar-con-tu-api). También puedes usar la dirección completa de tu servidor, que debe permitir CORS si está en otro dominio.
+
+## std/json
+
+Un documento es un valor de tipo `Json`: `Json::Null`, `Json::Bool(b)`, `Json::Num(entero)`, `Json::Float(decimal)`, `Json::Str(s)`, `Json::Arr([Json])` o `Json::Obj([JsonEntry])`. Cada `JsonEntry` tiene `key` y `val`.
+
+| Función | Resultado |
+|---|---|
+| `json_parse(src: str) -> Result<Json, str>` | Lee un texto JSON |
+| `json_stringify(j: Json) -> str` | Lo convierte en texto |
+| `json_get(obj: Json, key: str) -> Option<Json>` | Busca una clave |
+| `json_as_str(j: Json) -> Option<str>` | Lo lee como texto |
+| `json_as_int(j: Json) -> Option<int>` | Lo lee como entero |
+| `json_as_float(j: Json) -> Option<float>` | Lo lee como decimal; acepta enteros |
+| `json_as_bool(j: Json) -> Option<bool>` | Lo lee como booleano |
+
+Hay un ejemplo en [Datos](#ejemplo-de-datos) y otro más completo en el [tutorial](02-tutorial-lista-de-tareas.md#paso-5-guardar-en-el-navegador). Lee también los [límites de JSON y números](06-problemas-y-limites.md#json-y-números).
+
+## std/router
+
+| Función | Efecto |
+|---|---|
+| `router_get_path() -> str` | Ruta actual con sus parámetros, como `/producto?id=7` |
+| `router_push(path: str)` | Cambia la ruta sin recargar |
+| `router_on_popstate(cb: fn(str))` | Avisa al usar atrás y adelante |
+| `router_query_param(path: str, key: str) -> Option<str>` | Lee un parámetro; no descodifica `%20` ni similares |
+| `router_get_hash() -> str` | Parte `#...` de la dirección |
+| `router_set_hash(hash: str)` | La cambia |
+| `router_on_change(cb: fn(str))` | Avisa cuando cambia |
+
+`router_push` no llama a `router_on_popstate`. Después de usarlo, cambia el estado y llama a `render()`:
+
+```rust
+module demo_router
+
+import "std/ui"
+import "std/router"
+
+mut raiz: int = 0
+mut montado: Option<MountedNode> = None
+mut ruta: str = "/"
+
+fn ir_a(destino: str) {
+    router_push(destino)
+    ruta = destino
+    render()
+}
+
+fn pagina() -> str {
+    if str_starts_with(ruta, "/producto") {
+        match router_query_param(ruta, "id") {
+            Some(id) => "Producto ${id}",
+            None => "Falta el id",
+        }
+    } else {
+        "Inicio"
+    }
+}
+
+fn vista() -> VNode {
+    ui_el("main", "", [
+        ui_btn("inicio", "Inicio", || ir_a("/")),
+        ui_btn("producto", "Producto 7", || ir_a("/producto?id=7")),
+        ui_leaf("h1", "", pagina()),
+    ])
+}
+
+fn render() {
+    montado = Some(ui_render(raiz, montado, vista()))
+}
+
+export fn init() {
+    raiz = dom_query("#app")
+    ruta = router_get_path()
+    router_on_popstate(|nueva: str| {
+        ruta = nueva
+        render()
+    })
+    render()
+}
+```
+
+Con rutas como `/producto`, tu servidor debe devolver `index.html` para cualquier ruta; `rtplus dev` ya lo hace. En `index.html`, usa direcciones que empiecen por `/`, como `/dist/app.mjs`. Si no puedes configurar el servidor, usa las funciones `hash`.
+
+## std/list
+
+| Función | Resultado |
+|---|---|
+| `list_map<A, B>(xs: [A], f: fn(A) -> B) -> [B]` | Transforma cada elemento |
+| `list_filter<T>(xs: [T], pred: fn(T) -> bool) -> [T]` | Conserva los que cumplen |
+| `list_fold<T, Acc>(xs: [T], init: Acc, f: fn(Acc, T) -> Acc) -> Acc` | Los combina en un valor |
+| `list_any<T>(xs: [T], pred: fn(T) -> bool) -> bool` | ¿Alguno cumple? |
+| `list_find<T>(xs: [T], pred: fn(T) -> bool) -> Option<T>` | El primero que cumple |
+| `list_reverse<T>(xs: [T]) -> [T]` | Copia al revés |
+
+Todas devuelven un resultado nuevo y no cambian la lista original.
+
+## std/map
+
+Diccionario con claves y valores de tipo `str`. Busca recorriendo las entradas una a una, así que va bien para colecciones pequeñas.
+
+| Función | Resultado |
+|---|---|
+| `map_new() -> StrMap` | Diccionario vacío |
+| `map_set(m: StrMap, key: str, val: str)` | Añade o reemplaza |
+| `map_get(m: StrMap, key: str) -> Option<str>` | Lee un valor |
+| `map_has(m: StrMap, key: str) -> bool` | ¿Existe la clave? |
+| `map_remove(m: StrMap, key: str)` | Borra una clave |
+| `map_len(m: StrMap) -> int` | Número de claves |
+
+## std/math
+
+Trabaja con `float`. Constantes: `PI`, `TAU` y `E`.
+
+| Función | Resultado |
+|---|---|
+| `math_abs(x: float) -> float`, `math_sqrt(x: float) -> float` | Valor absoluto, raíz cuadrada |
+| `math_floor(x: float) -> float`, `math_ceil(x: float) -> float` | Redondeo hacia abajo, hacia arriba |
+| `math_round(x: float) -> float`, `math_trunc(x: float) -> float` | Al entero más cercano, sin decimales |
+| `math_min(a: float, b: float) -> float`, `math_max(a: float, b: float) -> float` | Menor, mayor |
+| `math_clamp(x: float, lo: float, hi: float) -> float` | Limita a un intervalo |
+| `math_sin(x: float) -> float`, `math_cos(x: float) -> float`, `math_tan(x: float) -> float` | Trigonometría en radianes |
+| `math_atan2(y: float, x: float) -> float` | Ángulo de un punto |
+| `math_pow(a: float, b: float) -> float`, `math_exp(x: float) -> float`, `math_log(x: float) -> float` | Potencia, exponencial, logaritmo natural |
+| `math_random() -> float` | Aleatorio entre 0 y 1 |
+
+Si el número está justo en medio, `math_round` elige el par: `2.5` da `2.0` y `3.5` da `4.0`.
+
+## Ejemplo de datos
+
+Este archivo prueba `std/list`, `std/map`, `std/math`, `std/json` y las funciones integradas. Ejecútalo con `rtplus test`:
+
+```rust
+module demo_datos
+
+import "std/list"
+import "std/map"
+import "std/math"
+import "std/json"
+
+struct Producto {
+    nombre: str,
+    precio: float,
+}
+
+test "std/list" {
+    let numeros = [3, -1, 4]
+    let total = numeros
+        |> list_filter(_, |n: int| -> bool { n > 0 })
+        |> list_map(_, |n: int| -> int { n * 10 })
+        |> list_fold(_, 0, |suma: int, n: int| -> int { suma + n })
+    assert(total == 70, "30 + 40")
+    assert(list_any(numeros, |n: int| -> bool { n < 0 }), "hay un negativo")
+    assert(list_reverse(numeros)[0] == 4, "invertida")
+
+    let productos = [
+        Producto { nombre: "Taza", precio: 6.5 },
+        Producto { nombre: "Plato", precio: 9.0 },
+    ]
+    match list_find(productos, |p: Producto| -> bool { p.precio > 7.0 }) {
+        Some(p) => assert(p.nombre == "Plato", "el primero que cumple"),
+        None => panic("debía encontrarlo"),
+    }
+}
+
+test "std/map" {
+    let ajustes = map_new()
+    map_set(ajustes, "tema", "claro")
+    map_set(ajustes, "tema", "oscuro")
+    assert(map_len(ajustes) == 1, "la clave se reemplaza")
+    assert(map_has(ajustes, "tema"), "existe")
+    match map_get(ajustes, "tema") {
+        Some(v) => assert(v == "oscuro", "último valor"),
+        None => panic("falta la clave"),
+    }
+    map_remove(ajustes, "tema")
+    assert(map_len(ajustes) == 0, "queda vacío")
+}
+
+test "std/math" {
+    assert(math_floor(2.7) == 2.0, "floor")
+    assert(math_ceil(2.1) == 3.0, "ceil")
+    assert(math_clamp(15.0, 0.0, 10.0) == 10.0, "clamp")
+    assert(math_abs(-3.0) == 3.0, "abs")
+    assert(math_sqrt(PI * PI) == PI, "PI es una constante")
+}
+
+test "std/json" {
+    match json_parse("{\"edad\": 30, \"activo\": true}") {
+        Ok(doc) => match json_get(doc, "edad") {
+            Some(v) => match json_as_int(v) {
+                Some(n) => assert(n == 30, "lee el entero"),
+                None => panic("no es un entero"),
+            },
+            None => panic("falta 'edad'"),
+        },
+        Err(_) => panic("JSON inválido"),
+    }
+    let texto = json_stringify(Json::Arr([Json::Num(1), Json::Null, Json::Str("dos")]))
+    assert(texto == "[1,null,\"dos\"]", "serializa")
+}
+
+test "cadenas y listas integradas" {
+    assert(str_trim("  hola ") == "hola", "trim")
+    assert(str_slice("hola mundo", 5, 10) == "mundo", "slice")
+    assert(str_index_of("abc", "z") == -1, "no encontrado")
+    assert(str_contains("teclado", "clad"), "contains")
+    assert(str_len("ñ") == 2, "cuenta bytes, no letras")
+    assert("${2 + 3} de ${10}" == "5 de 10", "interpolación")
+
+    let xs = [10, 20, 30]
+    push(xs, 40)
+    set_at(xs, 0, 11)
+    remove_at(xs, 1)
+    assert(len(xs) == 3 and xs[0] == 11 and xs[1] == 30, "listas mutables")
+    match pop(xs) {
+        Some(n) => assert(n == 40, "pop devuelve el último"),
+        None => panic("no estaba vacía"),
+    }
+}
+```
+
+## std/time
+
+| Función | Resultado |
+|---|---|
+| `time_now_ms() -> float` | Milisegundos desde 1970 |
+| `perf_now() -> float` | Reloj preciso para medir duraciones |
+| `time_format_iso(ms: float) -> str` | Fecha en texto ISO, en UTC |
+| `time_set_timeout(ms: int, cb: fn()) -> int` | Ejecuta una vez |
+| `time_set_interval(ms: int, cb: fn()) -> int` | Repite |
+| `time_clear_timer(id: int)` | Cancela cualquiera de los dos |
+| `raf_request(cb: fn())` | Ejecuta antes del siguiente repintado |
+
+## std/canvas
+
+| Función | Efecto |
+|---|---|
+| `canvas_get(selector: str) -> int` | Obtiene el lienzo; `0` si no existe |
+| `canvas_clear(ctx: int, w: int, h: int)` | Borra |
+| `canvas_fill_style(ctx: int, color: str)` | Elige el color de relleno |
+| `canvas_fill_rect(ctx: int, x: int, y: int, w: int, h: int)` | Rectángulo |
+| `canvas_fill_circle(ctx: int, x: int, y: int, r: int)` | Círculo |
+| `canvas_stroke_line(ctx: int, x1: int, y1: int, x2: int, y2: int, w: int)` | Línea de grosor `w` |
+| `canvas_fill_text(ctx: int, text: str, x: int, y: int)` | Texto |
+
+Este ejemplo mueve un círculo y se detiene. Necesita `<canvas id="lienzo" width="200" height="100"></canvas>` en la página:
+
+```rust
+module demo_canvas
+
+import "std/canvas"
+import "std/time"
+
+mut ctx: int = 0
+mut x: int = 0
+mut reloj: int = 0
+
+fn dibujar() {
+    canvas_clear(ctx, 200, 100)
+    canvas_fill_style(ctx, "#0ea5e9")
+    canvas_fill_circle(ctx, x, 50, 10)
+    canvas_stroke_line(ctx, 0, 70, 200, 70, 2)
+    canvas_fill_text(ctx, "x = ${x}", 10, 20)
+}
+
+export fn init() {
+    ctx = canvas_get("#lienzo")
+    dibujar()
+    reloj = time_set_interval(50, || {
+        x = x + 10
+        dibujar()
+        if x >= 100 {
+            time_clear_timer(reloj)
+        }
+    })
+}
+
+export fn posicion() -> int {
+    x
+}
+
+export fn fecha() -> str {
+    time_format_iso(0.0)
+}
+```
+
+## std/ws
+
+| Función | Efecto |
+|---|---|
+| `ws_connect(url: str, on_open: fn(), on_msg: fn(str), on_close: fn(int)) -> int` | Abre la conexión |
+| `ws_send(handle: int, msg: str) -> bool` | Envía; `false` si no está abierta |
+| `ws_close(handle: int)` | La cierra |
+| `ws_ready_state(handle: int) -> int` | `0` conectando, `1` abierta, `2` cerrando, `3` cerrada |
+
+`on_close` recibe el código de cierre. No hay reconexión automática.
+
+```rust
+module demo_ws
+
+import "std/dom"
+import "std/ws"
+
+mut conexion: int = 0
+
+export fn conectar() {
+    conexion = ws_connect(
+        "wss://ejemplo.com/chat",
+        || dom_set_text("estado", "conectado"),
+        |mensaje: str| dom_set_text("ultimo", mensaje),
+        |codigo: int| dom_set_text("estado", "cerrado (${codigo})"),
+    )
+}
+
+export fn saludar() -> bool {
+    ws_send(conexion, "hola")
+}
+
+export fn salir() {
+    ws_close(conexion)
+}
+```
+
+## Funciones integradas
+
+Disponibles siempre, sin `import`. También puedes insertar valores en un texto con `"Total: ${n}"`.
+
+| Texto | Resultado |
+|---|---|
+| `str_len(s)` | Longitud en bytes |
+| `str_slice(s, desde, hasta)` | Fragmento, por posiciones en bytes |
+| `str_index_of(s, buscado)` | Posición, o `-1` |
+| `str_contains(s, buscado)`, `str_starts_with(s, inicio)` | `bool` |
+| `str_trim(s)` | Sin espacios en los extremos |
+| `str_to_int(s)`, `str_to_float(s)` | `Option` con el número. `str_to_float` admite exponentes, como `1.5e-3` |
+| `char_to_str(n)` | El carácter Unicode número `n`: `233` da `é` |
+| `a < b`, `a >= b`... | Comparan por orden de los caracteres. Las mayúsculas van antes que las minúsculas, y `ñ` o `á` después de `z` |
+| `int_to_str(n)`, `float_to_str(x)` | Texto |
+
+| Listas | Resultado |
+|---|---|
+| `len(xs)` | Número de elementos |
+| `xs[i]` | Elemento, contando desde 0 |
+| `push(xs, v)` | Añade al final |
+| `pop(xs)` | Quita el último y lo devuelve en un `Option` |
+| `set_at(xs, i, v)` | Reemplaza. Si la posición no existe, detiene el programa, salvo con `--release` |
+| `remove_at(xs, i)` | Quita el de esa posición; no lo devuelve |
+| `clear_list(xs)` | La vacía |
+
+Siguiente: [Comandos](05-comandos.md)
