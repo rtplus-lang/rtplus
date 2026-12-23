@@ -63,11 +63,7 @@ export fn init() {
   <h1 id="saludo">Cargando...</h1>
   <p>Clics: <span id="clics"></span></p>
   <button id="boton">Sumar</button>
-  <script type="module">
-    import { loadRtModule } from "./dist/app.mjs";
-    const { exports: app } = await loadRtModule("./dist/app.wasm");
-    app.init();
-  </script>
+  <script type="module" src="./dist/app.start.js"></script>
 </body>
 </html>
 ```
@@ -84,11 +80,11 @@ Abre <http://127.0.0.1:8080>. Verás el saludo y un contador que sube con cada c
 
 - `import "std/dom"` trae las funciones para leer y cambiar la página.
 - `mut clics: int = 0` es una variable global que puede cambiar. Sin `mut` ni `let mut`, los valores son fijos.
-- `export fn init()` se puede llamar desde JavaScript. Las funciones sin `export` solo existen dentro de RT+.
+- `export fn init()` es la función que arranca la aplicación. Lleva `export` porque se llama desde la página; las funciones sin `export` solo existen dentro de RT+.
 - `|| { ... }` es una función anónima. Aquí se ejecuta en cada clic.
-- `rtplus dev` compiló `app.rt` y dejó dos archivos en `hola/dist/`: `app.wasm`, el programa, y `app.mjs`, el puente que lo conecta con el navegador. Toman el nombre del archivo `.rt`.
+- `rtplus dev` compiló `app.rt` y dejó tres archivos en `hola/dist/`: `app.wasm`, el programa; `app.mjs`, el puente que lo conecta con el navegador, y `app.start.js`, que carga los dos y llama a `init()`. Toman el nombre del archivo `.rt`.
 
-La página carga ambos con `loadRtModule` y llama a `init()`.
+Por eso la página solo necesita una línea, la de `app.start.js`, y no tienes que escribir JavaScript.
 
 ## Crear un proyecto con `rtplus new`
 

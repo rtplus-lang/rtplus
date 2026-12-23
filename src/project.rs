@@ -304,8 +304,11 @@ export fn incrementar() -> i32 {
     cuenta
 }
 
-export fn main() {
+export fn init() {
     dom_set_int("contador", cuenta)
+    dom_on_click_fn(dom_query("#btn"), || {
+        incrementar()
+    })
 }
 
 test "incrementar actualiza cuenta" {
@@ -324,12 +327,7 @@ test "incrementar actualiza cuenta" {
   <h1>{name}</h1>
   <p>Cuenta: <span id="contador">0</span></p>
   <button id="btn">+1</button>
-  <script type="module">
-    import {{ loadRtModule }} from "./dist/main.mjs";
-    const {{ exports: app }} = await loadRtModule("./dist/main.wasm");
-    app.main();
-    document.getElementById("btn").addEventListener("click", () => app.incrementar());
-  </script>
+  <script type="module" src="./dist/main.start.js"></script>
 </body>
 </html>
 "#,

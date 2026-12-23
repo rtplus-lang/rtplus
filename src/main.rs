@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Duration;
 
+use rtplus::codegen::js_bridge::start_script;
 use rtplus::project::{ProjectConfig, TestOptions};
 use rtplus::{CompileOptions, Target};
 
@@ -34,7 +35,8 @@ OPCIONES DE COMPILACIÓN (build):
   -o <ruta>                  Archivo de salida exacto
   --out-dir <dir>            Directorio de salida
   --wat                      Emitir también <modulo>.wat
-  --js                       Emitir también el micro-puente <modulo>.mjs
+  --js                       Emitir también el micro-puente <modulo>.mjs y
+                             <modulo>.start.js, que carga la página
   --dts                      Emitir también definiciones TypeScript <modulo>.d.mts
   --release                  Omite sección 'name', traps debug y usa JS mínimo
   --no-dce                   Desactiva Dead Code Elimination
@@ -528,6 +530,24 @@ fn run() {
                         let js_path = base_dir.join(format!("{}.mjs", stem));
                         write_output(&js_path, out.js_bridge.as_bytes());
                         println!("JS:   {}", js_path.display());
+                        // Una biblioteca no arranca nada, pero un archivo anterior no debe
+                        // seguir llamando a una función que ya no existe.
+                        let start_path = base_dir.join(format!("{}.start.js", stem));
+                        if out.start_fn.is_some() || start_path.exists() {
+                            let wasm_dir = parent_of(&wasm_path).unwrap_or_else(|| PathBuf::from("."));
+                            let same_dir = fs::canonicalize(wasm_dir).ok() == fs::canonicalize(&base_dir).ok();
+                            match wasm_path.file_name().and_then(|f| f.to_str()).filter(|_| same_dir) {
+                                Some(wasm_file) => {
+                                    let text = start_script(stem, wasm_file, out.start_fn);
+                                    write_output(&start_path, text.as_bytes());
+                                    println!("INIT: {}", start_path.display());
+                                }
+                                None => println!(
+                                    "Aviso: no se genera {}.start.js porque el .wasm está en otra carpeta",
+                                    stem
+                                ),
+                            }
+                        }
                     }
                     if emit_dts {
                         let dts_path = base_dir.join(format!("{}.d.mts", stem));

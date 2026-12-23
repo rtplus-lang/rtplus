@@ -59,7 +59,7 @@ archivo.rt (y sus imports)
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
 | `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
 | `src/codegen/dts.rs` | Generador TypeScript `.d.mts` (`--dts`) para integración en Astro/React/Angular/Vite |
-| `src/codegen/js_bridge.rs` | Generador ES Module `.mjs` con tree-shaking estricto por imports, DOM handles, `dom_flush`, `http_get`, `__rt_trap` y modo `--release` |
+| `src/codegen/js_bridge.rs` | Generador ES Module `.mjs` con tree-shaking estricto por imports, DOM handles, `dom_flush`, `http_get`, `__rt_trap` y modo `--release`. También `<modulo>.start.js` (`start_function`, `start_script`), que carga la página y llama a `init` o `main` |
 | `src/fmt.rs` | Formateador idempotente sobre los tokens originales: solo cambia espacios y verifica que los tokens no cambien |
 | `src/dev_server.rs` | Servidor HTTP local con `std::net::TcpListener` y recarga SSE (`/__rt_reload`) al cambiar `.rt`/`.html`/`.css`, fallback a `index.html` en rutas de cliente y proxy HTTP/WebSocket (`[dev] proxy`) |
 | `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |

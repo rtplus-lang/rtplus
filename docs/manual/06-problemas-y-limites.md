@@ -99,9 +99,9 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 **La página se queda en blanco.** Abre la consola del navegador. Comprueba que:
 
 - abres la página por `http://` y no con doble clic;
-- los nombres de `index.html` coinciden con los de `dist/`: `main.rt` produce `main.wasm` y `main.mjs`;
+- los nombres de `index.html` coinciden con los de `dist/`: `main.rt` produce `main.wasm`, `main.mjs` y `main.start.js`;
 - compilaste con `--js`, si usaste `build`;
-- llamas a `init()` y la función lleva `export`;
+- tu función de arranque es `export fn init()`, sin parámetros;
 - el selector de `dom_query` existe. Si no, devuelve `0` y no se pinta nada, sin avisar.
 
 **La pantalla no cambia.** Falta llamar a `render()` después de cambiar el estado.

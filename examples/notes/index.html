@@ -17,10 +17,6 @@
   </head>
   <body>
     <div id="notes-root"></div>
-    <script type="module">
-      import { loadRtModule } from "./dist/notes.mjs";
-      const mod = await loadRtModule("./dist/notes.wasm");
-      mod.exports.init();
-    </script>
+    <script type="module" src="./dist/notes.start.js"></script>
   </body>
 </html>

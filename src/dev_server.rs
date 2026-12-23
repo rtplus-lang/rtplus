@@ -10,6 +10,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use crate::codegen::js_bridge::start_script;
 use crate::codegen::wasm_binary::CompileOptions;
 use crate::project::ProxyRule;
 
@@ -94,6 +95,8 @@ fn rebuild(entry: &Path, out_dir: &Path) {
             let _ = fs::create_dir_all(out_dir);
             let _ = fs::write(out_dir.join(format!("{}.wasm", stem)), &out.wasm_bytes);
             let _ = fs::write(out_dir.join(format!("{}.mjs", stem)), &out.js_bridge);
+            let start = start_script(stem, &format!("{}.wasm", stem), out.start_fn);
+            let _ = fs::write(out_dir.join(format!("{}.start.js", stem)), start);
             if let Some(sm) = &out.source_map {
                 let _ = fs::write(out_dir.join(format!("{}.wasm.map", stem)), sm);
             }
@@ -156,11 +159,13 @@ fn watch_snapshot(root: &Path, out_dir: &Path, entry: &Path, outside: &[PathBuf]
             snap.insert(p.clone(), (meta.modified().ok(), meta.len()));
         }
     }
-    // El puente generado no es una edición, aunque la salida sea la propia carpeta servida.
-    if let Some(stem) = entry.file_stem() {
-        let bridge = out_dir.join(stem).with_extension("mjs");
-        let bridge = fs::canonicalize(&bridge).unwrap_or(bridge);
-        snap.retain(|p, _| p.file_name() != bridge.file_name() || fs::canonicalize(p).ok().as_ref() != Some(&bridge));
+    // Lo generado no es una edición, aunque la salida sea la propia carpeta servida.
+    if let Some(stem) = entry.file_stem().and_then(|s| s.to_str()) {
+        for ext in ["mjs", "start.js", "wasm.map"] {
+            let made = out_dir.join(format!("{}.{}", stem, ext));
+            let made = fs::canonicalize(&made).unwrap_or(made);
+            snap.retain(|p, _| p.file_name() != made.file_name() || fs::canonicalize(p).ok().as_ref() != Some(&made));
+        }
     }
     snap
 }

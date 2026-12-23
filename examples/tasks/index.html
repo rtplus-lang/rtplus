@@ -46,10 +46,6 @@
       <ul id="task-list"></ul>
       <button id="btn-add" type="button">Agregar tarea desde WASM</button>
     </main>
-    <script type="module">
-      import { loadRtModule } from "./dist/tasks.mjs";
-      const mod = await loadRtModule("./dist/tasks.wasm");
-      mod.exports.init();
-    </script>
+    <script type="module" src="./dist/tasks.start.js"></script>
   </body>
 </html>
