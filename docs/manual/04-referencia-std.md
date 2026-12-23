@@ -294,6 +294,7 @@ test "sumar y reiniciar" {
 Cuando falla `update` o `view`, ese mensaje se descarta: la pantalla y el modelo se quedan como estaban y la aplicación sigue respondiendo. El campo que se estaba editando vuelve a mostrar lo que guarda el modelo. El error aparece en la consola y llega a [`std/report`](07-aplicaciones-de-gestion.md#stdreport), que sirve para avisar a la persona.
 
 - Si el navegador rechaza un dibujo a medias, por ejemplo por un nombre de atributo no válido, RT+ vacía `selector` y dibuja otra vez el último modelo que se mostró bien. Se pierden el foco y el desplazamiento. No pongas otro contenido dentro de `selector`.
+- Si la aplicación [se queda sin memoria](06-problemas-y-limites.md#memoria), RT+ la limpia antes de rehacer la pantalla y la aplicación sigue respondiendo.
 - `effect` se ejecuta después de dibujar: si falla, el cambio ya está hecho y se conserva.
 - Si `update` cambia una lista del modelo con `push` o `set_at`, ese cambio no se puede deshacer. Por eso debe devolver un modelo nuevo.
 - Si falla el primer dibujo, no hay nada anterior que mostrar y la página queda vacía. Prueba la vista con el modelo inicial en un `test`.
@@ -310,7 +311,7 @@ Hay dos formas de señalar un elemento. Algunas funciones reciben su **`id`**, s
 | `dom_set_text(id: str, text: str)` | Cambia el texto |
 | `dom_set_int(id: str, val: int)` | Muestra un entero |
 | `dom_set_float(id: str, val: float)` | Muestra un decimal |
-| `dom_set_html(id: str, html: str)` | Cambia el HTML. No lo uses con texto del usuario |
+| `dom_set_html(id: str, html: str)` | Cambia el HTML sin filtrarlo. No lo uses con texto del usuario. [Necesita permiso](05-comandos.md#seguridad) |
 | `dom_add_class(id: str, cls: str)` | Añade una clase |
 | `dom_remove_class(id: str, cls: str)` | Quita una clase |
 | `dom_on_click(id: str, handler: str)` | Al hacer clic, llama a la función exportada con ese nombre |
@@ -319,7 +320,7 @@ Hay dos formas de señalar un elemento. Algunas funciones reciben su **`id`**, s
 | Con identificador numérico | Efecto |
 |---|---|
 | `dom_query(selector: str) -> int` | Busca con un selector CSS |
-| `dom_create(tag: str) -> int` | Crea un elemento |
+| `dom_create(tag: str) -> int` | Crea un elemento. `script` y `base` no se crean: en su lugar queda un `template` vacío a la vista |
 | `dom_create_in(parent: int, tag: str) -> int` | Igual, para añadirlo dentro de `parent`. Necesario para dibujar SVG |
 | `dom_append(parent: int, child: int)` | Lo añade al final |
 | `dom_insert_before(parent: int, child: int, ref_child: int)` | Lo inserta antes de otro |
@@ -341,7 +342,7 @@ Las funciones `cmd_*` agrupan varios cambios y los aplican juntos. No necesitan 
 
 | Función | Efecto |
 |---|---|
-| `cmd_set_text(h, texto)`, `cmd_set_int(h, n)`, `cmd_set_html(h, html)` | Cambian el contenido |
+| `cmd_set_text(h, texto)`, `cmd_set_int(h, n)`, `cmd_set_html(h, html)` | Cambian el contenido. `cmd_set_html` no filtra el HTML y [necesita permiso](05-comandos.md#seguridad) |
 | `cmd_add_class(h, clase)`, `cmd_remove_class(h, clase)` | Cambian las clases |
 | `cmd_set_attr(h, nombre, valor)`, `cmd_remove_attr(h, nombre)` | Cambian los atributos. No pone los que ejecutan código, como `onclick` o un enlace `javascript:` |
 | `cmd_set_prop_value(h, valor)` | Cambia el valor de un campo |

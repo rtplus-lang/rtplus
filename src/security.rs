@@ -1,0 +1,174 @@
+//! Permisos de `rt.toml` y cabeceras de seguridad de `rtplus dev`.
+
+use crate::codegen::wasm_binary::CompileOptions;
+use crate::diagnostic::Diagnostics;
+use crate::sema::{Permission, TypedModule};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CspMode {
+    /// El navegador bloquea lo que no cumple la política.
+    Strict,
+    /// Solo lo anota en su consola. Es lo que ocurre si `rt.toml` no dice nada.
+    #[default]
+    Report,
+    Off,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SecurityConfig {
+    pub allow_html: bool,
+    pub allow_memory: bool,
+    pub csp: CspMode,
+    /// Orígenes que el proyecto añade a la política, por directiva.
+    pub csp_add: Vec<(String, Vec<String>)>,
+}
+
+/// Política de partida: todo desde el propio sitio y nada de código escrito en la página.
+const BASE_POLICY: &[(&str, &str)] = &[
+    ("default-src", "'none'"),
+    ("script-src", "'self' 'wasm-unsafe-eval'"),
+    ("style-src", "'self'"),
+    ("img-src", "'self' data: blob:"),
+    ("font-src", "'self'"),
+    ("media-src", "'self' blob:"),
+    ("connect-src", "'self'"),
+    ("manifest-src", "'self'"),
+    ("base-uri", "'self'"),
+    ("form-action", "'self'"),
+    ("frame-ancestors", "'none'"),
+    ("require-trusted-types-for", "'script'"),
+    ("trusted-types", "'none'"),
+];
+
+impl SecurityConfig {
+    /// Lee una clave de la sección `[security]`. `value` ya no lleva comillas si las tenía.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        match key {
+            "allow" => {
+                let list = value
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("allow debe ser una lista, como [\"html\"]")?;
+                for item in list.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+                    match item {
+                        "\"html\"" => self.allow_html = true,
+                        "\"memory\"" => self.allow_memory = true,
+                        _ => return Err(format!("permiso desconocido {}: usa \"html\" o \"memory\"", item)),
+                    }
+                }
+            }
+            "csp" => {
+                self.csp = match value {
+                    "strict" => CspMode::Strict,
+                    "report" => CspMode::Report,
+                    "off" => CspMode::Off,
+                    _ => return Err(format!("csp desconocida '{}': usa \"strict\", \"report\" o \"off\"", value)),
+                }
+            }
+            "csp_add" => {
+                if value.chars().any(|c| c.is_control() || c == ',') || !value.is_ascii() {
+                    return Err("csp_add solo admite directivas separadas por ';'".to_string());
+                }
+                for part in value.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+                    let mut words = part.split_whitespace().map(str::to_string);
+                    let name = words.next().unwrap_or_default();
+                    let sources: Vec<String> = words.collect();
+                    if sources.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+                        return Err(format!("directiva inválida '{}' en csp_add: escribe \"connect-src https://api.ejemplo.com\"", part));
+                    }
+                    self.csp_add.push((name, sources));
+                }
+            }
+            _ => return Err(format!("clave desconocida '{}' en [security]", key)),
+        }
+        Ok(())
+    }
+
+    /// Valor de `Content-Security-Policy`.
+    pub fn policy(&self) -> String {
+        let mut out: Vec<(&str, Vec<&str>)> = BASE_POLICY
+            .iter()
+            // Con permiso para insertar HTML, Trusted Types lo impediría.
+            .filter(|(name, _)| !(self.allow_html && name.contains("trusted-types")))
+            // El navegador no la tiene en cuenta si la política solo avisa.
+            .filter(|(name, _)| self.csp == CspMode::Strict || *name != "frame-ancestors")
+            .map(|(name, sources)| (*name, sources.split(' ').collect()))
+            .collect();
+        for (name, sources) in &self.csp_add {
+            let at = out.iter().position(|(n, _)| n == name).unwrap_or_else(|| {
+                out.push((name, Vec::new()));
+                out.len() - 1
+            });
+            let list = &mut out[at].1;
+            list.retain(|s| *s != "'none'");
+            for s in sources {
+                if !list.contains(&s.as_str()) {
+                    list.push(s);
+                }
+            }
+        }
+        out.iter().map(|(name, sources)| format!("{} {}", name, sources.join(" "))).collect::<Vec<_>>().join("; ")
+    }
+
+    /// Cabeceras de las páginas que sirve `rtplus dev`, cada una con su fin de línea.
+    pub fn headers(&self) -> String {
+        let mut out = String::from(
+            "X-Content-Type-Options: nosniff\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nCross-Origin-Opener-Policy: same-origin-allow-popups\r\n",
+        );
+        let name = match self.csp {
+            CspMode::Strict => "Content-Security-Policy",
+            CspMode::Report => "Content-Security-Policy-Report-Only",
+            CspMode::Off => return out,
+        };
+        out.push_str(&format!("{}: {}\r\n", name, self.policy()));
+        out
+    }
+}
+
+/// Da un error por cada función que necesita un permiso que el proyecto no ha dado.
+pub fn check_permissions(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnostics) {
+    for used in &module.restricted {
+        let (allowed, why, instead) = match used.permission {
+            Permission::Html => (
+                options.allow_html,
+                "inserta HTML sin filtrar",
+                "usa `dom_set_text`, `cmd_set_text` o `std/ui`, que muestran el texto tal cual",
+            ),
+            Permission::Memory => (
+                options.allow_memory,
+                "accede a la memoria sin comprobaciones",
+                "usa listas, que comprueban cada índice",
+            ),
+        };
+        let key = if used.permission == Permission::Html { "html" } else { "memory" };
+        if !allowed {
+            diags.error_with_hint(
+                format!("'{}' {} y necesita permiso", used.name, why),
+                used.span,
+                format!("{}; si de verdad la necesitas, pon en rt.toml, dentro de [security]: allow = [\"{}\"]", instead, key),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_merges_extra_sources() {
+        let mut cfg = SecurityConfig { csp: CspMode::Strict, ..Default::default() };
+        assert!(cfg.policy().contains("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "));
+        assert!(cfg.policy().ends_with("trusted-types 'none'"));
+        cfg.set("csp_add", "connect-src https://a.com 'self'; frame-src https://b.com; trusted-types x").unwrap();
+        let policy = cfg.policy();
+        assert!(policy.contains("connect-src 'self' https://a.com;"), "{}", policy);
+        assert!(policy.ends_with("trusted-types x; frame-src https://b.com"), "{}", policy);
+        cfg.set("allow", "[\"html\"]").unwrap();
+        assert!(!cfg.policy().contains("require-trusted-types-for"));
+        for bad in ["connect-src", "x\r\nSet-Cookie: a", "a b, c", "Script-Src x"] {
+            assert!(cfg.set("csp_add", bad).is_err(), "{}", bad);
+        }
+        assert!(cfg.set("allow", "[\"todo\"]").is_err() && cfg.set("alow", "[]").is_err());
+    }
+}

@@ -753,7 +753,7 @@ fn ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> Mounte
 
 const STD_APP_SRC: &str = r#"
 import "std/ui"
-import rt.app_try(draw: fn(), undo: fn())
+import rt.app_try(draw: fn(), undo: fn(), again: fn())
 
 // Estado del runtime: listas de un elemento usadas como celdas mutables.
 // Es la única mutación; `update` y `view` del usuario pueden ser puras.
@@ -773,6 +773,7 @@ fn app_draw<M, G>(rt_app: AppRt<M, G>, model: M, send: fn(G)) {
     app_try(
         || { set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, rt_app.mounted[0], tree))) },
         || { app_restore<M, G>(rt_app, send) },
+        || { app_redraw<M, G>(rt_app, send) },
     )
 }
 
@@ -780,6 +781,14 @@ fn app_clear(root: int) {
     cmd_begin()
     cmd_clear(root)
     cmd_flush()
+}
+
+// Dibuja desde cero el último modelo bueno. Se usa si faltó memoria hasta para `app_restore`.
+fn app_redraw<M, G>(rt_app: AppRt<M, G>, send: fn(G)) {
+    let none: Option<MountedNode> = None
+    app_clear(rt_app.root)
+    let view = rt_app.view
+    set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, none, view(rt_app.model[0], send))))
 }
 
 // Un dibujo a medias mezcla datos nuevos y viejos: se quita y se vuelve a dibujar el último

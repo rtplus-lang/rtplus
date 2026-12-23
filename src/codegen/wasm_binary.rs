@@ -17,6 +17,10 @@ use crate::sema::{
     TypedMatchCheck, TypedModule, TypedStmt, Type,
 };
 
+/// Valor de `msg_ptr` con el que el puente sabe que el programa llegó a su tope de memoria.
+pub const OOM_MSG: i32 = -2;
+/// Tope de memoria si `rt.toml` no dice otro, en MB.
+pub const DEFAULT_MAX_MEMORY: u32 = 512;
 /// Valor de `msg_ptr` con el que el puente sabe que un entero se ha desbordado.
 const OVERFLOW_MSG: u32 = u32::MAX;
 
@@ -35,6 +39,12 @@ pub struct CompileOptions {
     pub target: Target,
     /// `return_call` en posición de cola (desactivable con `--no-tail-calls`).
     pub tail_calls: bool,
+    /// Tope de memoria en MB, de 16 a 4095. Solo en `wasm`.
+    pub max_memory: u32,
+    /// Permite `dom_set_html` y `cmd_set_html`.
+    pub allow_html: bool,
+    /// Permite `mem_load_*` y `mem_store_*`.
+    pub allow_memory: bool,
 }
 
 impl Default for CompileOptions {
@@ -46,6 +56,9 @@ impl Default for CompileOptions {
             source_map_url: None,
             target: Target::Wasm,
             tail_calls: true,
+            max_memory: DEFAULT_MAX_MEMORY,
+            allow_html: false,
+            allow_memory: false,
         }
     }
 }
@@ -106,6 +119,8 @@ pub fn emit_with_options(
     };
     layout.temp_base = temp_base;
     layout.main_heap_start = main_heap_start;
+    let min_pages = main_heap_start.div_ceil(65536).max(if needs.dual_arena { 2 } else { 1 });
+    let max_pages = (options.max_memory.min(4095) * 16).max(min_pages);
 
     let mut next_global = module.globals.len() as u32;
     if needs.arena {
@@ -293,6 +308,8 @@ pub fn emit_with_options(
                 top: layout.heap_ptr_global.unwrap(),
                 base: gc_global_base,
                 start: main_heap_start as i32,
+                max: max_pages * 65536,
+                trap: layout.trap_import_idx,
             },
             ensure: next_func_idx,
             due: next_func_idx + 1,
@@ -350,11 +367,12 @@ pub fn emit_with_options(
                 layout.temp_ptr_global.unwrap(),
                 layout.arena_mode_global.unwrap(),
                 temp_limit,
+                layout.trap_import_idx,
             ));
         } else if let Some(gc) = layout.gc {
             runtime_bodies.push(gc_linear::body_alloc(gc.layout, gc.ensure));
         } else {
-            runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap()));
+            runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap(), layout.trap_import_idx));
         }
     }
     if needs.memcpy {
@@ -486,7 +504,7 @@ pub fn emit_with_options(
         let nothing = intern_sig(&[], &Type::Void);
         let takes_ptr = intern_sig(&[Type::I32], &Type::Void);
         for (sig, body) in [
-            (takes_ptr, gc_linear::body_ensure()),
+            (takes_ptr, gc_linear::body_ensure(gc.layout)),
             (intern_sig(&[], &Type::I32), gc_linear::body_due(gc.layout)),
             (
                 nothing,
@@ -567,12 +585,11 @@ pub fn emit_with_options(
 
     // 5. Memory Section
     {
-        let total_needed = main_heap_start as usize;
-        let min_pages = total_needed.div_ceil(65536).max(if needs.dual_arena { 2 } else { 1 }) as u32;
         let mut sec = Vec::new();
         write_u32(&mut sec, 1);
-        sec.push(0x00);
+        sec.push(0x01); // mínimo y máximo
         write_u32(&mut sec, min_pages);
+        write_u32(&mut sec, max_pages);
         write_section(&mut out, 5, &sec);
     }
 

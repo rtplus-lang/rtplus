@@ -11,6 +11,7 @@
 //! Un tramo libre de 16 bytes o más guarda en `+8` el siguiente de su lista.
 
 use crate::codegen::leb128::*;
+use crate::codegen::wasm_binary::OOM_MSG;
 
 /// Desde este tamaño, un tramo libre va a la lista de los grandes.
 const BIG_RUN: i32 = 8192;
@@ -33,9 +34,18 @@ pub struct GcLayout {
     pub base: u32,
     /// Inicio del montón, alineado a 8.
     pub start: i32,
+    /// Tope de la memoria, en bytes.
+    pub max: u32,
+    /// Import `__rt_trap`, para avisar de que se llegó al tope.
+    pub trap: Option<u32>,
 }
 
 impl GcLayout {
+    /// Hasta dónde puede crecer el montón. La cuarta parte que falta es para el mapa de bits
+    /// y la pila de la limpieza: sin ella, una memoria llena no se podría limpiar.
+    fn top_limit(self) -> i32 {
+        (self.max / 4 * 3) as i32
+    }
     /// Tramo del que se reserva ahora: `[cur, end)`.
     fn cur(self) -> u32 {
         self.base
@@ -175,6 +185,13 @@ impl Asm {
         self.end().end()
     }
 
+    /// Detiene el programa por falta de memoria. La próxima limpieza será obligatoria.
+    fn out_of_memory(&mut self, g: GcLayout) -> &mut Self {
+        self.num(i32::MIN).gset(g.fresh());
+        self.0.extend(out_of_memory(g.trap));
+        self
+    }
+
     /// Cierra lo que sobra del tramo actual como bloque libre.
     fn seal(&mut self, g: GcLayout) -> &mut Self {
         self.gget(g.cur()).gget(g.end()).lt().if_();
@@ -184,14 +201,24 @@ impl Asm {
     }
 }
 
+/// Instrucciones que avisan al puente, si lo hay, y detienen el programa.
+pub fn out_of_memory(trap: Option<u32>) -> Vec<u8> {
+    let mut a = Asm::default();
+    if let Some(f) = trap {
+        a.num(OOM_MSG).num(0).num(0).call(f);
+    }
+    a.op(0x00);
+    a.0
+}
+
 /// `__rt_mem_ensure(end)`: crece hasta que la memoria llegue a `end`, o se detiene.
-pub fn body_ensure() -> Vec<u8> {
+pub fn body_ensure(g: GcLayout) -> Vec<u8> {
     // local 1 = páginas necesarias
     let mut a = Asm::new(1);
     a.get(0).num(1).sub().num(16).op(0x76).num(1).add().tee(1);
     a.op(0x3F).op(0x00).gt().if_();
     a.get(1).op(0x3F).op(0x00).sub().op(0x40).op(0x00);
-    a.num(-1).op(0x46).if_().op(0x00).end();
+    a.num(-1).op(0x46).if_().out_of_memory(g).end();
     a.end().end();
     a.0
 }
@@ -238,7 +265,7 @@ pub fn body_alloc(g: GcLayout, fn_ensure: u32) -> Vec<u8> {
     a.end();
     // No hay hueco: se amplía el montón.
     a.gget(g.top).tee(p).get(size).add().tee(q);
-    a.get(p).lt().if_().op(0x00).end();
+    a.get(p).lt().get(q).num(g.top_limit()).gt().op(0x72).if_().out_of_memory(g).end();
     a.get(q).call(fn_ensure);
     a.get(q).gset(g.top);
     a.end().end();
@@ -371,7 +398,10 @@ pub fn body_end(g: GcLayout, fn_mark: u32) -> Vec<u8> {
     a.num(0).gset(g.fresh());
     // limit = max(MIN_LIMIT, live * 2): limpiar cuesta según lo vivo, así que se espera
     // a que lo nuevo lo duplique. Con más de 1 GB vivo no se dobla, para no desbordar.
+    // Cerca del tope se limpia antes: cuando lo nuevo ocupe la mitad de lo que queda.
+    a.num(g.top_limit()).get(live).sub().num(0).get(live).num(g.top_limit()).lt().op(0x1B).num(1).op(0x76).set(size);
     a.get(live).get(live).num(1 << 30).lt().op(0x74).set(live);
+    a.get(live).get(size).get(live).get(size).lt().op(0x1B).set(live);
     a.get(live).num(MIN_LIMIT).get(live).num(MIN_LIMIT).gt().op(0x1B).gset(g.limit());
     a.end();
     a.0

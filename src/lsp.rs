@@ -9,6 +9,8 @@ use crate::fmt;
 use crate::lexer;
 use crate::loader;
 use crate::parser;
+use crate::project;
+use crate::security;
 use crate::sema;
 use crate::span::{SourceFile, Span};
 
@@ -133,7 +135,10 @@ fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) 
         .filter(|p| !p.as_os_str().is_empty());
     let (prog, sources) = loader::load_program_from_str(&name, src, base_dir, &mut diags);
     if !diags.has_errors() {
-        let _ = sema::check_with_tests(&prog, true, &mut diags);
+        let (tmod, _) = sema::check_with_tests(&prog, true, &mut diags);
+        // Un `rt.toml` con errores ya lo explican los comandos.
+        let options = path_opt.as_deref().and_then(|p| project::options_for(p).ok()).unwrap_or_default();
+        security::check_permissions(&tmod, &options, &mut diags);
     }
     (prog, sources, diags)
 }

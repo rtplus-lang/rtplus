@@ -279,6 +279,24 @@ pub struct TypedModule {
     pub exports: Vec<TypedExport>,
     pub fn_table: Vec<u32>,
     pub string_pool: StringPool,
+    /// Usos de funciones que necesitan permiso en `rt.toml`.
+    pub restricted: Vec<RestrictedUse>,
+}
+
+/// Permiso que el proyecto da en `[security] allow`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    /// Insertar HTML sin filtrar.
+    Html,
+    /// Leer y escribir direcciones de memoria.
+    Memory,
+}
+
+#[derive(Debug, Clone)]
+pub struct RestrictedUse {
+    pub permission: Permission,
+    pub name: String,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -556,6 +574,7 @@ pub fn check_with_tests(
         fn_table: Vec::new(),
         wrapped_fn_cache: HashMap::new(),
         string_pool: StringPool::new(),
+        restricted: Vec::new(),
         diags,
     };
 
@@ -739,6 +758,7 @@ pub fn check_with_tests(
 
     for e in export_items {
         if let Some(func_idx) = checker.func_sigs.get(&e.target).map(|sig| sig.func_idx) {
+            checker.restrict_import(func_idx, e.span);
             checker.add_export(&e.alias, ExportKind::Func(func_idx), e.span);
         } else if let Some(idx) = checker.globals_map.get(&e.target).map(|g| g.idx) {
             checker.add_export(&e.alias, ExportKind::Global(idx), e.span);
@@ -780,6 +800,7 @@ pub fn check_with_tests(
             exports: checker.exports,
             fn_table: checker.fn_table,
             string_pool: checker.string_pool,
+            restricted: checker.restricted,
         },
         test_entries,
     )
@@ -814,6 +835,7 @@ struct Checker<'a> {
     fn_table: Vec<u32>,
     wrapped_fn_cache: HashMap<u32, u32>,
     string_pool: StringPool,
+    restricted: Vec<RestrictedUse>,
     diags: &'a mut Diagnostics,
 }
 
@@ -1782,6 +1804,25 @@ impl<'a> Checker<'a> {
             next_tys.extend_from_slice(rest);
             self.is_exhaustive(&matching, &next_tys)
         })
+    }
+
+    /// Anota el uso de una función que necesita permiso.
+    fn restrict(&mut self, permission: Permission, name: &str, span: Span) {
+        // Una función genérica se comprueba una vez por cada tipo con que se usa.
+        if span.file_id != BUILTIN_FILE && !self.restricted.iter().any(|r| r.span == span && r.name == name) {
+            self.restricted.push(RestrictedUse { permission, name: name.to_string(), span });
+        }
+    }
+
+    /// Lo mismo, si la función es un import del puente que inserta HTML.
+    fn restrict_import(&mut self, func_idx: u32, span: Span) {
+        let html = self
+            .imports
+            .get(func_idx as usize)
+            .is_some_and(|i| i.module == "rt" && i.field == "dom_set_html");
+        if html {
+            self.restrict(Permission::Html, "dom_set_html", span);
+        }
     }
 
     fn intern_named_fn_wrapper(&mut self, sig: &FuncSig) -> u32 {
@@ -2967,6 +3008,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         span,
                     }
                 } else if let Some(sig) = self.checker.func_sigs.get(name).cloned() {
+                    self.checker.restrict_import(sig.func_idx, span);
                     let table_idx = self.checker.intern_named_fn_wrapper(&sig);
                     TypedExpr {
                         kind: TypedExprKind::ClosureNew {
@@ -3106,6 +3148,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                                 span,
                             };
                         } else if let Some(sig) = self.checker.func_sigs.get(&mangled).cloned() {
+                            self.checker.restrict_import(sig.func_idx, span);
                             let table_idx = self.checker.intern_named_fn_wrapper(&sig);
                             return TypedExpr {
                                 kind: TypedExprKind::ClosureNew {
@@ -3556,6 +3599,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 }
             }
             if let Some(sig) = self.checker.func_sigs.get(&name).cloned() {
+                self.checker.restrict_import(sig.func_idx, span);
                 return self.finish_direct_call(&name, sig, args, span);
             }
 
@@ -3785,6 +3829,13 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         args: &[Expr],
         span: Span,
     ) -> TypedExpr {
+        match intr {
+            Intrinsic::CmdSetHtml => self.checker.restrict(Permission::Html, name, span),
+            Intrinsic::MemLoadI32 | Intrinsic::MemStoreI32 | Intrinsic::MemLoadU8 | Intrinsic::MemStoreU8 => {
+                self.checker.restrict(Permission::Memory, name, span);
+            }
+            _ => {}
+        }
         match intr {
             Intrinsic::ListLen => {
                 if args.len() != 1 {

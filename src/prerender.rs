@@ -28,7 +28,7 @@ impl Default for PrerenderOptions {
 pub fn prerender_file(path: &Path, opts: &PrerenderOptions) -> Result<String, String> {
     let compile_opts = CompileOptions {
         target: opts.target,
-        ..CompileOptions::default()
+        ..crate::project::options_for(path)?
     };
     let compiled = compile_file_with_options(path, &compile_opts)?;
 

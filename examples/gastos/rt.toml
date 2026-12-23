@@ -8,3 +8,7 @@ entry = "gastos.rt"
 out_dir = "dist"
 port = 8080
 release = false
+
+[security]
+# El navegador bloquea lo que no venga de este sitio.
+csp = "strict"

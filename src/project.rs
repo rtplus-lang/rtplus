@@ -14,6 +14,7 @@ use crate::lexer::{self, TokenKind};
 use crate::loader;
 use crate::opt;
 use crate::sema;
+use crate::security::{self, SecurityConfig};
 
 /// Rutas que `rtplus dev` reenvía a otro servidor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +62,9 @@ pub struct ProjectConfig {
     pub port: u16,
     pub release: bool,
     pub proxy: Vec<ProxyRule>,
+    /// Tope de memoria del programa, en MB.
+    pub max_memory: u32,
+    pub security: SecurityConfig,
 }
 
 impl Default for ProjectConfig {
@@ -74,6 +78,8 @@ impl Default for ProjectConfig {
             port: 8080,
             release: false,
             proxy: Vec::new(),
+            max_memory: wasm_binary::DEFAULT_MAX_MEMORY,
+            security: SecurityConfig::default(),
         }
     }
 }
@@ -187,6 +193,14 @@ impl ProjectConfig {
                         .parse::<u16>()
                         .map_err(|_| format!("rt.toml:{}: puerto inválido '{}'", idx + 1, val))?;
                 }
+                ("build", "max_memory") => {
+                    cfg.max_memory = unquoted
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|mb| (16..=4095).contains(mb))
+                        .ok_or_else(|| at_line(format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", val)))?;
+                }
+                ("security", _) => cfg.security.set(key, unquoted).map_err(at_line)?,
                 ("build", "release") => {
                     cfg.release = match unquoted {
                         "true" => true,
@@ -204,6 +218,16 @@ impl ProjectConfig {
             }
         }
         Ok(cfg)
+    }
+
+    /// Lo que `rt.toml` decide sobre el programa. `release` lo aplica solo `build`.
+    pub fn compile_options(&self) -> CompileOptions {
+        CompileOptions {
+            max_memory: self.max_memory,
+            allow_html: self.security.allow_html,
+            allow_memory: self.security.allow_memory,
+            ..CompileOptions::default()
+        }
     }
 
     pub fn load(dir: &Path) -> Result<Option<(Self, PathBuf)>, String> {
@@ -230,6 +254,11 @@ impl ProjectConfig {
         let root = if cwd.as_ref() == Some(&root) { PathBuf::new() } else { root };
         Ok(Self::load(&root)?.map(|(cfg, _)| (cfg, root)))
     }
+}
+
+/// Opciones de compilación que da el `rt.toml` del proyecto de `entry`, o las normales.
+pub fn options_for(entry: &Path) -> Result<CompileOptions, String> {
+    Ok(ProjectConfig::for_entry(entry)?.map(|(c, _)| c).unwrap_or_default().compile_options())
 }
 
 /// Raíz del proyecto (directorio con `rt.toml`) más cercana que contiene `entry`.
@@ -283,7 +312,7 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
         "src/lib.rt"
     };
     let toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\nport = 8080\nrelease = false\n",
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\nport = 8080\nrelease = false\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
         name.replace('\\', "\\\\").replace('"', "\\\""),
         template,
         entry
@@ -521,7 +550,7 @@ const simple = (ok, err) => (r) => r.status >= 200 && r.status < 300
   ? instance.exports.__rt_invoke_str(ok, writeStr(r.body))
   : instance.exports.__rt_invoke_i32(err, r.status);
 const fake = {
-  __rt_trap(msg, line, col) { throw new Error(`${msg === -1 ? "un entero se sale del rango" : readStr(msg) || "trap"} (línea ${line}:${col})`); },
+  __rt_trap(msg, line, col) { throw new Error(`${msg === -2 ? "sin memoria: se llegó al tope de max_memory" : msg === -1 ? "un entero se sale del rango" : readStr(msg) || "trap"} (línea ${line}:${col})`); },
   http_get(url, ok, err) { request("GET", readStr(url), "", simple(ok, err)); },
   http_request(m, url, _h, body, ok, err) { request(readStr(m), readStr(url), readStr(body), simple(ok, err)); },
   http_exchange(m, url, _h, body, cb) {
@@ -587,6 +616,8 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
         return Err(diags.render_all_files(&sources));
     }
     let (mut tmod, tests) = sema::check_with_tests(&prog, true, &mut diags);
+    let base = options_for(file)?;
+    security::check_permissions(&tmod, &base, &mut diags);
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }
@@ -603,7 +634,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     opt::optimize_module(&mut tmod, true);
     let compile_opts = CompileOptions {
         target: opts.target,
-        ..CompileOptions::default()
+        ..base
     };
     let wasm_bytes = match opts.target {
         Target::Wasm => wasm_binary::emit_with_options(&tmod, &compile_opts).0,
