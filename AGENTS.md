@@ -77,7 +77,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (70 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (71 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -179,7 +179,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 69 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 71 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

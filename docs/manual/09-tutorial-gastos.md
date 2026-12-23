@@ -28,11 +28,7 @@ Sustituye `index.html`. Las direcciones empiezan por `/` para que también funci
 </head>
 <body>
   <div id="app"></div>
-  <script type="module">
-    import { loadRtModule } from "/dist/gastos.mjs";
-    const { exports: app } = await loadRtModule("/dist/gastos.wasm");
-    app.init();
-  </script>
+  <script type="module" src="/dist/gastos.start.js"></script>
 </body>
 </html>
 ```
