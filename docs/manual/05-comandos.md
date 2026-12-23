@@ -177,7 +177,7 @@ const saludo = m.readStr(m.exports.saludar(m.writeStr("Ana")));
 
 Llama siempre a tus funciones con `m.exports`. Lo que devuelven, y lo que crea `writeStr`, se conserva hasta recargar la página. Si haces muchas llamadas, guarda y reutiliza los textos que se repiten.
 
-No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
+No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. En un programa sin eventos no lo libera, pero desde que usas `m.instance` tampoco libera nada más. Si lees una lista directamente de la memoria, vuelve a leer dónde están sus datos después de cada llamada: pueden haber cambiado de sitio. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
 
 ## `rtplus error`
 
@@ -197,7 +197,7 @@ rtplus error 4F2-A91C3F:9/3
 pedidos.rt:12:5: el índice 9 está fuera de la lista, que tiene 3 elementos
 ```
 
-Las seis cifras del medio identifican la compilación. `build` guarda sus errores en `dist-privado/<nombre>.A91C3F.errores.txt`.
+Copia el código entero, con lo que lleve detrás de `:`. Las seis cifras del medio identifican la compilación. `build` guarda sus errores en `dist-privado/<nombre>.A91C3F.errores.txt`.
 
 - **Guarda ese archivo cada vez que publiques.** Sin él, los códigos de esa versión no se pueden leer. Para recuperarlo, compila el mismo código con la misma versión de RT+.
 - Si lo tienes en otra carpeta, indícala con `--dir`.

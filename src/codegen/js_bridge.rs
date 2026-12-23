@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
-use crate::codegen::stops::REASONS;
 use crate::codegen::runtime_wasm::RuntimeNeeds;
-use crate::codegen::wasm_binary::{CompileOptions, Target};
+use crate::codegen::sourcemap::encode_vlq;
+use crate::codegen::stops::{Sites, REASONS};
+use crate::codegen::wasm_binary::{CompileOptions, FuncCalls, Target};
 use crate::opt;
-use crate::sema::{ExportKind, TypedModule};
+use crate::sema::{self, ExportKind, TypedModule};
 
 /// Limpieza de memoria. Se hace en una microtarea, cuando no queda ninguna función WASM
 /// a medias. Solo se activa con `loadRtModule`, que pasa `gc`.
@@ -14,7 +15,7 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
   const forget = (e) => { if (e) for (const k of CBS) if (e[k]) e[k] = null; };
   let queued = false;
   if (gc) getInstance = () => {
-    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect(); }); }
+    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect?.(); }); }
     return live();
   };
 "#;
@@ -39,7 +40,7 @@ const TRAP_BRIDGE: &str = r#"    __rt_trap(msgPtr, line, at) {
         const n = new DataView(mem().buffer).getUint32(noted[1], true);
         why = `el índice ${noted[0]} está fuera de la lista, que ${n ? `tiene ${n} elemento${n === 1 ? "" : "s"}` : "está vacía"}`;
       }
-      const place = line ? `${FILES[at >>> 16] ?? "?"}:${line}:${at & 65535}` : "";
+      @WHERE@const place = line ? `${FILES[at >>> 16] ?? "?"}:${line}@COL@` : "";
       const err = Object.assign(new Error(halted(why, place)), { rtWhy: why, rtAt: place, rtMemory: memory, rtLine: line, rtCol: at & 65535, rtFile: at >>> 16 });
       con?.error(err.message);
       throw err;
@@ -53,7 +54,8 @@ const CODE_BRIDGE: &str = r#"    __rt_trap(kind, id, at) {
       const memory = kind === -2;
       if (memory) getInstance(); // Deja pedida la limpieza, aunque el programa no haya llamado a nada más.
       const more = kind === -3 && noted ? `:${noted[0]}/${new DataView(mem().buffer).getUint32(noted[1], true)}` : "";
-      const why = memory ? "sin memoria" : `código ${id.toString(16).toUpperCase()}-@BUILD@${more}`;
+      const spot = memory ? @SPOT@ : "";
+      const why = memory ? `sin memoria${spot && `, ${spot}:M@MAX@`}` : `código ${id.toString(16).toUpperCase()}-@BUILD@${more}`;
       const err = Object.assign(new Error(halted(why)), { rtWhy: why, rtAt: "", rtMemory: memory });
       con?.error(err.message);
       throw err;
@@ -62,9 +64,124 @@ const CODE_BRIDGE: &str = r#"    __rt_trap(kind, id, at) {
 /// Lugar de `CODE_BRIDGE` donde va `ErrorCodes::build`, que depende del `.wasm` ya terminado.
 pub const BUILD_MARK: &str = "@BUILD@";
 
+/// Dice en qué línea del programa estaba cada función de una pila de llamadas. Los navegadores
+/// dan el número de la función y, salvo Safari, la posición dentro del `.wasm`: `CALLS` (la escribe
+/// `call_table`) los convierte en archivo y línea. Se lee solo si hay un error.
+/// `\x40` es la arroba, que aquí no puede aparecer escrita: es la marca de `hold`.
+const PLACES_BRIDGE: &str = r#"let callTable;
+const readCalls = () => {
+  const table = new Map();
+  let i = 0, func = 0, at = 0, @STATE@;
+  const next = () => {
+    let v = 0, s = 0, d;
+    do { d = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(CALLS[i++]); v |= (d & 31) << s; s += 5; } while (d & 32);
+    return v & 1 ? -(v >>> 1) : v >>> 1;
+  };
+  while (i < CALLS.length) {
+    const f = next();
+    func += f >> 1;
+@DECODE@    table.set(func, own);
+  }
+  return table;
+};
+// Funciones del programa que hay en la pila de un error, de la última llamada a la primera.
+const framesOf = (err) => {
+  const out = [];
+  let from;
+  for (const [, url, id, pos] of String(err?.stack ?? "").matchAll(/([^\s(\x40]*)wasm-function\[([^\]]+)\](?::0x([\da-f]+))?/g)) {
+    // En la pila puede haber otro módulo, con otros números.
+    if (url !== (from ??= url)) continue;
+    callTable ??= readCalls();
+@SHORT@    const f = callTable.get(Number(id)) @BY_NAME@;
+    if (!f) continue;
+    let { file, line } = f;
+    for (const [at, inFile, inLine] of pos ? f.calls : []) if (at <= parseInt(pos, 16)) { file = inFile; line = inLine; }
+    out.push({ f, file, line });
+  }
+  return out;
+};
+// `go` con sitio en los errores para más llamadas que las diez de Chrome.
+const canFrames = Error.stackTraceLimit < 100 && Reflect.set(Error, "stackTraceLimit", Error.stackTraceLimit);
+const withFrames = (go) => {
+  const was = Error.stackTraceLimit;
+  if (!canFrames || was >= 100) return go();
+  Error.stackTraceLimit = 100;
+  try { return go(); } finally { Error.stackTraceLimit = was; }
+};
+// Línea del programa que se está ejecutando, si se sabe.
+const whereNow = () => withFrames(() => framesOf(new Error())).find((o) => !o.f.std);
+const placeOf = (o) => (o ? @PLACE_OF@ : "");
+"#;
+
+/// Lo que cambia en `PLACES_BRIDGE` entre depuración y la versión para publicar, donde `CALLS` no
+/// tiene archivos ni líneas: cada función y cada llamada es un número de `Sites`, y van seguidos.
+const PLACES_PARTS: &[(&str, &str, &str)] = &[
+    ("@STATE@", "file = 0, line = 0, names = NAMES.values()", "id = FIRST"),
+    (
+        "@DECODE@",
+        r#"    file += next(); line += next();
+    const own = { name: f & 1 ? names.next().value : null, std: FILES[file]?.startsWith("std/"), file, line, calls: [] };
+    for (let n = next(); n > 0; n--) {
+      const d = next();
+      at += d >> 1;
+      if (d & 1) file += next();
+      own.calls.push([at, file, line += next()]);
+    }
+"#,
+        r#"    let n = next();
+    const own = { name: f & 1 ? hex(id) : null, std: n & 1, line: id++, calls: [] };
+    for (n >>= 1; n > 0; n--) own.calls.push([at += next(), 0, id++]);
+"#,
+    ),
+    (
+        "@SHORT@",
+        r#"    // Safari puede dar el nombre en vez del número.
+    const short = id.replace(/^m\d+__(?=.)/, "").replace(/(?<=.)__.*$/, "");
+"#,
+        "",
+    ),
+    ("@BY_NAME@", " ?? [...callTable.values()].find((o) => o.name && o.name === short)", ""),
+    ("@PLACE_OF@", "`${FILES[o.file] ?? \"?\"}:${o.line}`", "`código ${hex(o.line)}-@BUILD@`"),
+];
+
 /// Demasiadas llamadas anidadas: el error lo crea el navegador, sin decir qué función fue.
-/// `\x40` es la arroba de Firefox y Safari. `explain` lo reescribe y `guard` lo aplica a todo lo que llama JavaScript.
+/// `explain` lo reescribe y `guard` lo aplica a todo lo que llama JavaScript. Se nombra la función
+/// del programa que se repite, aunque la última sea de `std`, y la línea desde la que se llamó.
 const DEEP_BRIDGE: &str = r#"export function explain(err, con) {
+  if (err?.rtWhy || !/call stack|too much recursion/i.test(err?.message)) return err;
+  const all = framesOf(err), own = all.filter((o) => !o.f.std);
+  const again = own.filter((o, i) => own.some((p, j) => j > i && p.f === o.f));
+  const last = again.find((o) => o.f.name) ?? again[0] ?? all.find((o) => o.f.name != null) ?? own[0];
+  const from = own[own.indexOf(last) + 1] ?? last, name = last?.f.name;
+  @WHY@
+  // La consola muestra `stack`, que el navegador escribió con su propio mensaje.
+  Object.assign(err, { stack: String(err.stack ?? "").replace(err.message, halted(why, place)), message: halted(why, place), rtWhy: why, rtAt: place@AT@ });
+  con?.error(err.message);
+  return err;
+}
+const guard = (exports, con) => Object.fromEntries(Object.entries(exports).map(([k, f]) =>
+  [k, typeof f === "function" ? (...a) => { try { return withFrames(() => f(...a)); } catch (e) { throw explain(e, con); } } : f]));
+"#;
+
+/// Lo que cambia en `DEEP_BRIDGE`, igual que en `PLACES_PARTS`.
+const DEEP_PARTS: &[(&str, &str, &str)] = &[
+    (
+        "@WHY@",
+        r#"const place = placeOf(from), who = name ? `; la última, a '${name}'` : name === "" ? "; la última, a una función anónima" : "";
+  const why = `demasiadas llamadas anidadas${who}. Revisa que ninguna función se llame a sí misma sin parar`;"#,
+        r#"const place = "", code = placeOf(from);
+  const why = `demasiadas llamadas anidadas${code && `, ${code}:R${name ?? ""}`}`;"#,
+    ),
+    ("@AT@", ", rtLine: from?.line, rtCol: 0, rtFile: from?.file", ""),
+];
+
+/// Elige en `src` la parte de depuración o la de la versión para publicar.
+fn choose(src: &str, parts: &[(&str, &str, &str)], coded: bool) -> String {
+    parts.iter().fold(src.to_string(), |s, (mark, debug, release)| s.replace(mark, if coded { release } else { debug }))
+}
+
+/// Lo mismo para `wasm-gc`, que no tiene `CALLS`.
+const DEEP_GC_BRIDGE: &str = r#"export function explain(err, con) {
   if (err?.rtWhy || !/call stack|too much recursion/i.test(err?.message)) return err;
   const f = /(?:at (?:[^\s(]*\.)?|^)([^\s.(\x40]+)(?: \(|\x40)\S*wasm-function/m.exec(err.stack ?? "")?.[1].replace(/^m\d+__(?=.)/, "").replace(/(?<=.)__.*$/, "");
   const why = `demasiadas llamadas anidadas${f && !f.startsWith("_") ? `; la última, a '${f}'` : ""}. Revisa que ninguna función se llame a sí misma sin parar`;
@@ -77,8 +194,93 @@ const guard = (exports, con) => Object.fromEntries(Object.entries(exports).map((
   [k, typeof f === "function" ? (...a) => { try { return f(...a); } catch (e) { throw explain(e, con); } } : f]));
 "#;
 
-/// ¿Hay alguna función que pueda acabar llamándose a sí misma?
-fn has_recursion(module: &TypedModule) -> bool {
+/// `CALLS` y `NAMES`. Por cada función: número y si tiene nombre, archivo, línea donde está
+/// escrita y sus llamadas (posición y si cambia de archivo, archivo, línea). Todo como diferencia con lo anterior,
+/// en el formato de los source maps. Solo llevan nombre las que pueden llamarse a sí mismas;
+/// de `std` solo van esas. Con `only_deep` no hace falta ninguna más.
+///
+/// Con `coded` van a `sites` los archivos, las líneas y los nombres, porque el `.mjs` se publica. Por cada
+/// función quedan su número y si puede llamarse a sí misma, cuántas llamadas tiene y si es de `std`, y
+/// la posición de cada una. `FIRST` es el número en `sites` de la primera función.
+fn call_table(module: &TypedModule, calls: &[FuncCalls], recursive: &[bool], only_deep: bool, coded: Option<&mut Sites>) -> String {
+    let mut out = String::new();
+    let mut names = Vec::new();
+    let mut coded = coded;
+    let first = coded.as_ref().map_or(0, |s| s.next_call());
+    let (mut func, mut file, mut line, mut at) = (0i64, 0i64, 0i64, 0i64);
+    for c in calls {
+        let f = &module.funcs[c.func];
+        let deep = recursive[c.func];
+        let lambda = f.name.starts_with("__rt_lambda_");
+        if f.span.line == 0 || (f.name.starts_with("__rt_") && !lambda && !f.name.starts_with("__rt_test_"))
+            || (!deep && (only_deep || c.places.is_empty()))
+        {
+            continue;
+        }
+        let name = if lambda { "" } else { sema::display_name(&f.name) };
+        let mut put = |last: &mut i64, now: i64, flag: Option<bool>| {
+            let d = now - *last;
+            encode_vlq(flag.map_or(d, |f| d * 2 + i64::from(f)), &mut out);
+            *last = now;
+        };
+        put(&mut func, i64::from(c.index), Some(deep));
+        if let Some(sites) = &mut coded {
+            sites.add_call(f.span.file_id, f.span.line, name);
+            let std = module.files.get(f.span.file_id as usize).is_some_and(|f| f.starts_with("std/"));
+            put(&mut 0, c.places.len() as i64, Some(std));
+            for &(offset, in_file, in_line) in &c.places {
+                sites.add_call(in_file, in_line, "");
+                put(&mut at, i64::from(offset), None);
+            }
+            continue;
+        }
+        if deep {
+            names.push(name);
+        }
+        put(&mut file, i64::from(f.span.file_id), None);
+        put(&mut line, i64::from(f.span.line), None);
+        put(&mut 0, c.places.len() as i64, None);
+        for &(offset, in_file, in_line) in &c.places {
+            let moved = i64::from(in_file) != file;
+            put(&mut at, i64::from(offset), Some(moved));
+            if moved {
+                put(&mut file, i64::from(in_file), None);
+            }
+            put(&mut line, i64::from(in_line), None);
+        }
+    }
+    if coded.is_some() {
+        return format!("const CALLS = \"{out}\", FIRST = {first};\n");
+    }
+    format!("const CALLS = \"{out}\", NAMES = {names:?};\n")
+}
+
+/// Avisa una vez por `id` de que el elemento que se quiere cambiar no está en la página. Espera a que
+/// acabe lo que se está ejecutando, por si el programa lo crea justo después. `rtplus test` y
+/// `rtplus prerender` usan una página simulada (`env.simulated`), donde falta casi todo.
+const MISSING_BRIDGE: &str = r#"  const missing = new Set();
+  const byId = (p) => {
+    const id = doc && readStr(mem(), p), e = doc && doc.getElementById(id);
+    if (e || !doc || env.simulated || missing.has(id)) return e;
+    missing.add(id);
+    const at = @PLACE@;
+    setTimeout(() => {
+      if (doc.getElementById(id)) missing.delete(id);
+      else con?.warn?.(@WARN@);
+    });
+    return e;
+  };
+"#;
+
+/// Lo que cambia en `MISSING_BRIDGE`, igual que en `PLACES_PARTS`.
+const MISSING_PARTS: &[(&str, &str, &str)] = &[(
+    "@WARN@",
+    "`rt+: la página no tiene ningún elemento con id '${id}'; lo que se escribe en él se pierde${at && ` (${at})`}`",
+    "`rt+: ${at ? `${at}:E` : \"falta un elemento\"}`",
+)];
+
+/// Funciones que pueden acabar llamándose a sí mismas.
+fn recursive_funcs(module: &TypedModule) -> Vec<bool> {
     let first = module.imports.len() as u32;
     let calls: Vec<Vec<usize>> = module
         .funcs
@@ -89,19 +291,29 @@ fn has_recursion(module: &TypedModule) -> bool {
             out.iter().filter_map(|i| i.checked_sub(first)).map(|i| i as usize).collect()
         })
         .collect();
-    // Se quitan las funciones que ya no llaman a ninguna pendiente; si queda alguna, hay un ciclo.
-    let mut left = vec![true; calls.len()];
-    loop {
-        let done: Vec<usize> = (0..calls.len())
-            .filter(|&i| left[i] && !calls[i].iter().any(|&c| left.get(c) == Some(&true)))
-            .collect();
-        if done.is_empty() {
-            return left.contains(&true);
-        }
-        for i in done {
-            left[i] = false;
+    let mut callers = vec![Vec::new(); calls.len()];
+    for (i, cs) in calls.iter().enumerate() {
+        for &c in cs.iter().filter(|&&c| c < calls.len()) {
+            callers[c].push(i);
         }
     }
+    // Se quitan las que ya no llaman a ninguna pendiente, y luego las que ninguna pendiente llama:
+    // solo quedan las que están en un ciclo o entre dos.
+    let mut left = vec![true; calls.len()];
+    for links in [&calls, &callers] {
+        loop {
+            let done: Vec<usize> = (0..links.len())
+                .filter(|&i| left[i] && !links[i].iter().any(|&c| left.get(c) == Some(&true)))
+                .collect();
+            if done.is_empty() {
+                break;
+            }
+            for i in done {
+                left[i] = false;
+            }
+        }
+    }
+    left
 }
 
 /// Eventos de `std/ui` que no son los cuatro clásicos. Cada elemento guarda en `__rtEv` una
@@ -206,7 +418,7 @@ export function runRtTask({ module, code, input }, onProgress, env = {}) {
     dv.setInt32(p + 4, code[0], true);
     dv.setInt32(p + 8, p + 12, true);
     dv.setInt32(p + 12, code[1], true);
-    x.__rt_invoke_str(p + 4, text);
+    @FRAMES@x.__rt_invoke_str(p + 4, text)@FRAMES_END@;
     return { ok };
   } catch (e) {
     @EXPLAIN@// La línea se entiende sola si es del archivo principal; si no, hace falta decir cuál es.
@@ -316,6 +528,12 @@ pub fn generate(module: &TypedModule) -> String {
 
 /// Genera un micro-puente ES Module (`.mjs`) con tree-shaking estricto por imports reales.
 pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> String {
+    generate_with_calls(module, options, &[], &mut Sites::default())
+}
+
+/// Lo mismo, con las líneas de las llamadas que da el generador del `.wasm`. En la versión para
+/// publicar no se escriben: van a `sites`.
+pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls: &[FuncCalls], sites: &mut Sites) -> String {
     let needs = RuntimeNeeds::analyze(module);
     let mut used: HashSet<String> = module
         .imports
@@ -379,6 +597,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     let uses_write_str = needs.alloc_str_export;
 
     let gc = needs.gc && options.target == Target::Wasm;
+    let gc_calls = gc && needs.gc_calls;
 
     // Con recolector, las funciones que JavaScript guarda para después son raíces.
     // `@Hx@` las anota, `@F@` y `@T@` las sueltan, `@K@` pasa la anotación a `timers`
@@ -420,17 +639,29 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     );
 
     let uses_trap = used.contains("__rt_trap");
-    let deep = has_recursion(module);
+    let recursive = recursive_funcs(module);
+    let deep = recursive.contains(&true);
+    let out_of_memory = uses_trap && needs.arena;
+    // `wasm-gc` está congelado: ahí no se avisa.
+    let warn_missing = uses_by_id && options.target == Target::Wasm;
+    let places = !calls.is_empty() && (deep || out_of_memory || warn_missing);
     if uses_trap || deep {
         out.push_str("const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : \"\"}: ${why}`;\n");
     }
     let coded = options.release && options.target == Target::Wasm;
-    if uses_trap && !coded {
+    if (uses_trap || places) && !coded {
         let names: Vec<String> = module.files.iter().map(|f| format!("{:?}", f)).collect();
         out.push_str(&format!("const FILES = [{}];\n", names.join(", ")));
     }
+    if places {
+        if coded {
+            out.push_str("const hex = (n) => n.toString(16).toUpperCase();\n");
+        }
+        out.push_str(&call_table(module, calls, &recursive, !(out_of_memory || warn_missing), coded.then_some(sites)));
+        out.push_str(&choose(PLACES_BRIDGE, PLACES_PARTS, coded));
+    }
     if deep {
-        out.push_str(DEEP_BRIDGE);
+        out.push_str(&choose(if places { DEEP_BRIDGE } else { DEEP_GC_BRIDGE }, DEEP_PARTS, coded));
     }
 
     if uses_write_str {
@@ -441,9 +672,10 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
 
     let uses_tasks = used.contains("task_start") || used.contains("task_start_file");
     if uses_tasks {
-        out.push_str(&TASK_MODULE
-            .replace("@EXPLAIN@", if deep { "explain(e);\n    " } else { "" })
-            .replace("@FILE@", if coded { "" } else { " + (e.rtFile ? ` (${FILES[e.rtFile]})` : \"\")" }));
+        out.push_str(&TASK_MODULE.replace("@EXPLAIN@", if deep { "explain(e);\n    " } else { "" })
+            .replace("@FILE@", if coded { "" } else { " + (e.rtFile ? ` (${FILES[e.rtFile]})` : \"\")" })
+            .replace("@FRAMES@", if places && deep { "withFrames(() => " } else { "" })
+            .replace("@FRAMES_END@", if places && deep { ")" } else { "" }));
     }
 
     out.push_str(if gc {
@@ -462,7 +694,11 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     out.push_str("  const mem = () => getInstance()?.exports?.memory;\n");
 
     if uses_by_id {
-        out.push_str("  const byId = (p) => doc ? doc.getElementById(readStr(mem(), p)) : null;\n");
+        if warn_missing {
+            out.push_str(&choose(MISSING_BRIDGE, MISSING_PARTS, coded).replace("@PLACE@", if places { "placeOf(whereNow())" } else { "\"\"" }));
+        } else {
+            out.push_str("  const byId = (p) => doc ? doc.getElementById(readStr(mem(), p)) : null;\n");
+        }
     }
     if uses_handles {
         out.push_str("  const handles = [null];\n  const reg = (el) => el ? (handles.push(el) - 1) : 0;\n");
@@ -809,6 +1045,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         ("fmt_decimal", "fmt_decimal(s, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(readStr(mem(), s))); }"),
         ("fmt_number", "fmt_number(x, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(x)); }"),
         ("fmt_money", "fmt_money(x, c, l) { const f = fmt(\"NumberFormat\", readStr(mem(), l), { style: \"currency\", currency: readStr(mem(), c) }); return writeStr(getInstance(), f.format(x / 10 ** f.resolvedOptions().maximumFractionDigits)); }"),
+        // La parte entera y los céntimos por separado: juntos no caben en un número de JavaScript,
+        // y dar el texto a `format` solo es exacto en navegadores recientes.
+        ("fmt_money_big", "fmt_money_big(n, c, l) { const m = mem(), loc = readStr(m, l), f = fmt(\"NumberFormat\", loc, { style: \"currency\", currency: readStr(m, c) }), d = f.resolvedOptions().maximumFractionDigits, v = BigInt(readStr(m, n)), u = BigInt(10 ** d), r = Number(v % u); return writeStr(getInstance(), f.formatToParts(v / u).map((p) => p.type === \"fraction\" ? fmt(\"NumberFormat\", loc, { minimumIntegerDigits: d, useGrouping: false }).format(Math.abs(r)) : p.value).join(\"\")); }"),
         ("fmt_date", "fmt_date(ms, d, t, l, z) { const m = mem(), o = { dateStyle: readStr(m, d), timeStyle: readStr(m, t) || undefined, timeZone: readStr(m, z) || undefined }; return writeStr(getInstance(), Number.isNaN(ms) ? \"\" : fmt(\"DateTimeFormat\", readStr(m, l), o).format(ms)); }"),
         ("page_title", "page_title(t) { if (doc) doc.title = readStr(mem(), t); }"),
         ("page_warn", "page_warn(on) { const w = env.window ?? globalThis.window; if (w) w.onbeforeunload = on ? (ev) => { ev.preventDefault(); return \"\"; } : null; }"),
@@ -924,12 +1163,19 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     }
     if used.contains("__rt_trap") {
         if coded {
-            out.push_str(CODE_BRIDGE);
+            let spot = if places && out_of_memory { "placeOf(whereNow())" } else { "\"\"" };
+            out.push_str(&CODE_BRIDGE.replace("@SPOT@", spot).replace("@MAX@", &options.max_memory.to_string()));
         } else {
             let reasons: Vec<String> = REASONS.iter().map(|(code, text)| format!("\"{}\": {:?}", code, text)).collect();
-            out.push_str(
-                &TRAP_BRIDGE.replace("@MAX@", &options.max_memory.to_string()).replace("@REASONS@", &reasons.join(", ")),
-            );
+            let mut src = TRAP_BRIDGE.replace("@MAX@", &options.max_memory.to_string()).replace("@REASONS@", &reasons.join(", "));
+            for (mark, code) in [
+                ("@WHERE@", "const spot = memory ? whereNow() : null;\n      if (spot) { why += \". Ahí se agotó, pero lo que la ocupa puede estar en otra parte\"; line = spot.line; at = spot.file << 16; }\n      "),
+                ("@COL@", "${at & 65535 ? `:${at & 65535}` : \"\"}"),
+            ] {
+                let plain = if mark == "@COL@" { ":${at & 65535}" } else { "" };
+                src = src.replace(mark, if places && out_of_memory { code } else { plain });
+            }
+            out.push_str(&src);
         }
     }
     out.push_str("  };\n");
@@ -1019,17 +1265,42 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
             pinned_exports.join(", ")
         )
     };
+    // Limpia al acabar la llamada de fuera: dentro de otra, la de fuera puede tener datos a medias que
+    // solo están en la pila. Por eso `live`, lo que usa el puente, también cuenta sus llamadas.
+    // `m.instance` da las funciones sin contar, así que desde que se pide no se limpia más.
+    let track = if gc_calls {
+        format!(
+            "let depth = 0;\n  const freeing = (f) => (...a) => {{ depth++; try {{ return f(...a); }} finally {{ if (!--depth) gc.collect?.(); }} }};\n  \
+             const raw = {live}.exports, keep = new Set([{}]);\n  \
+             live = {{ exports: Object.fromEntries(Object.entries(raw).map(([k, f]) => [k, typeof f !== \"function\" || k.startsWith(\"__rt_\") ? f : freeing(keep.has(k) ? (...a) => pin(f(...a)) : f)])) }};\n  \
+             const exports = {{ ...live.exports }};\n  if (raw.__rt_alloc_str) exports.__rt_alloc_str = (n) => pin(raw.__rt_alloc_str(n));\n  ",
+            pinned_exports.join(", ")
+        )
+    } else {
+        String::new()
+    };
+    let (live, pin, exports) = if gc_calls { ("live", track, "") } else { (live, pin, exports) };
+    let loader = if gc_calls {
+        loader.replace("return { instance, exports", "return { get instance() { gc.collect = null; return instance; }, exports")
+    } else {
+        loader.to_string()
+    };
     out.push_str(
         &loader
             .replace(
                 "@GC@",
-                match (gc, uses_write_str || !pinned_exports.is_empty()) {
+                match (gc, gc_calls || uses_write_str || !pinned_exports.is_empty()) {
                     (true, true) => "const gc = { pins: new Set() }, pin = (p) => { gc.pins.add(p); return p; };\n  ",
                     (true, false) => "const gc = { pins: new Set() };\n  ",
                     _ => "",
                 },
             )
-            .replace("@SAFE@", if deep { ", safe = null" } else { "" })
+            .replace("@SAFE@", match (deep, gc_calls) {
+                (true, true) => ", safe = null, live = null",
+                (true, false) => ", safe = null",
+                (false, true) => ", live = null",
+                _ => "",
+            })
             .replace("@GUARD@", if deep { "safe = { exports: guard(instance.exports, options.console ?? globalThis.console) };\n  " } else { "" })
             .replace("@TASKS@", if uses_tasks { "taskModules.set(@LIVE@, res.module);\n  " } else { "" })
             .replace("@GCARG@", if gc { ", gc" } else { "" })

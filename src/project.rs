@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use crate::codegen::js_bridge;
-use crate::codegen::wasm_binary::{self, CompileOptions, Target};
+use crate::codegen::wasm_binary::{self, CompileOptions, Target, WasmOutput};
 use crate::codegen::wasm_gc;
 use crate::diagnostic::Diagnostics;
 use crate::lexer::{self, TokenKind};
@@ -594,6 +594,7 @@ class Worker {
   }
 }
 const env = {
+  simulated: true,
   Date: class extends RealDate { static now() { return now; } },
   performance: { now: () => now - START },
   setTimeout: (f, ms) => later(f, ms), clearTimeout: cancel,
@@ -615,6 +616,8 @@ const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
 (async () => {
   bridgeModule = await import(BRIDGE);
   const { createRtImports, explain } = bridgeModule;
+  // Con más marcos se encuentra la función del programa que hay detrás de las de `std`.
+  Error.stackTraceLimit = 100;
   bridge = createRtImports(() => instance, env);
   const rt = new Proxy({ ...bridge.rt, ...fake }, { get: (t, k) => t[k] ?? (() => 0) });
   ({ instance, module: wasmModule } = await WebAssembly.instantiate(fs.readFileSync(WASM), { rt, ...OTHER }));
@@ -661,17 +664,20 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
         target: opts.target,
         ..base
     };
-    let wasm_bytes = match opts.target {
-        Target::Wasm => wasm_binary::emit_with_options(&tmod, &compile_opts).0,
-        Target::WasmGc => wasm_gc::emit(&tmod, &compile_opts),
+    let mut wasm = match opts.target {
+        Target::Wasm => crate::emit_wasm(&tmod, &compile_opts, &mut diags),
+        Target::WasmGc => WasmOutput { bytes: wasm_gc::emit(&tmod, &compile_opts), ..WasmOutput::default() },
     };
+    if diags.has_errors() {
+        return Err(diags.render_all_files(&sources));
+    }
 
     let tmp_wasm = std::env::temp_dir().join(format!(
         "rtplus_test_{}_{}.wasm",
         std::process::id(),
         summary.passed + summary.failed
     ));
-    fs::write(&tmp_wasm, &wasm_bytes)
+    fs::write(&tmp_wasm, &wasm.bytes)
         .map_err(|e| format!("no se pudo escribir wasm temporal: {}", e))?;
 
     let extra_mods: String = import_mods
@@ -683,7 +689,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
 
     let exports: Vec<String> = tests.iter().map(|(_, exp)| format!("{:?}", exp)).collect();
     let tmp_mjs = tmp_wasm.with_extension("mjs");
-    fs::write(&tmp_mjs, js_bridge::generate_with_options(&tmod, &compile_opts))
+    fs::write(&tmp_mjs, js_bridge::generate_with_calls(&tmod, &compile_opts, &wasm.calls, &mut wasm.sites))
         .map_err(|e| format!("no se pudo escribir el puente temporal: {}", e))?;
 
     let runner_js = format!(

@@ -79,14 +79,40 @@ impl Default for CompileOptions {
     }
 }
 
+/// Variables de una función, con sus parámetros, que admiten los navegadores.
+pub const MAX_LOCALS: usize = 50_000;
+
+/// Llamadas de una función, para saber en qué línea estaba el programa al detenerse.
+#[derive(Debug, Clone)]
+pub struct FuncCalls {
+    /// Posición en `TypedModule.funcs`.
+    pub func: usize,
+    /// Número de la función en el `.wasm`.
+    pub index: u32,
+    /// Desde dónde, contando desde el principio del `.wasm`, valen cada archivo y línea.
+    pub places: Vec<(u32, u32, u32)>,
+}
+
+/// Lo que da el generador, además del `.wasm`.
+#[derive(Debug, Default)]
+pub struct WasmOutput {
+    pub bytes: Vec<u8>,
+    pub source_map: Vec<SourceMapEntry>,
+    pub calls: Vec<FuncCalls>,
+    /// Funciones que pasan de `MAX_LOCALS`, con sus variables: el `.wasm` no se podría cargar.
+    pub too_many_locals: Vec<(usize, usize)>,
+    /// Comprobaciones numeradas, en la versión para publicar.
+    pub sites: Sites,
+}
+
 pub fn emit(module: &TypedModule) -> Vec<u8> {
-    emit_with_options(module, &CompileOptions::default()).0
+    emit_with_options(module, &CompileOptions::default()).bytes
 }
 
 pub fn emit_with_options(
     module: &TypedModule,
     options: &CompileOptions,
-) -> (Vec<u8>, Vec<SourceMapEntry>, Sites) {
+) -> WasmOutput {
     let needs = RuntimeNeeds::analyze(module);
     let mut out = Vec::new();
     out.extend_from_slice(b"\0asm");
@@ -750,6 +776,9 @@ pub fn emit_with_options(
     // 10. Code Section
     let mut sm_entries = Vec::new();
     let mut sites = Sites::default();
+    let mut calls = Vec::new();
+    let mut too_many_locals = Vec::new();
+    let std_files: Vec<bool> = module.files.iter().map(|f| f.starts_with("std/")).collect();
     let total_code_funcs = module.funcs.len() + runtime_bodies.len();
     if total_code_funcs > 0 {
         let mut sec = Vec::new();
@@ -760,9 +789,10 @@ pub fn emit_with_options(
         let code_sec_header_len = 1 + u32_leb_len(sec.len() as u32); // ajustado con offset relativo al inicio del módulo
         let code_sec_start = out.len() + code_sec_header_len;
 
-        for f in &module.funcs {
+        for (i, f) in module.funcs.iter().enumerate() {
             let mut local_entries = Vec::new();
-            let body_bytes = emit_func_body(
+            let mut places = Vec::new();
+            let (body_bytes, locals) = emit_func_body(
                 f,
                 orig_imp_count,
                 import_shift,
@@ -771,14 +801,23 @@ pub fn emit_with_options(
                 options,
                 &module.message_ptrs,
                 &mut sites,
+                &std_files,
                 &mut local_entries,
+                &mut places,
             );
+            if locals > MAX_LOCALS {
+                too_many_locals.push((i, locals));
+            }
             let vec_len_bytes = u32_leb_len(body_bytes.len() as u32);
             let body_start_in_wasm = code_sec_start + sec.len() + vec_len_bytes;
             for mut e in local_entries {
                 e.wasm_offset += body_start_in_wasm as u32;
                 sm_entries.push(e);
             }
+            for p in &mut places {
+                p.0 += body_start_in_wasm as u32;
+            }
+            calls.push(FuncCalls { func: i, index: user_func_base + i as u32, places });
             write_vec_bytes(&mut sec, &body_bytes);
         }
         for rb in &runtime_bodies {
@@ -815,7 +854,7 @@ pub fn emit_with_options(
         }
     }
 
-    (out, sm_entries, sites)
+    WasmOutput { bytes: out, source_map: sm_entries, calls, too_many_locals, sites }
 }
 
 fn emit_name_section(
@@ -1057,8 +1096,10 @@ fn emit_func_body(
     options: &CompileOptions,
     messages: &[u32],
     sites: &mut Sites,
+    std_files: &[bool],
     sm_entries: &mut Vec<SourceMapEntry>,
-) -> Vec<u8> {
+    places: &mut Vec<(u32, u32, u32)>,
+) -> (Vec<u8>, usize) {
     let mut body_instructions = Vec::new();
     let mut extra_locals: Vec<Type> = Vec::new();
     let base_local_idx = (f.params.len() + f.locals.len()) as u32;
@@ -1077,7 +1118,11 @@ fn emit_func_body(
         coded: options.release,
         messages,
         sites,
+        places,
+        std_files,
+        own: None,
     };
+    ctx.own = Some(f.span).filter(|s| ctx.is_own(*s));
     ctx.emit_block(&f.body);
     if f.ret == Type::Void && f.body.ty != Type::Void && f.body.ty != Type::Never {
         ctx.code.push(0x1A); // drop valor tail descartado en función void
@@ -1110,9 +1155,12 @@ fn emit_func_body(
     for e in sm_entries.iter_mut() {
         e.wasm_offset += header_len;
     }
+    for p in places.iter_mut() {
+        p.0 += header_len;
+    }
 
     header.extend_from_slice(&body_instructions);
-    header
+    (header, f.params.len() + all_locals.len())
 }
 
 struct FuncEmitter<'a> {
@@ -1125,6 +1173,11 @@ struct FuncEmitter<'a> {
     base_local_idx: u32,
     extra_locals: &'a mut Vec<Type>,
     sm_entries: &'a mut Vec<SourceMapEntry>,
+    /// Lugar de cada llamada (`mark_call`).
+    places: &'a mut Vec<(u32, u32, u32)>,
+    std_files: &'a [bool],
+    /// Último sitio escrito por la persona. `None` en las funciones de `std`.
+    own: Option<crate::span::Span>,
     tails: TailCalls,
     /// Avisa con un número de `sites` en lugar del motivo y el lugar.
     coded: bool,
@@ -1139,7 +1192,25 @@ impl<'a> FuncEmitter<'a> {
         idx
     }
 
+    /// ¿Está en un archivo del programa, y no en `std` ni en código que añade el compilador?
+    fn is_own(&self, span: crate::span::Span) -> bool {
+        span.line > 0 && span.end > 0 && self.std_files.get(span.file_id as usize) != Some(&true)
+    }
+
+    /// Anota la línea de la instrucción que sigue, una llamada que puede no volver. El código de
+    /// `std` insertado en una función del programa cuenta como la línea que lo usó.
+    fn mark_call(&mut self, span: crate::span::Span) {
+        let Some(own) = self.own else { return };
+        let at = if self.is_own(span) { span } else { own };
+        if self.places.last().is_none_or(|p| (p.1, p.2) != (at.file_id, at.line)) {
+            self.places.push((self.code.len() as u32, at.file_id, at.line));
+        }
+    }
+
     fn record_span(&mut self, span: crate::span::Span) {
+        if self.own.is_some() && self.is_own(span) {
+            self.own = Some(span);
+        }
         if span.line > 0 {
             self.sm_entries.push(SourceMapEntry {
                 wasm_offset: self.code.len() as u32,
@@ -1608,6 +1679,7 @@ impl<'a> FuncEmitter<'a> {
             TypedExprKind::StrConcat { lhs, rhs } => {
                 self.emit_expr(lhs);
                 self.emit_expr(rhs);
+                self.mark_call(expr.span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_str_concat.unwrap());
             }
@@ -1640,7 +1712,10 @@ impl<'a> FuncEmitter<'a> {
                     self.emit_expr(a);
                 }
                 let mapped = remap_func_idx(*func_idx, self.orig_imp_count, self.import_shift);
-                let tail = self.tails.contains(expr);
+                // Una llamada de cola a JavaScript no ahorra nada, y quita de la pila la función
+                // cuya línea se busca al avisar.
+                let tail = self.tails.contains(expr) && *func_idx >= self.orig_imp_count;
+                self.mark_call(expr.span);
                 self.code.push(if tail { 0x12 } else { 0x10 }); // return_call : call
                 write_u32(self.code, mapped);
             }
@@ -1670,6 +1745,7 @@ impl<'a> FuncEmitter<'a> {
                 let r: Vec<u8> = val_type(ret_ty).into_iter().collect();
                 let tidx = *self.indirect_sig_map.get(&(p, r)).unwrap();
                 let tail = self.tails.contains(expr);
+                self.mark_call(expr.span);
                 self.code.push(if tail { 0x13 } else { 0x11 }); // return_call_indirect : call_indirect
                 write_u32(self.code, tidx);
                 self.code.push(0x00);
@@ -1681,6 +1757,7 @@ impl<'a> FuncEmitter<'a> {
                 let ptr_loc = self.alloc_scratch(Type::I32);
                 self.code.push(0x41);
                 write_i32(self.code, *size as i32);
+                self.mark_call(expr.span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_alloc.unwrap());
                 self.code.push(0x21);
@@ -1699,6 +1776,7 @@ impl<'a> FuncEmitter<'a> {
                 let ptr_loc = self.alloc_scratch(Type::I32);
                 self.code.push(0x41);
                 write_i32(self.code, *size as i32);
+                self.mark_call(expr.span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_alloc.unwrap());
                 self.code.push(0x21);
@@ -1725,6 +1803,7 @@ impl<'a> FuncEmitter<'a> {
                 // hdr = alloc(12)
                 self.code.push(0x41);
                 write_i32(self.code, 12);
+                self.mark_call(expr.span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_alloc.unwrap());
                 self.code.push(0x21);
@@ -1732,6 +1811,7 @@ impl<'a> FuncEmitter<'a> {
                 // data = alloc(cap * elem_bytes)
                 self.code.push(0x41);
                 write_i32(self.code, (cap * elem_bytes) as i32);
+                self.mark_call(expr.span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_alloc.unwrap());
                 self.code.push(0x21);
@@ -1819,6 +1899,7 @@ impl<'a> FuncEmitter<'a> {
                 let ptr_loc = self.alloc_scratch(Type::I32);
                 self.code.push(0x41);
                 write_i32(self.code, size as i32);
+                self.mark_call(expr.span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_alloc.unwrap());
                 self.code.push(0x21);
@@ -2085,6 +2166,7 @@ impl<'a> FuncEmitter<'a> {
         self.code.push(0x04);
         self.code.push(0x40);
         self.control_stack.push(ControlFrame::If);
+        self.mark_call(crate::span::Span::nowhere());
         self.code.push(0x10);
         write_u32(self.code, self.layout.fn_cmd_flush.unwrap());
         self.code.push(0x0B);
@@ -2142,6 +2224,7 @@ impl<'a> FuncEmitter<'a> {
                 self.emit_expr(&args[0]);
                 self.emit_expr(&args[1]);
                 self.emit_expr(&args[2]);
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_str_slice.unwrap());
             }
@@ -2165,7 +2248,9 @@ impl<'a> FuncEmitter<'a> {
                 self.emit_expr(&args[0]);
                 self.code.push(0x22);
                 write_u32(self.code, n);
-                self.code.extend_from_slice(&[0x41, 0x04, 0x6A, 0x10]);
+                self.code.extend_from_slice(&[0x41, 0x04, 0x6A]);
+                self.mark_call(span);
+                self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_alloc.unwrap());
                 self.code.push(0x22);
                 write_u32(self.code, p);
@@ -2196,27 +2281,32 @@ impl<'a> FuncEmitter<'a> {
             }
             Intrinsic::StrTrim => {
                 self.emit_expr(&args[0]);
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_str_trim.unwrap());
             }
             Intrinsic::StrToInt => {
                 self.emit_expr(&args[0]);
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_str_to_int.unwrap());
             }
             Intrinsic::StrToFloat => unreachable!("sema.rs lo baja a una función"),
             Intrinsic::CharToStr => {
                 self.emit_expr(&args[0]);
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_char_to_str.unwrap());
             }
             Intrinsic::IntToStr => {
                 self.emit_expr(&args[0]);
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_int_to_str.unwrap());
             }
             Intrinsic::FloatToStr => {
                 self.emit_expr(&args[0]);
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_float_to_str.unwrap());
             }
@@ -2329,12 +2419,14 @@ impl<'a> FuncEmitter<'a> {
                     if matches!(&args[1].ty, Type::F64) {
                         self.code.push(0xBD); // i64.reinterpret_f64
                     }
+                    self.mark_call(span);
                     self.code.push(0x10);
                     write_u32(self.code, self.layout.fn_list_push_8.unwrap());
                 } else {
                     if matches!(&args[1].ty, Type::F32) {
                         self.code.push(0xBC); // i32.reinterpret_f32
                     }
+                    self.mark_call(span);
                     self.code.push(0x10);
                     write_u32(self.code, self.layout.fn_list_push_4.unwrap());
                 }
@@ -2342,6 +2434,7 @@ impl<'a> FuncEmitter<'a> {
             Intrinsic::ListPop => {
                 self.emit_expr(&args[0]);
                 let is_64 = matches!(&args[0].ty, Type::List(inner) if inner.is_64bit());
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(
                     self.code,
@@ -2479,6 +2572,7 @@ impl<'a> FuncEmitter<'a> {
                 self.emit_store_at(base, 13, &Type::I32, &args[3]);
             }
             Intrinsic::CmdFlush => {
+                self.mark_call(span);
                 self.code.push(0x10);
                 write_u32(self.code, self.layout.fn_cmd_flush.unwrap());
             }

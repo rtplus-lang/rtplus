@@ -45,9 +45,9 @@ fn decoded_exports(dir: &Path, out: &rtplus::CompileOutput) -> String {
     format!(
         r#"
 import {{ execFileSync }} from "node:child_process";
-const say = (m) => m.replace(/: código (\S+)$/, (_, c) => " en " + execFileSync({bin:?}, ["error", c, "--dir", {dir:?}], {{ encoding: "utf8" }}).trim());
+const say = (m) => m.replace(/: (?:[^:,]+, )?código (\S+)$/, (_, c) => " en " + execFileSync({bin:?}, ["error", c, "--dir", {dir:?}], {{ encoding: "utf8" }}).trim());
 const decoded = (exports) => Object.fromEntries(Object.entries(exports).map(([k, f]) => [k, typeof f !== "function" ? f : (...a) => {{
-  try {{ return f(...a); }} catch (err) {{ err.message = say(err.message); throw err; }}
+  try {{ return f(...a); }} catch (err) {{ const m = say(err.message); err.stack = err.stack.replace(err.message, m); err.message = m; throw err; }}
 }}]));
 "#,
         bin = env!("CARGO_BIN_EXE_rtplus"),
@@ -2330,7 +2330,7 @@ fn e2e_build_publishes_no_debug_data() {
     // El mapa que dejó la compilación anterior también se va.
     assert_eq!(build(&["--js", "--source-map"]), (true, String::new()));
     let public = all("dist");
-    for secret in ["total_secreto", "sourceMappingURL", "sourcesContent", &here] {
+    for secret in ["total_secreto", "app.rt", "sourceMappingURL", "sourcesContent", &here] {
         assert!(!public.contains(secret), "{secret}");
     }
     let map = fs::read_to_string(dir.join("dist-privado/app.wasm.map")).unwrap();
@@ -4399,17 +4399,115 @@ assert.ok(app.cuantos() > 0, "el intervalo sigue vivo");
 "#;
     check_with_dom("gc_linear", src, Target::Wasm, env, checks);
 
-    // Sin eventos, o con arenas, el módulo no lleva recolector.
+    // Un módulo de cuentas, uno que comparte una lista en una global, o uno con arenas no lleva recolector.
     let names = |src: &str| {
         let out = rtplus::compile_source("m.rt", src).expect("compilar");
         (out.wat_text, out.js_bridge)
     };
-    let (wat, js) = names("module m\nexport fn f(n: int) -> str { \"n\" + int_to_str(n) }");
-    assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"));
+    for src in [
+        "module m\nexport fn f(n: int) -> int { n + 1 }",
+        "module m\nmut xs: [int] = []\nexport xs\nexport fn f(n: int) { push(xs, n) }",
+    ] {
+        let (wat, js) = names(src);
+        assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"), "{src}");
+    }
     let (wat, js) = names(
         "module m\nimport rt.raf_request(cb: fn())\nexport fn f(n: int) { let m = arena_mark() raf_request(|| { let _x = int_to_str(n) }) arena_reset(m) }",
     );
     assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"));
+}
+
+/// Un módulo sin eventos libera la memoria al acabar cada llamada de JavaScript, sin perder nada
+/// de lo que el programa o JavaScript siguen usando.
+#[test]
+fn e2e_modules_without_events_free_memory_after_each_call() {
+    let src = r##"
+module app
+import host.avisa(n: int, t: str) -> int
+import rt.dom_on_click(id: str, f: str)
+import rt.dom_set_text(id: str, t: str)
+mut notas: [str] = []
+export fn junta(n: int) -> int {
+    let mut t = ""
+    let mut i = 0
+    while i < n { t = t + "x" i = i + 1 }
+    str_len(t)
+}
+export fn apunta(s: str) { push(notas, s + "!") }
+export fn todas() -> str { str_concat(notas) }
+export fn lista(n: int) -> [str] { let xs: [str] = [] let mut i = 0 while i < n { push(xs, "e${i}") i = i + 1 } xs }
+export fn cuenta(xs: [str]) -> str { "${len(xs)} ${xs[len(xs) - 1]}" }
+// Datos que solo están en la pila mientras JavaScript vuelve a llamar al programa.
+export fn dentro(n: int) -> str {
+    let xs = lista(n)
+    let r = avisa(n, "hola ${n}")
+    "${r} ${str_concat(xs)}"
+}
+export fn falla(i: int) -> int { let xs = lista(3) str_len(xs[i]) }
+export fn escucha() { dom_on_click("boton", "clic") }
+export fn clic() { let xs = lista(4) let r = avisa(4, "clic") dom_set_text("boton", "${r} ${str_concat(xs)}") }
+"##;
+    let dir = temp_dir("sin_eventos");
+    for release in [false, true] {
+        let opts = CompileOptions { release, max_memory: 64, ..CompileOptions::default() };
+        let out = rtplus::compile_source_with_options("app.rt", src, &opts).unwrap();
+        fs::write(dir.join("app.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("app.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const boton = {{ addEventListener(_t, f) {{ this.fire = f; }} }}, recibido = [];
+let app;
+const host = {{ avisa(n, t) {{ recibido.push(t); for (let i = 0; i < 4; i++) app.junta(3000); return n; }} }};
+const carga = () => loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document: {{ getElementById: () => boton }}, console: {{ error() {{}} }}, extraImports: {{ host }} }});
+const m = await carga(), mb = () => m.memory.buffer.byteLength / 1048576;
+app = m.exports;
+// Todo ocurre seguido, sin dejar paso a ninguna microtarea. Sin limpiar, serían unos 900 MB.
+const xs = app.lista(200), antes = m.writeStr("uno");
+const suelto = app.__rt_alloc_str(3);
+for (let i = 0; i < 200; i++) {{
+  app.junta(3000);
+  if (i % 10 === 0) {{ app.apunta(antes); app.apunta(m.writeStr("dos")); }}
+}}
+assert.ok(mb() < 40, `memoria: ${{mb()}} MB`);
+assert.equal(m.readStr(app.todas()), "uno!dos!".repeat(20));
+assert.equal(m.readStr(app.cuenta(xs)), "200 e199");
+new Uint8Array(m.memory.buffer, suelto + 4, 3).set([97, 98, 99]);
+app.apunta(suelto);
+assert.ok(m.readStr(app.todas()).endsWith("abc!"));
+// JavaScript llama al programa a mitad de otra llamada, también desde un clic.
+const quedan = Array.from({{ length: 50 }}, () => app.dentro(5));
+for (const p of quedan) assert.equal(m.readStr(p), "5 e0e1e2e3e4");
+app.escucha();
+for (let i = 0; i < 100; i++) {{ boton.fire(); assert.equal(boton.textContent, "4 e0e1e2e3"); if (i % 5 === 0) await null; }}
+assert.ok(recibido.every((p, i) => m.readStr(p) === (i < 50 ? "hola 5" : "clic")));
+// Una llamada que falla no impide limpiar después.
+for (let i = 0; i < 20; i++) assert.throws(() => app.falla(9), /índice 9|código \S+:9\/3$/);
+for (let i = 0; i < 100; i++) app.junta(3000);
+assert.throws(() => app.junta(30000), /sin memoria/);
+assert.equal(app.junta(3000), 3000);
+assert.ok(m.readStr(app.todas()).startsWith("uno!dos!"));
+
+// `m.instance` da las funciones sin preparar: lo que devuelven no se libera nunca.
+const s = await carga();
+const crudo = s.instance.exports.lista(10);
+for (let i = 0; i < 8; i++) s.exports.junta(2000);
+assert.equal(s.readStr(s.exports.cuenta(crudo)), "10 e9");
+console.log("OK");
+"#,
+            mjs = dir.join("app.mjs").to_string_lossy(),
+            wasm = dir.join("app.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+    }
+    // Sin imports, el módulo se carga también sin el puente.
+    let pure = rtplus::compile_source("p.rt", "module p\nexport fn f(n: int) -> int { str_len(\"n\" + int_to_str(n)) }\n").unwrap();
+    fs::write(dir.join("p.wasm"), &pure.wasm_bytes).unwrap();
+    let script = format!("import fs from 'node:fs'; console.log((await WebAssembly.instantiate(fs.readFileSync({:?}))).instance.exports.f(12))", dir.join("p.wasm").to_string_lossy());
+    assert_eq!(run_node(&script), "3");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -5357,7 +5455,7 @@ export fn guarda() -> int { let xs: [str] = [] let mut i = 0 while i < 60 { push
     let checks = r#"
 app.init();
 const boton = (i) => root.kids[0].kids[i];
-const sinMemoria = (f) => assert.throws(f, (e) => e.rtMemory === true && /sin memoria($|, .* tope de 16 MB \(max_memory en rt.toml\))/.test(e.message));
+const sinMemoria = (f) => assert.throws(f, (e) => e.rtMemory === true && /sin memoria($|, código \S+:M16$|, .* tope de 16 MB \(max_memory en rt.toml\))/.test(e.message));
 for (let vuelta = 0; vuelta < 6; vuelta++) {
   for (const i of [1, 2]) {
     sinMemoria(() => boton(i).fire("click"));
@@ -5771,8 +5869,8 @@ assert.deepEqual([e.otro(3), e.div(lo, 1), e.div(-7, 2), e.resto(lo, -1), e.rest
 assert.deepEqual([e.div64(min, 1n), e.resto64(min, -1n)], [min, 0n]);
 assert.deepEqual([e.entero(2147483647.9), e.entero(-2147483648.9), e.entero(-0.5)], [2147483647, lo, 0]);
 assert.deepEqual([e.largo(-(2 ** 63)), e.largo(2 ** 62)], [min, 2n ** 62n]);
-assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.message.startsWith("rt+ se detuvo: demasiadas llamadas anidadas")
-  && err.stack.includes(err.message) && ({release} || err.message.includes("'baja'")));
+assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.stack.includes(err.message)
+  && err.message.startsWith("rt+ se detuvo en app.rt:15: demasiadas llamadas anidadas; la última, a 'baja'."));
 assert.equal(seen.length, 1);
 console.log("OK");
 "#,
@@ -5801,7 +5899,252 @@ console.log("OK");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("FAIL lista: el índice 2 está fuera de la lista, que tiene 1 elemento (util.rt:4:5)"), "{text}");
     assert!(text.contains("FAIL honda: demasiadas llamadas anidadas; la última, a 'baja'"), "{text}");
+    assert!(text.contains("sin parar (t.rt:3)"), "{text}");
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// La recursión sin fin y la memoria agotada dicen archivo y línea del programa, también con
+/// `--release` y aunque ocurran dentro de `std`. En la versión para publicar lo dice `rtplus error`.
+#[test]
+fn e2e_deep_recursion_and_memory_say_where() {
+    let dir = temp_dir("lugares");
+    fs::write(dir.join("otro.rt"), r#"module otro
+fn sube(n: int) -> int { 1 + baja(n) }
+pub fn baja(n: int) -> int {
+    let m = n * 0
+
+    1 + sube(m)
+}
+"#).unwrap();
+    let main = r#"module app
+import "./otro.rt"
+import "std/list"
+import rt.dom_set_text(id: str, t: str)
+fn arbol(xs: [int]) -> int {
+    let n = list_filter(xs, |x: int| x >= arbol(xs))
+    len(n)
+}
+export fn cruzada() -> int { baja(0) }
+export fn en_std() -> int { arbol([1]) }
+export fn propia() -> int {
+    let mut xs: [str] = []
+    let mut i = 0
+    while i >= 0 {
+        push(xs, int_to_str(i))
+        i = i + 1
+    }
+    i
+}
+export fn de_std() -> int {
+    let mut xs: [[int]] = []
+    while len(xs) >= 0 {
+        push(xs, list_map([1, 2, 3, 4], |x: int| x + 1))
+    }
+    0
+}
+export fn hola() { dom_set_text("a", "b") }
+"#;
+    fs::write(dir.join("app.rt"), main).unwrap();
+    for release in [false, true] {
+        let opts = CompileOptions { release, max_memory: 16, ..CompileOptions::default() };
+        let out = rtplus::compile_file_with_options(&dir.join("app.rt"), &opts).unwrap();
+        // Lo que se publica no dice los archivos ni las funciones que no se exportan.
+        let public = out.js_bridge.clone() + &String::from_utf8_lossy(&out.wasm_bytes);
+        for secret in ["app.rt", "otro.rt", "std/list", "sube", "baja", "arbol", "list_filter"] {
+            assert!(!release || !public.contains(secret), "{secret}");
+        }
+        fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("a.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule, explain }} = await import({mjs:?});
+{helper}const e = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, warn() {{}}, log() {{}} }} }})).exports);
+const deja = Error.stackTraceLimit;
+assert.throws(e.cruzada, (x) => /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./.test(x.message) && x.rtCol === ({release} ? undefined : 0));
+assert.throws(e.en_std, /^RangeError: rt\+ se detuvo en app\.rt:6: demasiadas llamadas anidadas; la última, a /);
+for (const [f, line] of [["propia", 15], ["de_std", 23]]) {{
+  const exports = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports);
+  assert.throws(exports[f], {{ message: `rt+ se detuvo en app.rt:${{line}}: sin memoria, el programa llegó a su tope de 16 MB (max_memory en rt.toml). Ahí se agotó, pero lo que la ocupa puede estar en otra parte` }});
+}}
+assert.equal(Error.stackTraceLimit, deja);
+
+// Los mismos errores con la pila que escriben Firefox y Safari, y con una que no se entiende.
+let real;
+try {{ (await WebAssembly.instantiate(fs.readFileSync({wasm:?}), {{ rt: new Proxy({{}}, {{ get: () => () => {{}} }}) }})).instance.exports.cruzada(); }} catch (x) {{ real = x.stack; }}
+const marcos = [...real.matchAll(/wasm-function\[(\d+)\]:(0x[\da-f]+)/g)];
+assert.ok(marcos.length > 2);
+const con = (message, stack) => say(explain(Object.assign(new Error(message), {{ stack }})).message);
+const firefox = con("too much recursion", marcos.map((m) => `sube@http://localhost/a.wasm:${{m[0]}}`).join("\n"));
+assert.match(firefox, /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./);
+const safari = con("Maximum call stack size exceeded.", marcos.map((m) => `<?>.wasm-function[${{m[1]}}]@[wasm code]`).join("\n"));
+assert.match(safari, /^rt\+ se detuvo en otro\.rt:[23]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./);
+// Con los nombres dentro del `.wasm`, Safari da el nombre en vez del número.
+if (!{release}) assert.match(con("Maximum call stack size exceeded.", "<?>.wasm-function[m1__baja]@[wasm code]\n".repeat(3)), /en otro\.rt:3: .* a 'baja'\./);
+for (const rara of ["", "nada", undefined, "wasm-function[999]:0x1", "wasm-function[zz]"])
+  assert.equal(con("too much recursion", rara), "rt+ se detuvo: demasiadas llamadas anidadas" + ({release} ? "" : ". Revisa que ninguna función se llame a sí misma sin parar"));
+console.log("OK");
+"#,
+            mjs = dir.join("a.mjs").to_string_lossy(),
+            wasm = dir.join("a.wasm").to_string_lossy(),
+            helper = decoded_exports(&dir, &out),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+    }
+    // Un módulo que solo hace cuentas y no se llama a sí mismo no lleva la tabla.
+    let pure = rtplus::compile_source("p.rt", "module p\nfn g(a: int) -> int { a + 1 }\nexport fn f(a: int) -> int { g(g(a)) }\n").unwrap();
+    assert!(!pure.js_bridge.contains("CALLS"), "{}", pure.js_bridge);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// El navegador admite 50 000 variables por función, contando parámetros y las del compilador.
+#[test]
+fn e2e_too_many_variables_is_a_compile_error() {
+    let src = |n: usize| {
+        let sums = "a + 1, ".repeat(n);
+        format!("module m\nexport fn muchas(a: int) -> int {{\n  let xs = [{sums}]\n  len(xs)\n}}\n")
+    };
+    // Las cuatro que faltan: `a`, `xs` y dos del compilador. Cada suma añade otra.
+    let ok = rtplus::compile_source("m.rt", &src(49_996)).unwrap();
+    let file = temp_dir("variables").join("m.wasm");
+    fs::write(&file, &ok.wasm_bytes).unwrap();
+    let script = format!("import fs from 'node:fs'; console.log(WebAssembly.validate(fs.readFileSync({:?})))", file.to_string_lossy());
+    assert_eq!(run_node(&script), "true");
+    let err = rtplus::compile_source("m.rt", &src(49_997)).err().unwrap();
+    assert!(err.contains("m.rt:2:8: error: la función 'muchas' tiene 50001 variables, contando sus parámetros y las que añade el compilador; el máximo es 50000"), "{err}");
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// Las cantidades grandes salen con todos sus céntimos, y las normales igual que siempre.
+#[test]
+fn e2e_format_money_is_exact_for_any_i64() {
+    let src = "module m\nimport \"std/format\"\nimport rt.dom_set_text(id: str, t: str)\nexport fn f(n: i64, c: str, l: str) { dom_set_text(l, format_money(n, c, l)) }\n";
+    for release in [false, true] {
+        let out = rtplus::compile_source_with_options("m.rt", src, &CompileOptions { release, ..CompileOptions::default() }).unwrap();
+        let dir = temp_dir("dinero");
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+let visto;
+const document = {{ getElementById: () => ({{ set textContent(t) {{ visto = t; }} }}) }};
+const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document }});
+const texto = (t) => {{ const p = e.__rt_alloc_str(t.length); new Uint8Array(e.memory.buffer, p + 4).set(new TextEncoder().encode(t)); return p; }};
+const da = (n, c, l) => {{ e.f(n, texto(c), texto(l)); return visto; }};
+const casos = [
+  [9007199254740993n, "MXN", "es-MX", "$90,071,992,547,409.93"],
+  [-9007199254740993n, "MXN", "es-MX", "-$90,071,992,547,409.93"],
+  [2n ** 63n - 1n, "MXN", "es-MX", "$92,233,720,368,547,758.07"],
+  [-(2n ** 63n), "MXN", "es-MX", "-$92,233,720,368,547,758.08"],
+  [2n ** 63n - 1n, "JPY", "en-US", "¥9,223,372,036,854,775,807"],
+  [-(2n ** 63n), "JPY", "en-US", "-¥9,223,372,036,854,775,808"],
+  [2n ** 63n - 1n, "KWD", "en-US", "KWD\u00a09,223,372,036,854,775.807"],
+  [-(2n ** 63n), "KWD", "en-US", "-KWD\u00a09,223,372,036,854,775.808"],
+  [1000000000000001n, "KWD", "en-US", "KWD\u00a01,000,000,000,000.001"],
+  [1000000000000007n, "EUR", "de-DE", "10.000.000.000.000,07\u00a0€"],
+];
+for (const [n, c, l, t] of casos) assert.equal(da(n, c, l), t);
+assert.match(da(2n ** 63n - 1n, "EGP", "ar-EG"), /٩٢٬٢٣٣٬٧٢٠٬٣٦٨٬٥٤٧٬٧٥٨٫٠٧/);
+// `format` recibe el texto exacto en Node.js: los dos caminos dan lo mismo a cada lado del límite.
+for (const l of ["es-MX", "en-US", "de-DE", "ar-EG", "hi-IN", "ja-JP"]) for (const [c, d] of [["MXN", 2], ["JPY", 0], ["KWD", 3]]) {{
+  const f = new Intl.NumberFormat(l, {{ style: "currency", currency: c }});
+  for (const n of [0n, 1n, -1n, 99n, -100n, 125050n, 999999999999999n, -999999999999999n, 10n ** 15n, -(10n ** 15n), 2n ** 53n + 1n, 10n ** 18n, 123456789012345678n]) {{
+    const s = String(n < 0n ? -n : n).padStart(d + 1, "0"), exacto = (n < 0n ? "-" : "") + s.slice(0, s.length - d) + (d ? "." + s.slice(-d) : "");
+    assert.equal(da(n, c, l), f.format(exacto));
+    if (n < 10n ** 15n && n > -(10n ** 15n)) assert.equal(da(n, c, l), f.format(Number(n) / 10 ** d));
+  }}
+}}
+console.log("OK");
+"#,
+            mjs = dir.join("m.mjs").to_string_lossy(),
+            wasm = dir.join("m.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// Escribir en un `id` que no está en la página avisa una vez, con la línea, y no detiene nada.
+#[test]
+fn e2e_missing_element_warns_once_with_its_line() {
+    let ops = [
+        ("dom_set_text", "t: str", "\"x\""), ("dom_set_int", "v: int", "1"), ("dom_set_float", "v: float", "1.5"),
+        ("dom_set_html", "h: str", "\"x\""), ("dom_add_class", "c: str", "\"x\""), ("dom_remove_class", "c: str", "\"x\""),
+        ("dom_on_click", "f: str", "\"init\""), ("dom_on_input", "f: str", "\"init\""),
+    ];
+    let mut src = "module m\n".to_string();
+    for (op, param, _) in ops {
+        src += &format!("import rt.{op}(id: str, {param})\n");
+    }
+    src += "export fn init() {\n";
+    for (op, _, value) in ops {
+        src += &format!("    {op}(\"no-{op}\", {value}) {op}(\"si\", {value})\n");
+    }
+    src += "}\nexport fn sola() { dom_set_int(\"sola\", 1) }\nexport fn pronto() { dom_set_int(\"pronto\", 1) }\n";
+    let dir = temp_dir("falta");
+    for release in [false, true] {
+        let out = rtplus::compile_source_with_options("m.rt", &src, &CompileOptions { release, allow_html: true, ..CompileOptions::default() }).unwrap();
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const ops = {ops:?};
+const carga = async (extra) => {{
+  const avisos = [], ids = new Set(["si"]), si = {{ classList: {{ add() {{}}, remove() {{}} }}, addEventListener() {{}} }};
+  const document = {{ getElementById: (id) => ids.has(id) ? si : null }};
+  const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, console: {{ warn: (m) => avisos.push(say(m)) }}, ...extra }});
+  return {{ e, avisos, ids, si, espera: () => new Promise((r) => setTimeout(r, 5)) }};
+}};
+{helper}const aviso = (id, line) => {release}
+  ? `rt+ en m.rt:${{line}}: la página no tiene el elemento que se quiere cambiar; lo que se escribe en él se pierde`
+  : `rt+: la página no tiene ningún elemento con id '${{id}}'; lo que se escribe en él se pierde (m.rt:${{line}})`;
+const p = await carga();
+p.e.init(); p.e.init(); p.e.sola();
+assert.equal(p.si.textContent, "1.5");
+await p.espera();
+p.e.init();
+await p.espera();
+assert.deepEqual(p.avisos.splice(0), [...ops.map((op, i) => aviso("no-" + op, 11 + i)), aviso("sola", 20)]);
+// Si el elemento aparece antes de acabar lo que se está ejecutando, no hay aviso; si luego falta, sí.
+p.e.pronto(); p.ids.add("pronto");
+await p.espera();
+assert.deepEqual(p.avisos, []);
+p.ids.delete("pronto"); p.e.pronto();
+await p.espera();
+assert.deepEqual(p.avisos, [aviso("pronto", 21)]);
+// Una página simulada, o ninguna, no avisa.
+for (const extra of [{{ simulated: true }}, {{ document: undefined }}]) {{
+  const q = await carga(extra);
+  q.e.init();
+  await q.espera();
+  assert.deepEqual(q.avisos, []);
+}}
+console.log("OK");
+"#,
+            mjs = dir.join("m.mjs").to_string_lossy(),
+            wasm = dir.join("m.wasm").to_string_lossy(),
+            ops = ops.map(|o| o.0),
+            helper = decoded_exports(&dir, &out),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+    }
+    let tests = dir.join("t.rt");
+    fs::write(&tests, "module t\nimport rt.dom_set_int(id: str, v: int)\nexport fn init() { dom_set_int(\"nada\", 1) }\ntest \"a\" { init() }\n").unwrap();
+    let cli = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).arg(&tests).output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    cli(&["test"]);
+    cli(&["prerender", "--entry", "init"]);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -5901,7 +6244,7 @@ assert.match(await haz("desborda"), /^el resultado no cabe en 'int'.* @15:\d+$/)
 assert.match(await haz("aborta"), /^sin\ndatos @16:\d+$/);
 assert.equal(await haz("llena"), "memoria");
 assert.match(await haz("pantalla"), /^'dom_set_text' no funciona dentro de una tarea.* @0:0$/);
-assert.match(await haz("pila"), /^demasiadas llamadas anidadas(; la última, a 'hondo')?\. .* @0:0$/);
+assert.match(await haz("pila"), /^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/);
 assert.match(await haz("archivo"), /^no: el archivo ya no/);
 // 8 MB de resultado, varias veces, con un tope de 32: la página libera los anteriores.
 for (let i = 0; i < 6; i++) { const n = log().length; app.haz(mod.writeStr("enorme")); await hasta(() => log().length > n); assert.equal(log().at(-1), "enorme: 8388608"); await turn(); }
@@ -5935,6 +6278,7 @@ assert.match(log().at(-1), /^misma: no: este navegador/);
                 .replace(r"/^el índice 3 está fuera de la lista, que tiene 1 elemento @13:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6}:3\/1 @0:0$/")
                 .replace(r"/^el resultado no cabe en 'int'.* @15:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6} @0:0$/")
                 .replace(r"/^sin\ndatos @16:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6} @0:0$/")
+                .replace(r"/^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/", r"/^demasiadas llamadas anidadas, código [0-9A-F]+-[0-9A-F]{6}:R[0-9A-F]+ @0:0$/")
         } else {
             checks.clone()
         };
@@ -6014,4 +6358,113 @@ test "archivo, fallo y cancelación" {
     let s = rtplus::project::run_tests(Some(&dir), &opts).unwrap();
     assert_eq!((s.passed, s.failed, s.broken), (1, 0, 0));
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Un fallo da un solo error: ni repetidos ni consecuencias suyas. Los demás del archivo siguen saliendo.
+#[test]
+fn e2e_each_mistake_gives_one_error() {
+    let dir = temp_dir("un_error");
+    fs::write(
+        dir.join("util.rt"),
+        "module util\nfn secreta(a: int) -> int { a }\nconst CLAVE: int = 3\nstruct Oculto { x: int }\npub struct Caja { x: int }\n",
+    )
+    .unwrap();
+    let main = r#"module app
+import "./util.rt" as u
+struct P { x: int }
+fn doble(n: int) -> int { n * 2 }
+fn raro(a: Raro) -> int { a.campo + 1 }
+export fn f() -> int {
+    let r = u.secreta(doble("mal"))
+    let q = u.CLAVE + 1
+    let o = u.Oculto { x: nada }
+    let z = noexiste(2, tampoco)
+    let w: str = z
+    let k = match z { Some(v) => v + 1, None => 2 }
+    for e in z { doble(e) }
+    let (a, b) = z
+    if a > b { doble(a) } else { 1 }
+    let t = if q > 1 { 1 } else { "a" }
+    let y = P { x: 1 }.y + t
+    let c = u.Caja
+    let l: [int] = ["uno"]
+    r + o.x + k + y + c + len(z)
+}
+fn id<T>(x: T) -> T { perdido
+    x }
+fn usa() -> int { let _a = id(1) let _b = id("a") let _c = id(1.5) id(2) }
+"#;
+    let app = dir.join("app.rt");
+    fs::write(&app, main).unwrap();
+    let err = rtplus::compile_file_with_options(&app, &CompileOptions::default()).err().unwrap();
+    let got: Vec<String> = err
+        .lines()
+        .filter_map(|l| l.split_once("app.rt:").map(|(_, r)| r.to_string()))
+        .filter(|l| l.contains(": error: "))
+        .collect();
+    let want = [
+        "5:9: error: tipo desconocido 'Raro'",
+        "7:13: error: el símbolo 'secreta' en el módulo 'u' es privado",
+        "7:29: error: argumento 1 de 'doble': se esperaba 'int', se encontró 'str'",
+        "8:13: error: el símbolo 'CLAVE' en el módulo 'u' es privado",
+        "9:13: error: el símbolo 'Oculto' en el módulo 'u' es privado",
+        "9:27: error: identificador no definido 'nada'",
+        "10:13: error: identificador no definido 'noexiste'",
+        "10:25: error: identificador no definido 'tampoco'",
+        "16:13: error: las ramas 'if' y 'else' tienen tipos incompatibles: 'int' vs 'str'",
+        "17:13: error: el struct 'P' no tiene el campo 'y'",
+        "18:13: error: 'u.Caja' es un tipo, no un valor",
+        "19:21: error: elemento de lista incompatible: se esperaba 'int', se encontró 'str'",
+        "22:23: error: identificador no definido 'perdido'",
+    ];
+    assert_eq!(got, want, "{}", err);
+
+    // El editor recibe los mismos.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let text = "import \\\"./util.rt\\\" as u\\nfn t() -> int { u.secreta(1) + noexiste(2) }\\n";
+    for msg in [
+        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file://{}/n.rt","languageId":"rt","version":1,"text":"{}"}}}}}}"#, dir.display(), text),
+        r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string(),
+    ] {
+        write!(input, "Content-Length: {}\r\n\r\n{}", msg.len(), msg).unwrap();
+    }
+    drop(input);
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(out.matches("\"message\"").count(), 2, "{}", out);
+    assert!(out.contains("es privado") && out.contains("no definido 'noexiste'"), "{}", out);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_match_errors_name_the_missing_cases() {
+    let falta = |head: &str, body: &str| {
+        let src = format!("module m\nenum Color {{ Rojo, Verde, Azul(int) }}\nenum Letra {{ A, B, C, D, E, F, G, H }}\nenum Caja<T> {{ Llena(T), Vacia }}\nfn f({head}) -> int {{ match x {{ {body} }} }}\n");
+        rtplus::compile_source("m.rt", &src).err().unwrap_or_default()
+    };
+    for (head, body, want) in [
+        ("x: Color", "Color::Rojo => 1", "'match' sobre 'Color' no es exhaustivo: faltan 'Color::Verde' y 'Color::Azul(_)'; añade esos casos o un brazo '_ => ...'"),
+        ("x: Letra", "Letra::B | Letra::C => 1", "faltan 'Letra::A', 'Letra::D', 'Letra::E', 'Letra::F', 'Letra::G' y 'Letra::H'; añade"),
+        ("x: Letra", "Letra::B => 1", "faltan 'Letra::A', 'Letra::C', 'Letra::D', 'Letra::E', 'Letra::F' y 2 más; añade"),
+        ("x: Option<int>", "Some(v) => v", "falta 'None'; añade ese caso o un brazo"),
+        ("x: Option<int>", "Some(1) => 1, None => 2", "falta 'Some(_)'; añade"),
+        ("x: Result<int, str>", "Ok(v) => v", "falta 'Err(_)'; añade"),
+        ("x: bool", "true => 1", "falta 'false'; añade"),
+        ("x: int", "1 => 1", "'match' sobre 'int' no es exhaustivo: no cubre todos sus valores; añade un brazo '_ => ...'"),
+        ("x: str", "\"a\" => 1", "no cubre todos sus valores"),
+        ("x: Caja<bool>", "Caja::Llena(true) => 1", "faltan 'Caja::Llena(false)' y 'Caja::Vacia'; añade"),
+        ("x: Result<Option<bool>, Color>", "Ok(Some(true)) => 1, Err(Color::Azul(_) | Color::Rojo) => 1", "faltan 'Ok(None)', 'Ok(Some(false))' y 'Err(Color::Verde)'; añade"),
+        ("x: Color", "Color::Rojo if 1 > 0 => 1", "faltan 'Color::Rojo', 'Color::Verde' y 'Color::Azul(_)'; añade"),
+        ("x: Option<int>", "Some(v) if v > 0 => v, None => 2", "un brazo con condición ('if') no cuenta"),
+    ] {
+        let err = falta(head, body);
+        assert!(err.contains(want), "{body}: {err}");
+        assert_eq!(err.matches(": error: ").count(), 1, "{body}: {err}");
+    }
+    assert_eq!(falta("x: Result<Option<bool>, Color>", "Ok(Some(true)) => 1, Ok(_) => 2, Err(_) => 1"), "");
 }
