@@ -593,6 +593,7 @@ class Worker {
   }
 }
 const env = {
+  simulated: true,
   Date: class extends RealDate { static now() { return now; } },
   performance: { now: () => now - START },
   setTimeout: (f, ms) => later(f, ms), clearTimeout: cancel,

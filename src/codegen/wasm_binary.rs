@@ -1687,7 +1687,9 @@ impl<'a> FuncEmitter<'a> {
                     self.emit_expr(a);
                 }
                 let mapped = remap_func_idx(*func_idx, self.orig_imp_count, self.import_shift);
-                let tail = self.tails.contains(expr);
+                // Una llamada de cola a JavaScript no ahorra nada, y quita de la pila la función
+                // cuya línea se busca al avisar.
+                let tail = self.tails.contains(expr) && *func_idx >= self.orig_imp_count;
                 self.mark_call(expr.span);
                 self.code.push(if tail { 0x12 } else { 0x10 }); // return_call : call
                 write_u32(self.code, mapped);

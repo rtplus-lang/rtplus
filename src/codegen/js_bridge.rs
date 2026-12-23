@@ -175,6 +175,23 @@ fn call_table(module: &TypedModule, calls: &[FuncCalls], recursive: &[bool], onl
     format!("const CALLS = \"{out}\", NAMES = {names:?};\n")
 }
 
+/// Avisa una vez por `id` de que el elemento que se quiere cambiar no está en la página. Espera a que
+/// acabe lo que se está ejecutando, por si el programa lo crea justo después. `rtplus test` y
+/// `rtplus prerender` usan una página simulada (`env.simulated`), donde falta casi todo.
+const MISSING_BRIDGE: &str = r#"  const missing = new Set();
+  const byId = (p) => {
+    const id = doc && readStr(mem(), p), e = doc && doc.getElementById(id);
+    if (e || !doc || env.simulated || missing.has(id)) return e;
+    missing.add(id);
+    const at = @PLACE@;
+    setTimeout(() => {
+      if (doc.getElementById(id)) missing.delete(id);
+      else con?.warn?.(`rt+: la página no tiene ningún elemento con id '${id}'; lo que se escribe en él se pierde${at && ` (${at})`}`);
+    });
+    return e;
+  };
+"#;
+
 /// Funciones que pueden acabar llamándose a sí mismas.
 fn recursive_funcs(module: &TypedModule) -> Vec<bool> {
     let first = module.imports.len() as u32;
@@ -536,7 +553,9 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     let recursive = recursive_funcs(module);
     let deep = recursive.contains(&true);
     let out_of_memory = uses_trap && needs.arena;
-    let places = !calls.is_empty() && (deep || out_of_memory);
+    // `wasm-gc` está congelado: ahí no se avisa.
+    let warn_missing = uses_by_id && options.target == Target::Wasm;
+    let places = !calls.is_empty() && (deep || out_of_memory || warn_missing);
     if uses_trap || deep {
         out.push_str("const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : \"\"}: ${why}`;\n");
     }
@@ -545,7 +564,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         out.push_str(&format!("const FILES = [{}];\n", names.join(", ")));
     }
     if places {
-        out.push_str(&call_table(module, calls, &recursive, !out_of_memory));
+        out.push_str(&call_table(module, calls, &recursive, !(out_of_memory || warn_missing)));
         out.push_str(PLACES_BRIDGE);
     }
     if deep {
@@ -581,7 +600,11 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     out.push_str("  const mem = () => getInstance()?.exports?.memory;\n");
 
     if uses_by_id {
-        out.push_str("  const byId = (p) => doc ? doc.getElementById(readStr(mem(), p)) : null;\n");
+        if warn_missing {
+            out.push_str(&MISSING_BRIDGE.replace("@PLACE@", if places { "placeOf(whereNow())" } else { "\"\"" }));
+        } else {
+            out.push_str("  const byId = (p) => doc ? doc.getElementById(readStr(mem(), p)) : null;\n");
+        }
     }
     if uses_handles {
         out.push_str("  const handles = [null];\n  const reg = (el) => el ? (handles.push(el) - 1) : 0;\n");

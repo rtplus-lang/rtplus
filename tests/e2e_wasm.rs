@@ -5860,6 +5860,81 @@ console.log("OK");
     }
 }
 
+/// Escribir en un `id` que no está en la página avisa una vez, con la línea, y no detiene nada.
+#[test]
+fn e2e_missing_element_warns_once_with_its_line() {
+    let ops = [
+        ("dom_set_text", "t: str", "\"x\""), ("dom_set_int", "v: int", "1"), ("dom_set_float", "v: float", "1.5"),
+        ("dom_set_html", "h: str", "\"x\""), ("dom_add_class", "c: str", "\"x\""), ("dom_remove_class", "c: str", "\"x\""),
+        ("dom_on_click", "f: str", "\"init\""), ("dom_on_input", "f: str", "\"init\""),
+    ];
+    let mut src = "module m\n".to_string();
+    for (op, param, _) in ops {
+        src += &format!("import rt.{op}(id: str, {param})\n");
+    }
+    src += "export fn init() {\n";
+    for (op, _, value) in ops {
+        src += &format!("    {op}(\"no-{op}\", {value}) {op}(\"si\", {value})\n");
+    }
+    src += "}\nexport fn sola() { dom_set_int(\"sola\", 1) }\nexport fn pronto() { dom_set_int(\"pronto\", 1) }\n";
+    let dir = temp_dir("falta");
+    for release in [false, true] {
+        let out = rtplus::compile_source_with_options("m.rt", &src, &CompileOptions { release, allow_html: true, ..CompileOptions::default() }).unwrap();
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+const ops = {ops:?};
+const carga = async (extra) => {{
+  const avisos = [], ids = new Set(["si"]), si = {{ classList: {{ add() {{}}, remove() {{}} }}, addEventListener() {{}} }};
+  const document = {{ getElementById: (id) => ids.has(id) ? si : null }};
+  const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, console: {{ warn: (m) => avisos.push(m) }}, ...extra }});
+  return {{ e, avisos, ids, si, espera: () => new Promise((r) => setTimeout(r, 5)) }};
+}};
+const aviso = (id, line) => `rt+: la página no tiene ningún elemento con id '${{id}}'; lo que se escribe en él se pierde (m.rt:${{line}})`;
+const p = await carga();
+p.e.init(); p.e.init(); p.e.sola();
+assert.equal(p.si.textContent, "1.5");
+await p.espera();
+p.e.init();
+await p.espera();
+assert.deepEqual(p.avisos.splice(0), [...ops.map((op, i) => aviso("no-" + op, 11 + i)), aviso("sola", 20)]);
+// Si el elemento aparece antes de acabar lo que se está ejecutando, no hay aviso; si luego falta, sí.
+p.e.pronto(); p.ids.add("pronto");
+await p.espera();
+assert.deepEqual(p.avisos, []);
+p.ids.delete("pronto"); p.e.pronto();
+await p.espera();
+assert.deepEqual(p.avisos, [aviso("pronto", 21)]);
+// Una página simulada, o ninguna, no avisa.
+for (const extra of [{{ simulated: true }}, {{ document: undefined }}]) {{
+  const q = await carga(extra);
+  q.e.init();
+  await q.espera();
+  assert.deepEqual(q.avisos, []);
+}}
+console.log("OK");
+"#,
+            mjs = dir.join("m.mjs").to_string_lossy(),
+            wasm = dir.join("m.wasm").to_string_lossy(),
+            ops = ops.map(|o| o.0),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+    }
+    let tests = dir.join("t.rt");
+    fs::write(&tests, "module t\nimport rt.dom_set_int(id: str, v: int)\nexport fn init() { dom_set_int(\"nada\", 1) }\ntest \"a\" { init() }\n").unwrap();
+    let cli = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).arg(&tests).output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    cli(&["test"]);
+    cli(&["prerender", "--entry", "init"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Web Worker sobre los hilos de Node.js: carga el mismo `.mjs` que cargaría el navegador.
 const NODE_WORKER: &str = r#"
 const { Worker: Hilo } = await import("node:worker_threads");
