@@ -46,7 +46,7 @@
   (export "__rt_invoke_void" (func $__rt_invoke_void))
   (export "__rt_invoke_str" (func $__rt_invoke_str))
   (export "__rt_alloc_str" (func $__rt_alloc_str))
-  (elem (i32.const 0) func $__rt_lambda_30)
+  (elem (i32.const 0) func $__rt_lambda_32)
   (func $format_task_line (;26;) (type 0) (param $t i32) (result i32)
     (local $prefix i32)
     local.get $t
@@ -424,7 +424,7 @@
     local.get 14
     return_call $dom_on_click_fn
   )
-  (func $__rt_lambda_30 (;30;) (type 4) (param $__env i32)
+  (func $__rt_lambda_32 (;30;) (type 4) (param $__env i32)
     return_call $add_sample_task
   )
   (func $__rt_alloc (;31;) (type 0) (param i32) (result i32)

@@ -1,6 +1,6 @@
 // Página simulada de `rtplus test`: lo justo para pulsar, escribir y mover el foco como una
 // persona. No calcula estilos ni la validación propia del navegador.
-let micro = [], winOn = [];
+let micro = [], winOn = [], saved = "";
 const settle = () => { while (micro.length) micro.shift()(); };
 const squash = (s) => s.replace(/\s+/g, " ").trim();
 class El {
@@ -90,6 +90,7 @@ class El {
 }
 let modals = [];
 const document = {
+  documentElement: new El("html"),
   body: new El("body"), activeElement: null, title: "",
   createElement: (t) => new El(t),
   getElementById: (id) => document.body.all().find((e) => e.id === id) ?? null,
@@ -103,7 +104,8 @@ const document = {
   },
 };
 const resetPage = () => {
-  micro = []; winOn = []; modals = [];
+  micro = []; winOn = []; modals = []; saved = "";
+  document.documentElement = new El("html");
   document.body = new El("body"); document.activeElement = document.body; document.title = "";
 };
 const reachable = (e) => !modals.length || modals.at(-1).contains(e);
@@ -125,7 +127,7 @@ const select = (sel) => {
     return (e) => tests.every((t) => t(e));
   });
   const last = steps.at(-1);
-  return !last ? [] : document.body.all().filter((e) => {
+  return !last ? [] : [document.documentElement, ...document.body.all()].filter((e) => {
     if (!last(e)) return false;
     let up = e.parentNode;
     for (const s of steps.slice(0, -1).reverse()) {
@@ -225,6 +227,16 @@ const page = {
   test_value(t) { const e = find(readStr(t)); return writeStr(e.type === "checkbox" ? String(e.checked) : e.value); },
   test_attr: (t, a) => writeStr(find(readStr(t)).getAttribute(readStr(a)) ?? ""),
   test_count(t) { settle(); return select(readStr(t)).length; },
+  // Elige un archivo en un campo, como si la persona lo buscara en su equipo.
+  test_file(t, n, mime, s) {
+    const e = usable(readStr(t)), text = readStr(s);
+    if (e.type !== "file") throw new Error("test_file necesita un campo de archivo");
+    const read = { catch() { return read; }, then(f) { micro.push(() => f(text)); } };
+    e.files = [{ name: readStr(n), type: readStr(mime), size: new TextEncoder().encode(text).length, text: () => read }];
+    e.fire("change");
+    settle();
+  },
+  test_saved_file: () => writeStr(saved),
   test_focused() { settle(); const e = document.activeElement; return writeStr(e.id ? "#" + e.id : nameOf(e)); },
   test_go(p) { settle(); go(readStr(p), true); settle(); },
   test_path: () => writeStr(location.pathname + location.search + location.hash),

@@ -183,3 +183,16 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 - **Imports `rt` nuevos**: `http_start(method, url, headers, body, timeout_ms, cb) -> int` y `http_abort(id)`; el estado es `-1` si se agota el tiempo, y una petición cancelada no llama a `cb`. `fmt_number`, `fmt_money` y `fmt_date` usan `Intl`. `dom_focus`, `page_title`, `page_warn`, `router_replace`, `text_url_encode`, `text_url_decode` y `text_query_decode`.
 - Los imports `test_*`, `text_*`, `fmt_*`, `page_*`, `router_replace`, `http_start`, `http_abort` y `dom_focus` que no se usan no llegan al `.wasm`.
 - **`rtplus test`** simula también la página y la dirección. La zona horaria es UTC. `std/test` añade `test_http_after`, `test_sent_count`, `test_go`, `test_path`, `test_click`, `test_type`, `test_key`, `test_text`, `test_value`, `test_attr`, `test_count` y `test_focused`.
+
+## Extensiones v0.10
+
+- **`json struct` y `json enum`**: `json` es una palabra clave solo delante de `struct` o `enum`. Por cada tipo `T` se crean `t_to_json(v: T) -> Json` y `t_from_json(j: Json) -> Result<T, str>`, con el nombre del tipo en minúsculas y guiones bajos (`EnvioNuevo` da `envio_nuevo_to_json`), y con el mismo `pub`. El archivo importa `std/json` por sí solo.
+  - `campo: T as "otro"` y `Variante as "texto"` fijan el nombre en JSON. Sin `as` se usa el del código.
+  - Tipos admitidos: `int`, `i64`, `float`, `bool`, `str`, `Json`, listas, `Option` y otros tipos `json`. No admite genéricos, tuplas, funciones ni variantes con datos.
+  - Al leer, un `Option` ausente o `null` es `None`, lo que sobra se ignora y lo que falta es un error con su ruta: `clientes[2].id: falta`. Al escribir, `None` es `null`.
+- **Módulos nuevos**: `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file` y `std/report`. `std/auth` añade `can`, `route_need` y `route_allowed`; `std/form`, `form_lock` y `form_locked`; `std/api`, `api_decode` y `api_stop`; `std/table`, `table_labels_en`; `std/format`, `format_relative` y `format_size`.
+- **`FormField`** tiene un campo más, `locked: bool`.
+- **Imports `rt` nuevos**: `file_upload`, `file_text`, `file_url`, `file_release`, `file_save`, `page_style`, `page_theme`, `page_print`, `page_langs`, `page_set_lang`, `page_report`, `page_report_note`, `fmt_decimal`, `fmt_plural` y `fmt_relative`. Los que no se usan no llegan al `.wasm`.
+- En un campo de archivo, y en `drop`, el texto del evento es una línea por archivo con número, tamaño, tipo y nombre separados por tabuladores. El `File` se queda en JavaScript hasta `file_release`.
+- **`readStr`** conserva la marca U+FEFF al principio de un texto. Antes se perdía al pasar a JavaScript.
+- **`rtplus test`**: `test_file` elige un archivo, `test_saved_file` da el último descargado y los selectores alcanzan también `html`. El idioma del navegador es `es-MX`.

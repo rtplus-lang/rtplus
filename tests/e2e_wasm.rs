@@ -4542,7 +4542,7 @@ fn rtplus_test_both(path: &std::path::Path) -> [(bool, String); 2] {
 #[test]
 fn e2e_business_modules_and_shipments_example() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in ["tests/fixtures/empresa.rt", "examples/envios/envios.rt"] {
+    for file in ["tests/fixtures/empresa.rt", "tests/fixtures/gestion.rt", "examples/envios/envios.rt"] {
         for (ok, text) in rtplus_test_both(&root.join(file)) {
             assert!(ok, "{}:\n{}", file, text);
         }
@@ -4635,5 +4635,52 @@ fn e2e_unused_business_imports_do_not_reach_the_module() {
             assert!(!js.contains(name), "{} no debería estar", name);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn e2e_decimal_overflow_stops_instead_of_giving_a_wrong_number() {
+    let src = r##"module d
+import "std/decimal"
+import "std/test"
+fn d(s: str) -> Decimal { match dec_parse(s) { Some(x) => x, None => panic("mal") } }
+test "producto" { let _x = dec_mul(d("999999999999999999"), d("100")) }
+test "suma" { let m: i64 = 9223372036854775807 let _x = dec_add(dec(m, 0), dec_int(1)) }
+"##;
+    let path = temp_dir("decimal_overflow").join("d.rt");
+    fs::write(&path, src).unwrap();
+    for (ok, text) in rtplus_test_both(&path) {
+        assert!(!ok);
+        assert_eq!(text.matches("el decimal es demasiado grande").count(), 2, "{}", text);
+    }
+}
+
+#[test]
+fn e2e_json_types_explain_what_they_cannot_convert() {
+    for (src, wanted) in [
+        ("json struct A<T> { a: T }", "no puede ser genérico"),
+        ("json enum A { X(int) }", "lleva datos y no se puede pasar a JSON"),
+        ("json struct A { a: (int, int) }", "tiene un tipo que no se puede pasar a JSON"),
+        ("json struct A { a: int as \"z\", b: int as \"z\" }", "ya se usa en este JSON"),
+        ("struct D { q: int }\njson struct A { d: D }", "d_from_json"),
+    ] {
+        let path = temp_dir("json_types").join("j.rt");
+        fs::write(&path, format!("module j\n{src}\n")).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("check").arg(&path).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr) + String::from_utf8_lossy(&out.stdout);
+        assert!(!out.status.success() && text.contains(wanted), "{src}:\n{text}");
+    }
+}
+
+#[test]
+fn e2e_unused_business_modules_add_no_bridge_code() {
+    let dir = temp_dir("unused_modules");
+    let path = dir.join("u.rt");
+    fs::write(&path, "module u\nimport \"std/kit\"\nimport \"std/file\"\nimport \"std/report\"\nimport \"std/i18n\"\nexport fn f() -> int { 1 }\n").unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["build", "--js", "--out-dir"]).arg(&dir).arg(&path).output().unwrap();
+    assert!(out.status.success());
+    let js = fs::read_to_string(dir.join("u.mjs")).unwrap();
+    for name in ["file_upload", "keepFiles", "page_style", "page_report", "PluralRules"] {
+        assert!(!js.contains(name), "{name}");
     }
 }

@@ -1,0 +1,14 @@
+import rt.page_report(url: str, version: str, on_fail: fn(str))
+import rt.page_report_note(msg: str)
+
+// Envía a tu servidor, con POST y en JSON, los fallos que nadie ha atendido: `message`, `path`
+// (sin parámetros), `version`, `agent` y `time`. Como mucho 10 por carga, y sin repetir.
+// `on_fail` se llama después, para avisar a la persona.
+fn report_start(url: str, version: str, on_fail: fn(str)) {
+    page_report(url, version, on_fail)
+}
+
+// Envía un aviso propio. No pongas datos personales.
+fn report_note(msg: str) {
+    page_report_note(msg)
+}

@@ -100,6 +100,10 @@ impl Diagnostics {
             .push(Diagnostic::error(message, span).with_hint(hint));
     }
 
+    pub fn error_count(&self) -> usize {
+        self.items.iter().filter(|d| d.severity == Severity::Error).count()
+    }
+
     pub fn has_errors(&self) -> bool {
         self.items
             .iter()

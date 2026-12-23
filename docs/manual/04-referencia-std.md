@@ -21,6 +21,12 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/auth`](07-aplicaciones-de-gestion.md#stdauth) | Sesión de usuario |
 | [`std/form`](07-aplicaciones-de-gestion.md#stdform) | Formularios con validación |
 | [`std/table`](07-aplicaciones-de-gestion.md#stdtable) | Tablas con orden, filtros, selección y páginas |
+| [`std/decimal`](07-aplicaciones-de-gestion.md#stddecimal) | Decimales exactos para importes e impuestos |
+| [`std/i18n`](07-aplicaciones-de-gestion.md#stdi18n) | Idiomas, plurales y textos con huecos |
+| [`std/kit`](07-aplicaciones-de-gestion.md#stdkit) | Componentes con estilos, tema claro y oscuro e impresión |
+| [`std/file`](07-aplicaciones-de-gestion.md#stdfile) | Elegir, subir y leer archivos |
+| [`std/csv`](07-aplicaciones-de-gestion.md#stdcsv) | Crear, descargar y leer CSV |
+| [`std/report`](07-aplicaciones-de-gestion.md#stdreport) | Enviar los fallos a tu servidor |
 | [`std/format`](07-aplicaciones-de-gestion.md#stdformat) | Fechas, números y moneda |
 | [`std/test`](#stdtest) | Simular la página, la red y el reloj en las pruebas |
 | [Funciones integradas](#funciones-integradas) | Texto y listas, sin importar nada |

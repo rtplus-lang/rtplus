@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostics;
+use crate::json_derive;
 use crate::lexer::{self, InterpChunk, Token, TokenKind};
 use crate::span::Span;
 
@@ -16,6 +17,7 @@ pub fn parse(tokens: &[Token], diags: &mut Diagnostics) -> Program {
         pos: 0,
         depth: 0,
         too_deep: None,
+        json_names: None,
         diags,
     };
     let program = parser.parse_program();
@@ -32,6 +34,8 @@ struct Parser<'a> {
     depth: usize,
     /// Errores que había al superar `MAX_DEPTH`, contando el que lo explica.
     too_deep: Option<usize>,
+    /// Dentro de `json struct` o `json enum`: nombre en JSON de cada campo o variante.
+    json_names: Option<Vec<String>>,
     diags: &'a mut Diagnostics,
 }
 
@@ -321,6 +325,19 @@ impl<'a> Parser<'a> {
 
         let mut items = Vec::new();
         while !self.is_eof() {
+            // `json` solo es especial delante de `struct` y `enum`.
+            let is_pub = self.check(&TokenKind::KwPub);
+            let at = is_pub as usize;
+            if matches!(&self.peek_at(at).kind, TokenKind::Ident(n) if n == "json")
+                && matches!(self.peek_at(at + 1).kind, TokenKind::KwStruct | TokenKind::KwEnum)
+            {
+                self.pos += at + 1;
+                match self.parse_json_type(is_pub) {
+                    Some(new) => items.extend(new),
+                    None => self.synchronize_top(),
+                }
+                continue;
+            }
             if self.eat(&TokenKind::KwPub) {
                 match self.current().kind {
                     TokenKind::KwStruct => {
@@ -555,6 +572,51 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    /// `campo: T as "otroNombre"`, solo en tipos `json`.
+    fn parse_json_name(&mut self, name: &str) {
+        if self.json_names.is_none() {
+            return;
+        }
+        let mut json = name.to_string();
+        if self.eat(&TokenKind::KwAs) {
+            match self.current().kind.clone() {
+                TokenKind::Str(s) => {
+                    self.advance();
+                    json = s;
+                }
+                _ => self.diags.error("se esperaba el nombre en JSON, entre comillas", self.current().span),
+            }
+        }
+        if let Some(names) = &mut self.json_names {
+            if names.contains(&json) {
+                self.diags.error(format!("el nombre '{}' ya se usa en este JSON", json), self.tokens[self.pos - 1].span);
+            }
+            names.push(json);
+        }
+    }
+
+    /// Un `json struct` o `json enum`, con sus funciones `<tipo>_to_json` y `<tipo>_from_json`.
+    fn parse_json_type(&mut self, is_pub: bool) -> Option<Vec<TopLevel>> {
+        self.json_names = Some(Vec::new());
+        let decl = if self.check(&TokenKind::KwStruct) {
+            self.parse_struct(is_pub).map(TopLevel::Struct)
+        } else {
+            self.parse_enum(is_pub).map(TopLevel::Enum)
+        };
+        let names = self.json_names.take().unwrap_or_default();
+        let decl = decl?;
+        let tokens = json_derive::functions(&decl, &names, self.diags);
+        // Las funciones generadas usan `std/json`, lo importe o no el archivo.
+        let import = TopLevel::ModImport {
+            path: "std/json".to_string(),
+            alias: None,
+            span: self.tokens[self.pos - 1].span,
+        };
+        let mut items = vec![import, decl];
+        items.extend(parse(&tokens, self.diags).items);
+        Some(items)
+    }
+
     fn parse_struct(&mut self, is_pub: bool) -> Option<StructDecl> {
         let start = self.advance().span; // struct
         let (name, _) = self.expect_ident("el nombre del struct")?;
@@ -569,6 +631,7 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let ty = self.parse_type()?;
+            self.parse_json_name(&fname);
             fields.push(FieldDef {
                 name: fname,
                 ty,
@@ -608,6 +671,7 @@ impl<'a> Parser<'a> {
                 }
                 self.expect_token(&TokenKind::RParen, ")");
             }
+            self.parse_json_name(&vname);
             variants.push(VariantDef {
                 name: vname,
                 fields,
@@ -1207,6 +1271,7 @@ impl<'a> Parser<'a> {
                                 pos: 0,
                                 depth: self.depth,
                                 too_deep: None,
+                                json_names: None,
                                 diags: self.diags,
                             };
                             let expr = sub_parser.parse_expr();

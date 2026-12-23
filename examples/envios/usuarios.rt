@@ -1,0 +1,93 @@
+import "./comun.rt"
+import "./textos.rt"
+import "std/api"
+import "std/i18n"
+import "std/kit"
+import "std/list"
+
+json struct Account {
+    id: int,
+    name: str as "nombre",
+    email: str as "correo",
+    role: str as "rol",
+}
+
+json struct AccountList {
+    rows: [Account] as "filas",
+}
+
+struct Accounts {
+    list: Remote<[Account]>,
+    notice: str,
+    problem: str,
+}
+
+enum AccountMsg {
+    Listed(Result<AccountList, ApiError>),
+    SetRole(Account, str),
+    Changed(Result<Account, ApiError>),
+}
+
+fn accounts_new() -> Accounts {
+    Accounts { list: Remote<[Account]>::Loading, notice: "", problem: "" }
+}
+
+fn accounts_with(m: Accounts, a: Account) -> Remote<[Account]> {
+    match m.list {
+        Remote::Ready(rows) => Remote<[Account]>::Ready(list_map(rows, |x: Account| if x.id == a.id { a } else { x })),
+        _ => m.list,
+    }
+}
+
+fn accounts_update(m: Accounts, msg: AccountMsg, t: Texts) -> Accounts {
+    match msg {
+        AccountMsg::Listed(Ok(l)) => Accounts { ..m, list: Remote<[Account]>::Ready(l.rows) },
+        AccountMsg::Listed(Err(e)) => Accounts { ..m, list: Remote<[Account]>::Failed(e) },
+        // El modelo sigue a lo que se ve en el campo. Así, si el servidor lo rechaza, puede volver atrás.
+        AccountMsg::SetRole(a, role) => Accounts { list: accounts_with(m, Account { ..a, role: role }), notice: "", problem: "" },
+        AccountMsg::Changed(Ok(a)) => Accounts {
+            list: accounts_with(m, a),
+            notice: text_fill(t.role_saved, [("name", a.name)]),
+            problem: "",
+        },
+        AccountMsg::Changed(Err(e)) => Accounts {
+            ..m,
+            problem: match e {
+                ApiError::Invalid(fields) => fields[0].msg,
+                _ => error_text(t, e),
+            },
+        },
+    }
+}
+
+fn accounts_load(api: Api, send: fn(AccountMsg)) {
+    let _c = api_get(api, "/usuarios", |r: Result<Json, ApiError>| send(AccountMsg::Listed(api_decode<AccountList>(r, account_list_from_json))))
+}
+
+fn accounts_effect(msg: AccountMsg, api: Api, send: fn(AccountMsg)) {
+    match msg {
+        AccountMsg::SetRole(a, role) => {
+            let _c = api_send(api, "PUT", "/usuarios/${a.id}", account_to_json(Account { ..a, role: role }), |r: Result<Json, ApiError>| {
+                send(AccountMsg::Changed(api_decode<Account>(r, account_from_json)))
+            })
+        },
+        // Si el servidor lo rechaza, la lista vuelve a mostrar lo que hay de verdad.
+        AccountMsg::Changed(Err(_)) => accounts_load(api, send),
+        _ => {},
+    }
+}
+
+fn accounts_view(m: Accounts, t: Texts, send: fn(AccountMsg), go: fn(str)) -> VNode {
+    let roles = [Choice { value: "admin", label: t.admin }, Choice { value: "operador", label: t.operator }, Choice { value: "consulta", label: t.reader }]
+    ui_el("div", "", [
+        kit_title(t.users),
+        kit_notice(Tone::Good, m.notice),
+        kit_notice(Tone::Bad, m.problem),
+        view_remote<[Account]>(t, m.list, || go("/usuarios"), |rows: [Account]| {
+            ui_el("div", "people", list_map(rows, |a: Account| ui_keyed("${a.id}", kit_card(a.name, [
+                ui_leaf("p", "", a.email),
+                view_choice("rol-${a.id}", text_fill(t.role_of, [("name", a.name)]), roles, a.role, |x: str| send(AccountMsg::SetRole(a, x))),
+            ]))))
+        }),
+    ])
+}

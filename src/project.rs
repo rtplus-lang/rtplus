@@ -492,7 +492,7 @@ const wait = (ms) => {
 const readStr = (ptr) => {
   const m = instance.exports.memory;
   if (!ptr || !m) return "";
-  return new TextDecoder().decode(new Uint8Array(m.buffer, ptr + 4, new DataView(m.buffer).getUint32(ptr, true)));
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(m.buffer, ptr + 4, new DataView(m.buffer).getUint32(ptr, true)));
 };
 const writeStr = (s) => {
   const b = new TextEncoder().encode(s), p = instance.exports.__rt_alloc_str(b.length);
@@ -532,6 +532,13 @@ const fake = {
   http_start(m, url, _h, body, ms, cb) {
     return request(readStr(m), readStr(url), readStr(body), (r) => instance.exports.__rt_invoke_str(cb, writeStr(`${r.status}\n\n\n${r.body}`)), ms);
   },
+  file_upload(m, url, _h, _f, _n, extra, ms, prog, cb) {
+    return request(readStr(m), readStr(url), readStr(extra), (r) => {
+      if (r.status > 0) instance.exports.__rt_invoke_i32(prog, 100);
+      instance.exports.__rt_invoke_str(cb, writeStr(`${r.status}\n\n\n${r.body}`));
+    }, ms);
+  },
+  file_save(name, _m, text) { saved = readStr(name) + "\n" + readStr(text); },
   http_abort(id) { cancel(running.get(id)); running.delete(id); },
   test_http: (...a) => reply(0, ...a),
   test_http_after: reply,
@@ -548,7 +555,7 @@ const env = {
   localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
   // La salida normal es el resultado de las pruebas.
   console: { log: console.error, warn: console.error, error: console.error },
-  location, document, queueMicrotask: (f) => micro.push(f),
+  location, document, navigator: { languages: ["es-MX", "es"] }, queueMicrotask: (f) => micro.push(f),
   window: { addEventListener: (t, f) => winOn.push([t, f]) },
   history: { pushState: (_s, _t, p) => go(p, false), replaceState: (_s, _t, p) => go(p, false) },
 };

@@ -54,7 +54,7 @@
         },
         {
           "name": "keyword.declaration.rtplus",
-          "match": "\\b(module|import|as|pub|export|fn|struct|enum|let|mut|const|test)\\b"
+          "match": "\\b(module|import|as|pub|export|fn|struct|enum|let|mut|const|test)\\b|\\bjson(?=\\s+(struct|enum)\\b)"
         },
         {
           "name": "keyword.operator.logical.rtplus",

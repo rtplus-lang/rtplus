@@ -1171,6 +1171,90 @@ fn json_get(obj: Json, key: str) -> Option<Json> {
     }
 }
 
+// --- Usadas por los tipos `json struct` y `json enum`. Un error es `ruta: motivo`; el de un
+// valor suelto empieza por `:`. ---
+
+fn json_at(key: str, e: str) -> str {
+    if str_starts_with(e, ":") or str_starts_with(e, "[") { key + e } else { key + "." + e }
+}
+
+// Un campo que falta se lee como `null`.
+fn json_field<T>(j: Json, key: str, read: fn(Json) -> Result<T, str>) -> Result<T, str> {
+    match j {
+        Json::Obj(_) => {},
+        _ => {
+            return Err(": se esperaba un objeto")
+        },
+    }
+    let (val, missing) = match json_get(j, key) {
+        Some(v) => (v, false),
+        None => (Json::Null, true),
+    }
+    match read(val) {
+        Ok(v) => Ok(v),
+        Err(e) => Err(if missing { key + ": falta" } else { json_at(key, e) }),
+    }
+}
+
+fn json_read_int(j: Json) -> Result<int, str> {
+    match j { Json::Num(n) => Ok(n), _ => Err(": se esperaba un entero") }
+}
+
+fn json_read_i64(j: Json) -> Result<i64, str> {
+    match json_as_i64(j) { Some(n) => Ok(n), None => Err(": se esperaba un entero") }
+}
+
+fn json_read_float(j: Json) -> Result<float, str> {
+    match json_as_float(j) { Some(n) => Ok(n), None => Err(": se esperaba un número") }
+}
+
+fn json_read_bool(j: Json) -> Result<bool, str> {
+    match j { Json::Bool(b) => Ok(b), _ => Err(": se esperaba true o false") }
+}
+
+fn json_read_str(j: Json) -> Result<str, str> {
+    match j { Json::Str(s) => Ok(s), _ => Err(": se esperaba un texto") }
+}
+
+fn json_read_json(j: Json) -> Result<Json, str> { Ok(j) }
+
+fn json_read_list<T>(j: Json, read: fn(Json) -> Result<T, str>) -> Result<[T], str> {
+    let out: [T] = []
+    match j {
+        Json::Arr(xs) => {
+            for x in xs {
+                match read(x) {
+                    Ok(v) => push(out, v),
+                    Err(e) => {
+                        return Err(json_at("[${len(out)}]", e))
+                    },
+                }
+            }
+            Ok(out)
+        },
+        _ => Err(": se esperaba una lista"),
+    }
+}
+
+fn json_read_option<T>(j: Json, read: fn(Json) -> Result<T, str>) -> Result<Option<T>, str> {
+    match j {
+        Json::Null => Ok(None),
+        _ => match read(j) { Ok(v) => Ok(Some(v)), Err(e) => Err(e) },
+    }
+}
+
+fn json_write_list<T>(xs: [T], write: fn(T) -> Json) -> Json {
+    let out: [Json] = []
+    for x in xs {
+        push(out, write(x))
+    }
+    Json::Arr(out)
+}
+
+fn json_write_option<T>(x: Option<T>, write: fn(T) -> Json) -> Json {
+    match x { Some(v) => write(v), None => Json::Null }
+}
+
 // Lectura corta de un campo, con un valor vacío si falta o es de otro tipo.
 fn json_str(obj: Json, key: str) -> str {
     match json_get(obj, key) {
@@ -1415,17 +1499,20 @@ pub fn str_split(s: str, sep: str) -> [str] {
     out
 }
 
+// Une por mitades: con muchas partes, ir añadiendo al final copiaría todo cada vez.
 pub fn str_join(parts: [str], sep: str) -> str {
-    let mut out = ""
-    let mut i = 0
-    while i < len(parts) {
-        if i > 0 {
-            out = out + sep
-        }
-        out = out + parts[i]
-        i = i + 1
+    str_join_part(parts, sep, 0, len(parts))
+}
+
+fn str_join_part(parts: [str], sep: str, from: int, to: int) -> str {
+    if to <= from {
+        ""
+    } else if to - from == 1 {
+        parts[from]
+    } else {
+        let mid = (from + to) / 2
+        str_join_part(parts, sep, from, mid) + sep + str_join_part(parts, sep, mid, to)
     }
-    out
 }
 
 // Cambia todas las apariciones.
@@ -1440,6 +1527,13 @@ const STD_API_SRC: &str = include_str!("std/api.rt");
 const STD_AUTH_SRC: &str = include_str!("std/auth.rt");
 const STD_FORM_SRC: &str = include_str!("std/form.rt");
 const STD_TABLE_SRC: &str = include_str!("std/table.rt");
+const STD_DECIMAL_SRC: &str = include_str!("std/decimal.rt");
+const STD_I18N_SRC: &str = include_str!("std/i18n.rt");
+const STD_CSV_SRC: &str = include_str!("std/csv.rt");
+const STD_FILE_SRC: &str = include_str!("std/file.rt");
+const STD_REPORT_SRC: &str = include_str!("std/report.rt");
+const STD_KIT_SRC: &str = include_str!("std/kit.rt");
+const STD_KIT_CSS: &str = include_str!("std/kit.css");
 
 pub fn load_program_from_file(
     entry_path: &Path,
@@ -1576,6 +1670,8 @@ impl<'a> Loader<'a> {
     }
 
     fn load_import(&mut self, path: &str, base_dir: Option<&Path>, span: Span) -> Option<usize> {
+        // La hoja de estilos va dentro del módulo como un texto.
+        let kit = STD_KIT_SRC.replace("KIT_CSS", &format!("{:?}", STD_KIT_CSS.replace('\n', " ")));
         let std_src = match path {
             "std/dom" => STD_DOM_SRC,
             "std/http" => STD_HTTP_SRC,
@@ -1590,6 +1686,12 @@ impl<'a> Loader<'a> {
             "std/auth" => STD_AUTH_SRC,
             "std/form" => STD_FORM_SRC,
             "std/table" => STD_TABLE_SRC,
+            "std/decimal" => STD_DECIMAL_SRC,
+            "std/i18n" => STD_I18N_SRC,
+            "std/csv" => STD_CSV_SRC,
+            "std/file" => STD_FILE_SRC,
+            "std/report" => STD_REPORT_SRC,
+            "std/kit" => &kit,
             "std/math" => STD_MATH_SRC,
             "std/time" => STD_TIME_SRC,
             "std/ws" => STD_WS_SRC,

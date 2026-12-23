@@ -1,0 +1,278 @@
+import "./comun.rt"
+import "./textos.rt"
+import "std/api"
+import "std/csv"
+import "std/decimal"
+import "std/file"
+import "std/format"
+import "std/i18n"
+import "std/kit"
+import "std/router"
+import "std/table"
+import "std/text"
+
+// Los importes viajan como texto, para que nadie los convierta a coma flotante por el camino.
+json struct InvoiceLine {
+    concept: str as "concepto",
+    quantity: str as "cantidad",
+    price: str as "precio",
+}
+
+json struct Attachment {
+    name: str as "nombre",
+    size: float as "bytes",
+}
+
+json struct Invoice {
+    id: str,
+    client: str as "cliente",
+    date: str as "fecha",
+    rate: str as "iva",
+    lines: [InvoiceLine] as "lineas",
+    files: [Attachment] as "adjuntos",
+}
+
+json struct InvoiceList {
+    rows: [Invoice] as "filas",
+}
+
+struct Totals {
+    amounts: [Decimal],
+    subtotal: Decimal,
+    tax: Decimal,
+    total: Decimal,
+}
+
+struct Upload {
+    name: str,
+    percent: int,
+}
+
+struct Invoices {
+    list: Remote<[Invoice]>,
+    table: TableState,
+    open: Remote<Invoice>,
+    upload: Option<Upload>,
+    // La subida en curso, para cancelarla.
+    sending: ApiLatest,
+    notice: str,
+    problem: str,
+}
+
+enum InvoiceMsg {
+    Listed(Result<InvoiceList, ApiError>),
+    Table(TableMsg),
+    Opened(Result<Invoice, ApiError>),
+    Picked([FileRef]),
+    Progress(int),
+    Uploaded(str, Result<Invoice, ApiError>),
+    CancelUpload,
+    Print,
+    Export,
+}
+
+fn invoices_new() -> Invoices {
+    Invoices { list: Remote<[Invoice]>::Loading, table: table_state("fecha", true, 10), open: Remote<Invoice>::Loading, upload: None, sending: api_latest(), notice: "", problem: "" }
+}
+
+fn number(text: str) -> Decimal {
+    match dec_parse(text) {
+        Some(d) => d,
+        None => dec_int(0),
+    }
+}
+
+// Se redondea cada línea y después el impuesto, igual que en la factura impresa.
+fn invoice_totals(v: Invoice) -> Totals {
+    let amounts = list_map(v.lines, |l: InvoiceLine| dec_round(dec_mul(number(l.quantity), number(l.price)), 2))
+    let subtotal = dec_round(dec_sum(amounts), 2)
+    let percent = dec_mul(number(v.rate), dec(1, 2))
+    let tax = dec_round(dec_mul(subtotal, percent), 2)
+    Totals { amounts: amounts, subtotal: subtotal, tax: tax, total: dec_add(subtotal, tax) }
+}
+
+fn pesos(t: Texts, d: Decimal) -> str {
+    (if t.lang == "es" { "$" } else { "MX$" }) + dec_format(d, t.locale)
+}
+
+const MAX_FILE: float = 2000000.0
+const FILE_TYPES: str = ".pdf,image/*"
+
+fn invoices_update(m: Invoices, msg: InvoiceMsg, t: Texts) -> Invoices {
+    match msg {
+        InvoiceMsg::Listed(Ok(l)) => Invoices { ..m, list: Remote<[Invoice]>::Ready(l.rows) },
+        InvoiceMsg::Listed(Err(e)) => Invoices { ..m, list: Remote<[Invoice]>::Failed(e) },
+        InvoiceMsg::Table(x) => Invoices { ..m, table: table_update(m.table, x) },
+        InvoiceMsg::Opened(r) => Invoices { ..m, open: remote<Invoice>(r) },
+        InvoiceMsg::Picked(files) => {
+            let f = files[0]
+            let clean = Invoices { ..m, notice: "", problem: "" }
+            match file_check(f, FILE_TYPES, MAX_FILE) {
+                Some(FileIssue::WrongType) => Invoices { ..clean, problem: t.wrong_type },
+                Some(FileIssue::TooBig) => Invoices { ..clean, problem: text_fill(t.too_big, [("size", format_size(f.size, t.locale))]) },
+                None => Invoices { ..clean, upload: Some(Upload { name: f.name, percent: 0 }) },
+            }
+        },
+        InvoiceMsg::Progress(n) => match m.upload {
+            Some(u) => Invoices { ..m, upload: Some(Upload { ..u, percent: n }) },
+            None => m,
+        },
+        InvoiceMsg::Uploaded(name, Ok(v)) => Invoices { ..m, open: Remote<Invoice>::Ready(v), upload: None, notice: text_fill(t.attached, [("name", name)]) },
+        InvoiceMsg::Uploaded(_, Err(e)) => Invoices { ..m, upload: None, problem: error_text(t, e) },
+        InvoiceMsg::CancelUpload => Invoices { ..m, upload: None },
+        InvoiceMsg::Print | InvoiceMsg::Export => m,
+    }
+}
+
+fn invoices_effect(m: Invoices, msg: InvoiceMsg, api: Api, t: Texts, send: fn(InvoiceMsg)) {
+    match msg {
+        InvoiceMsg::Picked(files) => {
+            let f = files[0]
+            match m.open {
+                Remote::Ready(v) if m.problem == "" => {
+                    let path = "/facturas/" + url_encode(v.id) + "/adjuntos"
+                    api_replace(m.sending, file_send(api, path, f, "archivo", [], |n: int| send(InvoiceMsg::Progress(n)), |r: Result<Json, ApiError>| {
+                        send(InvoiceMsg::Uploaded(f.name, api_decode<Invoice>(r, invoice_from_json)))
+                    }))
+                },
+                _ => {},
+            }
+            // La petición ya tiene el archivo; aquí no hace falta más.
+            file_forget(f)
+        },
+        InvoiceMsg::CancelUpload => api_stop(m.sending),
+        InvoiceMsg::Print => kit_print(),
+        InvoiceMsg::Export => match m.list {
+            Remote::Ready(rows) => csv_save("facturas.csv", invoice_rows(rows, t), ","),
+            _ => {},
+        },
+        _ => {},
+    }
+}
+
+fn invoices_load(api: Api, send: fn(InvoiceMsg)) {
+    let _c = api_get(api, "/facturas", |r: Result<Json, ApiError>| send(InvoiceMsg::Listed(api_decode<InvoiceList>(r, invoice_list_from_json))))
+}
+
+fn invoice_open(api: Api, id: str, send: fn(InvoiceMsg)) {
+    let _c = api_get(api, "/facturas/" + url_encode(id), |r: Result<Json, ApiError>| send(InvoiceMsg::Opened(api_decode<Invoice>(r, invoice_from_json))))
+}
+
+// En el CSV los números van sin símbolo ni miles, para que la hoja pueda sumarlos.
+fn invoice_rows(rows: [Invoice], t: Texts) -> [[str]] {
+    let out = [[t.folio, t.client, t.date, t.subtotal, text_fill(t.tax, [("rate", "16")]), t.total]]
+    for v in rows {
+        let x = invoice_totals(v)
+        push(out, [v.id, v.client, v.date, dec_text(x.subtotal), dec_text(x.tax), dec_text(x.total)])
+    }
+    out
+}
+
+fn invoice_day(t: Texts, date: str) -> str {
+    match parse_date(date) {
+        Some(ms) => format_date(ms, "medium", t.locale, "UTC"),
+        None => date,
+    }
+}
+
+fn invoices_view(m: Invoices, t: Texts, send: fn(InvoiceMsg), go: fn(str)) -> VNode {
+    let by_total = |a: Invoice, b: Invoice| dec_cmp(invoice_totals(a).total, invoice_totals(b).total) < 0
+    let table = Table<Invoice> {
+        id: "facturas",
+        caption: t.invoices,
+        columns: [
+            table_col<Invoice>("id", t.folio, |v: Invoice| ui_link("", "/facturas/" + v.id, v.id, || go("/facturas/" + v.id)), |a: Invoice, b: Invoice| a.id < b.id),
+            table_col<Invoice>("cliente", t.client, cell_text<Invoice>(|v: Invoice| v.client), |a: Invoice, b: Invoice| str_lower(a.client) < str_lower(b.client)),
+            table_col<Invoice>("fecha", t.date, cell_text<Invoice>(|v: Invoice| invoice_day(t, v.date)), |a: Invoice, b: Invoice| a.date < b.date),
+            TableColumn<Invoice> { ..table_col<Invoice>("total", t.total, cell_text<Invoice>(|v: Invoice| pesos(t, invoice_totals(v).total)), by_total), cls: "number" },
+        ],
+        row_key: |v: Invoice| v.id,
+        row_name: |v: Invoice| v.id,
+        selectable: false,
+        labels: if t.lang == "en" { table_labels_en() } else { table_labels_es() },
+    }
+    ui_el("div", "", [
+        kit_title(t.invoices),
+        ui_el("div", "tools", [
+            view_search(t.search_invoices, m.table.query, |q: str| send(InvoiceMsg::Table(TableMsg::Query(q)))),
+            kit_button(Kind::Plain, t.export_csv, || send(InvoiceMsg::Export)),
+        ]),
+        view_remote<[Invoice]>(t, m.list, || go("/facturas"), |rows: [Invoice]| {
+            let page = table_local<Invoice>(table, m.table, rows, |v: Invoice, q: str| str_contains(str_lower(v.id + " " + v.client), str_lower(q)))
+            table_view<Invoice>(table, m.table, page, |x: TableMsg| send(InvoiceMsg::Table(x)))
+        }),
+    ])
+}
+
+fn total_row(label: str, amount: str) -> VNode {
+    ui_el("tr", "", [
+        ui_el_attrs("th", "number", [ui_attr("scope", "row"), ui_attr("colspan", "3")], [ui_leaf("span", "", label)]),
+        ui_leaf("td", "number", amount),
+    ])
+}
+
+// `data-label` es el título que se ve en pantallas estrechas.
+fn cell(label: str, cls: str, text: str) -> VNode {
+    VNode { ..ui_leaf("td", cls, text), attrs: [ui_attr("data-label", label)] }
+}
+
+fn invoice_table(v: Invoice, t: Texts) -> VNode {
+    let x = invoice_totals(v)
+    let rows: [VNode] = []
+    let mut i = 0
+    for l in v.lines {
+        push(rows, ui_el("tr", "", [
+            cell(t.concept, "", l.concept), cell(t.quantity, "number", dec_format(number(l.quantity), t.locale)),
+            cell(t.price, "number", pesos(t, number(l.price))), cell(t.amount, "number", pesos(t, x.amounts[i])),
+        ]))
+        i = i + 1
+    }
+    let head = list_map([(t.concept, ""), (t.quantity, "number"), (t.price, "number"), (t.amount, "number")], |c: (str, str)| {
+        let (title, cls) = c
+        VNode { ..ui_leaf("th", cls, title), attrs: [ui_attr("scope", "col")] }
+    })
+    ui_el("div", "table invoice", [ui_el("div", "table-scroll", [ui_el("table", "", [
+        ui_leaf("caption", "", text_fill(t.invoice, [("id", v.id)])),
+        ui_el("thead", "", [ui_el("tr", "", head)]),
+        ui_el("tbody", "", rows),
+        ui_el("tfoot", "", [
+            total_row(t.subtotal, pesos(t, x.subtotal)), total_row(text_fill(t.tax, [("rate", v.rate)]), pesos(t, x.tax)), total_row(t.total, pesos(t, x.total)),
+        ]),
+    ])])])
+}
+
+fn invoice_view(m: Invoices, id: str, may_attach: bool, t: Texts, send: fn(InvoiceMsg), go: fn(str)) -> VNode {
+    ui_el("div", "", [
+        ui_link("back no-print", "/facturas", t.back_invoices, || go("/facturas")),
+        kit_title(text_fill(t.invoice, [("id", id)])),
+        kit_notice(Tone::Good, m.notice),
+        kit_notice(Tone::Bad, m.problem),
+        view_remote<Invoice>(t, m.open, || go("/facturas/" + id), |v: Invoice| {
+            let files: [VNode] = []
+            for f in v.files {
+                push(files, ui_leaf("li", "", f.name + " · " + format_size(f.size, t.locale)))
+            }
+            let attach = [if len(files) == 0 { ui_leaf("p", "", t.no_attachments) } else { ui_el("ul", "files", files) }]
+            if may_attach {
+                match m.upload {
+                    Some(u) => push(attach, ui_keyed("subida", ui_el("div", "", [
+                        ui_leaf("p", "", text_fill(t.uploading, [("name", u.name)])),
+                        kit_progress(u.name, u.percent),
+                        kit_button(Kind::Plain, t.cancel_upload, || send(InvoiceMsg::CancelUpload)),
+                    ]))),
+                    None => {
+                        push(attach, ui_keyed("elegir", file_input("adjunto", t.attach, FILE_TYPES, false, |fs: [FileRef]| send(InvoiceMsg::Picked(fs)))))
+                        push(attach, ui_keyed("ayuda", ui_leaf("p", "hint no-print", t.attach_hint)))
+                    },
+                }
+            }
+            ui_el("div", "", [
+                ui_leaf("p", "", v.client),
+                ui_leaf("p", "", text_fill(t.issued, [("date", invoice_day(t, v.date))])),
+                invoice_table(v, t),
+                kit_button(Kind::Plain, t.print, || send(InvoiceMsg::Print)),
+                kit_card(t.attachments, attach),
+            ])
+        }),
+    ])
+}

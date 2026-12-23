@@ -1,48 +1,81 @@
 module envios
 
+import "./ajustes.rt"
+import "./comun.rt"
 import "./datos.rt"
 import "./estado.rt"
+import "./facturas.rt"
+import "./usuarios.rt"
 import "./vistas.rt"
 import "std/api"
 import "std/app"
 import "std/auth"
+import "std/csv"
 import "std/form"
+import "std/kit"
+import "std/report"
 import "std/router"
 import "std/table"
 import "std/test"
+import "std/time"
 
-fn api(send: fn(Msg)) -> Api {
-    Api { ..api_new("/api"), on_expired: || send(Msg::Expired) }
+// El idioma va en la petición para que el servidor conteste en el mismo.
+fn api(m: Model, send: fn(Msg)) -> Api {
+    Api { ..api_new("/api"), headers: [json_entry("Accept-Language", Json::Str(m.prefs.lang))], on_expired: || send(Msg::Expired) }
 }
 
 // Pide los datos de la página actual.
 fn load(m: Model, send: fn(Msg)) {
-    match page_of(m.path) {
+    match page_shown(m) {
         Page::List => load_list(m, send),
-        Page::New => load_clients(send),
-        Page::Clients => load_clients(send),
+        Page::New => load_clients(m, send),
+        Page::Clients => load_clients(m, send),
         Page::Detail(id) => {
             let path = m.path
-            let _c = api_get(api(send), "/envios/" + url_encode(id), |r: Result<Json, ApiError>| send(Msg::Loaded(path, r)))
-            load_clients(send)
+            let _c = api_get(api(m, send), "/envios/" + url_encode(id), |r: Result<Json, ApiError>| send(Msg::Loaded(path, api_decode<Shipment>(r, shipment_from_json))))
+            load_clients(m, send)
         },
+        Page::Invoices => invoices_load(api(m, send), to_invoice(m, send)),
+        Page::Invoice(id) => invoice_open(api(m, send), id, to_invoice(m, send)),
+        Page::Users => accounts_load(api(m, send), |x: AccountMsg| send(Msg::Account(x))),
         _ => {},
     }
+}
+
+fn to_invoice(m: Model, send: fn(Msg)) -> fn(InvoiceMsg) {
+    let path = m.path
+    let wrap = |x: InvoiceMsg| send(Msg::Invoice(path, x))
+    wrap
+}
+
+// Junta las páginas de la búsqueda actual, de 100 en 100.
+fn export_list(m: Model, page: int, rows: [Shipment], send: fn(Msg)) {
+    let path = "/envios?" + table_to_query(TableState { ..m.list, page: page }) + "&size=100"
+    let _c = api_get(api(m, send), path, |r: Result<Json, ApiError>| match api_decode<ShipmentPage>(r, shipment_page_from_json) {
+        Ok(p) => {
+            for s in p.rows {
+                push(rows, s)
+            }
+            if len(p.rows) > 0 and len(rows) < p.total { export_list(m, page + 1, rows, send) } else { send(Msg::Exported(Ok(rows))) }
+        },
+        Err(e) => send(Msg::Exported(Err(e))),
+    })
 }
 
 fn load_list(m: Model, send: fn(Msg)) {
     let page = m.list.page
     let path = "/envios?" + table_to_query(m.list) + "&size=${m.list.size}"
-    api_replace(m.latest, api_get(api(send), path, |r: Result<Json, ApiError>| send(Msg::Listed(page, r))))
+    api_replace(m.latest, api_get(api(m, send), path, |r: Result<Json, ApiError>| send(Msg::Listed(page, api_decode<ShipmentPage>(r, shipment_page_from_json)))))
 }
 
-fn load_clients(send: fn(Msg)) {
-    let _c = api_get(api(send), "/clientes", |r: Result<Json, ApiError>| send(Msg::ClientsLoaded(r)))
+fn load_clients(m: Model, send: fn(Msg)) {
+    let _c = api_get(api(m, send), "/clientes", |r: Result<Json, ApiError>| send(Msg::ClientsLoaded(api_decode<ClientList>(r, client_list_from_json))))
 }
 
 // Muestra la página en la que ha quedado el modelo.
 fn enter(m: Model, send: fn(Msg)) {
-    page_title(page_name(m.path) + " · Envíos")
+    api_stop(m.invoices.sending)
+    page_title(page_name(m) + " · " + texts_of(m).app)
     dom_focus(match page_of(m.path) {
         Page::Login => "acceso-correo",
         _ => "titulo",
@@ -62,7 +95,7 @@ fn focus_error(f: Form) {
 
 fn effect(m: Model, msg: Msg, send: fn(Msg)) {
     match msg {
-        Msg::Start => session_load<User>(api(send), "/sesion", read_user, |r: Result<Session<User>, ApiError>| send(Msg::Started(r))),
+        Msg::Start => session_load<User>(api(m, send), "/sesion", read_user, |r: Result<Session<User>, ApiError>| send(Msg::Started(r))),
         Msg::Go(_) => match m.dialog {
             Dialog::Leave(_) => {},
             _ => {
@@ -84,7 +117,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
             router_push(m.path)
             enter(m, send)
         },
-        Msg::Logout => session_close(api(send), "/sesion", |r: Result<Json, ApiError>| send(Msg::LoggedOut(r))),
+        Msg::Logout => session_close(api(m, send), "/sesion", |r: Result<Json, ApiError>| send(Msg::LoggedOut(r))),
         Msg::LoggedOut(Ok(_)) => {
             router_push(m.path)
             enter(m, send)
@@ -99,7 +132,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
         },
         Msg::Login => {
             if m.login.sending {
-                session_open<User>(api(send), "/sesion", login_body(m.login), read_user, |r: Result<User, ApiError>| send(Msg::LoggedIn(r)))
+                session_open<User>(api(m, send), "/sesion", login_body(m.login), read_user, |r: Result<User, ApiError>| send(Msg::LoggedIn(r)))
             } else {
                 focus_error(m.login)
             }
@@ -119,7 +152,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
         },
         Msg::Deliver => {
             let ids = Json::Arr(list_map(m.list.selected, |id: str| Json::Str(id)))
-            let _c = api_send(api(send), "POST", "/envios/entregar", Json::Obj([json_entry("ids", ids)]), |r: Result<Json, ApiError>| send(Msg::Delivered(r)))
+            let _c = api_send(api(m, send), "POST", "/envios/entregar", Json::Obj([json_entry("ids", ids)]), |r: Result<Json, ApiError>| send(Msg::Delivered(api_decode<Delivered>(r, delivered_from_json))))
         },
         Msg::Delivered(Ok(_)) => {
             load_list(m, send)
@@ -129,18 +162,18 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
 
         Msg::Save => if m.form.sending {
             let path = m.path
-            let (method, to, version) = match m.shipment {
-                Remote::Ready(s) if s.id != "" => ("PUT", "/envios/" + url_encode(s.id), s.version),
-                _ => ("POST", "/envios", 0),
+            let (method, to, base) = match m.shipment {
+                Remote::Ready(s) if s.id != "" => ("PUT", "/envios/" + url_encode(s.id), s),
+                _ => ("POST", "/envios", new_shipment()),
             }
-            let _c = api_send(api(send), method, to, shipment_body(m.form, version), |r: Result<Json, ApiError>| send(Msg::Saved(path, r)))
+            let _c = api_send(api(m, send), method, to, shipment_body(m.form, base), |r: Result<Json, ApiError>| send(Msg::Saved(path, api_decode<Shipment>(r, shipment_from_json))))
         } else {
             focus_error(m.form)
         },
         Msg::Saved(path, Ok(_)) => {
             if path != m.path {
                 router_replace(m.path)
-                page_title(page_name(m.path) + " · Envíos")
+                page_title(page_name(m) + " · " + texts_of(m).app)
                 dom_focus("titulo")
             }
         },
@@ -152,22 +185,36 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
             dom_focus(form_id(m.client_form, "contactos.${if i > last { last } else { i }}.nombre"))
         },
         Msg::SaveClient => if m.client_form.sending {
-            let _c = api_send(api(send), "POST", "/clientes", client_body(m.client_form), |r: Result<Json, ApiError>| send(Msg::ClientSaved(r)))
+            let _c = api_send(api(m, send), "POST", "/clientes", client_body(m.client_form), |r: Result<Json, ApiError>| send(Msg::ClientSaved(api_decode<Client>(r, client_from_json))))
         } else {
             focus_error(m.client_form)
         },
-        Msg::ClientSaved(Ok(_)) => load_clients(send),
+        Msg::ClientSaved(Ok(_)) => load_clients(m, send),
         Msg::ClientSaved(Err(_)) => focus_error(m.client_form),
+
+        Msg::Export => export_list(m, 1, [], send),
+        Msg::Exported(Ok(rows)) => csv_save("envios.csv", shipment_rows(rows, texts_of(m)), ","),
+        Msg::Prefs(x) => {
+            prefs_effect(m.prefs, x)
+            page_title(page_name(m) + " · " + texts_of(m).app)
+        },
+        Msg::Invoice(path, x) => if path == m.path { invoices_effect(m.invoices, x, api(m, send), texts_of(m), to_invoice(m, send)) },
+        Msg::Account(x) => accounts_effect(x, api(m, send), |y: AccountMsg| send(Msg::Account(y))),
         _ => {},
     }
     form_warn_unsaved(unsaved(m))
 }
 
 export fn init() {
-    let send = app_run_fx("#app", start_model(router_get_path()), update, view, effect)
+    let prefs = prefs_load()
+    kit_start()
+    prefs_apply(prefs)
+    let send = app_run_fx("#app", start_model(router_get_path(), prefs), update, view, effect)
+    report_start("/api/fallos", "0.2.0", |_msg: str| send(Msg::Crashed))
     router_on_popstate(|path: str| send(Msg::Back(path)))
     // La sesión va en una cookie que JavaScript no puede leer; aquí solo se pregunta por ella.
     send(Msg::Start)
+    let _clock = time_set_interval(30000, || send(Msg::Prefs(PrefsMsg::Tick)))
 }
 
 // --- Pruebas: la pantalla entera con un servidor simulado ---
@@ -176,12 +223,17 @@ fn fake_shipment(id: str, version: int) -> str {
     "{\"id\":\"${id}\",\"cliente_id\":1,\"cliente\":\"Café\",\"ciudad\":\"León\",\"peso\":2.5,\"costo\":125050,\"entrega\":\"2026-12-24\",\"estado\":\"pendiente\",\"notas\":\"\",\"version\":${version}}"
 }
 
+fn fake_user(role: str) -> str {
+    let grants = if role == "admin" { "\"*\"" } else if role == "operador" { "\"envios.editar\",\"clientes.*\",\"facturas.*\"" } else { "" }
+    "{\"nombre\":\"Ana\",\"permisos\":[${grants}]}"
+}
+
 // Arranca en `path` con la sesión de ese rol, o sin sesión con "".
 fn start_at(path: str, role: str) {
     if role == "" {
         test_http("GET", "/api/sesion", 401, "")
     } else {
-        test_http("GET", "/api/sesion", 200, "{\"nombre\":\"Ana\",\"rol\":\"${role}\"}")
+        test_http("GET", "/api/sesion", 200, fake_user(role))
     }
     test_http("GET", "/api/clientes", 200, "{\"filas\":[{\"id\":1,\"nombre\":\"Café\",\"ciudad\":\"León\",\"contactos\":[]},{\"id\":2,\"nombre\":\"Óptica\",\"ciudad\":\"Mérida\",\"contactos\":[]}]}")
     test_http("GET", "/api/envios?sort=entrega&dir=desc&page=1&size=10", 200, "{\"filas\":[${fake_shipment("A1", 1)},${fake_shipment("A2", 1)}],\"total\":12}")
@@ -200,10 +252,10 @@ test "sin sesión pide entrar y después vuelve a la ruta" {
     test_type("Correo", "ana@ejemplo.com")
     test_type("Contraseña", "mala")
     test_http("POST", "/api/sesion", 401, "")
-    test_http("POST", "/api/sesion", 200, "{\"nombre\":\"Ana\",\"rol\":\"operador\"}")
+    test_http("POST", "/api/sesion", 200, fake_user("operador"))
     test_key("Contraseña", "Enter")
     test_wait(0)
-    assert(test_text(".problem") == "El correo o la contraseña no son correctos.", "clave incorrecta")
+    assert(test_text("main .notice.bad") == "El correo o la contraseña no son correctos.", "clave incorrecta")
     test_key("Contraseña", "Enter")
     test_wait(0)
     test_wait(0)
@@ -220,7 +272,7 @@ test "la lista ordena, marca y entrega" {
     test_http("POST", "/api/envios/entregar", 200, "{\"cambiados\":1}")
     test_click("Marcar como entregados (1)")
     test_wait(0)
-    assert(test_text(".notice") == "Se marcó 1 envío como entregado." and test_count("tr.selected") == 0, "aviso")
+    assert(test_text(".notice.good") == "Se marcó 1 envío como entregado." and test_count("tr.selected") == 0, "aviso")
     test_click("Destino")
     test_wait(0)
     assert(test_path() == "/envios?sort=ciudad&dir=asc&page=1" and test_text("td") == "No hay resultados", "orden en la dirección")
@@ -228,11 +280,11 @@ test "la lista ordena, marca y entrega" {
 
 test "avisa de los cambios sin guardar" {
     start_at("/envios/A1", "operador")
-    test_type("Ciudad de destino", "Puebla")
+    test_type("Ciudad", "Puebla")
     test_click("Clientes")
     assert(test_count("dialog") == 1 and test_focused() == "Seguir editando" and test_path() == "/envios/A1", "pregunta")
     test_key("", "Escape")
-    assert(test_count("dialog") == 0 and test_value("Ciudad de destino") == "Puebla", "sigue editando")
+    assert(test_count("dialog") == 0 and test_value("Ciudad") == "Puebla", "sigue editando")
     test_go("/envios")
     assert(test_count("dialog") == 1 and test_path() == "/envios/A1", "también con el botón de volver")
     test_click("Salir sin guardar")
@@ -257,10 +309,10 @@ test "guarda, y explica los rechazos del servidor" {
     assert(test_text("#envio-entrega-error") == "Ese día no hay reparto" and test_focused() == "#envio-entrega", "422")
     test_click("Guardar")
     test_wait(0)
-    assert(str_starts_with(test_text(".problem"), "Otra persona"), "409")
+    assert(str_starts_with(test_text("main .notice.bad"), "Otra persona"), "409")
     test_click("Guardar")
     test_wait(0)
-    assert(test_text(".notice") == "Envío A1 guardado." and str_contains(test_sent_body(), "\"version\":1"), "guardado")
+    assert(test_text(".notice.good") == "Envío A1 guardado." and str_contains(test_sent_body(), "\"version\":1"), "guardado")
     test_click("Clientes")
     test_wait(0)
     assert(test_text("h1") == "Clientes", "ya no hay cambios pendientes")
@@ -291,10 +343,10 @@ test "alta de cliente con varios contactos" {
     test_type("#cliente-contactos-1-correo", "eva@ejemplo.com")
     test_click("Quitar contacto 1")
     assert(test_value("Nombre del contacto") == "Eva" and test_count("fieldset") == 1, "queda el segundo")
-    test_http("POST", "/api/clientes", 201, "{\"id\":3,\"nombre\":\"Nuevo\",\"ciudad\":\"Puebla\"}")
+    test_http("POST", "/api/clientes", 201, "{\"id\":3,\"nombre\":\"Nuevo\",\"ciudad\":\"Puebla\",\"contactos\":[]}")
     test_click("Crear cliente")
     test_wait(0)
-    assert(test_count("dialog") == 0 and test_text(".notice") == "Cliente Nuevo creado." and test_focused() == "Nuevo cliente", "creado")
+    assert(test_count("dialog") == 0 and test_text(".notice.good") == "Cliente Nuevo creado." and test_focused() == "Nuevo cliente", "creado")
     assert(test_sent_body() == "" and test_sent_count() > 0, "recarga la lista")
 }
 
@@ -304,5 +356,81 @@ test "una sesión caducada lleva al acceso sin perder la ruta" {
     test_click("Folio")
     test_wait(0)
     assert(route_back(test_path(), "/") == "/envios?sort=id&dir=asc&page=1", "ruta recordada")
-    assert(test_text(".problem") == "Tu sesión ha terminado. Entra de nuevo.", "aviso")
+    assert(test_text("main .notice.bad") == "Tu sesión ha terminado. Entra de nuevo.", "aviso")
+}
+
+const FACTURA: str = "{\"id\":\"F-1\",\"cliente\":\"Café\",\"fecha\":\"2026-12-01\",\"iva\":\"16\",\"lineas\":[{\"concepto\":\"Envío\",\"cantidad\":\"3\",\"precio\":\"0.35\"},{\"concepto\":\"Seguro\",\"cantidad\":\"1.5\",\"precio\":\"10.01\"}],\"adjuntos\":[]}"
+
+test "los importes de una factura son exactos" {
+    let v = match json_parse(FACTURA) {
+        Ok(j) => match invoice_from_json(j) {
+            Ok(v) => v,
+            Err(_) => panic("factura no válida"),
+        },
+        Err(_) => panic("JSON no válido"),
+    }
+    let x = invoice_totals(v)
+    // 1.05 + 15.015, que se redondea a 15.02.
+    assert(dec_text(x.subtotal) == "16.07" and dec_text(x.tax) == "2.57" and dec_text(x.total) == "18.64", "totales")
+}
+
+test "factura: adjunta un archivo, y explica los que no valen" {
+    test_http("GET", "/api/facturas/F-1", 200, FACTURA)
+    start_at("/facturas/F-1", "operador")
+    assert(str_contains(test_text("tfoot"), "$18.64") and test_text(".hint") != "", "totales y permiso")
+    test_file("Añadir un PDF o una imagen", "virus.exe", "application/x-msdownload", "x")
+    assert(test_text("main .notice.bad") == "Solo se admiten PDF e imágenes." and test_count("progress") == 0, "aviso")
+    test_http("POST", "/api/facturas/F-1/adjuntos", 200, str_replace(FACTURA, "\"adjuntos\":[]", "\"adjuntos\":[{\"nombre\":\"a.pdf\",\"bytes\":4}]"))
+    test_file("Añadir un PDF o una imagen", "a.pdf", "application/pdf", "hola")
+    assert(test_count("progress") == 1, "progreso")
+    test_wait(1)
+    assert(test_count("progress") == 0 and test_text(".files") == "a.pdf · 4 B", "adjuntado")
+    test_file("Añadir un PDF o una imagen", "b.pdf", "application/pdf", "hola")
+    test_click("Cancelar la subida")
+    test_wait(1)
+    assert(test_count("progress") == 0 and test_text(".files") == "a.pdf · 4 B", "cancelado")
+}
+
+test "cada permiso abre sus páginas, botones y campos" {
+    start_at("/usuarios", "operador")
+    assert(test_text("h1") == "No tienes permiso para ver esta página", "ruta")
+    assert(test_count("nav a") == 4, "menú sin usuarios")
+    test_go("/envios/A1")
+    test_wait(0)
+    test_wait(0)
+    assert(test_count("input[readonly]") == 1 and test_value("Costo (MXN)") == "1250.50", "costo bloqueado")
+}
+
+test "administración cambia los permisos de otra persona" {
+    test_http("GET", "/api/usuarios", 200, "{\"filas\":[{\"id\":2,\"nombre\":\"Luis\",\"correo\":\"luis@ejemplo.com\",\"rol\":\"consulta\"}]}")
+    start_at("/usuarios", "admin")
+    test_http("PUT", "/api/usuarios/2", 200, "{\"id\":2,\"nombre\":\"Luis\",\"correo\":\"luis@ejemplo.com\",\"rol\":\"operador\"}")
+    test_http("PUT", "/api/usuarios/2", 422, "{\"errors\":{\"rol\":\"No se puede\"}}")
+    test_type("Permisos de Luis", "operador")
+    test_wait(0)
+    assert(test_value("Permisos de Luis") == "operador" and str_contains(test_sent_body(), "\"rol\":\"operador\""), "cambiado")
+    test_type("Permisos de Luis", "admin")
+    test_wait(0)
+    test_wait(0)
+    assert(test_text("main .notice.bad") == "No se puede", "motivo del rechazo")
+    assert(test_value("Permisos de Luis") == "consulta", "vuelve a lo que tiene el servidor")
+}
+
+test "cambia de idioma y lo recuerda" {
+    start_at("/ajustes", "consulta")
+    test_type("Idioma", "en")
+    assert(test_text("h1") == "Settings" and test_attr("html", "lang") == "en", "en inglés")
+    assert(prefs_load().lang == "en", "guardado")
+    test_type("Theme", "dark")
+    assert(test_attr("html", "data-theme") == "dark", "tema")
+}
+
+test "exporta a CSV todas las páginas de la búsqueda" {
+    start_at("/envios", "consulta")
+    test_http("GET", "/api/envios?sort=entrega&dir=desc&page=1&size=100", 200, "{\"filas\":[${fake_shipment("A1", 1)}],\"total\":2}")
+    test_http("GET", "/api/envios?sort=entrega&dir=desc&page=2&size=100", 200, "{\"filas\":[${fake_shipment("A2", 1)}],\"total\":2}")
+    test_click("Exportar CSV")
+    test_wait(0)
+    test_wait(0)
+    assert(str_ends_with(test_saved_file(), "\r\nA1,Café,León,2.5,1250.50,2026-12-24,Pendiente,\r\nA2,Café,León,2.5,1250.50,2026-12-24,Pendiente,\r\n"), "archivo")
 }

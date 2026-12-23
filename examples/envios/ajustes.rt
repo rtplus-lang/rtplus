@@ -1,0 +1,81 @@
+import "./comun.rt"
+import "./textos.rt"
+import "std/format"
+import "std/http"
+import "std/i18n"
+import "std/kit"
+import "std/time"
+
+// Una parte de la aplicación con su propio modelo, mensajes, vista y efectos. La principal
+// guarda el modelo en un campo y envuelve los mensajes: `Msg::Prefs(PrefsMsg)`.
+json struct Prefs {
+    lang: str as "idioma",
+    theme: str as "tema",
+    // Zona horaria, o "" para la del equipo.
+    zone: str as "zona",
+}
+
+enum PrefsMsg {
+    Lang(str),
+    Theme(str),
+    Zone(str),
+    // Pasó un minuto.
+    Tick,
+}
+
+// Lo guardado en este navegador o, la primera vez, el idioma del navegador.
+fn prefs_load() -> Prefs {
+    let first = Prefs { lang: lang_pick(["es", "en"]), theme: "auto", zone: "" }
+    match json_parse(storage_get("envios.ajustes")) {
+        Ok(j) => match prefs_from_json(j) {
+            Ok(p) => p,
+            Err(_) => first,
+        },
+        Err(_) => first,
+    }
+}
+
+fn prefs_update(p: Prefs, msg: PrefsMsg) -> Prefs {
+    match msg {
+        PrefsMsg::Lang(x) => Prefs { ..p, lang: x },
+        PrefsMsg::Theme(x) => Prefs { ..p, theme: x },
+        PrefsMsg::Zone(x) => Prefs { ..p, zone: x },
+        PrefsMsg::Tick => p,
+    }
+}
+
+fn prefs_apply(p: Prefs) {
+    lang_use(p.lang)
+    kit_theme(p.theme)
+}
+
+fn prefs_effect(p: Prefs, msg: PrefsMsg) {
+    match msg {
+        PrefsMsg::Tick => {},
+        _ => {
+            prefs_apply(p)
+            storage_set("envios.ajustes", json_stringify(prefs_to_json(p)))
+        },
+    }
+}
+
+fn prefs_view(p: Prefs, t: Texts, send: fn(PrefsMsg)) -> VNode {
+    let now = format_date_time(time_now_ms(), "medium", t.locale, p.zone)
+    ui_el("div", "", [
+        kit_title(t.settings),
+        kit_card(t.region, [
+            // Cada idioma se escribe en su propio idioma.
+            view_choice("idioma", t.language, [Choice { value: "es", label: "Español" }, Choice { value: "en", label: "English" }], p.lang, |x: str| send(PrefsMsg::Lang(x))),
+            view_choice("zona", t.zone, [
+                Choice { value: "", label: t.zone_browser }, Choice { value: "America/Mexico_City", label: "Ciudad de México" },
+                Choice { value: "America/Tijuana", label: "Tijuana" }, Choice { value: "America/Cancun", label: "Cancún" }, Choice { value: "UTC", label: "UTC" },
+                ], p.zone, |x: str| send(PrefsMsg::Zone(x))),
+            ui_leaf("p", "clock", text_fill(t.now, [("time", now)])),
+        ]),
+        kit_card(t.appearance, [
+            view_choice("tema", t.theme, [
+                Choice { value: "auto", label: t.theme_auto }, Choice { value: "light", label: t.theme_light }, Choice { value: "dark", label: t.theme_dark },
+                ], p.theme, |x: str| send(PrefsMsg::Theme(x))),
+        ]),
+    ])
+}

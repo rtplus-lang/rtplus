@@ -63,11 +63,16 @@ fn api_latest() -> ApiLatest {
 
 // Cancela la anterior: una respuesta lenta y antigua no puede pisar a la nueva.
 fn api_replace(latest: ApiLatest, call: ApiCall) {
+    api_stop(latest)
+    push(latest.calls, call)
+}
+
+// Cancela la petición en curso, por ejemplo al salir de la página.
+fn api_stop(latest: ApiLatest) {
     for old in latest.calls {
         api_cancel(old)
     }
     clear_list(latest.calls)
-    push(latest.calls, call)
 }
 
 fn api_get(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) -> ApiCall {
@@ -169,4 +174,15 @@ fn api_fields(body: str) -> [FieldError] {
         }
     }
     out
+}
+
+// Convierte la respuesta con la función de un tipo `json`: `api_decode(r, envio_from_json)`.
+fn api_decode<T>(r: Result<Json, ApiError>, read: fn(Json) -> Result<T, str>) -> Result<T, ApiError> {
+    match r {
+        Ok(j) => match read(j) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(ApiError::BadJson(e)),
+        },
+        Err(e) => Err(e),
+    }
 }

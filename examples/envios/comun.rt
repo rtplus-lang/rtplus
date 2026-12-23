@@ -1,0 +1,79 @@
+import "./textos.rt"
+import "std/api"
+import "std/i18n"
+import "std/kit"
+
+// Datos que vienen del servidor.
+enum Remote<T> {
+    Loading,
+    Ready(T),
+    Failed(ApiError),
+}
+
+fn remote<T>(r: Result<T, ApiError>) -> Remote<T> {
+    match r {
+        Ok(v) => Remote<T>::Ready(v),
+        Err(e) => Remote<T>::Failed(e),
+    }
+}
+
+fn error_text(t: Texts, e: ApiError) -> str {
+    match e {
+        ApiError::Offline => t.offline,
+        ApiError::Timeout => t.timeout,
+        ApiError::Expired => t.expired,
+        ApiError::Forbidden => t.forbidden,
+        ApiError::Invalid(_) => t.invalid,
+        ApiError::Status(404, _) => t.missing,
+        ApiError::Status(409, _) => t.conflict,
+        ApiError::Status(code, _) => text_fill(t.status, [("code", int_to_str(code))]),
+        ApiError::BadJson(_) => t.bad_json,
+    }
+}
+
+fn error_fields(e: ApiError) -> [FieldError] {
+    match e {
+        ApiError::Invalid(fields) => fields,
+        _ => [],
+    }
+}
+
+// Lo que hay que mostrar según lleguen los datos.
+fn view_remote<T>(t: Texts, r: Remote<T>, retry: fn(), show: fn(T) -> VNode) -> VNode {
+    match r {
+        Remote::Loading => ui_keyed("loading", kit_loading(t.loading)),
+        Remote::Failed(e) => ui_keyed("failed", kit_failed(error_text(t, e), t.retry, retry)),
+        Remote::Ready(v) => ui_keyed("ready", show(v)),
+    }
+}
+
+fn view_search(label: str, value: str, on_query: fn(str)) -> VNode {
+    ui_el("div", "search", [
+        ui_el_attrs("label", "field-label", [ui_attr("for", "buscar")], [ui_leaf("span", "", label)]),
+        VNode {
+            ..ui_el_attrs("input", "field-input", [ui_attr("id", "buscar"), ui_attr("type", "search"), ui_attr("autocomplete", "off")], []),
+            value: value,
+            on_input: Some(on_query),
+        },
+    ])
+}
+
+fn cell_text<T>(text: fn(T) -> str) -> fn(T) -> VNode {
+    |x: T| ui_leaf("span", "", text(x))
+}
+
+struct Choice {
+    value: str,
+    label: str,
+}
+
+fn view_choice(id: str, label: str, options: [Choice], current: str, on_pick: fn(str)) -> VNode {
+    let items: [VNode] = []
+    for o in options {
+        push(items, VNode { ..ui_leaf("option", "", o.label), attrs: [ui_attr("value", o.value)] })
+    }
+    ui_el("div", "field", [
+        ui_el_attrs("label", "field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
+        ui_on_change(VNode { ..ui_el_attrs("select", "field-input", [ui_attr("id", id)], items), value: current }, on_pick),
+    ])
+}

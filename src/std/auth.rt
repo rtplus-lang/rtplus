@@ -1,4 +1,5 @@
 import "std/api"
+import "std/router"
 
 // `U` es tu tipo de usuario. `Checking` dura hasta saber si ya había sesión.
 enum Session<U> {
@@ -47,4 +48,40 @@ fn session_open<U>(api: Api, path: str, body: Json, decode: fn(Json) -> Option<U
 fn session_close(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) {
     let quiet = Api { ..api, on_expired: || {} }
     let _c = api_send(quiet, "DELETE", path, Json::Null, on_done)
+}
+
+// --- Permisos: textos como `envios.editar`. Los da el servidor con el usuario, y es el
+// servidor quien los comprueba siempre; aquí solo se decide qué mostrar. ---
+
+// `envios.*` da todos los de envíos y `*` los da todos.
+fn can(grants: [str], wanted: str) -> bool {
+    for g in grants {
+        if g == wanted or g == "*" {
+            return true
+        }
+        if str_len(g) > 2 and str_slice(g, str_len(g) - 2, str_len(g)) == ".*" and str_starts_with(wanted, str_slice(g, 0, str_len(g) - 1)) {
+            return true
+        }
+    }
+    false
+}
+
+// Permiso que pide una ruta. Vale la primera regla que coincide.
+struct RouteNeed {
+    pattern: str,
+    needs: str,
+}
+
+fn route_need(pattern: str, needs: str) -> RouteNeed {
+    RouteNeed { pattern: pattern, needs: needs }
+}
+
+// Una ruta sin regla está permitida.
+fn route_allowed(rules: [RouteNeed], grants: [str], path: str) -> bool {
+    for r in rules {
+        if route_is(r.pattern, path) {
+            return can(grants, r.needs)
+        }
+    }
+    true
 }

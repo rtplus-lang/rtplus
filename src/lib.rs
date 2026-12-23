@@ -7,6 +7,7 @@ pub mod lexer;
 pub mod loader;
 pub mod lsp;
 pub mod opt;
+pub mod json_derive;
 pub mod parser;
 pub mod prerender;
 pub mod project;

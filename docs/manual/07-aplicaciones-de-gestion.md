@@ -1,8 +1,8 @@
 # 7. Aplicaciones de gestión
 
-Este capítulo reúne lo que necesita una herramienta interna: acceso, rutas, llamadas a tu API, formularios, tablas y diálogos. Todo se combina con [`std/app`](04-referencia-std.md#stdapp).
+Este capítulo reúne lo que necesita una herramienta interna: acceso, permisos, rutas, llamadas a tu API, formularios, tablas, diálogos, idiomas, archivos y componentes. Todo se combina con [`std/app`](04-referencia-std.md#stdapp).
 
-El ejemplo completo está en [`examples/envios`](../../examples/envios/): lista de envíos, ficha editable, clientes, dos permisos y pruebas de pantalla. Para verlo, arranca su servidor de demostración:
+El ejemplo completo está en [`examples/envios`](../../examples/envios/): envíos, clientes, facturas con adjuntos, usuarios y ajustes, en dos idiomas y con pruebas de pantalla. Para verlo, arranca su servidor de demostración:
 
 ```bash
 node examples/envios/server.mjs
@@ -14,7 +14,7 @@ En otra terminal:
 rtplus dev examples/envios/envios.rt
 ```
 
-Abre `http://localhost:8080` y entra con `ana@ejemplo.com` (puede editar) o `luis@ejemplo.com` (solo consulta). La contraseña de ambos es `demo`.
+Abre `http://localhost:8080` y entra con `eva@ejemplo.com` (administración), `ana@ejemplo.com` (operación) o `luis@ejemplo.com` (solo consulta). La contraseña de los tres es `demo`.
 
 ## Un formulario completo
 
@@ -234,5 +234,186 @@ Al cambiar de página, lleva el foco al título (`h1` con `tabindex="-1"`). Así
 - Guarda el dinero en centavos con `i64`. Con `float` se pierden centavos.
 - `parse_money` acepta `1.250,50` y `1,250.50`. Con un solo separador y tres cifras detrás, como `1.250`, entiende mil doscientos cincuenta.
 - Para una fecha sin hora usa la zona `"UTC"`; con otra puede salir el día anterior. Con `""` se usa la zona del navegador.
+- `format_relative(ms, now, locale)` da textos como `hace 2 horas`, y `format_size(bytes, locale)`, como `1.5 MB`.
+
+## JSON desde un tipo
+
+Escribe `json` delante de un `struct` o un `enum` y el compilador crea las dos conversiones:
+
+```rust
+module pedidos
+
+import "std/json"
+import "std/test"
+
+json enum Estado { Pendiente as "pendiente", EnRuta as "ruta" }
+
+json struct Linea { concepto: str, cantidad: int }
+
+json struct Pedido {
+    id: int,
+    cliente: str as "customerName",
+    estado: Estado,
+    nota: Option<str>,
+    lineas: [Linea],
+}
+
+fn leer(texto: str) -> Result<Pedido, str> {
+    match json_parse(texto) {
+        Ok(j) => pedido_from_json(j),
+        Err(_) => Err("no es JSON"),
+    }
+}
+
+test "explica qué falta" {
+    let r = leer("{\"id\":1,\"customerName\":\"Café\",\"estado\":\"ruta\",\"lineas\":[{\"concepto\":\"Caja\"}]}")
+    assert(r == Err("lineas[0].cantidad: falta"), "ruta del error")
+}
+```
+
+- `as "..."` fija el nombre en JSON cuando no es el del código.
+- Un `Option` puede faltar o ser `null`. Cualquier otro campo que falte, o que tenga otro tipo, es un error. Lo que sobra se ignora.
+- Con `std/api`, `api_decode<Pedido>(r, pedido_from_json)` convierte la respuesta. Si no encaja, da `ApiError::BadJson` con ese texto.
+- No admite genéricos, tuplas ni variantes con datos.
+
+## std/decimal
+
+Importes, impuestos y cantidades sin errores de redondeo. Un `Decimal` guarda un entero y cuántas cifras lleva tras el punto.
+
+| Función | Qué hace |
+|---|---|
+| `dec(units: i64, scale: int)`, `dec_int(n: int)` | `dec(1250 as i64, 2)` es 12.50 |
+| `dec_parse(text: str) -> Option<Decimal>`, `dec_text(d) -> str` | Con punto y sin separador de miles |
+| `dec_add`, `dec_sub`, `dec_mul`, `dec_neg`, `dec_sum` | Exactas |
+| `dec_div(a, b, scale) -> Option<Decimal>` | Redondea a `scale` cifras; `None` si `b` es cero |
+| `dec_round(d, scale)` | Las mitades se alejan del cero: 2.345 da 2.35 |
+| `dec_cmp(a, b) -> int` | -1, 0 o 1 |
+| `dec_format(d, locale) -> str` | Con los separadores del idioma |
+
+- Si un resultado no cabe en `i64`, unas 18 cifras en total, el programa se detiene. Nunca da un número falso.
+- `==` distingue 1.0 de 1.00. Para comparar valores usa `dec_cmp`.
+- En JSON envíalos como texto. Un número pasa por coma flotante en muchos servidores.
+
+## Permisos
+
+El servidor envía con el usuario una lista como `["envios.editar", "clientes.*"]`.
+
+```rust
+can(user.grants, "envios.editar")
+
+route_allowed([route_need("/usuarios", "usuarios.ver")], user.grants, path)
+
+form_lock(f, ["costo", "contactos.*.correo"])
+```
+
+- `envios.*` da todos los de envíos y `*` los da todos.
+- `route_allowed` usa la primera regla que coincide. Una ruta sin regla está permitida.
+- `form_lock` deja campos solo para leer. `form_set` sí los cambia. Una `form_checkbox` o un `form_select` bloqueados quedan desactivados.
+- Esto solo decide qué se muestra. El servidor tiene que comprobar cada petición, porque cualquiera puede llamarlo sin pasar por la página.
+
+## std/i18n
+
+Pon los textos en un `struct`, con una función por idioma. Si a un idioma le falta un texto, el programa no compila.
+
+```rust
+module idiomas
+
+import "std/i18n"
+import "std/test"
+
+struct Textos { hola: str, uno: str, varios: str }
+
+fn textos(idioma: str) -> Textos {
+    if idioma == "en" {
+        Textos { hola: "Hello, {nombre}", uno: "{n} shipment", varios: "{n} shipments" }
+    } else {
+        Textos { hola: "Hola, {nombre}", uno: "{n} envío", varios: "{n} envíos" }
+    }
+}
+
+test "plurales y huecos" {
+    let t = textos(lang_pick(["es", "en"]))
+    assert(text_fill(t.hola, [("nombre", "Ana")]) == "Hola, Ana", "hueco")
+    assert(plural(3, "es", t.uno, t.varios) == "3 envíos", "plural")
+}
+```
+
+- `lang_pick` elige el primero que prefiere la persona según su navegador, y si no hay ninguno, el primero de la lista.
+- `lang_use(lang)` cambia el idioma de la página para los lectores de pantalla, y la dirección del texto en árabe, hebreo, persa y urdu.
+- `plural_forms(n, lang, [("one", ...), ("few", ...), ("other", ...)])` sirve para idiomas con más formas, como el polaco.
+- La zona horaria es el último argumento de `format_date` y `format_date_time`. Guárdala con las preferencias.
+
+## std/kit
+
+Componentes accesibles con estilos propios. Llama a `kit_start()` una vez, antes de `app_run`.
+
+| Función | Qué crea |
+|---|---|
+| `kit_button(Kind::Primary, text, on_click)` | Botón. También `Kind::Plain` y `Kind::Danger` |
+| `kit_submit(text, sending)` | Botón de enviar, que conserva el foco mientras se envía |
+| `kit_title(text)` | Título de la página, con `id` `titulo` para `dom_focus` |
+| `kit_card(title, children)`, `kit_badge(tone, text)` | Tarjeta y etiqueta. `Tone` es `Info`, `Good`, `Warn` o `Bad` |
+| `kit_notice(tone, text)` | Aviso que se anuncia al cambiar. Déjalo siempre en la vista, con `""` si no hay nada |
+| `kit_loading(text)`, `kit_empty(title, text, actions)`, `kit_failed(text, retry, on_retry)` | Los tres estados de una lista |
+| `kit_tabs(id, label, tabs, current, on_select, panel)` | Pestañas con flechas, Inicio y Fin |
+| `kit_confirm(id, title, text, yes, on_yes, no, on_no)` | Pregunta con el foco en la opción que no pierde nada |
+| `kit_progress(label, percent)` | Barra de 0 a 100 |
+| `kit_theme(theme)` | `light`, `dark` o `auto`, que sigue al sistema |
+| `kit_print()` | Imprime, sin botones ni navegación. La clase `no-print` oculta lo que tú digas |
+
+- Los estilos cubren también `std/form`, `std/table` y `std/file`, y dan formato a `body`, `main` y los enlaces.
+- Cualquier regla de tu CSS gana a las del kit. Para cambiar colores usa sus variables, como `--rt-accent`, `--rt-bg` o `--rt-panel`. Si cambias un color, cambia también el del tema oscuro, en `:root[data-theme="dark"]`.
+
+## std/file
+
+```rust
+file_input("adjunto", "Añadir un PDF", ".pdf", false, |fs: [FileRef]| send(Msg::Elegido(fs[0])))
+```
+
+El campo admite elegir un archivo o soltarlo encima. Cada `FileRef` tiene `name`, `size` en bytes y `mime`; el contenido se queda en el navegador.
+
+| Función | Qué hace |
+|---|---|
+| `file_check(f, accept, max_bytes) -> Option<FileIssue>` | `WrongType`, `TooBig` o nada |
+| `file_send(api, path, f, field, extra, on_progress, on_done) -> ApiCall` | Lo sube con POST como `multipart/form-data`. Se cancela con `api_cancel` |
+| `file_read(f, on_done)` | Lee un archivo de texto |
+| `file_preview(f) -> str` | Dirección para el `src` de una imagen |
+| `file_forget(f)` | Lo suelta. Puedes llamarla justo después de `file_send` |
+
+- Comprueba siempre con `file_check`: al soltar un archivo, el navegador no mira `accept`.
+- El servidor debe comprobar tamaño y contenido. El tipo lo dice el navegador y se puede falsear.
+- Una subida no tiene límite de tiempo ni se reintenta.
+
+## std/csv
+
+`csv_save("envios.csv", filas, ",")` descarga una lista de filas, y `csv_parse(texto, ",")` hace lo contrario.
+
+- Excel en español suele esperar `;` como separador.
+- Un texto que empieza por `=`, `+`, `-` o `@` recibe un apóstrofo delante, para que la hoja no lo ejecute como fórmula. Los números no cambian.
+- Escribe los importes sin símbolo ni miles, con `dec_text` o `money_input`, para que la hoja pueda sumarlos.
+
+## std/report
+
+```rust
+report_start("/api/fallos", "1.4.0", |_texto: str| send(Msg::Fallo))
+```
+
+Envía con POST los fallos que nadie atendió: `message`, `path` sin parámetros, `version`, `agent` y `time`. Como mucho 10 por carga de la página, y sin repetir. La función del final sirve para avisar a la persona. `report_note(texto)` envía un aviso propio; no pongas datos personales.
+
+## Repartir el estado
+
+Cuando la app crece, da a cada parte su archivo con su modelo, sus mensajes, `update`, vista y efectos. La principal guarda el modelo en un campo y envuelve los mensajes:
+
+```rust
+enum Msg { Ajustes(PrefsMsg), Factura(str, InvoiceMsg) }
+
+Msg::Ajustes(x) => Model { ..m, prefs: prefs_update(m.prefs, x) },
+
+prefs_view(m.prefs, t, |x: PrefsMsg| send(Msg::Ajustes(x)))
+```
+
+- Mira [`ajustes.rt`](../../examples/envios/ajustes.rt), la más corta, y [`facturas.rt`](../../examples/envios/facturas.rt).
+- Lleva en el mensaje la ruta en la que se pidió, y descártalo si ya se ve otra. Así una respuesta lenta no aparece en la página equivocada.
+- Guarda en el modelo lo que la persona elige en un campo, aunque el servidor pueda rechazarlo. La página solo cambia el campo cuando cambia el modelo, así que solo de ese modo puedes devolverlo a su valor anterior.
 
 Volver al [índice](README.md)

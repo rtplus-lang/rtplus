@@ -13,6 +13,8 @@ struct FormField {
     // Motivo según las reglas, y motivo que dio el servidor.
     error: str,
     server: str,
+    // Se ve pero no se puede cambiar.
+    locked: bool,
 }
 
 // `id` distingue los campos de dos formularios en la misma página.
@@ -37,7 +39,7 @@ enum FormMsg {
 }
 
 fn form_field(name: str, value: str) -> FormField {
-    FormField { name: name, value: value, initial: value, touched: false, error: "", server: "" }
+    FormField { name: name, value: value, initial: value, touched: false, error: "", server: "", locked: false }
 }
 
 fn form_new(id: str, fields: [FormField]) -> Form {
@@ -67,10 +69,32 @@ fn form_set(f: Form, name: str, value: str) -> Form {
 
 fn form_update(f: Form, rules: [FormRule], msg: FormMsg) -> Form {
     let next = match msg {
-        FormMsg::Set(name, value) => form_set(f, name, value),
+        FormMsg::Set(name, value) => if form_locked(f, name) { f } else { form_set(f, name, value) },
         FormMsg::Leave(name) => form_each(f, |x: FormField| if x.name == name { FormField { ..x, touched: true } } else { x }),
     }
     form_check(next, rules)
+}
+
+// Deja esos campos solo para leer, por ejemplo a quien no tiene permiso. `form_set` sí los cambia.
+fn form_lock(f: Form, names: [str]) -> Form {
+    form_each(f, |x: FormField| {
+        let mut on = x.locked
+        for n in names {
+            if form_rule_applies(n, x.name) {
+                on = true
+            }
+        }
+        FormField { ..x, locked: on }
+    })
+}
+
+fn form_locked(f: Form, name: str) -> bool {
+    for x in f.fields {
+        if x.name == name {
+            return x.locked
+        }
+    }
+    false
 }
 
 fn form_rule_applies(pattern: str, name: str) -> bool {
@@ -306,11 +330,14 @@ fn rule_email(field: str, msg: str) -> FormRule {
 
 // --- Vista ---
 
-fn form_attrs(f: Form, name: str, extra: [Attr]) -> [Attr] {
+fn form_attrs(f: Form, name: str, extra: [Attr], lock: str) -> [Attr] {
     let id = form_id(f, name)
     let out = [ui_attr("id", id), ui_attr("name", name)]
     for a in extra {
         push(out, a)
+    }
+    if form_locked(f, name) {
+        push(out, ui_attr(lock, ""))
     }
     if form_error(f, name) != "" {
         push(out, ui_attr("aria-invalid", "true"))
@@ -346,11 +373,11 @@ fn form_view(f: Form, cls: str, on_submit: fn(), children: [VNode]) -> VNode {
 
 // `attrs` añade `type`, `autocomplete`, `inputmode`...
 fn form_input(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
-    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("input", "field-input", form_attrs(f, name, attrs), []), send))
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("input", "field-input", form_attrs(f, name, attrs, "readonly"), []), send))
 }
 
 fn form_area(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
-    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("textarea", "field-input", form_attrs(f, name, attrs), []), send))
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("textarea", "field-input", form_attrs(f, name, attrs, "readonly"), []), send))
 }
 
 struct FormOption {
@@ -363,7 +390,7 @@ fn form_select(f: Form, name: str, label: str, options: [FormOption], send: fn(F
     for o in options {
         push(items, VNode { ..ui_leaf("option", "", o.label), attrs: [ui_attr("value", o.value)] })
     }
-    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("select", "field-input", form_attrs(f, name, []), items), send))
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("select", "field-input", form_attrs(f, name, [], "disabled"), items), send))
 }
 
 // Casilla. Su valor es "true" o "".
@@ -371,7 +398,7 @@ fn form_checkbox(f: Form, name: str, label: str, send: fn(FormMsg)) -> VNode {
     let id = form_id(f, name)
     let on = form_value(f, name) == "true"
     let box = ui_checkbox("", on, |b: bool| send(FormMsg::Set(name, if b { "true" } else { "" })))
-    for a in form_attrs(f, name, []) {
+    for a in form_attrs(f, name, [], "disabled") {
         push(box.attrs, a)
     }
     ui_el("div", "field field-check", [

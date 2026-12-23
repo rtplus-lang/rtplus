@@ -2913,9 +2913,13 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 } else if self.checker.generic_funcs.contains_key(name) {
                     self.generic_fn_value(name, expected, span)
                 } else {
-                    self.checker
-                        .diags
-                        .error(format!("identificador no definido '{}'", name), span);
+                    let text = format!("identificador no definido '{}'", name);
+                    if name.ends_with("_to_json") || name.ends_with("_from_json") {
+                        // Suele venir de un campo de un tipo `json` cuyo tipo no lo es.
+                        self.checker.diags.error_with_hint(text, span, "esa función la crea `json` delante de `struct` o `enum`");
+                    } else {
+                        self.checker.diags.error(text, span);
+                    }
                     TypedExpr {
                         kind: TypedExprKind::I32Const(0),
                         ty: Type::I32,

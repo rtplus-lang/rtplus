@@ -1,0 +1,129 @@
+// Módulos de la fase 2: JSON desde tipos, decimales, idiomas, CSV, permisos, componentes y archivos.
+module gestion
+import "std/json"
+import "std/decimal"
+import "std/i18n"
+import "std/csv"
+import "std/auth"
+import "std/format"
+import "std/form"
+import "std/kit"
+import "std/file"
+import "std/report"
+import "std/app"
+import "std/test"
+import "std/list"
+
+json enum Estado { Pendiente as "pendiente", EnRuta as "en \"ruta\" \${x}" }
+json struct Punto { x: float, y: float }
+pub json struct EnvioNuevo {
+    id: int,
+    cliente: str as "customerName",
+    peso: float,
+    costo: i64,
+    activo: bool,
+    estado: Estado,
+    notas: Option<str>,
+    puntos: [Punto],
+    grupos: [[int]],
+    fin: Option<Punto>,
+    otros: Json,
+}
+struct json { json: int }
+fn json_test(json: json) -> int { json.json }
+
+fn lee(t: str) -> str {
+    match json_parse(t) {
+        Ok(j) => match envio_nuevo_from_json(j) {
+            Ok(e) => json_stringify(envio_nuevo_to_json(e)),
+            Err(e) => e,
+        },
+        Err(_) => "no json",
+    }
+}
+const BASE: str = "\"id\":1,\"customerName\":\"A\",\"peso\":2,\"costo\":9000000000,\"activo\":true,\"grupos\":[[1],[2,3]],\"otros\":{\"a\":[]}"
+test "json" {
+    let t = "{" + BASE + ",\"estado\":\"pendiente\",\"puntos\":[{\"x\":1.5,\"y\":2}]}"
+    assert(lee(t) == "{\"id\":1,\"customerName\":\"A\",\"peso\":2,\"costo\":9000000000,\"activo\":true,\"estado\":\"pendiente\",\"notas\":null,\"puntos\":[{\"x\":1.5,\"y\":2}],\"grupos\":[[1],[2,3]],\"fin\":null,\"otros\":{\"a\":[]}}", "ida y vuelta")
+    assert(lee("{" + BASE + ",\"estado\":\"x\",\"puntos\":[]}") == "estado: valor desconocido x", "enum")
+    assert(lee("{" + BASE + ",\"estado\":\"en \\\"ruta\\\" \${x}\",\"puntos\":[{\"x\":1,\"y\":2},{\"x\":1}]}") == "puntos[1].y: falta", "ruta")
+    assert(lee("{" + BASE + ",\"estado\":\"pendiente\",\"puntos\":[],\"notas\":3}") == "notas: se esperaba un texto", "opcional")
+    assert(lee("{\"id\":\"1\"}") == "id: se esperaba un entero", "tipo")
+    assert(lee("[]") == ": se esperaba un objeto", "objeto")
+    assert(json_test(json { json: 4 }) == 4, "json sigue siendo un nombre")
+}
+fn d(s: str) -> Decimal { match dec_parse(s) { Some(x) => x, None => panic("mal") } }
+test "decimales" {
+    assert(dec_text(dec_add(d("0.1"), d("0.2"))) == "0.3", "suma")
+    assert(dec_text(dec_round(dec_mul(d("1250.50"), d("0.16")), 2)) == "200.08", "iva")
+    assert(dec_text(dec_round(d("2.345"), 2)) == "2.35" and dec_text(dec_round(d("-2.345"), 2)) == "-2.35" and dec_text(dec_round(d("2.344"), 2)) == "2.34", "mitades")
+    assert(dec_text(dec_round(d("1"), 2)) == "1.00" and dec_text(d("-0.05")) == "-0.05" and dec_text(dec_sub(d("1"), d("1.05"))) == "-0.05", "signo")
+    assert(dec_div(d("10"), d("3"), 2) == Some(d("3.33")) and dec_div(d("-10"), d("4"), 0) == Some(d("-3")) and dec_div(d("1"), d("0.00"), 2) == None, "división")
+    assert(dec_div(d("1.2345"), d("2"), 1) == Some(d("0.6")), "división estrecha")
+    assert(dec_cmp(d("1.0"), d("1.00")) == 0 and dec_cmp(d("-1"), d("1")) == -1, "comparar")
+    for s in ["", ".", "1.", ".5", "1.2.3", "1,5", "abc", "1234567890123456789"] { assert(dec_parse(s) == None, "no válido") }
+    assert(dec_text(dec_sum([d("1"), d("2.5"), d("0.25")])) == "3.75", "total")
+    assert(dec_format(d("1234567890123456.78"), "es-MX") == "1,234,567,890,123,456.78", "sin perder cifras")
+}
+test "idiomas" {
+    assert(lang_pick(["en", "es"]) == "es" and lang_pick(["en", "es-ES"]) == "es-ES" and lang_pick(["fr", "en"]) == "fr", "elige")
+    assert(plural(1, "es", "{n} envío", "{n} envíos") == "1 envío" and plural(0, "es", "{n} envío", "{n} envíos") == "0 envíos", "plural")
+    assert(plural_forms(3, "pl", [("one", "a"), ("few", "b {n}"), ("other", "c")]) == "b 3" and plural_forms(5, "pl", [("few", "b"), ("other", "c")]) == "c", "formas")
+    assert(text_fill("Hola {a}, {b} {c} }", [("a", "{b}"), ("b", "2")]) == "Hola {b}, 2 {c} }", "rellena")
+    assert(format_relative(0.0, 7200000.0, "es") == "hace 2 horas" and format_relative(86400000.0, 0.0, "en") == "tomorrow", "relativo")
+    assert(format_size(1500000.0, "en") == "1.5 MB" and format_size(20.0, "en") == "20 B", "tamaño")
+}
+test "csv" {
+    let rows = [["a", "b;c", "d\"e"], ["=1+1", "-5", "-x"], ["", "l1\nl2", "ñ"]]
+    let t = csv_text(rows, ";")
+    assert(t == "a;\"b;c\";\"d\"\"e\"\r\n'=1+1;-5;'-x\r\n;\"l1\nl2\";ñ\r\n", "texto")
+    assert(csv_parse("\u{feff}" + csv_text([["a", "b;c", "d\"e"], ["", "l1\nl2", "ñ"]], ";"), ";") == [["a", "b;c", "d\"e"], ["", "l1\nl2", "ñ"]], "ida y vuelta")
+    assert(csv_parse("a,b\n\nc,", ",") == [["a", "b"], ["c", ""]] and csv_parse("", ",") == [] and len(csv_parse("\"abc", ",")) == 1 and csv_parse("a\r\n\"\"\r\nb", ",") == [["a"], ["b"]], "bordes")
+    csv_save("x.csv", [["a"]], ",")
+    assert(test_saved_file() == "x.csv\n\u{feff}a\r\n", "guardado")
+}
+test "csv grande" {
+    let rows: [[str]] = []
+    let mut i = 0
+    while i < 20000 { push(rows, ["fila ${i}", "\"x\"", "10.5"]) i = i + 1 }
+    let t = csv_text(rows, ",")
+    assert(len(csv_parse(t, ",")) == 20000, "filas")
+}
+test "permisos" {
+    assert(can(["envios.*"], "envios.editar") and not can(["envios.*"], "enviosx.editar") and not can(["envios.ver"], "envios.editar") and can(["*"], "x") and not can([], "x") and not can([".*"], "a.b"), "can")
+    let rs = [route_need("/usuarios", "usuarios.ver"), route_need("/admin/*", "admin")]
+    assert(not route_allowed(rs, [], "/usuarios?x=1") and route_allowed(rs, ["usuarios.ver"], "/usuarios") and route_allowed(rs, [], "/otra") and not route_allowed(rs, [], "/admin/a/b"), "rutas")
+}
+struct M { tab: str, f: Form, files: [FileRef], p: int, log: str }
+enum G { T(str), F(FormMsg), Files([FileRef]), P(int), L(str) }
+fn change(m: M, g: G) -> M { match g { G::T(t) => M { ..m, tab: t }, G::F(x) => M { ..m, f: form_update(m.f, [], x) }, G::Files(fs) => M { ..m, files: fs }, G::P(n) => M { ..m, p: n }, G::L(s) => M { ..m, log: m.log + s + ";" } } }
+fn screen(m: M, send: fn(G)) -> VNode {
+    ui_el("main", "", [
+        kit_tabs("t", "Partes", [Tab { key: "a", label: "Uno" }, Tab { key: "b", label: "Dos" }, Tab { key: "c", label: "Tres" }], m.tab, |k: str| send(G::T(k)), ui_leaf("p", "panel", "panel " + m.tab)),
+        form_input(m.f, "x", "Equis", [], |x: FormMsg| send(G::F(x))),
+        form_checkbox(m.f, "c", "Casilla", |x: FormMsg| send(G::F(x))),
+        file_input("fi", "Adjunto", ".pdf,image/*", false, |fs: [FileRef]| send(G::Files(fs))),
+        kit_progress("Subida", m.p),
+        kit_empty("Nada", "Aún", [kit_button(Kind::Primary, "Crear", || {})]), kit_notice(Tone::Bad, m.log),
+    ])
+}
+test "componentes y archivos" {
+    kit_start() kit_theme("dark") lang_use("ar") report_start("/api/fallos", "1", |_s: str| {})
+    let f = form_lock(form_new("f", [form_field("x", "1"), form_field("c", "")]), ["x", "c"])
+    let send = app_run("#app", M { tab: "a", f: f, files: [], p: 0, log: "" }, change, screen)
+    test_click("Dos") assert(test_text(".panel") == "panel b" and test_attr("Dos", "aria-selected") == "true", "pestaña")
+    test_key("", "ArrowRight") test_key("", "ArrowRight") assert(test_text(".panel") == "panel a" and test_focused() == "#t-a", "flechas")
+    test_key("", "ArrowLeft") assert(test_text(".panel") == "panel c", "izquierda")
+    test_click("Casilla") assert(test_value("Casilla") == "false" and test_attr("Equis", "readonly") == "" and test_count("input[readonly]") == 1, "bloqueados")
+    test_file("Adjunto", "Foto Ñ.PDF", "application/pdf", "hola")
+    let api = api_new("/api")
+    test_http("POST", "/api/subir", 200, "{\"ok\":true}")
+    let r = FileRef { id: 1, name: "Foto Ñ.PDF", size: 4.0, mime: "application/pdf" }
+    assert(file_check(r, ".pdf,image/*", 10.0) == None and file_check(r, ".png", 10.0) == Some(FileIssue::WrongType) and file_check(r, "", 3.0) == Some(FileIssue::TooBig), "comprobar")
+    file_read(r, |s: str| send(G::L(s)))
+    let _c = file_send(api, "/subir", r, "archivo", [json_entry("de", Json::Str("A1"))], |p: int| send(G::P(p)), |x: Result<Json, ApiError>| send(G::L(match x { Ok(_) => "subido", Err(_) => "mal" })))
+    test_wait(1)
+    assert(test_text(".bad") == "hola;subido;" and test_attr(".progress", "value") == "100" and test_sent_body() == "{\"de\":\"A1\"}", "subida")
+    let c = file_send(api, "/subir", r, "archivo", [], |p: int| send(G::P(p)), |_x: Result<Json, ApiError>| send(G::L("no")))
+    api_cancel(c) test_wait(1) assert(test_text(".bad") == "hola;subido;", "cancelada")
+}

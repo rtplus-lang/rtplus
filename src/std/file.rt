@@ -1,0 +1,109 @@
+import "std/api"
+import "std/text"
+import "std/ui"
+
+import rt.file_upload(method: str, url: str, headers_json: str, id: int, field: str, extra_json: str, timeout_ms: int, on_progress: fn(int), on_done: fn(str)) -> int
+import rt.file_text(id: int, on_done: fn(str))
+import rt.file_url(id: int) -> str
+import rt.file_release(id: int)
+import rt.file_save(name: str, mime: str, text: str)
+
+// Archivo elegido por la persona. El contenido se queda en el navegador: aquí solo llega su
+// ficha. `size` va en bytes. El tipo y el nombre los dice el navegador: el servidor debe
+// comprobar el contenido.
+struct FileRef {
+    id: int,
+    name: str,
+    size: float,
+    mime: str,
+}
+
+enum FileIssue {
+    WrongType,
+    TooBig,
+}
+
+fn file_list(raw: str) -> [FileRef] {
+    let out: [FileRef] = []
+    for line in str_split(raw, "\n") {
+        let p = str_split(line, "\t")
+        if len(p) == 4 {
+            match str_to_int(p[0]) {
+                Some(id) => match str_to_float(p[1]) {
+                    Some(size) => push(out, FileRef { id: id, name: p[3], size: size, mime: p[2] }),
+                    None => {},
+                },
+                None => {},
+            }
+        }
+    }
+    out
+}
+
+// Campo para elegir archivos o soltarlos encima. `accept` es como en HTML: `.pdf,image/*`.
+fn file_input(id: str, label: str, accept: str, multiple: bool, on_files: fn([FileRef])) -> VNode {
+    let attrs = [ui_attr("id", id), ui_attr("type", "file"), ui_attr("accept", accept)]
+    if multiple {
+        push(attrs, ui_attr("multiple", ""))
+    }
+    let take = |raw: str| {
+        let files = file_list(raw)
+        if len(files) > 0 {
+            on_files(if multiple { files } else { [files[0]] })
+        }
+    }
+    let zone = ui_el("div", "field file-drop", [
+        ui_el_attrs("label", "field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
+        ui_on_change(ui_el_attrs("input", "file-input", attrs, []), take),
+    ])
+    ui_event(ui_event(zone, "dragover", 1, |_v: str| {}), "drop", 1, take)
+}
+
+// `accept` admite extensiones y tipos. Al soltar un archivo el navegador no lo comprueba.
+fn file_check(f: FileRef, accept: str, max_bytes: float) -> Option<FileIssue> {
+    let mut ok = accept == ""
+    for raw in str_split(accept, ",") {
+        let a = str_lower(str_trim(raw))
+        if str_starts_with(a, ".") {
+            ok = ok or str_ends_with(str_lower(f.name), a)
+        } else if str_ends_with(a, "/*") {
+            ok = ok or str_starts_with(f.mime, str_slice(a, 0, str_len(a) - 1))
+        } else if a != "" {
+            ok = ok or f.mime == a
+        }
+    }
+    if not ok { Some(FileIssue::WrongType) } else if f.size > max_bytes { Some(FileIssue::TooBig) } else { None }
+}
+
+// Lo envía con POST como `multipart/form-data`, en el campo `field`. `on_progress` recibe de
+// 0 a 100. Se cancela con `api_cancel`. `timeout_ms` no se aplica: depende de la conexión.
+fn file_send(api: Api, path: str, f: FileRef, field: str, extra: [JsonEntry], on_progress: fn(int), on_done: fn(Result<Json, ApiError>)) -> ApiCall {
+    let headers = [JsonEntry { key: "Accept", val: Json::Str("application/json") }]
+    for h in api.headers {
+        push(headers, h)
+    }
+    let id = file_upload("POST", api.base + path, json_stringify(Json::Obj(headers)), f.id, field, json_stringify(Json::Obj(extra)), 0, on_progress, |raw: str| {
+        let r = http_parse_response(raw)
+        if r.status == 401 {
+            let expired = api.on_expired
+            expired()
+        }
+        on_done(api_result(r))
+    })
+    ApiCall { id: [id], dead: [false] }
+}
+
+// Lee un archivo de texto, como un CSV.
+fn file_read(f: FileRef, on_done: fn(str)) {
+    file_text(f.id, on_done)
+}
+
+// Dirección para una vista previa, como el `src` de una imagen. Vale hasta `file_forget`.
+fn file_preview(f: FileRef) -> str {
+    file_url(f.id)
+}
+
+// Suelta el archivo. Hazlo cuando ya no lo necesites: hasta entonces ocupa memoria.
+fn file_forget(f: FileRef) {
+    file_release(f.id)
+}

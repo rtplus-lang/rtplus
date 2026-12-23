@@ -1,0 +1,80 @@
+import "std/text"
+
+import rt.page_langs() -> str
+import rt.page_set_lang(lang: str)
+import rt.fmt_plural(n: float, locale: str) -> str
+
+// El primero de `available` que prefiere la persona. Si no hay ninguno, el primero de la lista.
+fn lang_pick(available: [str]) -> str {
+    let wanted = str_split(page_langs(), "\n")
+    for w in wanted {
+        for a in available {
+            if str_lower(a) == str_lower(w) {
+                return a
+            }
+        }
+        // `es-AR` se conforma con `es-MX` o `es`.
+        for a in available {
+            if lang_base(a) == lang_base(w) {
+                return a
+            }
+        }
+    }
+    available[0]
+}
+
+fn lang_base(lang: str) -> str {
+    let dash = str_index_of(lang, "-")
+    str_lower(if dash < 0 { lang } else { str_slice(lang, 0, dash) })
+}
+
+// Idioma de la página, para lectores de pantalla y para el corrector. También la dirección
+// del texto: de derecha a izquierda en árabe, hebreo, persa y urdu.
+fn lang_use(lang: str) {
+    page_set_lang(lang)
+}
+
+// Cambia `{nombre}` por su valor.
+fn text_fill(text: str, values: [(str, str)]) -> str {
+    let out: [str] = []
+    let mut rest = text
+    while true {
+        let open = str_index_of(rest, "{")
+        let close = str_index_of(rest, "}")
+        if open < 0 or close < open {
+            push(out, rest)
+            break
+        }
+        let name = str_slice(rest, open + 1, close)
+        let mut val = str_slice(rest, open, close + 1)
+        for pair in values {
+            let (key, v) = pair
+            if key == name {
+                val = v
+            }
+        }
+        push(out, str_slice(rest, 0, open))
+        push(out, val)
+        rest = str_slice(rest, close + 1, str_len(rest))
+    }
+    str_join(out, "")
+}
+
+// `one` u `other` según el idioma, con `{n}` cambiado por el número. Para idiomas con más
+// formas usa `plural_forms`.
+fn plural(n: int, lang: str, one: str, other: str) -> str {
+    plural_forms(n, lang, [("one", one), ("other", other)])
+}
+
+// Categorías de Unicode: `zero`, `one`, `two`, `few`, `many` y `other`, que es obligatoria.
+fn plural_forms(n: int, lang: str, forms: [(str, str)]) -> str {
+    let kind = fmt_plural(n as float, lang)
+    let mut text = ""
+    for form in forms {
+        let (name, t) = form
+        if name == kind or (name == "other" and text == "") {
+            text = t
+        }
+    }
+    text_fill(text, [("n", int_to_str(n))])
+}

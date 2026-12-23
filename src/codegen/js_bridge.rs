@@ -20,9 +20,19 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
 /// Eventos de `std/ui` que no son los cuatro clásicos. Cada elemento guarda en `__rtEv` una
 /// casilla por evento. `moving` evita que quitar o mover un elemento con el foco llame al
 /// programa a mitad de un dibujo.
+const FILES_BRIDGE: &str = r#"  const files = new Map();
+  let nextFile = 1;
+  const keepFiles = (e, ev) => {
+    const list = [...((ev.type === "drop" ? ev.dataTransfer?.files : e.files) ?? [])];
+    // Permite volver a elegir el mismo archivo.
+    if (ev.type !== "drop") e.value = "";
+    return list.map((f) => { files.set(nextFile, f); return [nextFile++, f.size, f.type, f.name.replace(/[\t\r\n]/g, " ")].join("\t"); }).join("\n");
+  };
+"#;
+
 const EVENTS_BRIDGE: &str = r##"  let moving = false;
   const still = (go) => { const was = moving; moving = true; try { return go(); } finally { moving = was; } };
-  const evValue = (e, ev) => ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
+  const evValue = (e, ev) => @FILES@ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
   // El diálogo se abre cuando el dibujo ha terminado, porque mueve el foco.
   const showModal = (e) => (env.queueMicrotask ?? queueMicrotask)(() => { if (e.isConnected && !e.open) e.showModal?.(); });
   // Un enlace `#...`, a otro sitio o abierto con Ctrl, Mayús... sigue su curso normal.
@@ -143,7 +153,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
 
     let mut out = String::new();
     out.push_str(&format!(
-        "// rt+ micro-bridge for \"{}\" ({})\nconst dec = new TextDecoder(\"utf-8\");\n",
+        "// rt+ micro-bridge for \"{}\" ({})\nconst dec = new TextDecoder(\"utf-8\", {{ ignoreBOM: true }});\n",
         module.name,
         if options.release { "release" } else { "debug" }
     ));
@@ -197,16 +207,23 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     }
 
     let uses_events = used.contains("dom_set_event_fn");
+    let uses_files = ["file_upload", "file_text", "file_url", "file_release"].iter().any(|f| used.contains(*f));
     if used.contains("http_exchange") {
         // Entrega `código\ncabeceras\n\ncuerpo`; `0` si no hubo respuesta completa.
         out.push_str(&hold(
             "  const httpAll = async (go, cb) => { @Hcb@let raw; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = \"0\\n\\n\\n\"; } @F@const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
         ));
     }
+    if used.contains("http_start") || used.contains("file_upload") {
+        out.push_str("  const reqs = new Map();\n  let nextReq = 1;\n");
+    }
+    if uses_files {
+        out.push_str(FILES_BRIDGE);
+    }
     if used.contains("http_start") {
         // Como `http_exchange`, con límite de tiempo (`-1`) y sin aviso si se cancela.
         out.push_str(&hold(
-            "  const reqs = new Map();\n  let nextReq = 1;\n  const httpStart = async (id, ac, ms, go, cb) => { @Hcb@let raw, late = false; const t = ms > 0 ? setTimeout(() => { late = true; ac.abort(); }, ms) : 0; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = late ? \"-1\\n\\n\\n\" : \"0\\n\\n\\n\"; } clearTimeout(t); @F@if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
+            "  const httpStart = async (id, ac, ms, go, cb) => { @Hcb@let raw, late = false; const t = ms > 0 ? setTimeout(() => { late = true; ac.abort(); }, ms) : 0; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = late ? \"-1\\n\\n\\n\" : \"0\\n\\n\\n\"; } clearTimeout(t); @F@if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
         ));
     }
     if used.iter().any(|f| f.starts_with("fmt_")) {
@@ -214,9 +231,17 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("  const intl = new Map();\n  const fmt = (kind, locale, opts) => { const k = kind + locale + JSON.stringify(opts); let f = intl.get(k); if (!f) intl.set(k, f = new Intl[kind](locale || undefined, opts)); return f; };\n");
     }
     if uses_events {
-        out.push_str(EVENTS_BRIDGE);
+        // Un archivo se queda en JavaScript; el programa recibe su ficha, con un número.
+        let files = "ev.type === \"drop\" || e.type === \"file\" ? keepFiles(e, ev) : ";
+        out.push_str(&EVENTS_BRIDGE.replace("@FILES@", if uses_files { files } else { "" }));
     }
 
+    if used.contains("page_report") || used.contains("page_report_note") {
+        out.push_str("  let note = () => false;\n");
+    }
+    if used.contains("page_theme") {
+        out.push_str("  let themeQuery = null;\n");
+    }
     out.push_str("  const rt = {\n");
     if used.contains("dom_set_text") {
         out.push_str("    dom_set_text(id, t) { const e = byId(id); if (e) e.textContent = readStr(mem(), t); },\n");
@@ -403,13 +428,42 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    http_start(mPtr, urlPtr, hdrPtr, bodyPtr, ms, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), headers = JSON.parse(readStr(m, hdrPtr) || \"{}\"), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, id = nextReq++, ac = new AbortController(); reqs.set(id, ac); httpStart(id, ac, ms, () => fn(url, { method, headers, body: body || undefined, signal: ac.signal }), cb); return id; },\n");
     }
     if used.contains("http_abort") {
-        out.push_str(if used.contains("http_start") {
+        out.push_str(if used.contains("http_start") || used.contains("file_upload") {
             "    http_abort(id) { const ac = reqs.get(id); reqs.delete(id); ac?.abort(); },\n"
         } else {
             "    http_abort() {},\n"
         });
     }
+    if used.contains("file_upload") {
+        // `fetch` no informa del progreso de un envío.
+        out.push_str(&hold(
+            "    file_upload(mPtr, uPtr, hPtr, fid, fPtr, xPtr, ms, prog, cb) { const m = mem(), id = nextReq++, x = new XMLHttpRequest(), form = new FormData(), f = files.get(fid), headers = JSON.parse(readStr(m, hPtr) || \"{}\"); for (const [k, v] of Object.entries(JSON.parse(readStr(m, xPtr) || \"{}\"))) form.append(k, String(v)); if (f) form.append(readStr(m, fPtr), f, f.name); @Hprog, cb@const end = (raw) => { @F@if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); }; reqs.set(id, x); x.open(readStr(m, mPtr), readStr(m, uPtr)); for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); x.timeout = ms; let last = -1; x.upload.onprogress = (e) => { const p = e.total ? Math.floor(e.loaded * 100 / e.total) : 0; if (p !== last && reqs.has(id)) { last = p; getInstance().exports.__rt_invoke_i32(prog, p); } }; x.onload = () => { const h = x.getAllResponseHeaders().replace(/\\r/g, \"\"); end(`${x.status}\\n${h || \"\\n\"}\\n${x.responseText}`); }; x.onerror = x.onabort = () => end(\"0\\n\\n\\n\"); x.ontimeout = () => end(\"-1\\n\\n\\n\"); if (f) x.send(form); else setTimeout(() => end(\"0\\n\\n\\n\"), 0); return id; },\n",
+        ));
+    }
+    if used.contains("file_text") {
+        out.push_str(&hold(
+            "    file_text(id, cb) { @Hcb@const done = (t) => { @F@const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, t)); }; (files.get(id)?.text() ?? Promise.resolve(\"\")).catch(() => \"\").then(done); },\n",
+        ));
+    }
+    if used.contains("page_report") {
+        out.push_str(&hold(
+            "    page_report(uPtr, vPtr, cb) { @Hcb@const m = mem(), url = readStr(m, uPtr), version = readStr(m, vPtr), w = env.window ?? globalThis.window, seen = new Set(); let busy = false; note = (message) => { if (seen.size >= 10 || seen.has(message)) return false; seen.add(message); const l = env.location ?? globalThis.location; (env.fetch ?? globalThis.fetch)(url, { method: \"POST\", keepalive: true, headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ message: message.slice(0, 500), path: l?.pathname ?? \"\", version, agent: globalThis.navigator?.userAgent ?? \"\", time: new Date().toISOString() }) }).catch(() => {}); return true; }; const fail = (e) => { const text = String(e?.message ?? e); if (!note(text) || busy) return; setTimeout(() => { busy = true; try { const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, text)); } finally { busy = false; } }, 0); }; w?.addEventListener?.(\"error\", (e) => fail(e.error ?? e.message)); w?.addEventListener?.(\"unhandledrejection\", (e) => fail(e.reason)); },\n",
+        ));
+    }
     for (field, js) in [
+        ("page_report_note", "page_report_note(p) { note(readStr(mem(), p)); }"),
+        ("file_url", "file_url(id) { const f = files.get(id); if (f && !f.__rtUrl) f.__rtUrl = URL.createObjectURL(f); return writeStr(getInstance(), f?.__rtUrl ?? \"\"); }"),
+        ("file_release", "file_release(id) { const f = files.get(id); if (f?.__rtUrl) { URL.revokeObjectURL(f.__rtUrl); f.__rtUrl = null; } files.delete(id); }"),
+        ("file_save", "file_save(n, t, s) { const m = mem(), a = doc.createElement(\"a\"), url = URL.createObjectURL(new Blob([readStr(m, s)], { type: readStr(m, t) })); a.href = url; a.download = readStr(m, n); a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); }"),
+        ("page_langs", "page_langs() { const n = env.navigator ?? globalThis.navigator; return writeStr(getInstance(), (n?.languages ?? []).join(\"\\n\")); }"),
+        ("page_set_lang", "page_set_lang(p) { const l = readStr(mem(), p), r = doc?.documentElement; if (r) { r.setAttribute(\"lang\", l); r.setAttribute(\"dir\", /^(ar|he|fa|ur)\\b/i.test(l) ? \"rtl\" : \"ltr\"); } }"),
+        ("page_theme", "page_theme(p) { const t = readStr(mem(), p), r = doc?.documentElement, q = globalThis.matchMedia?.(\"(prefers-color-scheme: dark)\"); const set = () => r?.setAttribute(\"data-theme\", t === \"auto\" ? (q?.matches ? \"dark\" : \"light\") : t); if (themeQuery) themeQuery.onchange = null; themeQuery = q; if (q) q.onchange = t === \"auto\" ? set : null; set(); }"),
+        ("page_print", "page_print() { (env.window ?? globalThis.window)?.print?.(); }"),
+        // Una hoja construida funciona con una política de seguridad que prohíba estilos en línea.
+        ("page_style", "page_style(p) { const css = readStr(mem(), p); if (!doc?.adoptedStyleSheets) return; const s = new CSSStyleSheet(); s.replaceSync(css); doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, s]; }"),
+        ("fmt_plural", "fmt_plural(n, l) { return writeStr(getInstance(), fmt(\"PluralRules\", readStr(mem(), l), {}).select(n)); }"),
+        ("fmt_relative", "fmt_relative(n, u, l) { const m = mem(); return writeStr(getInstance(), fmt(\"RelativeTimeFormat\", readStr(m, l), { numeric: \"auto\" }).format(Math.round(n), readStr(m, u))); }"),
+        ("fmt_decimal", "fmt_decimal(s, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(readStr(mem(), s))); }"),
         ("fmt_number", "fmt_number(x, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(x)); }"),
         ("fmt_money", "fmt_money(x, c, l) { const f = fmt(\"NumberFormat\", readStr(mem(), l), { style: \"currency\", currency: readStr(mem(), c) }); return writeStr(getInstance(), f.format(x / 10 ** f.resolvedOptions().maximumFractionDigits)); }"),
         ("fmt_date", "fmt_date(ms, d, t, l, z) { const m = mem(), o = { dateStyle: readStr(m, d), timeStyle: readStr(m, t) || undefined, timeZone: readStr(m, z) || undefined }; return writeStr(getInstance(), Number.isNaN(ms) ? \"\" : fmt(\"DateTimeFormat\", readStr(m, l), o).format(ms)); }"),

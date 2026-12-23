@@ -10,7 +10,7 @@ RT+ es un lenguaje pequeño, con tipos estáticos, que compila a WebAssembly. Es
 4. [Referencia de la biblioteca estándar](04-referencia-std.md)
 5. [Comandos](05-comandos.md)
 6. [Solución de problemas y límites conocidos](06-problemas-y-limites.md)
-7. [Aplicaciones de gestión](07-aplicaciones-de-gestion.md): acceso, API, formularios y tablas
+7. [Aplicaciones de gestión](07-aplicaciones-de-gestion.md): acceso, API, formularios, tablas, permisos, idiomas, archivos y componentes
 
 Si empiezas de cero, lee los capítulos 1 a 3 en orden. Los demás son de consulta.
 

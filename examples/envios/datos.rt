@@ -1,129 +1,101 @@
-import "std/api"
+import "./textos.rt"
 import "std/form"
 import "std/format"
 import "std/json"
-import "std/list"
 import "std/table"
 
-struct User {
-    name: str,
-    // Puede crear, cambiar y cancelar. Quien no puede, solo consulta.
-    editor: bool,
+json struct User {
+    name: str as "nombre",
+    // Como `envios.editar`. El servidor comprueba lo mismo en cada petición.
+    grants: [str] as "permisos",
 }
 
-struct Shipment {
+json struct Shipment {
     id: str,
-    client_id: int,
-    client: str,
-    city: str,
-    weight: float,
+    client_id: int as "cliente_id",
+    client: str as "cliente",
+    city: str as "ciudad",
+    weight: float as "peso",
     // En centavos.
-    cost: i64,
-    due: str,
-    state: str,
-    notes: str,
+    cost: i64 as "costo",
+    due: str as "entrega",
+    state: str as "estado",
+    notes: str as "notas",
     // El servidor rechaza un cambio hecho sobre una versión antigua.
     version: int,
 }
 
-struct Contact {
-    name: str,
-    email: str,
+json struct ShipmentPage {
+    rows: [Shipment] as "filas",
+    total: int,
 }
 
-struct Client {
+json struct Contact {
+    name: str as "nombre",
+    email: str as "correo",
+}
+
+json struct Client {
     id: int,
-    name: str,
-    city: str,
-    contacts: [Contact],
+    name: str as "nombre",
+    city: str as "ciudad",
+    contacts: [Contact] as "contactos",
 }
 
-// --- Lectura de las respuestas ---
+json struct ClientList {
+    rows: [Client] as "filas",
+}
+
+json struct Delivered {
+    changed: int as "cambiados",
+}
+
+json struct Credentials {
+    email: str as "correo",
+    password: str as "clave",
+}
 
 fn read_user(j: Json) -> Option<User> {
-    if json_str(j, "nombre") == "" {
-        return None
+    match user_from_json(j) {
+        Ok(u) => Some(u),
+        Err(_) => None,
     }
-    Some(User { name: json_str(j, "nombre"), editor: json_str(j, "rol") == "operador" })
-}
-
-fn read_shipment(j: Json) -> Shipment {
-    let cost: i64 = match json_get(j, "costo") {
-        Some(v) => match json_as_i64(v) {
-            Some(n) => n,
-            None => 0 as i64,
-        },
-        None => 0 as i64,
-    }
-    Shipment {
-        id: json_str(j, "id"),
-        client_id: json_int(j, "cliente_id"),
-        client: json_str(j, "cliente"),
-        city: json_str(j, "ciudad"),
-        weight: json_float(j, "peso"),
-        cost: cost,
-        due: json_str(j, "entrega"),
-        state: json_str(j, "estado"),
-        notes: json_str(j, "notas"),
-        version: json_int(j, "version"),
-    }
-}
-
-fn read_client(j: Json) -> Client {
-    let contacts = list_map(json_list(j, "contactos"), |c: Json| Contact { name: json_str(c, "nombre"), email: json_str(c, "correo") })
-    Client { id: json_int(j, "id"), name: json_str(j, "nombre"), city: json_str(j, "ciudad"), contacts: contacts }
-}
-
-fn read_page(j: Json, page: int) -> TablePage<Shipment> {
-    TablePage<Shipment> { rows: list_map(json_list(j, "filas"), read_shipment), total: json_int(j, "total"), page: page }
 }
 
 // --- Texto ---
 
-fn state_label(state: str) -> str {
+fn state_label(t: Texts, state: str) -> str {
     if state == "pendiente" {
-        "Pendiente"
+        t.pending
     } else if state == "ruta" {
-        "En ruta"
+        t.on_route
     } else if state == "entregado" {
-        "Entregado"
+        t.delivered
     } else if state == "cancelado" {
-        "Cancelado"
+        t.cancelled
     } else {
         state
     }
 }
 
-fn day(date: str) -> str {
+fn day(t: Texts, date: str) -> str {
     match parse_date(date) {
-        Some(ms) => format_date(ms, "medium", "es-MX", "UTC"),
+        Some(ms) => format_date(ms, "medium", t.locale, "UTC"),
         None => date,
     }
 }
 
-fn money(cents: i64) -> str {
-    format_money(cents, "MXN", "es-MX")
+fn money(t: Texts, cents: i64) -> str {
+    format_money(cents, "MXN", t.locale)
 }
 
-fn error_text(e: ApiError) -> str {
-    match e {
-        ApiError::Offline => "No hay conexión con el servidor. Comprueba tu red y vuelve a intentarlo.",
-        ApiError::Timeout => "El servidor tarda demasiado. Vuelve a intentarlo.",
-        ApiError::Expired => "Tu sesión ha terminado. Entra de nuevo.",
-        ApiError::Forbidden => "No tienes permiso para hacer esto.",
-        ApiError::Invalid(_) => "Revisa los campos marcados.",
-        ApiError::Status(404, _) => "No existe o ya no está disponible.",
-        ApiError::Status(409, _) => "Otra persona lo cambió mientras lo editabas. Vuelve a cargarlo antes de guardar.",
-        ApiError::Status(code, _) => "El servidor no pudo atender la petición (${code}).",
-        ApiError::BadJson(_) => "El servidor envió una respuesta que no se entiende.",
+// En el CSV los números van sin símbolo ni miles, para que la hoja pueda sumarlos.
+fn shipment_rows(rows: [Shipment], t: Texts) -> [[str]] {
+    let out = [[t.folio, t.client, t.destination, t.weight, t.cost_field, t.due, t.state, t.notes]]
+    for s in rows {
+        push(out, [s.id, s.client, s.city, "${s.weight}", money_input(s.cost, 2), s.due, state_label(t, s.state), s.notes])
     }
-}
-
-fn error_fields(e: ApiError) -> [FieldError] {
-    match e {
-        ApiError::Invalid(fields) => fields,
-        _ => [],
-    }
+    out
 }
 
 // --- Formularios ---
@@ -132,24 +104,22 @@ fn login_form() -> Form {
     form_new("acceso", [form_field("correo", ""), form_field("clave", "")])
 }
 
-fn login_rules() -> [FormRule] {
+fn login_rules(t: Texts) -> [FormRule] {
     [
-        rule_required("correo", "Escribe tu correo"),
-        rule_email("correo", "Escribe un correo como ana@empresa.com"),
-        rule_required("clave", "Escribe tu contraseña"),
+        rule_required("correo", t.need_email),
+        rule_email("correo", t.bad_email),
+        rule_required("clave", t.need_password),
     ]
 }
 
 fn login_body(f: Form) -> Json {
-    Json::Obj([
-        json_entry("correo", Json::Str(str_trim(form_value(f, "correo")))),
-        json_entry("clave", Json::Str(form_value(f, "clave"))),
-    ])
+    credentials_to_json(Credentials { email: str_trim(form_value(f, "correo")), password: form_value(f, "clave") })
 }
 
-fn shipment_form(s: Shipment) -> Form {
+// Quien no puede cambiar el costo de un envío ya creado lo ve sin poder editarlo.
+fn shipment_form(s: Shipment, may_cost: bool) -> Form {
     let fresh = s.id == ""
-    form_new("envio", [
+    let f = form_new("envio", [
         form_field("cliente_id", if s.client_id == 0 { "" } else { "${s.client_id}" }),
         form_field("ciudad", s.city),
         form_field("peso", if fresh { "" } else { "${s.weight}" }),
@@ -158,89 +128,71 @@ fn shipment_form(s: Shipment) -> Form {
         form_field("estado", if fresh { "pendiente" } else { s.state }),
         form_field("notas", s.notes),
     ])
+    if fresh or may_cost { f } else { form_lock(f, ["costo"]) }
 }
 
 fn new_shipment() -> Shipment {
     Shipment { id: "", client_id: 0, client: "", city: "", weight: 0.0, cost: 0 as i64, due: "", state: "pendiente", notes: "", version: 0 }
 }
 
-fn shipment_rules() -> [FormRule] {
+fn shipment_rules(t: Texts) -> [FormRule] {
     [
-        rule_required("cliente_id", "Elige un cliente"),
-        rule_required("ciudad", "Escribe la ciudad de destino"),
-        rule("peso", "Escribe un peso entre 0.1 y 1000 kg", |v: str| match str_to_float(str_trim(v)) {
+        rule_required("cliente_id", t.need_client),
+        rule_required("ciudad", t.need_city),
+        rule("peso", t.bad_weight, |v: str| match str_to_float(str_trim(v)) {
             Some(n) => n >= 0.1 and n <= 1000.0,
             None => false,
         }),
-        rule("costo", "Escribe un importe, por ejemplo 1,250.50", |v: str| match parse_money(v, 2) {
+        rule("costo", t.bad_cost, |v: str| match parse_money(v, 2) {
             Some(n) => n > (0 as i64),
             None => false,
         }),
-        rule_required("entrega", "Elige la fecha de entrega"),
-        rule("entrega", "Esa fecha no existe", |v: str| match parse_date(v) {
+        rule_required("entrega", t.need_due),
+        rule("entrega", t.bad_due, |v: str| match parse_date(v) {
             Some(_) => true,
             None => false,
         }),
-        rule_length("notas", 0, 200, "Usa 200 caracteres como máximo"),
-        rule_with_form("notas", "Un envío cancelado necesita el motivo en las notas", |v: str, f: Form| {
+        rule_length("notas", 0, 200, t.long_notes),
+        rule_with_form("notas", t.need_reason, |v: str, f: Form| {
             form_value(f, "estado") != "cancelado" or str_trim(v) != ""
         }),
     ]
 }
 
 // Se llama con el formulario ya comprobado.
-fn shipment_body(f: Form, version: int) -> Json {
-    let client = match str_to_int(form_value(f, "cliente_id")) {
-        Some(n) => n,
-        None => 0,
-    }
-    let weight = match str_to_float(str_trim(form_value(f, "peso"))) {
-        Some(n) => n,
-        None => 0.0,
-    }
-    let cost = match parse_money(form_value(f, "costo"), 2) {
-        Some(n) => n,
-        None => 0 as i64,
-    }
-    Json::Obj([
-        json_entry("cliente_id", Json::Num(client)),
-        json_entry("ciudad", Json::Str(str_trim(form_value(f, "ciudad")))),
-        json_entry("peso", Json::Float(weight)),
-        json_entry("costo", Json::Big(cost)),
-        json_entry("entrega", Json::Str(form_value(f, "entrega"))),
-        json_entry("estado", Json::Str(form_value(f, "estado"))),
-        json_entry("notas", Json::Str(str_trim(form_value(f, "notas")))),
-        json_entry("version", Json::Num(version)),
-    ])
+fn shipment_body(f: Form, s: Shipment) -> Json {
+    shipment_to_json(Shipment {
+        ..s,
+        client_id: match str_to_int(form_value(f, "cliente_id")) { Some(n) => n, None => 0 },
+        city: str_trim(form_value(f, "ciudad")),
+        weight: match str_to_float(str_trim(form_value(f, "peso"))) { Some(n) => n, None => 0.0 },
+        cost: match parse_money(form_value(f, "costo"), 2) { Some(n) => n, None => 0 as i64 },
+        due: form_value(f, "entrega"),
+        state: form_value(f, "estado"),
+        notes: str_trim(form_value(f, "notas")),
+    })
 }
 
 fn client_form() -> Form {
     form_saved(form_add_row(form_new("cliente", [form_field("nombre", ""), form_field("ciudad", "")]), "contactos", ["nombre", "correo"]))
 }
 
-fn client_rules() -> [FormRule] {
+fn client_rules(t: Texts) -> [FormRule] {
     [
-        rule_required("nombre", "Escribe el nombre"),
-        rule_required("ciudad", "Escribe la ciudad"),
-        rule_required("contactos.*.nombre", "Escribe el nombre del contacto"),
-        rule_required("contactos.*.correo", "Escribe el correo"),
-        rule_email("contactos.*.correo", "Escribe un correo como ana@empresa.com"),
+        rule_required("nombre", t.need_name),
+        rule_required("ciudad", t.need_city),
+        rule_required("contactos.*.nombre", t.need_contact),
+        rule_required("contactos.*.correo", t.need_email),
+        rule_email("contactos.*.correo", t.bad_email),
     ]
 }
 
 fn client_body(f: Form) -> Json {
-    let contacts: [Json] = []
+    let contacts: [Contact] = []
     let mut i = 0
     while i < form_rows(f, "contactos") {
-        push(contacts, Json::Obj([
-            json_entry("nombre", Json::Str(str_trim(form_value(f, "contactos.${i}.nombre")))),
-            json_entry("correo", Json::Str(str_trim(form_value(f, "contactos.${i}.correo")))),
-        ]))
+        push(contacts, Contact { name: str_trim(form_value(f, "contactos.${i}.nombre")), email: str_trim(form_value(f, "contactos.${i}.correo")) })
         i = i + 1
     }
-    Json::Obj([
-        json_entry("nombre", Json::Str(str_trim(form_value(f, "nombre")))),
-        json_entry("ciudad", Json::Str(str_trim(form_value(f, "ciudad")))),
-        json_entry("contactos", Json::Arr(contacts)),
-    ])
+    client_to_json(Client { id: 0, name: str_trim(form_value(f, "nombre")), city: str_trim(form_value(f, "ciudad")), contacts: contacts })
 }

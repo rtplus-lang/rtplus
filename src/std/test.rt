@@ -13,3 +13,5 @@ import rt.test_value(target: str) -> str
 import rt.test_attr(target: str, name: str) -> str
 import rt.test_count(target: str) -> int
 import rt.test_focused() -> str
+import rt.test_file(target: str, name: str, mime: str, text: str)
+import rt.test_saved_file() -> str

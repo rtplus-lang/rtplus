@@ -1,0 +1,157 @@
+import "std/ui"
+
+import rt.page_style(css: str)
+import rt.page_theme(theme: str)
+import rt.page_print()
+
+// Estilos de los componentes, de `std/form`, `std/table` y `std/file`. Van en una capa
+// (`@layer rt`), así que cualquier regla de tu CSS les gana.
+fn kit_start() {
+    page_style(KIT_CSS)
+}
+
+// `light`, `dark`, o `auto` para seguir al sistema.
+fn kit_theme(theme: str) {
+    page_theme(theme)
+}
+
+// Imprime la página, o la guarda en PDF. Los estilos quitan botones y navegación.
+fn kit_print() {
+    page_print()
+}
+
+enum Kind {
+    Plain,
+    Primary,
+    Danger,
+}
+
+enum Tone {
+    Info,
+    Good,
+    Warn,
+    Bad,
+}
+
+fn kit_tone(t: Tone) -> str {
+    match t {
+        Tone::Info => "info",
+        Tone::Good => "good",
+        Tone::Warn => "warn",
+        Tone::Bad => "bad",
+    }
+}
+
+fn kit_button(kind: Kind, text: str, on_click: fn()) -> VNode {
+    let cls = match kind {
+        Kind::Plain => "btn",
+        Kind::Primary => "btn primary",
+        Kind::Danger => "btn danger",
+    }
+    VNode { ..ui_btn(cls, text, on_click), attrs: [ui_attr("type", "button")] }
+}
+
+// Botón de enviar un formulario. Conserva el foco mientras se envía.
+fn kit_submit(text: str, sending: bool) -> VNode {
+    let attrs = [ui_attr("type", "submit")]
+    if sending {
+        push(attrs, ui_attr("aria-disabled", "true"))
+    }
+    VNode { ..ui_leaf("button", "btn primary", text), attrs: attrs }
+}
+
+// Título de la página. Recibe el foco al cambiar de ruta con `dom_focus("titulo")`.
+fn kit_title(text: str) -> VNode {
+    VNode { ..ui_leaf("h1", "title", text), attrs: [ui_attr("id", "titulo"), ui_attr("tabindex", "-1")] }
+}
+
+fn kit_card(title: str, children: [VNode]) -> VNode {
+    let body: [VNode] = []
+    if title != "" {
+        push(body, ui_keyed("title", ui_leaf("h2", "card-title", title)))
+    }
+    for c in children {
+        push(body, c)
+    }
+    ui_el("section", "card", body)
+}
+
+fn kit_badge(tone: Tone, text: str) -> VNode {
+    ui_leaf("span", "badge " + kit_tone(tone), text)
+}
+
+// Aviso que se anuncia al cambiar. Déjalo siempre en la vista, con "" cuando no haya nada:
+// un lector de pantalla no anuncia un aviso que aparece ya escrito.
+fn kit_notice(tone: Tone, text: str) -> VNode {
+    let role = match tone {
+        Tone::Bad => "alert",
+        _ => "status",
+    }
+    VNode { ..ui_leaf("p", "notice " + kit_tone(tone), text), attrs: [ui_attr("role", role)] }
+}
+
+fn kit_loading(text: str) -> VNode {
+    VNode { ..ui_leaf("p", "loading", text), attrs: [ui_attr("role", "status")] }
+}
+
+fn kit_empty(title: str, text: str, actions: [VNode]) -> VNode {
+    ui_el("div", "empty", [ui_leaf("p", "empty-title", title), ui_leaf("p", "", text), ui_el("div", "buttons", actions)])
+}
+
+fn kit_failed(text: str, retry: str, on_retry: fn()) -> VNode {
+    ui_el_attrs("div", "failed", [ui_attr("role", "alert")], [ui_leaf("p", "", text), kit_button(Kind::Plain, retry, on_retry)])
+}
+
+// De 0 a 100.
+fn kit_progress(label: str, percent: int) -> VNode {
+    ui_el_attrs("progress", "progress", [ui_attr("max", "100"), ui_attr("value", int_to_str(percent)), ui_attr("aria-label", label)], [])
+}
+
+// Pregunta antes de algo que no se puede deshacer. El foco empieza en `no`.
+fn kit_confirm(id: str, title: str, text: str, yes: str, on_yes: fn(), no: str, on_no: fn()) -> VNode {
+    let keep = kit_button(Kind::Plain, no, on_no)
+    push(keep.attrs, ui_attr("autofocus", ""))
+    ui_dialog(id, title, [ui_leaf("p", "", text), ui_el("div", "buttons", [kit_button(Kind::Danger, yes, on_yes), keep])], on_no)
+}
+
+struct Tab {
+    key: str,
+    label: str,
+}
+
+// Pestañas: flechas, Inicio y Fin cambian de una a otra.
+fn kit_tabs(id: str, label: str, tabs: [Tab], current: str, on_select: fn(str), panel: VNode) -> VNode {
+    let mut at = 0
+    let mut i = 0
+    for t in tabs {
+        if t.key == current {
+            at = i
+        }
+        i = i + 1
+    }
+    let n = len(tabs)
+    let move_to = |k: str| {
+        let next = if k == "Home" { 0 } else if k == "End" { n - 1 } else if k == "ArrowLeft" { (at + n - 1) % n } else { (at + 1) % n }
+        on_select(tabs[next].key)
+        dom_focus(id + "-" + tabs[next].key)
+    }
+    let buttons: [VNode] = []
+    for t in tabs {
+        let on = t.key == current
+        let key = t.key
+        push(buttons, ui_keyed(key, VNode {
+            ..ui_btn("tab", t.label, || on_select(key)),
+            attrs: [
+                ui_attr("type", "button"), ui_attr("role", "tab"), ui_attr("id", id + "-" + key),
+                ui_attr("aria-selected", if on { "true" } else { "false" }),
+                ui_attr("aria-controls", id + "-panel"),
+                ui_attr("tabindex", if on { "0" } else { "-1" }),
+            ],
+        }))
+    }
+    let bar = ui_on_keys(ui_el_attrs("div", "tabs", [ui_attr("role", "tablist"), ui_attr("aria-label", label)], buttons), ["ArrowLeft", "ArrowRight", "Home", "End"], move_to)
+    ui_el("div", "", [
+        bar,
+        ui_el_attrs("div", "tab-panel", [ui_attr("role", "tabpanel"), ui_attr("id", id + "-panel"), ui_attr("aria-labelledby", id + "-" + current)], [ui_keyed(current, panel)]),
+    ])
+}

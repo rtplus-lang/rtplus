@@ -62,7 +62,7 @@ impl RuntimeNeeds {
                     }
                     "storage_get" | "dom_get_value" | "router_get_hash" | "router_get_path"
                     | "time_format_iso" | "test_sent_body" | "test_path" | "test_text" | "test_value"
-                    | "test_attr" | "test_focused" => {
+                    | "test_attr" | "test_focused" | "test_saved_file" | "page_langs" | "file_url" => {
                         needs.alloc_str_export = true;
                         needs.arena = true;
                     }
@@ -70,9 +70,17 @@ impl RuntimeNeeds {
                     | "dom_set_event_fn"
                     | "http_exchange"
                     | "http_start"
+                    | "file_text"
+                    | "page_report"
                     | "dom_set_keydown_fn"
                     | "router_on_change"
                     | "router_on_popstate" => {
+                        needs.invoke_str = true;
+                        needs.alloc_str_export = true;
+                        needs.arena = true;
+                    }
+                    "file_upload" => {
+                        needs.invoke_i32 = true;
                         needs.invoke_str = true;
                         needs.alloc_str_export = true;
                         needs.arena = true;

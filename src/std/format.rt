@@ -3,6 +3,7 @@ import "std/time"
 import rt.fmt_number(x: float, decimals: int, locale: str) -> str
 import rt.fmt_money(minor: float, currency: str, locale: str) -> str
 import rt.fmt_date(ms: float, date_style: str, time_style: str, locale: str, zone: str) -> str
+import rt.fmt_relative(n: float, unit: str, locale: str) -> str
 
 // `locale` es un idioma como `es-MX`; con "" se usa el del navegador.
 fn format_number(x: float, decimals: int, locale: str) -> str {
@@ -157,4 +158,30 @@ fn money_input(minor: i64, decimals: int) -> str {
     let cut = str_len(s) - decimals
     let sign = if neg { "-" } else { "" }
     if decimals == 0 { sign + s } else { sign + str_slice(s, 0, cut) + "." + str_slice(s, cut, str_len(s)) }
+}
+
+// Tiempo desde o hasta `ms`, como "hace 2 horas" o "mañana".
+fn format_relative(ms: float, now: float, locale: str) -> str {
+    let secs = (ms - now) / 1000.0
+    let size = if secs < 0.0 { 0.0 - secs } else { secs }
+    if size < 60.0 {
+        fmt_relative(secs, "second", locale)
+    } else if size < 3600.0 {
+        fmt_relative(secs / 60.0, "minute", locale)
+    } else if size < 86400.0 {
+        fmt_relative(secs / 3600.0, "hour", locale)
+    } else {
+        fmt_relative(secs / 86400.0, "day", locale)
+    }
+}
+
+// Tamaño de un archivo: "1.5 MB".
+fn format_size(bytes: float, locale: str) -> str {
+    if bytes < 1000.0 {
+        fmt_number(bytes, 0, locale) + " B"
+    } else if bytes < 1000000.0 {
+        fmt_number(bytes / 1000.0, 0, locale) + " KB"
+    } else {
+        fmt_number(bytes / 1000000.0, 1, locale) + " MB"
+    }
 }

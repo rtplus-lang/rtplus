@@ -1,5 +1,5 @@
 // rt+ micro-bridge for "shop" (debug)
-const dec = new TextDecoder("utf-8");
+const dec = new TextDecoder("utf-8", { ignoreBOM: true });
 export function readStr(memory, ptr) {
   if (!memory || !ptr) return "";
   const len = new DataView(memory.buffer).getUint32(ptr, true);

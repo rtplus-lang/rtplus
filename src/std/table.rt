@@ -102,6 +102,17 @@ fn table_labels_es() -> TableLabels {
     }
 }
 
+fn table_labels_en() -> TableLabels {
+    TableLabels {
+        previous: "Previous",
+        next: "Next",
+        empty: "No results",
+        select_page: "Select page",
+        select_row: |name: str| "Select " + name,
+        range: |from: int, to: int, total: int| "${from} to ${to} of ${total}",
+    }
+}
+
 // Filtra, ordena y corta en el navegador. `matches` recibe la fila y el texto buscado.
 fn table_local<T>(t: Table<T>, s: TableState, rows: [T], matches: fn(T, str) -> bool) -> TablePage<T> {
     let mut found = if s.query == "" { rows } else { list_filter<T>(rows, |r: T| matches(r, s.query)) }
