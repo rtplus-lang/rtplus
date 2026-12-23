@@ -1,0 +1,160 @@
+import "std/time"
+
+import rt.fmt_number(x: float, decimals: int, locale: str) -> str
+import rt.fmt_money(minor: float, currency: str, locale: str) -> str
+import rt.fmt_date(ms: float, date_style: str, time_style: str, locale: str, zone: str) -> str
+
+// `locale` es un idioma como `es-MX`; con "" se usa el del navegador.
+fn format_number(x: float, decimals: int, locale: str) -> str {
+    fmt_number(x, decimals, locale)
+}
+
+// `minor` va en la unidad más pequeña de la moneda: céntimos en EUR o MXN, yenes en JPY.
+fn format_money(minor: i64, currency: str, locale: str) -> str {
+    fmt_money(minor as float, currency, locale)
+}
+
+// `style` es `short`, `medium`, `long` o `full`. `zone` es una zona como `America/Mexico_City`,
+// `UTC`, o "" para la del navegador.
+fn format_date(ms: float, style: str, locale: str, zone: str) -> str {
+    fmt_date(ms, style, "", locale, zone)
+}
+
+fn format_date_time(ms: float, style: str, locale: str, zone: str) -> str {
+    fmt_date(ms, style, "short", locale, zone)
+}
+
+fn format_digits(s: str, from: int, to: int) -> int {
+    if to > str_len(s) or from >= to {
+        return -1
+    }
+    let mut n = 0
+    let mut i = from
+    while i < to {
+        let b = str_byte(s, i)
+        if b < 48 or b > 57 {
+            return -1
+        }
+        n = n * 10 + (b - 48)
+        i = i + 1
+    }
+    n
+}
+
+fn format_month_days(y: int, m: int) -> int {
+    if m == 2 {
+        if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) { 29 } else { 28 }
+    } else if m == 4 or m == 6 or m == 9 or m == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+// Fecha `2026-12-23`, como la da un campo `date`, en milisegundos UTC. `None` si no existe.
+fn parse_date(s: str) -> Option<float> {
+    if str_len(s) != 10 or str_byte(s, 4) != 45 or str_byte(s, 7) != 45 {
+        return None
+    }
+    let y = format_digits(s, 0, 4)
+    let m = format_digits(s, 5, 7)
+    let d = format_digits(s, 8, 10)
+    if y < 1 or m < 1 or m > 12 or d < 1 or d > format_month_days(y, m) {
+        return None
+    }
+    // Días desde 1970, contando los años desde marzo para que el 29 de febrero vaya al final.
+    let yy = if m <= 2 { y - 1 } else { y }
+    let mm = if m <= 2 { m + 9 } else { m - 3 }
+    let days = yy * 365 + yy / 4 - yy / 100 + yy / 400 + (mm * 153 + 2) / 5 + d - 1 - 719468
+    Some((days as float) * 86400000.0)
+}
+
+// Inversa de `parse_date`, para poner el valor de un campo `date`.
+fn date_input(ms: float) -> str {
+    str_slice(time_format_iso(ms), 0, 10)
+}
+
+// Importe escrito por una persona, en la unidad más pequeña: "1.250,50" y "1,250.50" dan
+// 125050 con `decimals` 2. El último separador es el decimal, salvo que le sigan tres cifras.
+fn parse_money(text: str, decimals: int) -> Option<i64> {
+    let s = str_trim(text)
+    let neg = str_starts_with(s, "-")
+    let n = str_len(s)
+    let start = if neg { 1 } else { 0 }
+    let mut last = -1
+    let mut other = 0
+    let mut i = start
+    while i < n {
+        let b = str_byte(s, i)
+        if b == 44 or b == 46 {
+            if last >= 0 and str_byte(s, last) != b {
+                other = other + 1
+            }
+            last = i
+        }
+        i = i + 1
+    }
+    if other > 1 {
+        return None
+    }
+    let tail = n - last - 1
+    let has_fraction = last >= 0 and decimals > 0 and tail <= decimals and (tail != 3 or other == 1)
+    if has_fraction and tail == 0 {
+        return None
+    }
+    let whole_end = if has_fraction { last } else { n }
+    let mut total: i64 = 0
+    let mut digits = 0
+    // Cifras desde el último separador de miles; -1 si aún no hay ninguno.
+    let mut group = -1
+    let mut mark = 0
+    i = start
+    while i < whole_end {
+        let b = str_byte(s, i)
+        if b >= 48 and b <= 57 {
+            total = total * 10 + ((b - 48) as i64)
+            digits = digits + 1
+            if group >= 0 {
+                group = group + 1
+            }
+        } else if (b == 44 or b == 46) and digits > 0 and digits <= 3 and group < 0 {
+            mark = b
+            group = 0
+        } else if b == mark and group == 3 {
+            group = 0
+        } else {
+            return None
+        }
+        i = i + 1
+    }
+    // El separador de miles no puede ser también el decimal.
+    if digits == 0 or digits > 15 or (group >= 0 and group != 3) or (has_fraction and str_byte(s, last) == mark) {
+        return None
+    }
+    let mut k = 0
+    while k < decimals {
+        let mut d = 0
+        if has_fraction and k < tail {
+            d = str_byte(s, last + 1 + k) - 48
+            if d < 0 or d > 9 {
+                return None
+            }
+        }
+        total = total * 10 + (d as i64)
+        k = k + 1
+    }
+    Some(if neg { 0 - total } else { total })
+}
+
+// Lo contrario, sin separador de miles, para rellenar un campo: 125050 da "1250.50".
+fn money_input(minor: i64, decimals: int) -> str {
+    let neg = minor < 0
+    let abs: i64 = if neg { 0 - minor } else { minor }
+    let mut s = "${abs}"
+    while str_len(s) <= decimals {
+        s = "0" + s
+    }
+    let cut = str_len(s) - decimals
+    let sign = if neg { "-" } else { "" }
+    if decimals == 0 { sign + s } else { sign + str_slice(s, 0, cut) + "." + str_slice(s, cut, str_len(s)) }
+}

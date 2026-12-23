@@ -163,7 +163,10 @@ Los tests usan un navegador simulado, que empieza de cero en cada uno:
 - `std/math`, `std/text` y el almacenamiento funcionan de verdad.
 - El reloj empieza el 1 de enero de 2026 y solo avanza con `test_wait`.
 - Las peticiones no salen a la red. Reciben lo que prepares con `test_http`, o `0` si no preparaste nada.
-- No hay página: `dom_query` devuelve `0` y no se dibuja nada. Prueba la interfaz en el navegador.
+- La página está vacía salvo por el elemento que pida tu aplicación, como `#app`. Usa [`std/test`](04-referencia-std.md#stdtest) para pulsar, escribir y leer lo que se ve.
+- La zona horaria es UTC.
+
+La página simulada no aplica estilos ni la validación propia del navegador, y no dibuja en `canvas`. Comprueba eso en un navegador.
 
 Las variables globales de tu programa no se reinician entre un test y el siguiente.
 

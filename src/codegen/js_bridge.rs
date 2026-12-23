@@ -23,6 +23,8 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
 const EVENTS_BRIDGE: &str = r##"  let moving = false;
   const still = (go) => { const was = moving; moving = true; try { return go(); } finally { moving = was; } };
   const evValue = (e, ev) => ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
+  // El diálogo se abre cuando el dibujo ha terminado, porque mueve el foco.
+  const showModal = (e) => (env.queueMicrotask ?? queueMicrotask)(() => { if (e.isConnected && !e.open) e.showModal?.(); });
   // Un enlace `#...`, a otro sitio o abierto con Ctrl, Mayús... sigue su curso normal.
   const inApp = (e) => { const l = env.location ?? globalThis.location; return !(e.getAttribute?.("href") ?? "").startsWith("#") && (!e.target || e.target === "_self") && e.origin === l?.origin; };
   const onEvent = (e, s, ev) => {
@@ -201,6 +203,16 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
             "  const httpAll = async (go, cb) => { @Hcb@let raw; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = \"0\\n\\n\\n\"; } @F@const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
         ));
     }
+    if used.contains("http_start") {
+        // Como `http_exchange`, con límite de tiempo (`-1`) y sin aviso si se cancela.
+        out.push_str(&hold(
+            "  const reqs = new Map();\n  let nextReq = 1;\n  const httpStart = async (id, ac, ms, go, cb) => { @Hcb@let raw, late = false; const t = ms > 0 ? setTimeout(() => { late = true; ac.abort(); }, ms) : 0; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = late ? \"-1\\n\\n\\n\" : \"0\\n\\n\\n\"; } clearTimeout(t); @F@if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
+        ));
+    }
+    if used.iter().any(|f| f.starts_with("fmt_")) {
+        // Crear un formato de `Intl` es lento, así que se guardan.
+        out.push_str("  const intl = new Map();\n  const fmt = (kind, locale, opts) => { const k = kind + locale + JSON.stringify(opts); let f = intl.get(k); if (!f) intl.set(k, f = new Intl[kind](locale || undefined, opts)); return f; };\n");
+    }
     if uses_events {
         out.push_str(EVENTS_BRIDGE);
     }
@@ -254,7 +266,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     }
     if used.contains("dom_remove") {
         out.push_str(&hold(if uses_events {
-            "    dom_remove(h) { still(() => handles[h]?.remove?.()); for (const s of handles[h]?.__rtEv ?? []) s.cb = null; @D@handles[h] = null; },\n"
+            "    dom_remove(h) { still(() => { const e = handles[h]; if (e?.open && e.localName === \"dialog\") e.close(); e?.remove?.(); }); for (const s of handles[h]?.__rtEv ?? []) s.cb = null; @D@handles[h] = null; },\n"
         } else {
             "    dom_remove(h) { handles[h]?.remove?.(); @D@handles[h] = null; },\n"
         }));
@@ -280,7 +292,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    dom_clear_fn(h, k) { const e = handles[h]; if (e) e[[\"__rtClickCb\", \"__rtInputCb\", \"__rtKeyCb\", \"__rtSubCb\"][k]] = null; },\n");
     }
     if uses_events {
-        out.push_str("    dom_set_event_fn(h, i, spec, flags, cb) { const e = handles[h]; if (!e) return; const [type, ...keys] = readStr(mem(), spec).split(\"\\n\"), evs = e.__rtEv ??= [], old = evs[i]; if (old?.type === type) { Object.assign(old, { keys, flags, cb }); return; } if (old) e.removeEventListener(old.type, old.fn); const s = evs[i] = { type, keys, flags, cb }; s.fn = (ev) => onEvent(e, s, ev ?? { type }); e.addEventListener?.(type, s.fn); },\n");
+        out.push_str("    dom_set_event_fn(h, i, spec, flags, cb) { const e = handles[h]; if (!e) return; const [type, ...keys] = readStr(mem(), spec).split(\"\\n\"), evs = e.__rtEv ??= [], old = evs[i]; if (old?.type === type) { Object.assign(old, { keys, flags, cb }); return; } if (old) e.removeEventListener(old.type, old.fn); const s = evs[i] = { type, keys, flags, cb }; s.fn = (ev) => onEvent(e, s, ev ?? { type }); e.addEventListener?.(type, s.fn); if (flags & 16) showModal(e); },\n");
     }
     if used.contains("dom_clear_events") {
         out.push_str("    dom_clear_events(h, from) { const e = handles[h]; for (const s of e?.__rtEv?.splice(from) ?? []) e.removeEventListener?.(s.type, s.fn); },\n");
@@ -387,10 +399,36 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     if used.contains("http_exchange") {
         out.push_str("    http_exchange(mPtr, urlPtr, hdrPtr, bodyPtr, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdr = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, headers = hdr ? JSON.parse(hdr) : {}; httpAll(() => fn(url, { method, headers, body: body || undefined }), cb); },\n");
     }
-    for field in ["test_http", "test_wait", "test_sent_body"] {
+    if used.contains("http_start") {
+        out.push_str("    http_start(mPtr, urlPtr, hdrPtr, bodyPtr, ms, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), headers = JSON.parse(readStr(m, hdrPtr) || \"{}\"), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, id = nextReq++, ac = new AbortController(); reqs.set(id, ac); httpStart(id, ac, ms, () => fn(url, { method, headers, body: body || undefined, signal: ac.signal }), cb); return id; },\n");
+    }
+    if used.contains("http_abort") {
+        out.push_str(if used.contains("http_start") {
+            "    http_abort(id) { const ac = reqs.get(id); reqs.delete(id); ac?.abort(); },\n"
+        } else {
+            "    http_abort() {},\n"
+        });
+    }
+    for (field, js) in [
+        ("fmt_number", "fmt_number(x, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(x)); }"),
+        ("fmt_money", "fmt_money(x, c, l) { const f = fmt(\"NumberFormat\", readStr(mem(), l), { style: \"currency\", currency: readStr(mem(), c) }); return writeStr(getInstance(), f.format(x / 10 ** f.resolvedOptions().maximumFractionDigits)); }"),
+        ("fmt_date", "fmt_date(ms, d, t, l, z) { const m = mem(), o = { dateStyle: readStr(m, d), timeStyle: readStr(m, t) || undefined, timeZone: readStr(m, z) || undefined }; return writeStr(getInstance(), Number.isNaN(ms) ? \"\" : fmt(\"DateTimeFormat\", readStr(m, l), o).format(ms)); }"),
+        ("page_title", "page_title(t) { if (doc) doc.title = readStr(mem(), t); }"),
+        ("page_warn", "page_warn(on) { const w = env.window ?? globalThis.window; if (w) w.onbeforeunload = on ? (ev) => { ev.preventDefault(); return \"\"; } : null; }"),
+        ("dom_focus", "dom_focus(id) { const k = readStr(mem(), id); (env.queueMicrotask ?? queueMicrotask)(() => doc?.getElementById(k)?.focus()); }"),
+        ("router_replace", "router_replace(p) { const path = readStr(mem(), p); (env.history ?? globalThis.history)?.replaceState?.({}, \"\", path); }"),
+        ("text_url_encode", "text_url_encode(s) { return writeStr(getInstance(), encodeURIComponent(readStr(mem(), s))); }"),
+        ("text_url_decode", "text_url_decode(s) { let t = readStr(mem(), s); try { t = decodeURIComponent(t); } catch {} return writeStr(getInstance(), t); }"),
+        ("text_query_decode", "text_query_decode(s) { let t = readStr(mem(), s).replace(/\\+/g, \" \"); try { t = decodeURIComponent(t); } catch {} return writeStr(getInstance(), t); }"),
+    ] {
         if used.contains(field) {
-            out.push_str(&format!("    {field}() {{ throw new Error(\"std/test solo funciona en rtplus test\"); }},\n"));
+            out.push_str(&format!("    {js},\n"));
         }
+    }
+    let mut test_only: Vec<&String> = used.iter().filter(|f| f.starts_with("test_")).collect();
+    test_only.sort();
+    for field in test_only {
+        out.push_str(&format!("    {field}() {{ throw new Error(\"std/test solo funciona en rtplus test\"); }},\n"));
     }
     for (field, method) in [("text_lower", "toLowerCase"), ("text_upper", "toUpperCase")] {
         if used.contains(field) {

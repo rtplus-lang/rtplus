@@ -311,6 +311,12 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
     count
 }
 
+/// Imports que la biblioteca estándar declara para quien los necesite.
+fn is_optional_import(field: &str) -> bool {
+    ["test_", "text_", "fmt_", "page_"].iter().any(|p| field.starts_with(p))
+        || matches!(field, "router_replace" | "http_start" | "http_abort" | "dom_focus")
+}
+
 fn eliminate_dead_code(module: &mut TypedModule) {
     let imp_count = module.imports.len() as u32;
     let mut live_funcs: HashSet<u32> = HashSet::new();
@@ -341,13 +347,12 @@ fn eliminate_dead_code(module: &mut TypedModule) {
 
     // Reconstruir lista de funciones definidas y mapa de reindexación
     let mut remap: HashMap<u32, u32> = HashMap::new();
-    // Los imports de `std/test` y `std/text` solo se quedan si se usan. Los demás se conservan:
+    // Los imports opcionales solo se quedan si se usan. Los demás se conservan:
     // de ellos depende qué funciones exporta el módulo para JavaScript.
     let mut kept = Vec::new();
     for (i, imp) in std::mem::take(&mut module.imports).into_iter().enumerate() {
         let i = i as u32;
-        let optional = imp.module == "rt"
-            && (imp.field.starts_with("test_") || imp.field.starts_with("text_"));
+        let optional = imp.module == "rt" && is_optional_import(&imp.field);
         if !optional || live_funcs.contains(&i) {
             remap.insert(i, kept.len() as u32);
             kept.push(imp);

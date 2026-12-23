@@ -1,0 +1,146 @@
+import rt.router_get_hash() -> str
+import rt.router_set_hash(hash: str)
+import rt.router_on_change(cb: fn(str))
+import rt.router_get_path() -> str
+import rt.router_push(path: str)
+import rt.router_replace(path: str)
+import rt.text_url_encode(s: str) -> str
+import rt.text_url_decode(s: str) -> str
+import rt.text_query_decode(s: str) -> str
+import rt.router_on_popstate(cb: fn(str))
+
+fn router_query_param(path: str, key: str) -> Option<str> {
+    let q = str_index_of(path, "?")
+    if q < 0 {
+        return None
+    }
+    let after = str_slice(path, q + 1, str_len(path))
+    let hash = str_index_of(after, "#")
+    let query = if hash < 0 { after } else { str_slice(after, 0, hash) }
+    let needle = key + "="
+    let mut pos = 0
+    let qlen = str_len(query)
+    while pos < qlen {
+        let rest = str_slice(query, pos, qlen)
+        let amp = str_index_of(rest, "&")
+        let part = if amp < 0 { rest } else { str_slice(rest, 0, amp) }
+        if str_starts_with(part, needle) {
+            return Some(str_slice(part, str_len(needle), str_len(part)))
+        }
+        if amp < 0 {
+            break
+        }
+        pos = pos + amp + 1
+    }
+    None
+}
+
+struct RouteParam {
+    name: str,
+    val: str,
+}
+
+fn router_path_only(path: str) -> str {
+    let mut end = str_len(path)
+    for mark in ["?", "#"] {
+        let at = str_index_of(path, mark)
+        if at >= 0 and at < end {
+            end = at
+        }
+    }
+    // `/envios/` y `/envios` son la misma ruta.
+    while end > 1 and str_byte(path, end - 1) == 47 {
+        end = end - 1
+    }
+    str_slice(path, 0, end)
+}
+
+// Compara tramo a tramo. `:nombre` acepta un tramo no vacío y `*`, al final, el resto.
+fn route_match(pattern: str, path: str) -> Option<[RouteParam]> {
+    let out: [RouteParam] = []
+    let mut want = pattern + "/"
+    let mut have = router_path_only(path) + "/"
+    while want != "" {
+        let part = str_slice(want, 0, str_index_of(want, "/"))
+        if part == "*" {
+            return Some(out)
+        }
+        if have == "" {
+            return None
+        }
+        let real = str_slice(have, 0, str_index_of(have, "/"))
+        if str_starts_with(part, ":") {
+            if real == "" {
+                return None
+            }
+            push(out, RouteParam { name: str_slice(part, 1, str_len(part)), val: text_url_decode(real) })
+        } else if part != real {
+            return None
+        }
+        want = str_slice(want, str_len(part) + 1, str_len(want))
+        have = str_slice(have, str_len(real) + 1, str_len(have))
+    }
+    if have == "" { Some(out) } else { None }
+}
+
+// Con `/` como patrón y como ruta queda un tramo vacío a cada lado, así que coinciden.
+fn route_is(pattern: str, path: str) -> bool {
+    match route_match(pattern, path) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn route_param(params: [RouteParam], name: str) -> str {
+    for p in params {
+        if p.name == name {
+            return p.val
+        }
+    }
+    ""
+}
+
+fn url_encode(s: str) -> str { text_url_encode(s) }
+fn url_decode(s: str) -> str { text_url_decode(s) }
+
+// Como `router_query_param`, pero ya decodificado: `+` y `%20` son espacios.
+fn router_query(path: str, key: str) -> Option<str> {
+    match router_query_param(path, key) {
+        Some(v) => Some(text_query_decode(v)),
+        None => None,
+    }
+}
+
+// A dónde ir de verdad: la ruta pedida, o la de acceso si falta la sesión. La de acceso
+// recuerda en `volver` la ruta pedida.
+fn route_guard(path: str, signed_in: bool, open: [str], login: str) -> str {
+    if signed_in or route_is(login, path) {
+        return path
+    }
+    for pattern in open {
+        if route_is(pattern, path) {
+            return path
+        }
+    }
+    login + "?volver=" + text_url_encode(path)
+}
+
+// Ruta guardada por `route_guard`. Solo acepta rutas de este sitio: `//otro.com` llevaría fuera.
+fn route_back(path: str, home: str) -> str {
+    match router_query(path, "volver") {
+        Some(to) => {
+            // El navegador descarta tabuladores y saltos, y lee `\` como `/`.
+            let mut local = str_starts_with(to, "/") and not str_starts_with(to, "//")
+            let mut i = 0
+            while i < str_len(to) {
+                let b = str_byte(to, i)
+                if b < 32 or b == 92 {
+                    local = false
+                }
+                i = i + 1
+            }
+            if local { to } else { home }
+        },
+        None => home,
+    }
+}

@@ -17,7 +17,12 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/time`](#stdtime) | Reloj y temporizadores |
 | [`std/canvas`](#stdcanvas) | Dibujo 2D |
 | [`std/ws`](#stdws) | WebSockets |
-| [`std/test`](#stdtest) | Simular la red y el reloj en las pruebas |
+| [`std/api`](07-aplicaciones-de-gestion.md#stdapi) | Cliente de una API JSON |
+| [`std/auth`](07-aplicaciones-de-gestion.md#stdauth) | Sesión de usuario |
+| [`std/form`](07-aplicaciones-de-gestion.md#stdform) | Formularios con validación |
+| [`std/table`](07-aplicaciones-de-gestion.md#stdtable) | Tablas con orden, filtros, selección y páginas |
+| [`std/format`](07-aplicaciones-de-gestion.md#stdformat) | Fechas, números y moneda |
+| [`std/test`](#stdtest) | Simular la página, la red y el reloj en las pruebas |
 | [Funciones integradas](#funciones-integradas) | Texto y listas, sin importar nada |
 
 `Option<T>` significa que el resultado puede faltar: `Some(valor)` o `None`. `Result<T, E>` es `Ok(valor)` o `Err(error)`. Ambos se leen con `match`.
@@ -486,10 +491,12 @@ Hay un ejemplo en [Datos](#ejemplo-de-datos) y otro más completo en el [tutoria
 | `router_get_path() -> str` | Ruta actual con sus parámetros, como `/producto?id=7` |
 | `router_push(path: str)` | Cambia la ruta sin recargar |
 | `router_on_popstate(cb: fn(str))` | Avisa al usar atrás y adelante |
-| `router_query_param(path: str, key: str) -> Option<str>` | Lee un parámetro; no descodifica `%20` ni similares |
+| `router_query_param(path: str, key: str) -> Option<str>` | Lee un parámetro; no descodifica `%20` ni similares. `router_query` sí lo hace |
 | `router_get_hash() -> str` | Parte `#...` de la dirección |
 | `router_set_hash(hash: str)` | La cambia |
 | `router_on_change(cb: fn(str))` | Avisa cuando cambia |
+
+Para rutas con parámetros, como `/envios/:id`, y páginas que piden sesión, mira [Rutas con parámetros y acceso](07-aplicaciones-de-gestion.md#rutas-con-parámetros-y-acceso).
 
 `router_push` no llama a `router_on_popstate`. Después de usarlo, cambia el estado y llama a `render()`:
 
@@ -827,7 +834,17 @@ Controla el navegador simulado de [`rtplus test`](05-comandos.md#rtplus-test). �
 |---|---|
 | `test_http(method: str, url: str, status: int, body: str)` | Prepara una respuesta. Si preparas varias para la misma dirección, se usan en orden y la última se repite |
 | `test_wait(ms: int)` | Adelanta el reloj, entrega las respuestas pendientes y ejecuta los temporizadores |
-| `test_sent_body() -> str` | Cuerpo de la última petición |
+| `test_http_after(ms: int, method: str, url: str, status: int, body: str)` | Igual, pero la respuesta tarda `ms` |
+| `test_sent_body() -> str`, `test_sent_count() -> int` | Cuerpo de la última petición, y cuántas ha habido |
+| `test_go(path: str)`, `test_path() -> str` | Cambia la dirección, como los botones del navegador, y la lee |
+| `test_click(target: str)` | Pulsa |
+| `test_type(target: str, text: str)` | Sustituye el valor de un campo, o elige la opción con ese `value` |
+| `test_key(target: str, key: str)` | Pulsa una tecla: `Enter`, `Escape`, `Tab`, `Shift+Tab`... Con `""` va a lo que tenga el foco |
+| `test_text(target) -> str`, `test_value(target) -> str`, `test_attr(target, name) -> str` | Texto, valor (`"true"` o `"false"` en casillas) y atributo |
+| `test_count(target: str) -> int` | Cuántos elementos cumplen un selector |
+| `test_focused() -> str` | Qué tiene el foco: `#id`, o su nombre si no tiene `id` |
+
+`target` es el nombre que lee la persona, como `Guardar` o la etiqueta de un campo. También vale un selector sencillo: `#id`, `.clase`, `tbody tr`, `[role="alert"]`. El test falla si el elemento no existe o está detrás de un diálogo abierto.
 
 ## Funciones integradas
 

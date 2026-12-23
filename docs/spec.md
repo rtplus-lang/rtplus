@@ -175,3 +175,11 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 - **`http_send`**: `on_done` recibe `HttpResponse { status, headers, body }` también con códigos de error; `status` es `0` si no hubo respuesta completa.
 - **`std/text`**: `str_lower`, `str_upper`, `str_split`, `str_join`, `str_replace`, `str_ends_with`. **`std/list`**: `list_sort`, estable.
 - **`rtplus test`** usa el puente real con un navegador simulado: reloj fijo que empieza el 2026-01-01, almacenamiento vacío y red sin conexión en cada prueba. `std/test` añade `test_http`, `test_wait` y `test_sent_body`; llamarlas fuera de `rtplus test` lanza un error de JavaScript. Los imports de `std/test` y `std/text` que no se usan no llegan al `.wasm`.
+
+## Extensiones v0.9
+
+- **Módulos nuevos**: `std/api`, `std/auth`, `std/form`, `std/table` y `std/format`. `std/router` añade `route_match`, `route_param`, `route_is`, `route_guard`, `route_back`, `router_query`, `router_replace`, `url_encode` y `url_decode`. `std/json` añade `json_str`, `json_int`, `json_float`, `json_bool`, `json_list` y `json_entry`.
+- **`ui_dialog`** crea un `<dialog>` y lo abre con `showModal()` al terminar el dibujo (`flags` `16` en `UiEvent`). Al quitarlo de la vista se llama antes a `close()`, que devuelve el foco.
+- **Imports `rt` nuevos**: `http_start(method, url, headers, body, timeout_ms, cb) -> int` y `http_abort(id)`; el estado es `-1` si se agota el tiempo, y una petición cancelada no llama a `cb`. `fmt_number`, `fmt_money` y `fmt_date` usan `Intl`. `dom_focus`, `page_title`, `page_warn`, `router_replace`, `text_url_encode`, `text_url_decode` y `text_query_decode`.
+- Los imports `test_*`, `text_*`, `fmt_*`, `page_*`, `router_replace`, `http_start`, `http_abort` y `dom_focus` que no se usan no llegan al `.wasm`.
+- **`rtplus test`** simula también la página y la dirección. La zona horaria es UTC. `std/test` añade `test_http_after`, `test_sent_count`, `test_go`, `test_path`, `test_click`, `test_type`, `test_key`, `test_text`, `test_value`, `test_attr`, `test_count` y `test_focused`.

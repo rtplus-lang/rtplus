@@ -4073,6 +4073,7 @@ class El {
 const root = new El("root");
 const document = { querySelector: () => root, createElement: (t) => new El(t) };
 const turn = () => new Promise((r) => setImmediate(r));
+const calls = [];
 "#;
 
 /// Compila `src` con el puente y ejecuta `checks` con `mod` ya cargado.
@@ -4522,4 +4523,117 @@ e.quitar(); gone.dispatchEvent(new Event("focus")); fire("sw", "change");
 assert.equal(log(), "");
 "##;
     check_in_both_targets("ui_events", src, env, checks);
+}
+
+/// Ejecuta `rtplus test` en los dos modos y devuelve la salida de cada uno.
+fn rtplus_test_both(path: &std::path::Path) -> [(bool, String); 2] {
+    ["wasm", "wasm-gc"].map(|target| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+            .arg("test")
+            .arg(path)
+            .args(["--target", target])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text.into_owned())
+    })
+}
+
+#[test]
+fn e2e_business_modules_and_shipments_example() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in ["tests/fixtures/empresa.rt", "examples/envios/envios.rt"] {
+        for (ok, text) in rtplus_test_both(&root.join(file)) {
+            assert!(ok, "{}:\n{}", file, text);
+        }
+    }
+}
+
+#[test]
+fn e2e_simulated_page_rejects_what_a_person_cannot_do() {
+    let src = r##"module p
+import "std/app"
+import "std/test"
+fn view(m: int, send: fn(int)) -> VNode {
+    ui_el("main", "", [
+        ui_btn("", "Detrás", || send(m + 1)),
+        ui_el_attrs("input", "", [ui_attr("aria-label", "Fijo"), ui_attr("readonly", "")], []),
+        ui_dialog("d", "Aviso", [ui_btn("", "Vale", || {})], || {}),
+    ])
+}
+fn start() { let _s = app_run("#app", 0, |_m: int, n: int| -> int { n }, view) }
+test "a" { start() test_click("Detrás") }
+test "b" { start() test_click("Nada") }
+test "c" { start() test_key("", "Escape") test_key("", "Tab") assert(test_focused() == "Vale", "sigue abierto") }
+"##;
+    let dir = temp_dir("page_limits");
+    let path = dir.join("p.rt");
+    fs::write(&path, src).unwrap();
+    for (ok, text) in rtplus_test_both(&path) {
+        assert!(!ok);
+        assert!(text.contains("FAIL a: «Detrás» está detrás de un diálogo abierto"), "{}", text);
+        assert!(text.contains("FAIL b: no hay ningún elemento «Nada»"), "{}", text);
+        assert!(text.contains("PASS c"), "{}", text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_api_client_cancels_and_times_out_in_the_real_bridge() {
+    let src = r##"
+module app
+import "std/api"
+import "std/dom"
+mut log: str = ""
+mut last: Option<ApiCall> = None
+fn show(r: Result<Json, ApiError>) -> str {
+    match r {
+        Ok(j) => json_stringify(j),
+        Err(ApiError::Timeout) => "tiempo",
+        Err(ApiError::Offline) => "red",
+        Err(_) => "otro",
+    }
+}
+export fn ask(limit: int) {
+    let tag = "p" + int_to_str(limit)
+    let api = Api { ..api_new("/api"), timeout_ms: limit, retries: 0, headers: [json_entry("X-T", Json::Str("1"))] }
+    last = Some(api_get(api, "/" + tag, |r: Result<Json, ApiError>| { log = log + tag + "=" + show(r) + ";" }))
+}
+export fn stop() {
+    match last { Some(c) => api_cancel(c), None => {} }
+}
+export fn read() -> str { log }
+"##;
+    let env = r#"fetch: (url, o) => new Promise((ok, no) => {
+        calls.push([url, o.headers]);
+        o.signal.addEventListener("abort", () => no(new Error("abort")));
+        if (url === "/api/p5000") setTimeout(() => ok(new Response("[1]")), 10);
+        if (url === "/api/p4000") no(new Error("red"));
+    })"#;
+    let checks = r#"
+app.ask(5000); app.ask(4000); app.ask(20); app.ask(3000); app.stop();
+for (let i = 0; i < 100 && !/p20=/.test(mod.readStr(app.read())); i++) await new Promise((r) => setTimeout(r, 10));
+const got = mod.readStr(app.read()).split(";").sort().join(";");
+assert.equal(got, ";p20=tiempo;p4000=red;p5000=[1]");
+assert.deepEqual(calls[0], ["/api/p5000", { Accept: "application/json", "X-T": "1" }]);
+"#;
+    for target in [Target::Wasm, Target::WasmGc] {
+        check_with_dom("api", src, target, env, checks);
+    }
+}
+
+#[test]
+fn e2e_unused_business_imports_do_not_reach_the_module() {
+    let src = "module m\nimport \"std/ui\"\nimport \"std/form\"\nimport \"std/api\"\nimport \"std/format\"\nimport \"std/router\"\nexport fn f() -> int { 1 }\n";
+    for target in [Target::Wasm, Target::WasmGc] {
+        let dir = temp_dir("unused");
+        let path = dir.join("m.rt");
+        fs::write(&path, src).unwrap();
+        let options = CompileOptions { target, ..CompileOptions::default() };
+        let js = rtplus::compile_file_with_options(&path, &options).unwrap().js_bridge;
+        for name in ["fmt_money", "page_warn", "http_start", "http_abort", "dom_focus", "router_replace", "Intl"] {
+            assert!(!js.contains(name), "{} no debería estar", name);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

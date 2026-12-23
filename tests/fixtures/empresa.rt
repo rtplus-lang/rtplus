@@ -1,0 +1,223 @@
+// Módulos de `std` para aplicaciones de gestión. Lo ejecuta `tests/e2e_wasm.rs`.
+module empresa
+import "std/app"
+import "std/table"
+import "std/form"
+import "std/format"
+import "std/router"
+import "std/api"
+import "std/auth"
+import "std/time"
+import "std/test"
+
+fn m(s: str) -> str { match parse_money(s, 2) { Some(v) => "${v}", None => "no" } }
+fn d(s: str) -> str { match parse_date(s) { Some(v) => date_input(v), None => "no" } }
+
+test "importes" {
+    assert(m("1.250,50") == "125050", "caso 1")
+    assert(m("1,250.50") == "125050", "caso 2")
+    assert(m("1250.5") == "125050", "caso 3")
+    assert(m("1250") == "125000", "caso 4")
+    assert(m("1.250") == "125000", "caso 5")
+    assert(m("1.234.567") == "123456700", "caso 6")
+    assert(m("1.234.567,8") == "123456780", "caso 7")
+    assert(m("-3,05") == "-305", "caso 8")
+    assert(m("0,07") == "7", "caso 9")
+    assert(m("") == "no", "caso 10")
+    assert(m("abc") == "no", "caso 11")
+    assert(m("1.25.5") == "no", "caso 12")
+    assert(m("12.34.56") == "no", "caso 13")
+    assert(m("1234.567") == "no", "caso 14")
+    assert(m("1,") == "no", "caso 15")
+    assert(m(",5") == "no", "caso 16")
+    assert(m("1.234,567") == "no", "caso 17")
+    assert(m("1.250.50") == "no", "caso 18")
+    assert(money_input(125050 as i64, 2) == "1250.50", "caso 19")
+    assert(money_input(5 as i64, 2) == "0.05", "caso 20")
+    assert(money_input(-5 as i64, 2) == "-0.05", "caso 21")
+    assert(money_input(12 as i64, 0) == "12", "caso 22")
+}
+test "fechas" {
+    for s in ["2026-12-23", "1970-01-01", "2024-02-29", "2000-03-01", "1900-03-01", "2026-01-31", "1969-12-31"] { assert(d(s) == s, "caso 23") }
+    for s in ["2026-02-29", "1900-02-29", "2026-13-01", "2026-00-10", "2026-04-31", "26-04-01", "2026/04/01", "", "2026-1a-01"] { assert(d(s) == "no", "caso 24") }
+    assert(format_date(0.0, "short", "es-MX", "UTC") == "01/01/70", "caso 25")
+    assert(format_date(0.0, "short", "en-US", "America/Mexico_City") == "12/31/69", "caso 26")
+    assert(format_date_time(0.0, "short", "en-GB", "UTC") == "01/01/1970, 00:00", "caso 27")
+}
+test "numeros y moneda" {
+    assert(format_number(1234567.891, 2, "es-MX") == "1,234,567.89", "caso 28")
+    assert(format_number(1234567.891, 1, "de-DE") == "1.234.567,9", "caso 29")
+    assert(format_money(125050 as i64, "MXN", "es-MX") == "$1,250.50", "caso 30")
+    assert(format_money(1250 as i64, "JPY", "en-US") == "¥1,250", "caso 31")
+}
+fn p(pat: str, path: str) -> str {
+    match route_match(pat, path) { Some(ps) => { let mut s = "ok" for x in ps { s = s + " " + x.name + "=" + x.val } s }, None => "no" }
+}
+test "rutas" {
+    assert(p("/", "/") == "ok", "caso 32")
+    assert(p("/", "/x") == "no", "caso 33")
+    assert(p("/envios/:id", "/envios/a%20b?x=1") == "ok id=a b", "caso 34")
+    assert(p("/envios/:id", "/envios/") == "no", "caso 35")
+    assert(p("/envios/:id", "/envios/1/2") == "no", "caso 36")
+    assert(p("/envios", "/envios/") == "ok", "caso 37")
+    assert(p("/envios", "/enviosx") == "no", "caso 38")
+    assert(p("/admin/*", "/admin/a/b") == "ok", "caso 39")
+    assert(p("*", "/admin/a/b") == "ok", "caso 40")
+    assert(p("/c/:a/e/:b", "/c/1/e/2#z") == "ok a=1 b=2", "caso 41")
+    assert(p("/c/:a", "/c/%zz") == "ok a=%zz", "caso 42")
+    let g = route_guard("/envios?p=2&q=a b", false, ["/publico/*"], "/acceso")
+    assert(route_back(g, "/") == "/envios?p=2&q=a b", "caso 43")
+    assert(route_guard("/envios", true, [], "/acceso") == "/envios", "caso 44")
+    assert(route_guard("/publico/x", false, ["/publico/*"], "/acceso") == "/publico/x", "caso 45")
+    assert(route_guard(g, false, [], "/acceso") == g, "caso 46")
+    assert(route_back("/acceso?volver=%2F%2Fmalo.com", "/ini") == "/ini", "caso 47")
+    assert(route_back("/acceso?volver=https%3A%2F%2Fmalo.com", "/ini") == "/ini", "caso 48")
+    assert(route_back("/acceso?volver=%2F%5Cmalo.com", "/ini") == "/ini", "caso 49")
+    assert(route_back("/acceso?volver=%2F%09%2Fmalo.com", "/ini") == "/ini", "caso 50")
+}
+mut got: [str] = []
+fn show(r: Result<Json, ApiError>) -> str {
+    match r {
+        Ok(j) => "ok " + json_stringify(j),
+        Err(ApiError::Offline) => "offline", Err(ApiError::Timeout) => "timeout", Err(ApiError::Expired) => "expired", Err(ApiError::Forbidden) => "forbidden",
+        Err(ApiError::Invalid(fs)) => { let mut s = "invalid" for f in fs { s = s + " " + f.field + ":" + f.msg } s },
+        Err(ApiError::Status(c, b)) => "status ${c} " + b,
+        Err(ApiError::BadJson(_)) => "bad",
+    }
+}
+fn g(path: str) -> str {
+    clear_list(got)
+    let _c = api_get(Api { ..api_new("/api"), on_expired: || push(got, "fuera") }, path, |r: Result<Json, ApiError>| push(got, show(r)))
+    test_wait(60000)
+    let mut s = "" for x in got { s = s + x + ";" } s
+}
+test "cliente" {
+    test_http("GET", "/api/a", 200, "{\"x\":1}") assert(g("/a") == "ok {\"x\":1};", "caso 51")
+    test_http("GET", "/api/b", 204, "") assert(g("/b") == "ok null;", "caso 52")
+    test_http("GET", "/api/c", 401, "") assert(g("/c") == "fuera;expired;", "caso 53")
+    test_http("GET", "/api/d", 403, "") assert(g("/d") == "forbidden;", "caso 54")
+    test_http("GET", "/api/e", 422, "{\"errors\":{\"a\":\"mal\",\"b\":[\"peor\",\"x\"]}}") assert(g("/e") == "invalid a:mal b:peor;", "caso 55")
+    test_http("GET", "/api/f", 422, "no") assert(g("/f") == "status 422 no;", "caso 56")
+    test_http("GET", "/api/h", 200, "<html>") assert(g("/h") == "bad;", "caso 57")
+    let n = test_sent_count()
+    assert(g("/nada") == "offline;", "caso 58")
+    assert(test_sent_count() == n + 3, "caso 59")
+    test_http("GET", "/api/i", 503, "") test_http("GET", "/api/i", 200, "1") assert(g("/i") == "ok 1;", "caso 60")
+    test_http_after(20000, "GET", "/api/j", 200, "1") assert(g("/j") == "timeout;", "caso 61")
+    clear_list(got)
+    let k = test_sent_count()
+    let _c = api_send(api_new("/api"), "POST", "/z", Json::Obj([json_entry("a", Json::Num(1))]), |r: Result<Json, ApiError>| push(got, show(r)))
+    test_wait(9000)
+    assert(test_sent_body() == "{\"a\":1}" and test_sent_count() == k + 1 and got[0] == "offline", "caso 62")
+}
+test "la busqueda nueva cancela la anterior" {
+    clear_list(got)
+    let l = api_latest()
+    test_http_after(500, "GET", "/api/q1", 200, "1")
+    test_http_after(100, "GET", "/api/q2", 200, "2")
+    api_replace(l, api_get(api_new("/api"), "/q1", |r: Result<Json, ApiError>| push(got, show(r))))
+    test_wait(50)
+    api_replace(l, api_get(api_new("/api"), "/q2", |r: Result<Json, ApiError>| push(got, show(r))))
+    // Cancelar durante la espera entre intentos.
+    let c = api_get(api_new("/api"), "/nada", |r: Result<Json, ApiError>| push(got, "mal"))
+    test_wait(100)
+    api_cancel(c)
+    test_wait(5000)
+    assert(len(got) == 1 and got[0] == "ok 2", "caso 63")
+}
+struct U { n: str }
+test "sesion" {
+    let dec = |j: Json| -> Option<U> { if json_str(j, "n") == "" { None } else { Some(U { n: json_str(j, "n") }) } }
+    clear_list(got)
+    test_http("GET", "/yo", 401, "") test_http("GET", "/yo", 200, "{\"n\":\"ana\"}")
+    let api = Api { ..api_new(""), on_expired: || push(got, "mal") }
+    let on = |r: Result<Session<U>, ApiError>| { push(got, match r { Ok(s) => match session_user<U>(s) { Some(u) => u.n, None => "nadie" }, Err(_) => "err" }) }
+    session_load<U>(api, "/yo", dec, on) test_wait(1)
+    session_load<U>(api, "/yo", dec, on) test_wait(1)
+    assert(len(got) == 2 and got[0] == "nadie" and got[1] == "ana", "caso 64")
+}
+fn reglas() -> [FormRule] { [
+    rule_required("n", "falta"), rule_length("n", 2, 4, "largo"), rule_email("c", "correo"), rule_int("e", 18, 99, "edad"), rule_required("d.*.calle", "calle"),
+    rule_with_form("c2", "distinto", |v: str, f: Form| v == form_value(f, "c"))
+] }
+test "formularios" {
+    let mut f = form_new("p", [form_field("n", ""), form_field("c", ""), form_field("c2", ""), form_field("e", "")])
+    assert(not form_dirty(f), "caso 65")
+    f = form_update(f, reglas(), FormMsg::Set("n", "ñandú"))
+    assert(form_error(f, "n") == "" and form_dirty(f), "caso 66")
+    f = form_update(f, reglas(), FormMsg::Leave("n"))
+    assert(form_error(f, "n") == "largo", "caso 67")
+    f = form_update(f, reglas(), FormMsg::Set("n", "ñañá"))
+    assert(form_error(f, "n") == "", "caso 68")
+    f = form_update(f, reglas(), FormMsg::Set("c", "a@b"))
+    f = form_update(f, reglas(), FormMsg::Set("e", "7"))
+    f = form_submit(f, reglas())
+    assert(not f.sending and form_error(f, "c") == "correo" and form_error(f, "e") == "edad" and form_error(f, "c2") == "distinto", "caso 69")
+    assert(form_first_error(f) == Some("p-c"), "caso 70")
+    f = form_update(form_update(form_update(f, reglas(), FormMsg::Set("c", "a@b.co")), reglas(), FormMsg::Set("c2", "a@b.co")), reglas(), FormMsg::Set("e", ""))
+    f = form_submit(f, reglas()) assert(f.sending, "caso 71")
+    let es = [FieldError { field: "c", msg: "usado" }, FieldError { field: "x", msg: "otro" }]
+    f = form_failed(f, es)
+    assert(not f.sending and form_error(f, "c") == "usado" and form_other_errors(f, es)[0] == "otro", "caso 72")
+    f = form_submit(f, reglas()) assert(f.sending, "caso 73")
+    f = form_saved(f) assert(not form_dirty(f), "caso 74")
+    f = form_add_row(form_add_row(form_add_row(f, "d", ["calle", "cp"]), "d", ["calle", "cp"]), "d", ["calle", "cp"])
+    assert(form_rows(f, "d") == 3 and form_dirty(f), "caso 75")
+    f = form_set(form_set(f, "d.0.calle", "A"), "d.2.calle", "C")
+    assert(form_error(f, "d.1.calle") == "", "la fila nueva no muestra errores")
+    f = form_submit(f, reglas()) assert(form_error(f, "d.1.calle") == "calle" and form_error(f, "d.0.calle") == "", "caso 76")
+    f = form_remove_row(f, "d", 1)
+    assert(form_rows(f, "d") == 2 and form_value(f, "d.1.calle") == "C" and form_submit(f, reglas()).sending, "caso 77")
+}
+test "filas de dos cifras" {
+    let mut f = form_new("p", [])
+    let mut i = 0
+    while i < 12 { f = form_set(form_add_row(f, "d", ["c"]), "d.${i}.c", "${i}") i = i + 1 }
+    f = form_remove_row(f, "d", 0)
+    assert(form_rows(f, "d") == 11 and form_value(f, "d.9.c") == "10" and form_value(f, "d.10.c") == "11", "caso 78")
+}
+test "tablas" {
+    let t = Table<int> { id: "t", caption: "T", columns: [table_col<int>("n", "N", |x: int| ui_leaf("span", "", "${x}"), |a: int, b: int| a < b)], row_key: |x: int| "${x}", row_name: |x: int| "${x}", selectable: true, labels: table_labels_es() }
+    let rows = [5, 3, 9, 1, 7]
+    let mut s = table_state("n", false, 2)
+    let all = |_x: int, _q: str| -> bool { true }
+    let mut p = table_local<int>(t, s, rows, all)
+    assert(p.rows[0] == 1 and p.rows[1] == 3 and p.total == 5, "caso 79")
+    s = table_update(s, TableMsg::Sort("n")) p = table_local<int>(t, s, rows, all) assert(s.desc and p.rows[0] == 9, "caso 80")
+    s = table_update(s, TableMsg::Page(9)) p = table_local<int>(t, s, rows, all) assert(p.page == 3 and len(p.rows) == 1 and p.rows[0] == 1, "caso 81")
+    s = table_update(s, TableMsg::Query("1 &ñ")) assert(s.page == 1, "caso 82")
+    let r = table_from_query("/x?" + table_to_query(table_update(s, TableMsg::Page(4))), table_state("", false, 2))
+    assert(r.query == "1 &ñ" and r.desc and r.sort == "n" and r.page == 4, "caso 83")
+    s = table_update(table_update(s, TableMsg::Select(["1", "2"], true)), TableMsg::Select(["2"], true)) assert(len(s.selected) == 2, "caso 84")
+    s = table_update(s, TableMsg::Select(["1"], false)) assert(len(s.selected) == 1, "caso 85")
+    p = table_local<int>(t, s, rows, |_x: int, _q: str| false) assert(p.total == 0 and p.page == 1, "caso 86")
+}
+struct Mo { f: Form, t: TableState, open: bool, sent: int, on: bool }
+enum Ms { F(FormMsg), T(TableMsg), Open, Close, Send, On(bool) }
+fn up(m: Mo, x: Ms) -> Mo { match x {
+    Ms::F(a) => Mo { ..m, f: form_update(m.f, reglas(), a) }, Ms::T(a) => Mo { ..m, t: table_update(m.t, a) },
+    Ms::Open => Mo { ..m, open: true }, Ms::Close => Mo { ..m, open: false }, Ms::On(b) => Mo { ..m, on: b },
+    Ms::Send => { let f = form_submit(m.f, reglas()) Mo { ..m, f: f, sent: m.sent + (if f.sending { 1 } else { 0 }) } } } }
+fn vi(m: Mo, send: fn(Ms)) -> VNode {
+    let t = Table<int> { id: "t", caption: "Datos", columns: [table_col<int>("n", "N", |x: int| ui_leaf("span", "", "${x}"), |a: int, b: int| a < b)], row_key: |x: int| "${x}", row_name: |x: int| "${x}", selectable: true, labels: table_labels_es() }
+    let ks = [ui_keyed("b", ui_btn("", "Nuevo", || send(Ms::Open))), ui_keyed("t", table_view<int>(t, m.t, table_local<int>(t, m.t, [5, 3, 9, 1, 7], |_x: int, _q: str| true), |a: TableMsg| send(Ms::T(a))))]
+    if m.open { push(ks, ui_dialog("dlg", "Alta", [form_view(m.f, "f", || send(Ms::Send), [form_input(m.f, "n", "Nombre", [], |a: FormMsg| send(Ms::F(a))), form_input(m.f, "e", "Edad", [], |a: FormMsg| send(Ms::F(a))), ui_btn("", "Guardar", || {})])], || send(Ms::Close))) }
+    ui_el("main", "", ks)
+}
+test "pantalla" {
+    let _s = app_run("#app", Mo { f: form_new("p", [form_field("n", ""), form_field("e", "")]), t: table_state("n", false, 2), open: false, sent: 0, on: false }, up, vi)
+    assert(test_count("tbody tr") == 2 and test_text(".table-range") == "1 a 2 de 5", "caso 87")
+    test_click("N") assert(test_text("tbody tr") == "9" and test_attr("thead th[aria-sort]", "aria-sort") == "descending", "caso 88")
+    test_click("Siguiente") assert(test_text(".table-range") == "3 a 4 de 5" and test_focused() == "Siguiente", "caso 89")
+    test_click("Siguiente") test_click("Siguiente") assert(test_text(".table-range") == "5 a 5 de 5", "caso 90")
+    test_click("Seleccionar 1") assert(test_value("Seleccionar la página") == "true" and test_count("tr.selected") == 1, "caso 91")
+    test_click("Nuevo") assert(test_focused() == "#p-n", "caso 92")
+    test_key("", "Tab") assert(test_focused() == "#p-e" and test_text("#p-n-error") == "falta", "caso 93")
+    test_key("", "Tab") test_key("", "Tab") assert(test_focused() == "#p-n", "caso 94")
+    test_key("", "Shift+Tab") assert(test_focused() == "Guardar", "caso 95")
+    test_type("Nombre", "Ana") assert(test_text("#p-n-error") == "" and test_attr("Nombre", "aria-invalid") == "", "caso 96")
+    test_type("Edad", "3") test_key("Edad", "Enter") assert(test_text("#p-e-error") == "edad" and test_attr("Edad", "aria-describedby") == "p-e-error", "caso 97")
+    test_key("", "Escape") assert(test_count("dialog") == 0 and test_focused() == "Nuevo", "caso 98")
+    test_click("Nuevo") assert(test_value("Nombre") == "Ana", "caso 99")
+}
+test "vuelta segura" { assert(route_back("/acceso?volver=%2F%09%2Fmalo.com", "/ini") == "/ini", "tab") }

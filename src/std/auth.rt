@@ -1,0 +1,50 @@
+import "std/api"
+
+// `U` es tu tipo de usuario. `Checking` dura hasta saber si ya había sesión.
+enum Session<U> {
+    Checking,
+    Guest,
+    Active(U),
+}
+
+fn session_user<U>(s: Session<U>) -> Option<U> {
+    match s {
+        Session::Active(u) => Some(u),
+        _ => None,
+    }
+}
+
+fn session_result<U>(r: Result<Json, ApiError>, decode: fn(Json) -> Option<U>) -> Result<U, ApiError> {
+    match r {
+        Ok(j) => match decode(j) {
+            Some(u) => Ok(u),
+            None => Err(ApiError::BadJson("usuario")),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+// Pregunta con GET si la cookie sigue valiendo. Un 401 es la respuesta normal sin sesión, así
+// que no llama a `on_expired`. Cualquier otro fallo llega como error.
+fn session_load<U>(api: Api, path: str, decode: fn(Json) -> Option<U>, on_done: fn(Result<Session<U>, ApiError>)) {
+    let quiet = Api { ..api, on_expired: || {} }
+    let _c = api_get(quiet, path, |r: Result<Json, ApiError>| {
+        on_done(match session_result<U>(r, decode) {
+            Ok(u) => Ok(Session<U>::Active(u)),
+            Err(ApiError::Expired) => Ok(Session<U>::Guest),
+            Err(e) => Err(e),
+        })
+    })
+}
+
+// Entra con POST. Un 401 significa que los datos no son correctos.
+fn session_open<U>(api: Api, path: str, body: Json, decode: fn(Json) -> Option<U>, on_done: fn(Result<U, ApiError>)) {
+    let quiet = Api { ..api, on_expired: || {} }
+    let _c = api_send(quiet, "POST", path, body, |r: Result<Json, ApiError>| on_done(session_result<U>(r, decode)))
+}
+
+// Sale con DELETE.
+fn session_close(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) {
+    let quiet = Api { ..api, on_expired: || {} }
+    let _c = api_send(quiet, "DELETE", path, Json::Null, on_done)
+}

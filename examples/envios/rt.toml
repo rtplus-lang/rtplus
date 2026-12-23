@@ -1,0 +1,11 @@
+[package]
+name = "envios"
+version = "0.1.0"
+
+[build]
+entry = "envios.rt"
+out_dir = "dist"
+port = 8080
+
+[dev]
+proxy = { "/api" = "http://127.0.0.1:8787" }

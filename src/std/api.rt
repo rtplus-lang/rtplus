@@ -1,0 +1,172 @@
+import "std/http"
+import "std/json"
+import "std/time"
+
+import rt.http_start(method: str, url: str, headers_json: str, body: str, timeout_ms: int, on_done: fn(str)) -> int
+import rt.http_abort(id: int)
+
+// Cliente de una API JSON. Créalo con `api_new` y cambia lo que haga falta con `..`.
+struct Api {
+    base: str,
+    headers: [JsonEntry],
+    timeout_ms: int,
+    // Intentos extra de una lectura que falla por la red o por un servidor ocupado.
+    retries: int,
+    // Se llama con cada 401.
+    on_expired: fn(),
+}
+
+enum ApiError {
+    // Sin conexión, o respuesta cortada.
+    Offline,
+    Timeout,
+    // 401: no hay sesión.
+    Expired,
+    // 403: la sesión no tiene permiso.
+    Forbidden,
+    // 400 o 422 con errores por campo.
+    Invalid([FieldError]),
+    // Otro código, con el cuerpo.
+    Status(int, str),
+    // La respuesta no es JSON.
+    BadJson(str),
+}
+
+struct FieldError {
+    field: str,
+    msg: str,
+}
+
+// Petición en marcha. Las listas de un elemento son celdas mutables.
+struct ApiCall {
+    id: [int],
+    dead: [bool],
+}
+
+// Guarda la última petición de un tipo, como la búsqueda de una tabla.
+struct ApiLatest {
+    calls: [ApiCall],
+}
+
+fn api_new(base: str) -> Api {
+    Api { base: base, headers: [], timeout_ms: 15000, retries: 2, on_expired: || {} }
+}
+
+fn api_cancel(call: ApiCall) {
+    set_at(call.dead, 0, true)
+    http_abort(call.id[0])
+}
+
+fn api_latest() -> ApiLatest {
+    ApiLatest { calls: [] }
+}
+
+// Cancela la anterior: una respuesta lenta y antigua no puede pisar a la nueva.
+fn api_replace(latest: ApiLatest, call: ApiCall) {
+    for old in latest.calls {
+        api_cancel(old)
+    }
+    clear_list(latest.calls)
+    push(latest.calls, call)
+}
+
+fn api_get(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) -> ApiCall {
+    let call = ApiCall { id: [0], dead: [false] }
+    api_try(api, "GET", path, "", api.retries, 300, call, on_done)
+    call
+}
+
+// POST, PUT, PATCH o DELETE. No se repite sola: podría hacer lo mismo dos veces.
+fn api_send(api: Api, method: str, path: str, body: Json, on_done: fn(Result<Json, ApiError>)) -> ApiCall {
+    let call = ApiCall { id: [0], dead: [false] }
+    let text = match body {
+        Json::Null => "",
+        _ => json_stringify(body),
+    }
+    api_try(api, method, path, text, 0, 0, call, on_done)
+    call
+}
+
+fn api_try(api: Api, method: str, path: str, body: str, left: int, wait: int, call: ApiCall, on_done: fn(Result<Json, ApiError>)) {
+    let headers = [JsonEntry { key: "Accept", val: Json::Str("application/json") }]
+    if body != "" {
+        push(headers, JsonEntry { key: "Content-Type", val: Json::Str("application/json") })
+    }
+    for h in api.headers {
+        push(headers, h)
+    }
+    let id = http_start(method, api.base + path, json_stringify(Json::Obj(headers)), body, api.timeout_ms, |raw: str| {
+        let r = http_parse_response(raw)
+        let busy = r.status <= 0 or r.status == 502 or r.status == 503 or r.status == 504
+        if busy and left > 0 {
+            let _t = time_set_timeout(wait, || {
+                if not call.dead[0] {
+                    api_try(api, method, path, body, left - 1, wait * 2, call, on_done)
+                }
+            })
+        } else {
+            if r.status == 401 {
+                let expired = api.on_expired
+                expired()
+            }
+            on_done(api_result(r))
+        }
+    })
+    set_at(call.id, 0, id)
+}
+
+fn api_result(r: HttpResponse) -> Result<Json, ApiError> {
+    if http_ok(r) {
+        if str_trim(r.body) == "" {
+            return Ok(Json::Null)
+        }
+        return match json_parse(r.body) {
+            Ok(j) => Ok(j),
+            Err(e) => Err(ApiError::BadJson(e)),
+        }
+    }
+    if r.status == 400 or r.status == 422 {
+        let fields = api_fields(r.body)
+        if len(fields) > 0 {
+            return Err(ApiError::Invalid(fields))
+        }
+    }
+    Err(match r.status {
+        0 => ApiError::Offline,
+        -1 => ApiError::Timeout,
+        401 => ApiError::Expired,
+        403 => ApiError::Forbidden,
+        s => ApiError::Status(s, r.body),
+    })
+}
+
+// Lee `{"errors": {"campo": "motivo"}}`. También acepta `errores`, y una lista de motivos.
+fn api_fields(body: str) -> [FieldError] {
+    let out: [FieldError] = []
+    let doc = match json_parse(body) {
+        Ok(j) => j,
+        Err(_) => Json::Null,
+    }
+    for name in ["errors", "errores"] {
+        match json_get(doc, name) {
+            Some(Json::Obj(entries)) => {
+                for e in entries {
+                    match e.val {
+                        Json::Str(s) => push(out, FieldError { field: e.key, msg: s }),
+                        Json::Arr(xs) => {
+                            if len(xs) > 0 {
+                                match xs[0] {
+                                    Json::Str(s) => push(out, FieldError { field: e.key, msg: s }),
+                                    _ => {},
+                                }
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    out
+}

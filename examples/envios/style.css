@@ -1,0 +1,61 @@
+:root { --ink: #1d2733; --soft: #52606d; --line: #cbd2d9; --bg: #f5f7f9; --accent: #0b5c8a; --bad: #b42318; --good: #1b6e45; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 72rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.6rem; margin: .5rem 0 1rem; }
+h1:focus { outline: none; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid #f0a202; outline-offset: 2px; }
+button, .button { font: inherit; padding: .5rem .9rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; text-decoration: none; display: inline-block; }
+.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.danger { border-color: var(--bad); color: var(--bad); }
+[aria-disabled="true"] { opacity: .55; cursor: default; }
+.top { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: center; padding: .6rem 1rem; background: #fff; border-bottom: 1px solid var(--line); }
+.top nav { display: flex; gap: 1rem; flex: 1; }
+.top nav a { padding: .4rem 0; text-decoration: none; }
+.top nav a[aria-current] { border-bottom: 3px solid var(--accent); font-weight: 600; }
+.user { color: var(--soft); }
+.notice, .problem { margin: 0; }
+.notice:not(:empty) { max-width: 70rem; margin: 1rem auto 0; padding: .6rem 1rem; background: #e3f4ea; color: var(--good); border-radius: 6px; }
+.problem:not(:empty), .failed { margin: 0 0 1rem; padding: .6rem 1rem; background: #fdeceb; color: var(--bad); border-radius: 6px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 1.25rem; }
+.login { max-width: 26rem; padding-top: 4rem; }
+.tools { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
+.search { flex: 1 1 16rem; }
+.field { margin-bottom: .9rem; }
+.field-label { display: block; font-weight: 600; margin-bottom: .25rem; }
+.field-input { width: 100%; font: inherit; padding: .5rem .6rem; border: 1px solid #7b8794; border-radius: 6px; background: #fff; color: inherit; }
+.field-input[aria-invalid] { border-color: var(--bad); }
+.field-error { margin: .2rem 0 0; color: var(--bad); font-size: .9rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 1.25rem; }
+.wide { grid-column: 1 / -1; }
+.buttons { display: flex; flex-wrap: wrap; gap: .75rem; }
+.back { display: inline-block; margin-top: .5rem; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1.25rem; }
+.facts dt { font-weight: 600; } .facts dd { margin: 0; }
+.table-scroll { overflow-x: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; }
+caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+th, td { padding: .55rem .75rem; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+tr.selected { background: #e6f1f8; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+.table-sort { border: 0; background: none; padding: .2rem 0; font-weight: 600; }
+[aria-sort="ascending"] .table-sort::after { content: " ▲"; }
+[aria-sort="descending"] .table-sort::after { content: " ▼"; }
+.table-check input { width: 1.15rem; height: 1.15rem; }
+.table-empty { text-align: center; color: var(--soft); padding: 2rem; }
+.table-pages { display: flex; gap: 1rem; align-items: center; justify-content: end; margin-top: .75rem; }
+.badge { padding: .1rem .6rem; border-radius: 99px; background: #e4e7eb; font-size: .9rem; }
+.badge.ruta { background: #dcecf7; color: #094a70; } .badge.entregado { background: #e3f4ea; color: var(--good); } .badge.cancelado { background: #fdeceb; color: var(--bad); }
+.dialog { width: min(34rem, calc(100vw - 2rem)); border: 0; border-radius: 10px; padding: 1.25rem; color: inherit; }
+.dialog::backdrop { background: rgb(20 30 40 / .5); }
+.dialog-title { margin: 0 0 .75rem; font-size: 1.25rem; }
+.contact { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 1rem; }
+form > button { margin-bottom: 1rem; }
+@media (max-width: 40rem) {
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tr, td { display: block; } tr { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+  tbody td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .25rem .75rem; white-space: normal; text-align: left; }
+  td[data-label]::before { content: attr(data-label); color: var(--soft); }
+}

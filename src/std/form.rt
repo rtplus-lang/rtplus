@@ -1,0 +1,387 @@
+import "std/ui"
+import "std/api"
+import "std/text"
+
+import rt.page_warn(on: bool)
+
+struct FormField {
+    name: str,
+    value: str,
+    initial: str,
+    // Ya se salió del campo o se intentó enviar: se muestra su error.
+    touched: bool,
+    // Motivo según las reglas, y motivo que dio el servidor.
+    error: str,
+    server: str,
+}
+
+// `id` distingue los campos de dos formularios en la misma página.
+struct Form {
+    id: str,
+    fields: [FormField],
+    sending: bool,
+    // Se añadieron o quitaron filas.
+    reshaped: bool,
+}
+
+// `field` admite `*` en un tramo: `dir.*.calle`. `ok` recibe el valor y el formulario entero.
+struct FormRule {
+    field: str,
+    msg: str,
+    ok: fn(str, Form) -> bool,
+}
+
+enum FormMsg {
+    Set(str, str),
+    Leave(str),
+}
+
+fn form_field(name: str, value: str) -> FormField {
+    FormField { name: name, value: value, initial: value, touched: false, error: "", server: "" }
+}
+
+fn form_new(id: str, fields: [FormField]) -> Form {
+    Form { id: id, fields: fields, sending: false, reshaped: false }
+}
+
+fn form_each(f: Form, change: fn(FormField) -> FormField) -> Form {
+    let out: [FormField] = []
+    for x in f.fields {
+        push(out, change(x))
+    }
+    Form { ..f, fields: out }
+}
+
+fn form_value(f: Form, name: str) -> str {
+    for x in f.fields {
+        if x.name == name {
+            return x.value
+        }
+    }
+    ""
+}
+
+fn form_set(f: Form, name: str, value: str) -> Form {
+    form_each(f, |x: FormField| if x.name == name { FormField { ..x, value: value, server: "" } } else { x })
+}
+
+fn form_update(f: Form, rules: [FormRule], msg: FormMsg) -> Form {
+    let next = match msg {
+        FormMsg::Set(name, value) => form_set(f, name, value),
+        FormMsg::Leave(name) => form_each(f, |x: FormField| if x.name == name { FormField { ..x, touched: true } } else { x }),
+    }
+    form_check(next, rules)
+}
+
+fn form_rule_applies(pattern: str, name: str) -> bool {
+    if pattern == name {
+        return true
+    }
+    if not str_contains(pattern, "*") {
+        return false
+    }
+    let a = str_split(pattern, ".")
+    let b = str_split(name, ".")
+    if len(a) != len(b) {
+        return false
+    }
+    let mut i = 0
+    while i < len(a) {
+        if a[i] != "*" and a[i] != b[i] {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+// Vuelve a calcular los errores. Cada campo muestra el de su primera regla incumplida.
+fn form_check(f: Form, rules: [FormRule]) -> Form {
+    form_each(f, |x: FormField| {
+        let mut error = ""
+        for r in rules {
+            if error == "" and form_rule_applies(r.field, x.name) {
+                let ok = r.ok
+                if not ok(x.value, f) {
+                    error = r.msg
+                }
+            }
+        }
+        FormField { ..x, error: error }
+    })
+}
+
+// Al enviar: muestra todos los errores y, si no hay ninguno, queda enviándose.
+fn form_submit(f: Form, rules: [FormRule]) -> Form {
+    let clean = form_each(f, |x: FormField| FormField { ..x, touched: true, server: "" })
+    let checked = form_check(clean, rules)
+    Form { ..checked, sending: form_valid(checked) }
+}
+
+fn form_valid(f: Form) -> bool {
+    for x in f.fields {
+        if x.error != "" or x.server != "" {
+            return false
+        }
+    }
+    true
+}
+
+// El envío falló. Reparte los errores del servidor entre sus campos.
+fn form_failed(f: Form, errors: [FieldError]) -> Form {
+    let next = form_each(f, |x: FormField| {
+        let mut server = ""
+        for e in errors {
+            if e.field == x.name and server == "" {
+                server = e.msg
+            }
+        }
+        FormField { ..x, touched: true, server: server }
+    })
+    Form { ..next, sending: false }
+}
+
+// Errores del servidor que no son de ningún campo: muéstralos aparte.
+fn form_other_errors(f: Form, errors: [FieldError]) -> [str] {
+    let out: [str] = []
+    for e in errors {
+        let mut known = false
+        for x in f.fields {
+            if x.name == e.field {
+                known = true
+            }
+        }
+        if not known {
+            push(out, e.msg)
+        }
+    }
+    out
+}
+
+// Lo escrito pasa a ser lo guardado.
+fn form_saved(f: Form) -> Form {
+    let next = form_each(f, |x: FormField| FormField { ..x, initial: x.value, touched: false, server: "" })
+    Form { ..next, sending: false, reshaped: false }
+}
+
+fn form_dirty(f: Form) -> bool {
+    if f.reshaped {
+        return true
+    }
+    for x in f.fields {
+        if x.value != x.initial {
+            return true
+        }
+    }
+    false
+}
+
+fn form_error(f: Form, name: str) -> str {
+    for x in f.fields {
+        if x.name == name {
+            return if x.server != "" { x.server } else if x.touched { x.error } else { "" }
+        }
+    }
+    ""
+}
+
+fn form_id(f: Form, name: str) -> str {
+    f.id + "-" + str_replace(name, ".", "-")
+}
+
+// `id` del primer campo con error, para `dom_focus`.
+fn form_first_error(f: Form) -> Option<str> {
+    for x in f.fields {
+        if form_error(f, x.name) != "" {
+            return Some(form_id(f, x.name))
+        }
+    }
+    None
+}
+
+// --- Filas: campos `grupo.0.nombre`, `grupo.1.nombre`... ---
+
+// Posición de la fila de `name` en `group`, o -1.
+fn form_row_of(name: str, group: str) -> int {
+    let start = group + "."
+    if not str_starts_with(name, start) {
+        return -1
+    }
+    let rest = str_slice(name, str_len(start), str_len(name))
+    let dot = str_index_of(rest, ".")
+    if dot < 0 {
+        return -1
+    }
+    match str_to_int(str_slice(rest, 0, dot)) {
+        Some(n) => n,
+        None => -1,
+    }
+}
+
+fn form_rows(f: Form, group: str) -> int {
+    let mut n = 0
+    for x in f.fields {
+        let i = form_row_of(x.name, group)
+        if i >= n {
+            n = i + 1
+        }
+    }
+    n
+}
+
+fn form_add_row(f: Form, group: str, names: [str]) -> Form {
+    let i = form_rows(f, group)
+    let out = form_each(f, |x: FormField| x)
+    for name in names {
+        push(out.fields, form_field("${group}.${i}.${name}", ""))
+    }
+    Form { ..out, reshaped: true }
+}
+
+// Quita una fila. Las siguientes bajan una posición.
+fn form_remove_row(f: Form, group: str, row: int) -> Form {
+    let out: [FormField] = []
+    for x in f.fields {
+        let i = form_row_of(x.name, group)
+        if i > row {
+            let from = str_len("${group}.${i}")
+            push(out, FormField { ..x, name: "${group}.${i - 1}" + str_slice(x.name, from, str_len(x.name)) })
+        } else if i != row or i < 0 {
+            push(out, x)
+        }
+    }
+    Form { ..f, fields: out, reshaped: true }
+}
+
+// --- Reglas ---
+
+fn rule(field: str, msg: str, ok: fn(str) -> bool) -> FormRule {
+    FormRule { field: field, msg: msg, ok: |v: str, _f: Form| ok(v) }
+}
+
+fn rule_with_form(field: str, msg: str, ok: fn(str, Form) -> bool) -> FormRule {
+    FormRule { field: field, msg: msg, ok: ok }
+}
+
+fn rule_required(field: str, msg: str) -> FormRule {
+    rule(field, msg, |v: str| str_trim(v) != "")
+}
+
+// Las reglas de formato aceptan un campo vacío: que sea obligatorio lo dice `rule_required`.
+fn rule_length(field: str, min: int, max: int, msg: str) -> FormRule {
+    rule(field, msg, |v: str| {
+        // Los bytes 10xxxxxx continúan un carácter.
+        let mut n = 0
+        let mut i = 0
+        while i < str_len(v) {
+            if str_byte(v, i) / 64 != 2 {
+                n = n + 1
+            }
+            i = i + 1
+        }
+        v == "" or (n >= min and n <= max)
+    })
+}
+
+fn rule_int(field: str, min: int, max: int, msg: str) -> FormRule {
+    rule(field, msg, |v: str| {
+        let t = str_trim(v)
+        match str_to_int(t) {
+            Some(n) => n >= min and n <= max,
+            None => t == "",
+        }
+    })
+}
+
+// Comprobación básica: algo, una arroba y un dominio con punto. Solo un mensaje lo confirma.
+fn rule_email(field: str, msg: str) -> FormRule {
+    rule(field, msg, |v: str| {
+        let t = str_trim(v)
+        let at = str_index_of(t, "@")
+        let host = str_slice(t, at + 1, str_len(t))
+        let dot = str_index_of(host, ".")
+        t == "" or (at > 0 and dot > 0 and not str_ends_with(host, ".") and not str_contains(host, "@") and not str_contains(t, " "))
+    })
+}
+
+// --- Vista ---
+
+fn form_attrs(f: Form, name: str, extra: [Attr]) -> [Attr] {
+    let id = form_id(f, name)
+    let out = [ui_attr("id", id), ui_attr("name", name)]
+    for a in extra {
+        push(out, a)
+    }
+    if form_error(f, name) != "" {
+        push(out, ui_attr("aria-invalid", "true"))
+        push(out, ui_attr("aria-describedby", id + "-error"))
+    }
+    out
+}
+
+fn form_wire(f: Form, name: str, node: VNode, send: fn(FormMsg)) -> VNode {
+    ui_on_blur(VNode {
+        ..node,
+        value: form_value(f, name),
+        on_input: Some(|v: str| send(FormMsg::Set(name, v))),
+        }, || send(FormMsg::Leave(name)))
+}
+
+// Etiqueta, control y error, unidos para los lectores de pantalla.
+fn form_labeled(f: Form, name: str, label: str, control: VNode) -> VNode {
+    let id = form_id(f, name)
+    ui_el("div", "field", [
+        ui_el_attrs("label", "field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
+        control,
+        VNode { ..ui_leaf("p", "field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
+    ])
+}
+
+// Formulario sin los avisos del navegador: los errores los muestra cada campo. Mientras se
+// envía no admite otro envío.
+fn form_view(f: Form, cls: str, on_submit: fn(), children: [VNode]) -> VNode {
+    let submit = || { if not f.sending { on_submit() } }
+    VNode { ..ui_form(cls, submit, children), attrs: [ui_attr("novalidate", "")] }
+}
+
+// `attrs` añade `type`, `autocomplete`, `inputmode`...
+fn form_input(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("input", "field-input", form_attrs(f, name, attrs), []), send))
+}
+
+fn form_area(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("textarea", "field-input", form_attrs(f, name, attrs), []), send))
+}
+
+struct FormOption {
+    value: str,
+    label: str,
+}
+
+fn form_select(f: Form, name: str, label: str, options: [FormOption], send: fn(FormMsg)) -> VNode {
+    let items: [VNode] = []
+    for o in options {
+        push(items, VNode { ..ui_leaf("option", "", o.label), attrs: [ui_attr("value", o.value)] })
+    }
+    form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("select", "field-input", form_attrs(f, name, []), items), send))
+}
+
+// Casilla. Su valor es "true" o "".
+fn form_checkbox(f: Form, name: str, label: str, send: fn(FormMsg)) -> VNode {
+    let id = form_id(f, name)
+    let on = form_value(f, name) == "true"
+    let box = ui_checkbox("", on, |b: bool| send(FormMsg::Set(name, if b { "true" } else { "" })))
+    for a in form_attrs(f, name, []) {
+        push(box.attrs, a)
+    }
+    ui_el("div", "field field-check", [
+        box,
+        ui_el_attrs("label", "field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
+        VNode { ..ui_leaf("p", "field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
+    ])
+}
+
+// Avisa al cerrar o recargar la página si hay cambios sin guardar.
+fn form_warn_unsaved(on: bool) {
+    page_warn(on)
+}

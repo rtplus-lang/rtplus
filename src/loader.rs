@@ -34,6 +34,8 @@ import rt.dom_clear_fn(handle: int, kind: int)
 import rt.dom_set_event_fn(handle: int, slot: int, spec: str, flags: int, cb: fn(str))
 import rt.dom_clear_events(handle: int, from: int)
 import rt.dom_get_value(handle: int) -> str
+import rt.dom_focus(id: str)
+import rt.page_title(title: str)
 import rt.dom_set_value(handle: int, val: str)
 import rt.dom_on_input(id: str, handler: str)
 import rt.dom_flush(ptr: int, len: int)
@@ -113,40 +115,7 @@ import rt.canvas_stroke_line(ctx: int, x1: int, y1: int, x2: int, y2: int, w: in
 import rt.canvas_fill_text(ctx: int, text: str, x: int, y: int)
 "#;
 
-const STD_ROUTER_SRC: &str = r##"
-import rt.router_get_hash() -> str
-import rt.router_set_hash(hash: str)
-import rt.router_on_change(cb: fn(str))
-import rt.router_get_path() -> str
-import rt.router_push(path: str)
-import rt.router_on_popstate(cb: fn(str))
-
-fn router_query_param(path: str, key: str) -> Option<str> {
-    let q = str_index_of(path, "?")
-    if q < 0 {
-        return None
-    }
-    let after = str_slice(path, q + 1, str_len(path))
-    let hash = str_index_of(after, "#")
-    let query = if hash < 0 { after } else { str_slice(after, 0, hash) }
-    let needle = key + "="
-    let mut pos = 0
-    let qlen = str_len(query)
-    while pos < qlen {
-        let rest = str_slice(query, pos, qlen)
-        let amp = str_index_of(rest, "&")
-        let part = if amp < 0 { rest } else { str_slice(rest, 0, amp) }
-        if str_starts_with(part, needle) {
-            return Some(str_slice(part, str_len(needle), str_len(part)))
-        }
-        if amp < 0 {
-            break
-        }
-        pos = pos + amp + 1
-    }
-    None
-}
-"##;
+const STD_ROUTER_SRC: &str = include_str!("std/router.rt");
 
 const STD_MAP_SRC: &str = r#"
 struct MapEntry {
@@ -219,7 +188,7 @@ struct Attr {
 
 // `spec` es el nombre del evento y, si solo interesan unas teclas, cada una detrás de un
 // salto de línea. `flags` suma 1 (cancela la acción del navegador), 2 (no sigue hacia los
-// elementos de fuera), 4 (navegación de `ui_link`) y 8 (casilla de `ui_checkbox`).
+// elementos de fuera), 4 (navegación de `ui_link`), 8 (casilla de `ui_checkbox`) y 16 (abre el diálogo modal).
 struct UiEvent {
     spec: str,
     flags: int,
@@ -389,6 +358,20 @@ fn ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode {
 // Los clics de `node` no llegan a los elementos que lo contienen.
 fn ui_stop(node: VNode) -> VNode {
     ui_event(node, "click", 2, |_v: str| {})
+}
+
+// Diálogo modal nativo: el navegador retiene el foco dentro y, al cerrarlo, lo devuelve a
+// donde estaba. Está abierto mientras forme parte de la vista. `on_close` se llama con Escape.
+fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
+    let head = VNode { ..ui_leaf("h2", "dialog-title", title), attrs: [ui_attr("id", id + "-title")] }
+    let body = [head]
+    for c in children {
+        push(body, c)
+    }
+    let attrs = [ui_attr("id", id), ui_attr("aria-labelledby", id + "-title")]
+    let node = ui_event(ui_el_attrs("dialog", "dialog", attrs, body), "cancel", 17, |_v: str| on_close())
+    // El navegador puede cerrarlo sin preguntar si se pulsa Escape dos veces.
+    ui_keyed(id, ui_event(node, "close", 0, |_v: str| on_close()))
 }
 
 fn ui_keyed(key: str, node: VNode) -> VNode {
@@ -1188,6 +1171,49 @@ fn json_get(obj: Json, key: str) -> Option<Json> {
     }
 }
 
+// Lectura corta de un campo, con un valor vacío si falta o es de otro tipo.
+fn json_str(obj: Json, key: str) -> str {
+    match json_get(obj, key) {
+        Some(Json::Str(s)) => s,
+        _ => "",
+    }
+}
+
+fn json_int(obj: Json, key: str) -> int {
+    match json_get(obj, key) {
+        Some(Json::Num(n)) => n,
+        _ => 0,
+    }
+}
+
+fn json_float(obj: Json, key: str) -> float {
+    match json_get(obj, key) {
+        Some(v) => match json_as_float(v) {
+            Some(x) => x,
+            None => 0.0,
+        },
+        None => 0.0,
+    }
+}
+
+fn json_bool(obj: Json, key: str) -> bool {
+    match json_get(obj, key) {
+        Some(Json::Bool(b)) => b,
+        _ => false,
+    }
+}
+
+fn json_list(obj: Json, key: str) -> [Json] {
+    match json_get(obj, key) {
+        Some(Json::Arr(xs)) => xs,
+        _ => [],
+    }
+}
+
+fn json_entry(key: str, val: Json) -> JsonEntry {
+    JsonEntry { key: key, val: val }
+}
+
 fn json_as_str(j: Json) -> Option<str> {
     match j {
         Json::Str(s) => Some(s),
@@ -1408,11 +1434,12 @@ pub fn str_replace(s: str, old: str, new: str) -> str {
 }
 "#;
 
-const STD_TEST_SRC: &str = r#"
-import rt.test_http(method: str, url: str, status: int, body: str)
-import rt.test_wait(ms: int)
-import rt.test_sent_body() -> str
-"#;
+const STD_TEST_SRC: &str = include_str!("std/test.rt");
+const STD_FORMAT_SRC: &str = include_str!("std/format.rt");
+const STD_API_SRC: &str = include_str!("std/api.rt");
+const STD_AUTH_SRC: &str = include_str!("std/auth.rt");
+const STD_FORM_SRC: &str = include_str!("std/form.rt");
+const STD_TABLE_SRC: &str = include_str!("std/table.rt");
 
 pub fn load_program_from_file(
     entry_path: &Path,
@@ -1558,6 +1585,11 @@ impl<'a> Loader<'a> {
             "std/list" => STD_LIST_SRC,
             "std/text" => STD_TEXT_SRC,
             "std/test" => STD_TEST_SRC,
+            "std/format" => STD_FORMAT_SRC,
+            "std/api" => STD_API_SRC,
+            "std/auth" => STD_AUTH_SRC,
+            "std/form" => STD_FORM_SRC,
+            "std/table" => STD_TABLE_SRC,
             "std/math" => STD_MATH_SRC,
             "std/time" => STD_TIME_SRC,
             "std/ws" => STD_WS_SRC,

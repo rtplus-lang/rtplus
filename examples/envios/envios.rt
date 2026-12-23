@@ -1,0 +1,308 @@
+module envios
+
+import "./datos.rt"
+import "./estado.rt"
+import "./vistas.rt"
+import "std/api"
+import "std/app"
+import "std/auth"
+import "std/form"
+import "std/router"
+import "std/table"
+import "std/test"
+
+fn api(send: fn(Msg)) -> Api {
+    Api { ..api_new("/api"), on_expired: || send(Msg::Expired) }
+}
+
+// Pide los datos de la página actual.
+fn load(m: Model, send: fn(Msg)) {
+    match page_of(m.path) {
+        Page::List => load_list(m, send),
+        Page::New => load_clients(send),
+        Page::Clients => load_clients(send),
+        Page::Detail(id) => {
+            let path = m.path
+            let _c = api_get(api(send), "/envios/" + url_encode(id), |r: Result<Json, ApiError>| send(Msg::Loaded(path, r)))
+            load_clients(send)
+        },
+        _ => {},
+    }
+}
+
+fn load_list(m: Model, send: fn(Msg)) {
+    let page = m.list.page
+    let path = "/envios?" + table_to_query(m.list) + "&size=${m.list.size}"
+    api_replace(m.latest, api_get(api(send), path, |r: Result<Json, ApiError>| send(Msg::Listed(page, r))))
+}
+
+fn load_clients(send: fn(Msg)) {
+    let _c = api_get(api(send), "/clientes", |r: Result<Json, ApiError>| send(Msg::ClientsLoaded(r)))
+}
+
+// Muestra la página en la que ha quedado el modelo.
+fn enter(m: Model, send: fn(Msg)) {
+    page_title(page_name(m.path) + " · Envíos")
+    dom_focus(match page_of(m.path) {
+        Page::Login => "acceso-correo",
+        _ => "titulo",
+    })
+    match user_of(m) {
+        Some(_) => load(m, send),
+        None => {},
+    }
+}
+
+fn focus_error(f: Form) {
+    match form_first_error(f) {
+        Some(id) => dom_focus(id),
+        None => {},
+    }
+}
+
+fn effect(m: Model, msg: Msg, send: fn(Msg)) {
+    match msg {
+        Msg::Start => session_load<User>(api(send), "/sesion", read_user, |r: Result<Session<User>, ApiError>| send(Msg::Started(r))),
+        Msg::Go(_) => match m.dialog {
+            Dialog::Leave(_) => {},
+            _ => {
+                router_push(m.path)
+                enter(m, send)
+            },
+        },
+        // El navegador ya cambió la dirección: si hay que preguntar, se repone la de antes.
+        Msg::Back(path) => match m.dialog {
+            Dialog::Leave(_) => router_push(m.path),
+            _ => {
+                if path != m.path {
+                    router_replace(m.path)
+                }
+                enter(m, send)
+            },
+        },
+        Msg::Discard => {
+            router_push(m.path)
+            enter(m, send)
+        },
+        Msg::Logout => session_close(api(send), "/sesion", |r: Result<Json, ApiError>| send(Msg::LoggedOut(r))),
+        Msg::LoggedOut(Ok(_)) => {
+            router_push(m.path)
+            enter(m, send)
+        },
+        Msg::Started(Ok(_)) | Msg::LoggedIn(Ok(_)) => {
+            router_replace(m.path)
+            enter(m, send)
+        },
+        Msg::Expired => {
+            router_replace(m.path)
+            enter(m, send)
+        },
+        Msg::Login => {
+            if m.login.sending {
+                session_open<User>(api(send), "/sesion", login_body(m.login), read_user, |r: Result<User, ApiError>| send(Msg::LoggedIn(r)))
+            } else {
+                focus_error(m.login)
+            }
+        },
+        Msg::LoggedIn(Err(_)) => focus_error(m.login),
+
+        Msg::List(x) => match x {
+            TableMsg::Select(_, _) => {},
+            TableMsg::Query(_) => {
+                router_replace(m.path)
+                load_list(m, send)
+            },
+            _ => {
+                router_push(m.path)
+                load_list(m, send)
+            },
+        },
+        Msg::Deliver => {
+            let ids = Json::Arr(list_map(m.list.selected, |id: str| Json::Str(id)))
+            let _c = api_send(api(send), "POST", "/envios/entregar", Json::Obj([json_entry("ids", ids)]), |r: Result<Json, ApiError>| send(Msg::Delivered(r)))
+        },
+        Msg::Delivered(Ok(_)) => {
+            load_list(m, send)
+            // El botón pulsado ha desaparecido.
+            dom_focus("titulo")
+        },
+
+        Msg::Save => if m.form.sending {
+            let path = m.path
+            let (method, to, version) = match m.shipment {
+                Remote::Ready(s) if s.id != "" => ("PUT", "/envios/" + url_encode(s.id), s.version),
+                _ => ("POST", "/envios", 0),
+            }
+            let _c = api_send(api(send), method, to, shipment_body(m.form, version), |r: Result<Json, ApiError>| send(Msg::Saved(path, r)))
+        } else {
+            focus_error(m.form)
+        },
+        Msg::Saved(path, Ok(_)) => {
+            if path != m.path {
+                router_replace(m.path)
+                page_title(page_name(m.path) + " · Envíos")
+                dom_focus("titulo")
+            }
+        },
+        Msg::Saved(_, Err(_)) => focus_error(m.form),
+
+        Msg::AddContact => dom_focus(form_id(m.client_form, "contactos.${form_rows(m.client_form, "contactos") - 1}.nombre")),
+        Msg::RemoveContact(i) => {
+            let last = form_rows(m.client_form, "contactos") - 1
+            dom_focus(form_id(m.client_form, "contactos.${if i > last { last } else { i }}.nombre"))
+        },
+        Msg::SaveClient => if m.client_form.sending {
+            let _c = api_send(api(send), "POST", "/clientes", client_body(m.client_form), |r: Result<Json, ApiError>| send(Msg::ClientSaved(r)))
+        } else {
+            focus_error(m.client_form)
+        },
+        Msg::ClientSaved(Ok(_)) => load_clients(send),
+        Msg::ClientSaved(Err(_)) => focus_error(m.client_form),
+        _ => {},
+    }
+    form_warn_unsaved(unsaved(m))
+}
+
+export fn init() {
+    let send = app_run_fx("#app", start_model(router_get_path()), update, view, effect)
+    router_on_popstate(|path: str| send(Msg::Back(path)))
+    // La sesión va en una cookie que JavaScript no puede leer; aquí solo se pregunta por ella.
+    send(Msg::Start)
+}
+
+// --- Pruebas: la pantalla entera con un servidor simulado ---
+
+fn fake_shipment(id: str, version: int) -> str {
+    "{\"id\":\"${id}\",\"cliente_id\":1,\"cliente\":\"Café\",\"ciudad\":\"León\",\"peso\":2.5,\"costo\":125050,\"entrega\":\"2026-12-24\",\"estado\":\"pendiente\",\"notas\":\"\",\"version\":${version}}"
+}
+
+// Arranca en `path` con la sesión de ese rol, o sin sesión con "".
+fn start_at(path: str, role: str) {
+    if role == "" {
+        test_http("GET", "/api/sesion", 401, "")
+    } else {
+        test_http("GET", "/api/sesion", 200, "{\"nombre\":\"Ana\",\"rol\":\"${role}\"}")
+    }
+    test_http("GET", "/api/clientes", 200, "{\"filas\":[{\"id\":1,\"nombre\":\"Café\",\"ciudad\":\"León\",\"contactos\":[]},{\"id\":2,\"nombre\":\"Óptica\",\"ciudad\":\"Mérida\",\"contactos\":[]}]}")
+    test_http("GET", "/api/envios?sort=entrega&dir=desc&page=1&size=10", 200, "{\"filas\":[${fake_shipment("A1", 1)},${fake_shipment("A2", 1)}],\"total\":12}")
+    test_http("GET", "/api/envios/A1", 200, fake_shipment("A1", 1))
+    test_go(path)
+    init()
+    test_wait(0)
+    test_wait(0)
+}
+
+test "sin sesión pide entrar y después vuelve a la ruta" {
+    start_at("/envios/A1", "")
+    assert(test_path() == "/acceso?volver=%2Fenvios%2FA1", "ruta de acceso")
+    test_click("Entrar")
+    assert(test_text("#acceso-correo-error") == "Escribe tu correo" and test_focused() == "#acceso-correo", "error y foco")
+    test_type("Correo", "ana@ejemplo.com")
+    test_type("Contraseña", "mala")
+    test_http("POST", "/api/sesion", 401, "")
+    test_http("POST", "/api/sesion", 200, "{\"nombre\":\"Ana\",\"rol\":\"operador\"}")
+    test_key("Contraseña", "Enter")
+    test_wait(0)
+    assert(test_text(".problem") == "El correo o la contraseña no son correctos.", "clave incorrecta")
+    test_key("Contraseña", "Enter")
+    test_wait(0)
+    test_wait(0)
+    assert(test_path() == "/envios/A1" and test_text("h1") == "Envío A1" and test_focused() == "#titulo", "vuelve al envío")
+    assert(test_value("Costo (MXN)") == "1250.50" and test_value("Cliente") == "1", "formulario relleno")
+}
+
+test "la lista ordena, marca y entrega" {
+    start_at("/", "operador")
+    assert(test_count("tbody tr") == 2 and test_text(".table-range") == "1 a 2 de 12", "primera página")
+    test_http("GET", "/api/envios?sort=ciudad&dir=asc&page=1&size=10", 200, "{\"filas\":[],\"total\":0}")
+    test_click("Seleccionar A2")
+    assert(test_count("tr.selected") == 1, "fila marcada")
+    test_http("POST", "/api/envios/entregar", 200, "{\"cambiados\":1}")
+    test_click("Marcar como entregados (1)")
+    test_wait(0)
+    assert(test_text(".notice") == "Se marcó 1 envío como entregado." and test_count("tr.selected") == 0, "aviso")
+    test_click("Destino")
+    test_wait(0)
+    assert(test_path() == "/envios?sort=ciudad&dir=asc&page=1" and test_text("td") == "No hay resultados", "orden en la dirección")
+}
+
+test "avisa de los cambios sin guardar" {
+    start_at("/envios/A1", "operador")
+    test_type("Ciudad de destino", "Puebla")
+    test_click("Clientes")
+    assert(test_count("dialog") == 1 and test_focused() == "Seguir editando" and test_path() == "/envios/A1", "pregunta")
+    test_key("", "Escape")
+    assert(test_count("dialog") == 0 and test_value("Ciudad de destino") == "Puebla", "sigue editando")
+    test_go("/envios")
+    assert(test_count("dialog") == 1 and test_path() == "/envios/A1", "también con el botón de volver")
+    test_click("Salir sin guardar")
+    test_wait(0)
+    assert(test_path() == "/envios" and test_text("h1") == "Envíos", "sale")
+}
+
+test "guarda, y explica los rechazos del servidor" {
+    start_at("/envios/A1", "operador")
+    test_type("Peso (kg)", "0")
+    test_click("Guardar")
+    assert(test_focused() == "#envio-peso" and test_attr("Peso (kg)", "aria-invalid") == "true", "no se envía")
+    test_type("Peso (kg)", "3")
+    test_http("PUT", "/api/envios/A1", 422, "{\"errors\":{\"entrega\":\"Ese día no hay reparto\"}}")
+    test_http("PUT", "/api/envios/A1", 409, "")
+    test_http("PUT", "/api/envios/A1", 200, fake_shipment("A1", 2))
+    let before = test_sent_count()
+    test_click("Guardar")
+    test_click("Guardando…")
+    test_wait(0)
+    assert(test_sent_count() == before + 1, "un solo envío")
+    assert(test_text("#envio-entrega-error") == "Ese día no hay reparto" and test_focused() == "#envio-entrega", "422")
+    test_click("Guardar")
+    test_wait(0)
+    assert(str_starts_with(test_text(".problem"), "Otra persona"), "409")
+    test_click("Guardar")
+    test_wait(0)
+    assert(test_text(".notice") == "Envío A1 guardado." and str_contains(test_sent_body(), "\"version\":1"), "guardado")
+    test_click("Clientes")
+    test_wait(0)
+    assert(test_text("h1") == "Clientes", "ya no hay cambios pendientes")
+}
+
+test "consulta no puede cambiar nada" {
+    start_at("/envios/A1", "consulta")
+    assert(test_count("form") == 0 and str_contains(test_text(".facts"), "$1,250.50"), "solo datos")
+    test_click("Envíos")
+    test_wait(0)
+    assert(test_count("tbody tr") == 2 and test_count("input[type=checkbox]") == 0 and test_count(".primary") == 0, "sin acciones")
+}
+
+test "alta de cliente con varios contactos" {
+    start_at("/clientes", "operador")
+    test_type("Buscar por nombre o ciudad", "mérida")
+    assert(test_count("tbody tr") == 1, "filtro")
+    test_click("Nuevo cliente")
+    assert(test_focused() == "#cliente-nombre", "foco dentro")
+    test_type("Nombre", "Nuevo")
+    test_click("Crear cliente")
+    assert(test_focused() == "#cliente-ciudad" and test_text("#cliente-contactos-0-nombre-error") != "", "faltan datos")
+    test_type("Ciudad", "Puebla")
+    test_click("Añadir contacto")
+    assert(test_text("#cliente-contactos-1-nombre-error") == "", "la fila nueva empieza sin errores")
+    assert(test_focused() == "#cliente-contactos-1-nombre", "foco en el contacto nuevo")
+    test_type("#cliente-contactos-1-nombre", "Eva")
+    test_type("#cliente-contactos-1-correo", "eva@ejemplo.com")
+    test_click("Quitar contacto 1")
+    assert(test_value("Nombre del contacto") == "Eva" and test_count("fieldset") == 1, "queda el segundo")
+    test_http("POST", "/api/clientes", 201, "{\"id\":3,\"nombre\":\"Nuevo\",\"ciudad\":\"Puebla\"}")
+    test_click("Crear cliente")
+    test_wait(0)
+    assert(test_count("dialog") == 0 and test_text(".notice") == "Cliente Nuevo creado." and test_focused() == "Nuevo cliente", "creado")
+    assert(test_sent_body() == "" and test_sent_count() > 0, "recarga la lista")
+}
+
+test "una sesión caducada lleva al acceso sin perder la ruta" {
+    start_at("/envios", "operador")
+    test_http("GET", "/api/envios?sort=id&dir=asc&page=1&size=10", 401, "")
+    test_click("Folio")
+    test_wait(0)
+    assert(route_back(test_path(), "/") == "/envios?sort=id&dir=asc&page=1", "ruta recordada")
+    assert(test_text(".problem") == "Tu sesión ha terminado. Entra de nuevo.", "aviso")
+}

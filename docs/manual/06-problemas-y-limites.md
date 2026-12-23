@@ -210,6 +210,8 @@ Una lista larga se recorre entera, así que comparar cuesta más cuantos más da
 - `ui_input` solo crea campos de texto. Para otros elementos usa `ui_el_attrs` y las funciones `ui_on_*`.
 - Una casilla hecha con `ui_el_attrs` cambia cuando cambia su atributo `checked`. `ui_checkbox` además deshace un clic que tu programa no acepte.
 - `http_get`, `http_request` y `http_post_*` solo dan el código de un error. Para leer el cuerpo o las cabeceras usa `http_send`.
-- `std/http` no permite cancelar una petición ni poner un tiempo límite.
+- `std/http` no permite cancelar una petición ni poner un tiempo límite. Usa [`std/api`](07-aplicaciones-de-gestion.md#stdapi).
+- `table_view` dibuja todas las filas de la página. Usa páginas de unas 100 filas como mucho.
+- `std/form` no incluye subida de archivos.
 
 Volver al [índice](README.md)

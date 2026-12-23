@@ -1,0 +1,259 @@
+import "./datos.rt"
+import "std/api"
+import "std/auth"
+import "std/form"
+import "std/list"
+import "std/router"
+import "std/table"
+
+enum Page {
+    Login,
+    List,
+    New,
+    Detail(str),
+    Clients,
+    Missing,
+}
+
+// Datos que vienen del servidor.
+enum Remote<T> {
+    Loading,
+    Ready(T),
+    Failed(str),
+}
+
+enum Dialog {
+    Closed,
+    // Hay cambios sin guardar y se quería ir a esa ruta.
+    Leave(str),
+    // Lo mismo, al cerrar la sesión.
+    Logout,
+    CancelShipment,
+    NewClient,
+}
+
+struct Model {
+    path: str,
+    session: Session<User>,
+    // Fallo al arrancar.
+    boot_error: str,
+    // Aviso de la última acción.
+    notice: str,
+    problem: str,
+    dialog: Dialog,
+    login: Form,
+    list: TableState,
+    shipments: Remote<TablePage<Shipment>>,
+    latest: ApiLatest,
+    shipment: Remote<Shipment>,
+    form: Form,
+    clients: Remote<[Client]>,
+    client_table: TableState,
+    client_form: Form,
+}
+
+enum Msg {
+    // Ir a una ruta, y volver a una con los botones del navegador.
+    Go(str),
+    Back(str),
+    Discard,
+    CloseDialog,
+    Start,
+    Started(Result<Session<User>, ApiError>),
+    LoginField(FormMsg),
+    Login,
+    LoggedIn(Result<User, ApiError>),
+    AskLogout,
+    Logout,
+    LoggedOut(Result<Json, ApiError>),
+    Expired,
+    List(TableMsg),
+    Listed(int, Result<Json, ApiError>),
+    Deliver,
+    Delivered(Result<Json, ApiError>),
+    // La ruta permite descartar la respuesta de una página que ya no se ve.
+    Loaded(str, Result<Json, ApiError>),
+    Field(FormMsg),
+    Save,
+    Saved(str, Result<Json, ApiError>),
+    AskCancel,
+    ClientsLoaded(Result<Json, ApiError>),
+    ClientTable(TableMsg),
+    NewClient,
+    ClientField(FormMsg),
+    AddContact,
+    RemoveContact(int),
+    SaveClient,
+    ClientSaved(Result<Json, ApiError>),
+}
+
+fn page_of(path: str) -> Page {
+    if route_is("/", path) or route_is("/envios", path) {
+        return Page::List
+    }
+    if route_is("/acceso", path) {
+        return Page::Login
+    }
+    if route_is("/envios/nuevo", path) {
+        return Page::New
+    }
+    if route_is("/clientes", path) {
+        return Page::Clients
+    }
+    match route_match("/envios/:id", path) {
+        Some(params) => Page::Detail(route_param(params, "id")),
+        None => Page::Missing,
+    }
+}
+
+fn page_name(path: str) -> str {
+    match page_of(path) {
+        Page::Login => "Entrar",
+        Page::List => "Envíos",
+        Page::New => "Nuevo envío",
+        Page::Detail(id) => "Envío " + id,
+        Page::Clients => "Clientes",
+        Page::Missing => "Página no encontrada",
+    }
+}
+
+fn list_start() -> TableState {
+    table_state("entrega", true, 10)
+}
+
+fn start_model(path: str) -> Model {
+    Model {
+        path: path, session: Session<User>::Checking, boot_error: "", notice: "", problem: "", dialog: Dialog::Closed,
+        login: login_form(), list: table_from_query(path, list_start()),
+        shipments: Remote<TablePage<Shipment>>::Loading, latest: api_latest(),
+        shipment: Remote<Shipment>::Loading, form: shipment_form(new_shipment()),
+        clients: Remote<[Client]>::Loading, client_table: table_state("nombre", false, 10), client_form: client_form(),
+    }
+}
+
+fn user_of(m: Model) -> Option<User> {
+    session_user<User>(m.session)
+}
+
+fn can_edit(m: Model) -> bool {
+    match user_of(m) {
+        Some(u) => u.editor,
+        None => false,
+    }
+}
+
+fn unsaved(m: Model) -> bool {
+    match page_of(m.path) {
+        Page::New | Page::Detail(_) => form_dirty(m.form) and can_edit(m),
+        _ => false,
+    }
+}
+
+// Entra en una ruta con la página limpia. Sin sesión, pasa antes por el acceso.
+fn visit(m: Model, wanted: str) -> Model {
+    let signed_in = match user_of(m) {
+        Some(_) => true,
+        None => false,
+    }
+    let to = if signed_in and route_is("/acceso", wanted) { route_back(wanted, "/envios") } else { wanted }
+    let path = route_guard(to, signed_in, [], "/acceso")
+    Model {
+        ..m,
+        path: path, dialog: Dialog::Closed, notice: "", problem: "",
+        login: login_form(), list: table_from_query(path, list_start()),
+        shipments: Remote<TablePage<Shipment>>::Loading,
+        shipment: match page_of(path) {
+            Page::New => Remote<Shipment>::Ready(new_shipment()),
+            _ => Remote<Shipment>::Loading,
+        },
+        form: shipment_form(new_shipment()),
+        clients: Remote<[Client]>::Loading, client_table: table_state("nombre", false, 10), client_form: client_form(),
+    }
+}
+
+fn update(m: Model, msg: Msg) -> Model {
+    match msg {
+        Msg::Go(path) | Msg::Back(path) => if unsaved(m) { Model { ..m, dialog: Dialog::Leave(path) } } else { visit(m, path) },
+        Msg::Discard => match m.dialog {
+            Dialog::Leave(path) => visit(m, path),
+            _ => m,
+        },
+        Msg::CloseDialog => Model { ..m, dialog: Dialog::Closed },
+        Msg::Start => Model { ..m, boot_error: "" },
+        Msg::Started(Ok(session)) => visit(Model { ..m, session: session }, m.path),
+        Msg::Started(Err(e)) => Model { ..m, boot_error: error_text(e) },
+
+        Msg::LoginField(x) => Model { ..m, login: form_update(m.login, login_rules(), x) },
+        Msg::Login => Model { ..m, login: form_submit(m.login, login_rules()), problem: "" },
+        Msg::LoggedIn(Ok(user)) => visit(Model { ..m, session: Session<User>::Active(user) }, m.path),
+        Msg::LoggedIn(Err(e)) => {
+            let text = match e {
+                ApiError::Expired => "El correo o la contraseña no son correctos.",
+                _ => error_text(e),
+            }
+            Model { ..m, login: form_failed(m.login, error_fields(e)), problem: text }
+        },
+        Msg::AskLogout => Model { ..m, dialog: Dialog::Logout },
+        Msg::Logout => Model { ..m, dialog: Dialog::Closed, notice: "" },
+        Msg::LoggedOut(Ok(_)) => visit(Model { ..m, session: Session<User>::Guest }, "/acceso"),
+        // La sesión sigue abierta en el servidor: decir que se ha cerrado sería falso.
+        Msg::LoggedOut(Err(e)) => Model { ..m, notice: "No se pudo cerrar la sesión. " + error_text(e) },
+        // Tras entrar vuelve a la página en la que estaba.
+        Msg::Expired => match user_of(m) {
+            Some(_) => Model { ..visit(Model { ..m, session: Session<User>::Guest }, m.path), problem: error_text(ApiError::Expired) },
+            None => m,
+        },
+
+        Msg::List(x) => {
+            let list = table_update(m.list, x)
+            Model { ..m, list: list, path: "/envios?" + table_to_query(list) }
+        },
+        Msg::Listed(page, Ok(j)) => Model { ..m, shipments: Remote<TablePage<Shipment>>::Ready(read_page(j, page)) },
+        Msg::Listed(_, Err(e)) => Model { ..m, shipments: Remote<TablePage<Shipment>>::Failed(error_text(e)) },
+        Msg::Deliver => Model { ..m, notice: "", problem: "" },
+        Msg::Delivered(Ok(j)) => {
+            let n = json_int(j, "cambiados")
+            let done = if n == 1 { "Se marcó 1 envío como entregado." } else { "Se marcaron ${n} envíos como entregados." }
+            Model { ..m, list: TableState { ..m.list, selected: [] }, notice: done }
+        },
+        Msg::Delivered(Err(e)) => Model { ..m, problem: error_text(e) },
+
+        Msg::Loaded(path, r) => if path != m.path {
+            m
+        } else {
+            match r {
+                Ok(j) => {
+                    let s = read_shipment(j)
+                    Model { ..m, shipment: Remote<Shipment>::Ready(s), form: shipment_form(s) }
+                },
+                Err(e) => Model { ..m, shipment: Remote<Shipment>::Failed(error_text(e)) },
+            }
+        },
+        Msg::Field(x) => Model { ..m, form: form_update(m.form, shipment_rules(), x), notice: "" },
+        Msg::Save => Model { ..m, form: form_submit(m.form, shipment_rules()), dialog: Dialog::Closed, notice: "", problem: "" },
+        Msg::Saved(path, r) => if path != m.path {
+            m
+        } else {
+            match r {
+                Ok(j) => {
+                    let s = read_shipment(j)
+                    let shown = Model { ..m, path: "/envios/" + url_encode(s.id) }
+                    Model { ..shown, shipment: Remote<Shipment>::Ready(s), form: shipment_form(s), notice: "Envío ${s.id} guardado." }
+                },
+                Err(e) => Model { ..m, form: form_failed(m.form, error_fields(e)), problem: error_text(e) },
+            }
+        },
+        Msg::AskCancel => if m.form.sending { m } else { Model { ..m, dialog: Dialog::CancelShipment } },
+
+        Msg::ClientsLoaded(Ok(j)) => Model { ..m, clients: Remote<[Client]>::Ready(list_map(json_list(j, "filas"), read_client)) },
+        Msg::ClientsLoaded(Err(e)) => Model { ..m, clients: Remote<[Client]>::Failed(error_text(e)) },
+        Msg::ClientTable(x) => Model { ..m, client_table: table_update(m.client_table, x) },
+        Msg::NewClient => Model { ..m, dialog: Dialog::NewClient, client_form: client_form(), notice: "", problem: "" },
+        Msg::ClientField(x) => Model { ..m, client_form: form_update(m.client_form, client_rules(), x) },
+        Msg::AddContact => Model { ..m, client_form: form_check(form_add_row(m.client_form, "contactos", ["nombre", "correo"]), client_rules()) },
+        Msg::RemoveContact(i) => Model { ..m, client_form: form_remove_row(m.client_form, "contactos", i) },
+        Msg::SaveClient => Model { ..m, client_form: form_submit(m.client_form, client_rules()), problem: "" },
+        Msg::ClientSaved(Ok(j)) => Model { ..m, dialog: Dialog::Closed, notice: "Cliente ${json_str(j, "nombre")} creado." },
+        Msg::ClientSaved(Err(e)) => Model { ..m, client_form: form_failed(m.client_form, error_fields(e)), problem: error_text(e) },
+    }
+}

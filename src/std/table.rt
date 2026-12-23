@@ -1,0 +1,237 @@
+import "std/ui"
+import "std/list"
+import "std/router"
+
+// Lo que elige la persona. `page` empieza en 1 y `sort` es la clave de una columna, o "".
+struct TableState {
+    sort: str,
+    desc: bool,
+    page: int,
+    size: int,
+    query: str,
+    selected: [str],
+}
+
+enum TableMsg {
+    Sort(str),
+    Page(int),
+    Query(str),
+    // Marca o desmarca unas filas.
+    Select([str], bool),
+}
+
+// `less` ordena en el navegador. Si el orden lo hace el servidor, usa `table_col_remote`.
+struct TableColumn<T> {
+    key: str,
+    title: str,
+    cls: str,
+    sortable: bool,
+    cell: fn(T) -> VNode,
+    less: Option<fn(T, T) -> bool>,
+}
+
+struct TableLabels {
+    previous: str,
+    next: str,
+    empty: str,
+    select_page: str,
+    select_row: fn(str) -> str,
+    range: fn(int, int, int) -> str,
+}
+
+struct Table<T> {
+    id: str,
+    caption: str,
+    columns: [TableColumn<T>],
+    // Clave única de cada fila, y su nombre para los lectores de pantalla.
+    row_key: fn(T) -> str,
+    row_name: fn(T) -> str,
+    selectable: bool,
+    labels: TableLabels,
+}
+
+// Filas de una página y total de filas que cumplen el filtro.
+struct TablePage<T> {
+    rows: [T],
+    total: int,
+    page: int,
+}
+
+fn table_state(sort: str, desc: bool, size: int) -> TableState {
+    TableState { sort: sort, desc: desc, page: 1, size: size, query: "", selected: [] }
+}
+
+fn table_update(s: TableState, msg: TableMsg) -> TableState {
+    match msg {
+        // La primera vez ascendente, la segunda descendente.
+        TableMsg::Sort(key) => TableState { ..s, sort: key, desc: s.sort == key and not s.desc, page: 1 },
+        TableMsg::Page(n) => TableState { ..s, page: if n < 1 { 1 } else { n } },
+        TableMsg::Query(q) => TableState { ..s, query: q, page: 1 },
+        TableMsg::Select(keys, on) => {
+            let rest = list_filter(s.selected, |k: str| not list_any(keys, |x: str| x == k))
+            if on {
+                for k in keys {
+                    push(rest, k)
+                }
+            }
+            TableState { ..s, selected: rest }
+        },
+    }
+}
+
+fn table_col<T>(key: str, title: str, cell: fn(T) -> VNode, less: fn(T, T) -> bool) -> TableColumn<T> {
+    TableColumn<T> { key: key, title: title, cls: "", sortable: true, cell: cell, less: Some(less) }
+}
+
+fn table_col_remote<T>(key: str, title: str, cell: fn(T) -> VNode) -> TableColumn<T> {
+    TableColumn<T> { key: key, title: title, cls: "", sortable: true, cell: cell, less: None }
+}
+
+fn table_col_plain<T>(key: str, title: str, cell: fn(T) -> VNode) -> TableColumn<T> {
+    TableColumn<T> { key: key, title: title, cls: "", sortable: false, cell: cell, less: None }
+}
+
+fn table_labels_es() -> TableLabels {
+    TableLabels {
+        previous: "Anterior",
+        next: "Siguiente",
+        empty: "No hay resultados",
+        select_page: "Seleccionar la página",
+        select_row: |name: str| "Seleccionar " + name,
+        range: |from: int, to: int, total: int| "${from} a ${to} de ${total}",
+    }
+}
+
+// Filtra, ordena y corta en el navegador. `matches` recibe la fila y el texto buscado.
+fn table_local<T>(t: Table<T>, s: TableState, rows: [T], matches: fn(T, str) -> bool) -> TablePage<T> {
+    let mut found = if s.query == "" { rows } else { list_filter<T>(rows, |r: T| matches(r, s.query)) }
+    for c in t.columns {
+        if c.key == s.sort {
+            match c.less {
+                Some(less) => {
+                    found = if s.desc {
+                        list_sort<T>(found, |a: T, b: T| less(b, a))
+                    } else {
+                        list_sort<T>(found, less)
+                    }
+                },
+                None => {},
+            }
+        }
+    }
+    let total = len(found)
+    // Si el filtro deja menos páginas, se queda en la última.
+    let last = table_pages(total, s.size)
+    let page = if s.page > last { last } else { s.page }
+    let out: [T] = []
+    let mut i = (page - 1) * s.size
+    while i < total and i < page * s.size {
+        push(out, found[i])
+        i = i + 1
+    }
+    TablePage<T> { rows: out, total: total, page: page }
+}
+
+fn table_pages(total: int, size: int) -> int {
+    if total <= size { 1 } else { (total + size - 1) / size }
+}
+
+// Estado como parámetros de la dirección: `q=ana&sort=fecha&dir=desc&page=2`.
+fn table_to_query(s: TableState) -> str {
+    let dir = if s.desc { "desc" } else { "asc" }
+    let q = if s.query == "" { "" } else { "q=" + url_encode(s.query) + "&" }
+    "${q}sort=${url_encode(s.sort)}&dir=${dir}&page=${s.page}"
+}
+
+// Lo contrario. Lo que falte se toma de `base`.
+fn table_from_query(path: str, base: TableState) -> TableState {
+    let page = match router_query(path, "page") {
+        Some(p) => match str_to_int(p) {
+            Some(n) if n >= 1 => n,
+            _ => 1,
+        },
+        None => 1,
+    }
+    let (sort, desc) = match router_query(path, "sort") {
+        Some(k) => (k, router_query(path, "dir") == Some("desc")),
+        None => (base.sort, base.desc),
+    }
+    let query = match router_query(path, "q") {
+        Some(q) => q,
+        None => "",
+    }
+    TableState { ..base, sort: sort, desc: desc, page: page, query: query }
+}
+
+fn table_header<T>(s: TableState, c: TableColumn<T>, send: fn(TableMsg)) -> VNode {
+    if not c.sortable {
+        return VNode { ..ui_leaf("th", c.cls, c.title), attrs: [ui_attr("scope", "col")] }
+    }
+    let on = s.sort == c.key
+    let dir = if not on { "none" } else if s.desc { "descending" } else { "ascending" }
+    let key = c.key
+    let btn = VNode { ..ui_btn("table-sort", c.title, || send(TableMsg::Sort(key))), attrs: [ui_attr("type", "button")] }
+    ui_el_attrs("th", c.cls, [ui_attr("scope", "col"), ui_attr("aria-sort", dir)], [btn])
+}
+
+// `aria-disabled` en lugar de `disabled`: el botón conserva el foco al llegar al final.
+fn table_step(text: str, on: bool, page: int, send: fn(TableMsg)) -> VNode {
+    let attrs = [ui_attr("type", "button")]
+    if not on {
+        push(attrs, ui_attr("aria-disabled", "true"))
+    }
+    VNode { ..ui_btn("table-step", text, || { if on { send(TableMsg::Page(page)) } }), attrs: attrs }
+}
+
+fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)) -> VNode {
+    let row_key = t.row_key
+    let row_name = t.row_name
+    let keys = list_map<T, str>(p.rows, row_key)
+    let chosen = |k: str| -> bool { list_any(s.selected, |x: str| x == k) }
+    let head: [VNode] = []
+    if t.selectable {
+        let all = len(keys) > 0 and not list_any(keys, |k: str| not chosen(k))
+        let box = ui_checkbox("", all, |on: bool| send(TableMsg::Select(keys, on)))
+        push(box.attrs, ui_attr("aria-label", t.labels.select_page))
+        push(head, ui_el_attrs("th", "table-check", [ui_attr("scope", "col")], [box]))
+    }
+    for c in t.columns {
+        push(head, table_header<T>(s, c, send))
+    }
+    let body: [VNode] = []
+    for r in p.rows {
+        let k = row_key(r)
+        let cells: [VNode] = []
+        if t.selectable {
+            let name_of = t.labels.select_row
+            let box = ui_checkbox("", chosen(k), |on: bool| send(TableMsg::Select([k], on)))
+            push(box.attrs, ui_attr("aria-label", name_of(row_name(r))))
+            push(cells, ui_el("td", "table-check", [box]))
+        }
+        for c in t.columns {
+            let cell = c.cell
+            push(cells, ui_el_attrs("td", c.cls, [ui_attr("data-label", c.title)], [cell(r)]))
+        }
+        push(body, ui_keyed(k, ui_el_attrs("tr", if chosen(k) { "selected" } else { "" }, [ui_attr("id", t.id + "-" + k)], cells)))
+    }
+    if len(body) == 0 {
+        let span = ui_attr("colspan", int_to_str(len(head)))
+        push(body, ui_keyed("", ui_el("tr", "", [VNode { ..ui_leaf("td", "table-empty", t.labels.empty), attrs: [span] }])))
+    }
+    let from = if p.total == 0 { 0 } else { (p.page - 1) * s.size + 1 }
+    let range = t.labels.range
+    ui_el_attrs("div", "table", [ui_attr("id", t.id)], [
+        ui_el("div", "table-scroll", [
+            ui_el("table", "", [
+                ui_leaf("caption", "", t.caption),
+                ui_el("thead", "", [ui_el("tr", "", head)]),
+                ui_el("tbody", "", body),
+            ]),
+        ]),
+        ui_el_attrs("nav", "table-pages", [ui_attr("aria-label", t.caption)], [
+            table_step(t.labels.previous, p.page > 1, p.page - 1, send),
+            VNode { ..ui_leaf("span", "table-range", range(from, if p.total == 0 { 0 } else { from + len(p.rows) - 1 }, p.total)), attrs: [ui_attr("role", "status")] },
+            table_step(t.labels.next, p.page < table_pages(p.total, s.size), p.page + 1, send),
+        ]),
+    ])
+}

@@ -61,17 +61,23 @@ impl RuntimeNeeds {
                         needs.arena = true;
                     }
                     "storage_get" | "dom_get_value" | "router_get_hash" | "router_get_path"
-                    | "time_format_iso" | "text_lower" | "text_upper" | "test_sent_body" => {
+                    | "time_format_iso" | "test_sent_body" | "test_path" | "test_text" | "test_value"
+                    | "test_attr" | "test_focused" => {
                         needs.alloc_str_export = true;
                         needs.arena = true;
                     }
                     "dom_set_input_fn"
                     | "dom_set_event_fn"
                     | "http_exchange"
+                    | "http_start"
                     | "dom_set_keydown_fn"
                     | "router_on_change"
                     | "router_on_popstate" => {
                         needs.invoke_str = true;
+                        needs.alloc_str_export = true;
+                        needs.arena = true;
+                    }
+                    f if f.starts_with("text_") || f.starts_with("fmt_") => {
                         needs.alloc_str_export = true;
                         needs.arena = true;
                     }

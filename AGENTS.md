@@ -18,7 +18,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 
 ```text
 archivo.rt (y sus imports)
-  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 14 std/*)
+  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 19 std/*)
         └─► lexer.rs   (tokens + Span.file_id + "${...}" + preceded_by_newline)
               └─► parser.rs  (recursivo descendente + Pratt + desazucarado |>)
                     └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
@@ -42,7 +42,9 @@ archivo.rt (y sus imports)
 | `src/lexer.rs` | Tokenizador manual (`//`, `/* /* */ */`, escapes `\u{...}`, `\${`, interpolación `${...}`, sufijos, `preceded_by_newline`) |
 | `src/ast.rs` | Nodos AST (`Program`, `TopLevel`, `TypeName`, `Block`, `Stmt`, `Expr`, `Pattern`) |
 | `src/parser.rs` | Parser Pratt, desazucarado de `\|>` con `_`, `allow_struct_lit` para `if`/`while`/`match` |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format` |
+| `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
+| `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, teclado, diálogos y selectores sencillos |
 | `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
 | `src/opt.rs` | Plegado de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`) + *inlining* de funciones pequeñas + DCE BFS desde `exports` |
 | `src/codegen/mod.rs` | Agregador de submódulos de generación de código |
@@ -67,11 +69,12 @@ archivo.rt (y sus imports)
 | `examples/counter/` | App web v0.1 (`counter.rt`, `index.html`, `dist/`) |
 | `examples/tasks/` | App web multi-archivo v0.2 (`state.rt`, `tasks.rt`, `index.html`, `dist/`) |
 | `examples/notes/` | App con `std/app` (`update`/`view` puras, `app_run_fx` para `localStorage`, bloques `test`) |
+| `examples/envios/` | Herramienta de gestión con `std/api`, `std/auth`, `std/form`, `std/table`, servidor de demostración y pruebas de pantalla |
 | `examples/studio/` | SPA standalone v0.3 (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`) |
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión TextMate para `.rt` (`package.json`, `language-configuration.json`, `rtplus.tmLanguage.json`) |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (58 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (62 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -152,6 +155,9 @@ archivo.rt (y sus imports)
 22. **Eventos de `std/ui`**: van en `VNode.events` y en el DOM en `__rtEv`, que el recolector también marca. Quitar o mover un nodo se hace dentro de `still` (`js_bridge.rs`) porque el navegador dispara `blur` en ese momento, a mitad de un dibujo.
 23. **`rtplus test`** carga el puente generado y sustituye lo de `TEST_RUNNER` (`project.rs`). Un import `rt` nuevo que sea asíncrono necesita ahí su versión simulada; el resto funciona solo.
 24. **Imports `rt` que llaman a un callback o devuelven `str`**: hay que añadirlos a las dos listas de `analyze`, en `runtime_wasm.rs` y en `wasm_gc.rs`.
+25. **Imports `rt` opcionales**: si un módulo de `std` declara un import que casi nadie usa, añádelo a `is_optional_import` (`opt.rs`) o llegará a todos los programas que importen ese módulo.
+26. **Foco**: lo que mueva el foco (`dom_focus`, `showModal`) va en `env.queueMicrotask ?? queueMicrotask`, para que ocurra tras el dibujo y `rtplus test` pueda ejecutarlo.
+27. **`effect` de `std/app`** solo ve el modelo nuevo: no puede saber si `sending` ya era `true`. Por eso `form_view` corta el segundo envío.
 
 ---
 
@@ -161,7 +167,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 58 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 62 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

@@ -458,18 +458,25 @@ pub fn run_tests(path_opt: Option<&Path>, opts: &TestOptions) -> Result<TestSumm
 /// Ejecuta las pruebas con el puente normal y un navegador simulado: sin página, con reloj,
 /// red y almacenamiento propios que empiezan de cero en cada prueba. Nada ocurre solo: los
 /// temporizadores y las respuestas esperan a `test_wait`.
+/// Página simulada que usa `TEST_RUNNER`.
+const TEST_DOM: &str = include_str!("test_dom.js");
+
 const TEST_RUNNER: &str = r#"const fs = require("fs");
 const START = Date.UTC(2026, 0, 1);
-let instance, now, seq, queue, replies, sent, store;
+// Las fechas en la zona local no pueden depender del equipo.
+process.env.TZ = "UTC";
+let instance, now, seq, queue, replies, sent, count, store;
 const location = {}, RealDate = Date;
 const reset = () => {
-  now = START; seq = 0; queue = []; replies = []; sent = ""; store = new Map();
+  now = START; seq = 0; queue = []; replies = []; sent = ""; count = 0; store = new Map();
   Object.assign(location, { origin: "http://localhost", pathname: "/", search: "", hash: "" });
+  resetPage();
 };
 reset();
 const later = (run, ms, every) => { queue.push({ id: ++seq, at: now + Math.max(0, ms), run, every }); return seq; };
 const cancel = (id) => { queue = queue.filter((t) => t.id !== id); };
 const wait = (ms) => {
+  settle();
   const end = now + Math.max(0, ms);
   for (;;) {
     let t = null;
@@ -478,6 +485,7 @@ const wait = (ms) => {
     now = t.at;
     if (t.every) t.at += Math.max(1, t.every); else cancel(t.id);
     t.run();
+    settle();
   }
   now = end;
 };
@@ -491,16 +499,26 @@ const writeStr = (s) => {
   new Uint8Array(instance.exports.memory.buffer, p + 4, b.length).set(b);
   return p;
 };
-const request = (method, url, body, done) => {
-  sent = body;
-  later(() => {
+const request = (method, url, body, done, limit = 0) => {
+  sent = body; count++;
+  // `after` se descuenta desde el envío; `limit` es el tiempo máximo de `std/api`.
+  const finish = (r) => {
+    const late = limit > 0 && r.after > limit;
+    if (!r.after) done(r); else running.set(id, later(() => done(late ? { status: -1, body: "" } : r), late ? limit : r.after));
+  };
+  const id = later(() => {
     const at = replies.findIndex((r) => r.method === method && r.url === url);
-    const r = replies[at] ?? { status: 0, body: "" };
+    const r = replies[at] ?? { status: 0, body: "", after: 0 };
     // La última respuesta registrada para una dirección se repite.
     if (at >= 0 && replies.some((o, i) => i > at && o.method === method && o.url === url)) replies.splice(at, 1);
-    done(r);
+    finish(r);
   }, 0);
+  running.set(id, id);
+  return id;
 };
+// Temporizador que representa ahora a cada petición, para poder cancelarla.
+const running = new Map();
+const reply = (after, m, url, status, body) => { replies.push({ method: readStr(m), url: readStr(url), status, body: readStr(body), after }); };
 const simple = (ok, err) => (r) => r.status >= 200 && r.status < 300
   ? instance.exports.__rt_invoke_str(ok, writeStr(r.body))
   : instance.exports.__rt_invoke_i32(err, r.status);
@@ -511,9 +529,16 @@ const fake = {
   http_exchange(m, url, _h, body, cb) {
     request(readStr(m), readStr(url), readStr(body), (r) => instance.exports.__rt_invoke_str(cb, writeStr(`${r.status}\n\n\n${r.body}`)));
   },
-  test_http(m, url, status, body) { replies.push({ method: readStr(m), url: readStr(url), status, body: readStr(body) }); },
+  http_start(m, url, _h, body, ms, cb) {
+    return request(readStr(m), readStr(url), readStr(body), (r) => instance.exports.__rt_invoke_str(cb, writeStr(`${r.status}\n\n\n${r.body}`)), ms);
+  },
+  http_abort(id) { cancel(running.get(id)); running.delete(id); },
+  test_http: (...a) => reply(0, ...a),
+  test_http_after: reply,
   test_wait: wait,
   test_sent_body: () => writeStr(sent),
+  test_sent_count: () => count,
+  ...page,
 };
 const env = {
   Date: class extends RealDate { static now() { return now; } },
@@ -523,8 +548,11 @@ const env = {
   localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
   // La salida normal es el resultado de las pruebas.
   console: { log: console.error, warn: console.error, error: console.error },
-  location, history: { pushState() {} },
+  location, document, queueMicrotask: (f) => micro.push(f),
+  window: { addEventListener: (t, f) => winOn.push([t, f]) },
+  history: { pushState: (_s, _t, p) => go(p, false), replaceState: (_s, _t, p) => go(p, false) },
 };
+globalThis.document = document;
 globalThis.setTimeout = env.setTimeout;
 globalThis.requestAnimationFrame = (f) => later(f, 16);
 delete globalThis.WebSocket;
@@ -597,11 +625,12 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
         .map_err(|e| format!("no se pudo escribir el puente temporal: {}", e))?;
 
     let runner_js = format!(
-        "const STUB = new Proxy({{}}, {{ get: () => () => 0 }});\nconst WASM = {:?}, BRIDGE = {:?}, TESTS = [{}], OTHER = {{ {} }};\n{}",
+        "const STUB = new Proxy({{}}, {{ get: () => () => 0 }});\nconst WASM = {:?}, BRIDGE = {:?}, TESTS = [{}], OTHER = {{ {} }};\n{}{}",
         tmp_wasm.to_string_lossy(),
         format!("file://{}", tmp_mjs.to_string_lossy()),
         exports.join(","),
         extra_mods,
+        TEST_DOM,
         TEST_RUNNER
     );
 

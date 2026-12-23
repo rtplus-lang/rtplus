@@ -1,0 +1,15 @@
+import rt.test_http(method: str, url: str, status: int, body: str)
+import rt.test_http_after(ms: int, method: str, url: str, status: int, body: str)
+import rt.test_wait(ms: int)
+import rt.test_sent_body() -> str
+import rt.test_sent_count() -> int
+import rt.test_go(path: str)
+import rt.test_path() -> str
+import rt.test_click(target: str)
+import rt.test_type(target: str, text: str)
+import rt.test_key(target: str, key: str)
+import rt.test_text(target: str) -> str
+import rt.test_value(target: str) -> str
+import rt.test_attr(target: str, name: str) -> str
+import rt.test_count(target: str) -> int
+import rt.test_focused() -> str

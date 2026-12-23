@@ -23,7 +23,8 @@ RT+ toma ideas de tres lenguajes:
 - **Módulos multi-archivo y biblioteca estándar standalone (`std`)**:
   - `import "std/list"`: Combinadores funcionales genéricos (`list_map`, `list_filter`, `list_fold`, `list_any`, `list_find`, `list_reverse`, `list_sort`).
   - `import "std/text"`: Mayúsculas y minúsculas Unicode, `str_split`, `str_join`, `str_replace` y `str_ends_with`.
-  - `import "std/test"`: Red y reloj simulados para los bloques `test` (`test_http`, `test_wait`, `test_sent_body`).
+  - `import "std/test"`: Página, red y reloj simulados para los bloques `test` (`test_click`, `test_type`, `test_text`, `test_http`, `test_wait`...).
+  - `import "std/api"`, `"std/auth"`, `"std/form"`, `"std/table"` y `"std/format"`: Cliente de API, sesión, formularios, tablas y formatos para [aplicaciones de gestión](docs/manual/07-aplicaciones-de-gestion.md).
   - `import "std/app"`: arquitectura **modelo, update, vista** sobre `std/ui` (`app_run`, `app_run_fx`), sin variables globales en la app.
   - `import "std/ui"`: **UI declarativa con diffing y reconciliación *keyed* real en WASM** (`VNode`, `MountedNode`, `ui_input`, `ui_checkbox`, `ui_form`, `ui_link`, `ui_on_*`, `ui_stop`, `ui_keyed`, `ui_attr`, `ui_render`, `ui_patch`, `dom_insert_before`) sobre el Command Buffer.
   - `import "std/json"`: **Parser y serializador JSON 100% en WASM** (`json_parse`, `json_stringify`, `json_get`, `Json::Big`, `Json::Float`, `json_as_i64`, `json_as_float`).
@@ -220,6 +221,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/counter/` — Demo web interactiva v0.1
 - `examples/tasks/` — Aplicación web multi-archivo v0.2 con Command Buffer y ADTs
 - `examples/studio/` — SPA standalone completa (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`)
+- `examples/envios/` — Herramienta de gestión: acceso con dos permisos, tabla del servidor, formularios, diálogos y pruebas de pantalla
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 58 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 62 pruebas de integración validadas y ejecutadas en Node.js / V8

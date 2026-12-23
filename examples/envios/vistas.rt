@@ -1,0 +1,317 @@
+import "./datos.rt"
+import "./estado.rt"
+import "std/form"
+import "std/list"
+import "std/table"
+import "std/text"
+import "std/ui"
+
+fn action(cls: str, text: str, on_click: fn()) -> VNode {
+    VNode { ..ui_btn(cls, text, on_click), attrs: [ui_attr("type", "button")] }
+}
+
+// Conserva el foco mientras se envía; `form_view` ignora el segundo envío.
+fn submit(text: str, sending: bool) -> VNode {
+    let attrs = [ui_attr("type", "submit")]
+    if sending {
+        push(attrs, ui_attr("aria-disabled", "true"))
+    }
+    VNode { ..ui_leaf("button", "primary", if sending { "Guardando…" } else { text }), attrs: attrs }
+}
+
+// Al cambiar de página el foco va al título, para que se anuncie.
+fn heading(text: str) -> VNode {
+    VNode { ..ui_leaf("h1", "", text), attrs: [ui_attr("id", "titulo"), ui_attr("tabindex", "-1")] }
+}
+
+fn failed(text: str, retry: fn()) -> VNode {
+    ui_el_attrs("div", "failed", [ui_attr("role", "alert")], [ui_leaf("p", "", text), action("", "Reintentar", retry)])
+}
+
+fn loading() -> VNode {
+    VNode { ..ui_leaf("p", "loading", "Cargando…"), attrs: [ui_attr("role", "status")] }
+}
+
+fn problem(text: str) -> VNode {
+    VNode { ..ui_leaf("p", "problem", text), attrs: [ui_attr("role", "alert")] }
+}
+
+fn cell_text<T>(text: fn(T) -> str) -> fn(T) -> VNode {
+    |x: T| ui_leaf("span", "", text(x))
+}
+
+// --- Acceso ---
+
+fn view_login(m: Model, send: fn(Msg)) -> VNode {
+    let field = |x: FormMsg| send(Msg::LoginField(x))
+    ui_el("main", "login", [
+        heading("Entrar en Envíos"),
+        problem(m.problem),
+        form_view(m.login, "card", || send(Msg::Login), [
+            form_input(m.login, "correo", "Correo", [ui_attr("type", "email"), ui_attr("autocomplete", "username")], field),
+            form_input(m.login, "clave", "Contraseña", [ui_attr("type", "password"), ui_attr("autocomplete", "current-password")], field),
+            submit("Entrar", m.login.sending),
+        ]),
+    ])
+}
+
+// --- Lista de envíos ---
+
+fn state_badge(state: str) -> VNode {
+    ui_leaf("span", "badge " + state, state_label(state))
+}
+
+fn shipment_table(send: fn(Msg), edit: bool) -> Table<Shipment> {
+    let link = |s: Shipment| -> VNode {
+        let to = "/envios/" + s.id
+        ui_link("", to, s.id, || send(Msg::Go(to)))
+    }
+    Table<Shipment> {
+        id: "envios",
+        caption: "Envíos",
+        columns: [
+            table_col_remote<Shipment>("id", "Folio", link),
+            table_col_remote<Shipment>("cliente", "Cliente", cell_text<Shipment>(|s: Shipment| s.client)),
+            table_col_remote<Shipment>("ciudad", "Destino", cell_text<Shipment>(|s: Shipment| s.city)),
+            table_col_remote<Shipment>("entrega", "Entrega", cell_text<Shipment>(|s: Shipment| day(s.due))),
+            TableColumn<Shipment> { ..table_col_remote<Shipment>("costo", "Costo", cell_text<Shipment>(|s: Shipment| money(s.cost))), cls: "number" },
+            table_col_remote<Shipment>("estado", "Estado", |s: Shipment| state_badge(s.state)),
+        ],
+        row_key: |s: Shipment| s.id,
+        row_name: |s: Shipment| s.id,
+        selectable: edit,
+        labels: table_labels_es(),
+    }
+}
+
+fn view_search(label: str, value: str, on_query: fn(str)) -> VNode {
+    ui_el("div", "search", [
+        ui_el_attrs("label", "field-label", [ui_attr("for", "buscar")], [ui_leaf("span", "", label)]),
+        VNode {
+            ..ui_el_attrs("input", "field-input", [ui_attr("id", "buscar"), ui_attr("type", "search"), ui_attr("autocomplete", "off")], []),
+            value: value,
+            on_input: Some(on_query),
+        },
+    ])
+}
+
+fn view_list(m: Model, send: fn(Msg)) -> [VNode] {
+    let edit = can_edit(m)
+    let chosen = len(m.list.selected)
+    let tools = [view_search("Buscar por folio, cliente o destino", m.list.query, |q: str| send(Msg::List(TableMsg::Query(q))))]
+    if edit {
+        if chosen > 0 {
+            push(tools, ui_keyed("entregar", action("", "Marcar como entregados (${chosen})", || send(Msg::Deliver))))
+        }
+        push(tools, ui_keyed("nuevo", ui_link("button primary", "/envios/nuevo", "Nuevo envío", || send(Msg::Go("/envios/nuevo")))))
+    }
+    [
+        heading("Envíos"),
+        ui_el("div", "tools", tools),
+        match m.shipments {
+            Remote::Loading => loading(),
+            Remote::Failed(text) => failed(text, || send(Msg::Go(m.path))),
+            Remote::Ready(page) => table_view<Shipment>(shipment_table(send, edit), m.list, page, |x: TableMsg| send(Msg::List(x))),
+        },
+    ]
+}
+
+// --- Envío ---
+
+fn view_facts(s: Shipment) -> VNode {
+    let rows: [VNode] = []
+    for fact in [
+        ("Cliente", s.client), ("Destino", s.city), ("Peso", "${s.weight} kg"), ("Costo", money(s.cost)),
+        ("Entrega", day(s.due)), ("Estado", state_label(s.state)), ("Notas", s.notes),
+    ] {
+        let (name, text) = fact
+        push(rows, ui_leaf("dt", "", name))
+        push(rows, ui_leaf("dd", "", if text == "" { "Sin notas" } else { text }))
+    }
+    ui_el("dl", "card facts", rows)
+}
+
+fn view_shipment_form(m: Model, s: Shipment, send: fn(Msg)) -> VNode {
+    let f = m.form
+    let field = |x: FormMsg| send(Msg::Field(x))
+    let clients = [FormOption { value: "", label: "Elige un cliente" }]
+    match m.clients {
+        Remote::Ready(list) => {
+            for c in list {
+                push(clients, FormOption { value: "${c.id}", label: c.name })
+            }
+        },
+        // Mientras llega la lista, el cliente actual ya se puede leer.
+        _ => {
+            if s.client_id != 0 {
+                push(clients, FormOption { value: "${s.client_id}", label: s.client })
+            }
+        },
+    }
+    let states = list_map(["pendiente", "ruta", "entregado", "cancelado"], |x: str| FormOption { value: x, label: state_label(x) })
+    let buttons = [submit("Guardar", f.sending)]
+    if s.id != "" and s.state != "cancelado" and s.state != "entregado" {
+        push(buttons, action("danger", "Cancelar envío", || send(Msg::AskCancel)))
+    }
+    form_view(f, "card grid", || send(Msg::Save), [
+        form_select(f, "cliente_id", "Cliente", clients, field),
+        form_input(f, "ciudad", "Ciudad de destino", [ui_attr("autocomplete", "off")], field),
+        form_input(f, "peso", "Peso (kg)", [ui_attr("inputmode", "decimal")], field),
+        form_input(f, "costo", "Costo (MXN)", [ui_attr("inputmode", "decimal")], field),
+        form_input(f, "entrega", "Fecha de entrega", [ui_attr("type", "date")], field),
+        form_select(f, "estado", "Estado", states, field),
+        ui_el("div", "wide", [form_area(f, "notas", "Notas", [ui_attr("rows", "3")], field)]),
+        ui_el("div", "wide buttons", buttons),
+    ])
+}
+
+fn view_shipment(m: Model, send: fn(Msg)) -> [VNode] {
+    let title = match page_of(m.path) {
+        Page::New => "Nuevo envío",
+        Page::Detail(id) => "Envío " + id,
+        _ => "",
+    }
+    [
+        ui_link("back", "/envios", "Volver a los envíos", || send(Msg::Go("/envios"))),
+        heading(title),
+        problem(m.problem),
+        match m.shipment {
+            Remote::Loading => loading(),
+            Remote::Failed(text) => failed(text, || send(Msg::Go(m.path))),
+            Remote::Ready(s) => if can_edit(m) { view_shipment_form(m, s, send) } else { view_facts(s) },
+        },
+    ]
+}
+
+// --- Clientes ---
+
+fn client_columns() -> Table<Client> {
+    Table<Client> {
+        id: "clientes",
+        caption: "Clientes",
+        columns: [
+            table_col<Client>("nombre", "Nombre", cell_text<Client>(|c: Client| c.name), |a: Client, b: Client| str_lower(a.name) < str_lower(b.name)),
+            table_col<Client>("ciudad", "Ciudad", cell_text<Client>(|c: Client| c.city), |a: Client, b: Client| str_lower(a.city) < str_lower(b.city)),
+            table_col_plain<Client>("contactos", "Contactos", cell_text<Client>(|c: Client| str_join(list_map(c.contacts, |x: Contact| x.name), ", "))),
+        ],
+        row_key: |c: Client| "${c.id}",
+        row_name: |c: Client| c.name,
+        selectable: false,
+        labels: table_labels_es(),
+    }
+}
+
+fn client_matches(c: Client, query: str) -> bool {
+    str_contains(str_lower(c.name + " " + c.city), str_lower(query))
+}
+
+fn view_clients(m: Model, send: fn(Msg)) -> [VNode] {
+    let tools = [view_search("Buscar por nombre o ciudad", m.client_table.query, |q: str| send(Msg::ClientTable(TableMsg::Query(q))))]
+    if can_edit(m) {
+        push(tools, ui_keyed("nuevo", action("primary", "Nuevo cliente", || send(Msg::NewClient))))
+    }
+    [
+        heading("Clientes"),
+        ui_el("div", "tools", tools),
+        match m.clients {
+            Remote::Loading => loading(),
+            Remote::Failed(text) => failed(text, || send(Msg::Go(m.path))),
+            Remote::Ready(list) => {
+                let t = client_columns()
+                let page = table_local<Client>(t, m.client_table, list, client_matches)
+                table_view<Client>(t, m.client_table, page, |x: TableMsg| send(Msg::ClientTable(x)))
+            },
+        },
+    ]
+}
+
+fn view_client_dialog(m: Model, send: fn(Msg)) -> VNode {
+    let f = m.client_form
+    let field = |x: FormMsg| send(Msg::ClientField(x))
+    let parts = [
+        form_input(f, "nombre", "Nombre", [ui_attr("autocomplete", "off")], field),
+        form_input(f, "ciudad", "Ciudad", [ui_attr("autocomplete", "off")], field),
+    ]
+    let rows = form_rows(f, "contactos")
+    let mut i = 0
+    while i < rows {
+        let at = i
+        let row = [
+            ui_leaf("legend", "", "Contacto ${at + 1}"),
+            form_input(f, "contactos.${at}.nombre", "Nombre del contacto", [ui_attr("autocomplete", "off")], field),
+            form_input(f, "contactos.${at}.correo", "Correo del contacto", [ui_attr("type", "email"), ui_attr("autocomplete", "off")], field),
+        ]
+        if rows > 1 {
+            push(row, action("", "Quitar contacto ${at + 1}", || send(Msg::RemoveContact(at))))
+        }
+        push(parts, ui_el("fieldset", "contact", row))
+        i = i + 1
+    }
+    push(parts, ui_keyed("mas", action("", "Añadir contacto", || send(Msg::AddContact))))
+    push(parts, ui_keyed("botones", ui_el("div", "buttons", [
+        submit("Crear cliente", f.sending),
+        action("", "Cerrar", || send(Msg::CloseDialog)),
+    ])))
+    ui_dialog("alta", "Nuevo cliente", [problem(m.problem), form_view(f, "", || send(Msg::SaveClient), parts)], || send(Msg::CloseDialog))
+}
+
+// --- Página completa ---
+
+fn confirm(id: str, title: str, text: str, yes: str, on_yes: fn(), no: str, send: fn(Msg)) -> VNode {
+    let close = || send(Msg::CloseDialog)
+    // El foco empieza en la opción que no pierde nada.
+    let keep = VNode { ..action("", no, close), attrs: [ui_attr("type", "button"), ui_attr("autofocus", "")] }
+    ui_dialog(id, title, [ui_leaf("p", "", text), ui_el("div", "buttons", [action("danger", yes, on_yes), keep])], close)
+}
+
+fn nav_link(m: Model, to: str, text: str, here: bool, send: fn(Msg)) -> VNode {
+    let node = ui_link("", to, text, || send(Msg::Go(to)))
+    if here {
+        push(node.attrs, ui_attr("aria-current", "page"))
+    }
+    node
+}
+
+fn view(m: Model, send: fn(Msg)) -> VNode {
+    let user = match user_of(m) {
+        Some(u) => u,
+        None => {
+            return ui_el("div", "app", [match m.session {
+                Session::Checking => ui_el("main", "login", [if m.boot_error == "" { loading() } else { failed(m.boot_error, || send(Msg::Start)) }]),
+                _ => ui_keyed("acceso", view_login(m, send)),
+            }])
+        },
+    }
+    let page = page_of(m.path)
+    let (key, body) = match page {
+        Page::List => ("lista", view_list(m, send)),
+        Page::New => ("nuevo", view_shipment(m, send)),
+        Page::Detail(id) => ("envio-" + id, view_shipment(m, send)),
+        Page::Clients => ("clientes", view_clients(m, send)),
+        _ => ("nada", [heading("Página no encontrada"), ui_link("", "/envios", "Ir a los envíos", || send(Msg::Go("/envios")))]),
+    }
+    let parts = [
+        ui_el("header", "top", [
+            ui_leaf("strong", "", "Envíos"),
+            ui_el_attrs("nav", "", [ui_attr("aria-label", "Principal")], [
+                nav_link(m, "/envios", "Envíos", page != Page::Clients and page != Page::Missing, send),
+                nav_link(m, "/clientes", "Clientes", page == Page::Clients, send),
+            ]),
+            ui_leaf("span", "user", user.name),
+            action("", "Salir", || send(if unsaved(m) { Msg::AskLogout } else { Msg::Logout })),
+        ]),
+        VNode { ..ui_leaf("p", "notice", m.notice), attrs: [ui_attr("role", "status")] },
+        ui_keyed(key, ui_el("main", "", body)),
+    ]
+    match m.dialog {
+        Dialog::Closed => {},
+        Dialog::Leave(_) => push(parts, confirm("salir", "Hay cambios sin guardar", "Si sales ahora, se pierden.", "Salir sin guardar", || send(Msg::Discard), "Seguir editando", send)),
+        Dialog::Logout => push(parts, confirm("salir", "Hay cambios sin guardar", "Si cierras la sesión ahora, se pierden.", "Cerrar la sesión", || send(Msg::Logout), "Seguir editando", send)),
+        Dialog::CancelShipment => push(parts, confirm("cancelar", "¿Cancelar este envío?", "Se guardará como cancelado. Las notas deben llevar el motivo.", "Cancelar el envío", || {
+            send(Msg::Field(FormMsg::Set("estado", "cancelado")))
+            send(Msg::Save)
+            }, "No cancelar", send)),
+        Dialog::NewClient => push(parts, view_client_dialog(m, send)),
+    }
+    ui_el("div", "app", parts)
+}
