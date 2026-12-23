@@ -801,7 +801,8 @@ pub fn emit_with_options(
     }
 
     // 0. Custom Section "sourceMappingURL"
-    if options.source_map {
+    // En `--release` el mapa no se publica, así que el programa no lo nombra.
+    if options.source_map && !options.release {
         if let Some(url) = &options.source_map_url {
             let mut payload = Vec::new();
             write_name(&mut payload, "sourceMappingURL");

@@ -61,7 +61,8 @@ pub struct ProjectConfig {
     pub out_dir: String,
     pub template: String,
     pub port: u16,
-    pub release: bool,
+    /// `true` obliga a `build` a no incluir datos de depuración, también en `wasm-gc`.
+    pub release: Option<bool>,
     pub proxy: Vec<ProxyRule>,
     /// Tope de memoria del programa, en MB.
     pub max_memory: u32,
@@ -77,7 +78,7 @@ impl Default for ProjectConfig {
             out_dir: "dist".to_string(),
             template: "app".to_string(),
             port: 8080,
-            release: false,
+            release: None,
             proxy: Vec::new(),
             max_memory: wasm_binary::DEFAULT_MAX_MEMORY,
             security: SecurityConfig::default(),
@@ -204,8 +205,8 @@ impl ProjectConfig {
                 ("security", _) => cfg.security.set(key, unquoted).map_err(at_line)?,
                 ("build", "release") => {
                     cfg.release = match unquoted {
-                        "true" => true,
-                        "false" => false,
+                        "true" => Some(true),
+                        "false" => Some(false),
                         _ => {
                             return Err(format!(
                                 "rt.toml:{}: booleano inválido '{}'",
@@ -313,7 +314,7 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
         "src/lib.rt"
     };
     let toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\nport = 8080\nrelease = false\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
         name.replace('\\', "\\\\").replace('"', "\\\""),
         template,
         entry

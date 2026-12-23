@@ -18,6 +18,16 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
   };
 "#;
 
+/// El navegador solo compila mientras descarga si el servidor dice que es `application/wasm`.
+const DOWNLOAD: &str = r#"async function download(src, imports) {
+  const r = await fetch(src);
+  if (!r.ok) throw new Error(`rt+: no se pudo descargar ${r.url || src} (${r.status})`);
+  return /^application\/wasm$/i.test(r.headers.get("Content-Type") ?? "")
+    ? WebAssembly.instantiateStreaming(r, imports)
+    : WebAssembly.instantiate(await r.arrayBuffer(), imports);
+}
+"#;
+
 /// Avisos de ejecución. Los códigos negativos están en `wasm_binary`; `0` es el índice de `wasm-gc`.
 const TRAP_BRIDGE: &str = r#"    __rt_trap(msgPtr, line, at) {
       if (msgPtr === -4) { noted = [line, at]; return; }
@@ -944,13 +954,14 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("  return { rt, ...(env.extraImports ?? {}) };\n}\n");
     }
 
+    out.push_str(DOWNLOAD);
     let loader = if options.release {
         r#"export async function loadRtModule(src, options = {}) {
   let instance = null@SAFE@;
   @GC@const imports = createRtImports(() => @LIVE@, options@GCARG@);
   const res = (src instanceof Uint8Array || src instanceof ArrayBuffer)
     ? await WebAssembly.instantiate(src, imports)
-    : await WebAssembly.instantiateStreaming(fetch(src), imports);
+    : await download(src, imports);
   instance = res.instance;
   @GUARD@@TASKS@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
 }
@@ -965,11 +976,8 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
   } else if (typeof process !== "undefined" && process.versions?.node) {
     const fs = await import("node:fs/promises");
     res = await WebAssembly.instantiate(await fs.readFile(src), imports);
-  } else if (typeof WebAssembly.instantiateStreaming === "function") {
-    try { res = await WebAssembly.instantiateStreaming(fetch(src), imports); }
-    catch { res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports); }
   } else {
-    res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports);
+    res = await download(src, imports);
   }
   instance = res.instance;
   @GUARD@@TASKS@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };

@@ -192,6 +192,7 @@ fn compile_loaded(
                 Some(codegen::sourcemap::generate_v3(
                     wasm_filename,
                     &sources,
+                    &tmod.files,
                     &entries,
                 ))
             } else {

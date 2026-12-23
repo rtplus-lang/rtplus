@@ -2281,6 +2281,73 @@ console.log("ok");
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Lo que `build` deja en la carpeta de salida no revela el código, salvo con `--debug`.
+#[test]
+fn e2e_build_publishes_no_debug_data() {
+    let dir = temp_dir("publicar");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let toml = "[build]\nentry = \"src/app.rt\"\nout_dir = \"dist\"\n";
+    fs::write(dir.join("rt.toml"), toml).unwrap();
+    fs::write(
+        dir.join("src/app.rt"),
+        "module app\nimport rt.console_log(m: str)\nfn total_secreto(n: int) -> int {\n    if n < 2 { n } else { total_secreto(n - 1) + total_secreto(n - 2) }\n}\nexport fn init() { console_log(\"${total_secreto(9)}\") }\n",
+    )
+    .unwrap();
+    let build = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("build").args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    // Todo el contenido de una carpeta, como texto.
+    let all = |folder: &str| -> String {
+        let files = fs::read_dir(dir.join(folder)).unwrap();
+        files.map(|f| String::from_utf8_lossy(&fs::read(f.unwrap().path()).unwrap()).into_owned()).collect()
+    };
+    let here = dir.to_string_lossy().into_owned();
+
+    assert!(build(&["--js", "--debug", "--source-map"]).0);
+    let debug = all("dist");
+    assert!(debug.contains("total_secreto") && debug.contains("sourceMappingURL") && debug.contains("sourcesContent"));
+    assert!(!debug.contains(&here), "el mapa no lleva la ruta del equipo");
+
+    // El mapa que dejó la compilación anterior también se va.
+    assert_eq!(build(&["--js", "--source-map"]), (true, String::new()));
+    let public = all("dist");
+    for secret in ["total_secreto", "sourceMappingURL", "sourcesContent", &here] {
+        assert!(!public.contains(secret), "{secret}");
+    }
+    let map = fs::read_to_string(dir.join("dist-privado/app.wasm.map")).unwrap();
+    assert!(map.contains("total_secreto") && !map.contains(&here));
+
+    fs::write(dir.join("rt.toml"), format!("{toml}release = false\n")).unwrap();
+    let (ok, warning) = build(&["--js"]);
+    assert!(ok && warning.contains("release = false"), "{warning}");
+    assert!(!all("dist").contains("total_secreto"));
+    assert!(!build(&["--debug", "--release"]).0);
+
+    // Sin el tipo `application/wasm` también carga, y un archivo que falta dice cuál es.
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import {{ pathToFileURL }} from "node:url";
+const {{ loadRtModule }} = await import(pathToFileURL({mjs:?}).href);
+const bytes = fs.readFileSync({wasm:?});
+const out = [];
+for (const type of ["application/wasm", "application/octet-stream", null]) {{
+  globalThis.fetch = async () => new Response(bytes, {{ headers: type ? {{ "Content-Type": type }} : {{}} }});
+  const m = await loadRtModule("app.wasm", {{ console: {{ log: (t) => out.push(t) }} }});
+  m.exports.init();
+}}
+globalThis.fetch = async () => new Response("", {{ status: 404 }});
+await loadRtModule("app.wasm").catch((e) => out.push(e.message));
+console.log(out.join("|"));
+"#,
+        mjs = dir.join("dist/app.mjs"),
+        wasm = dir.join("dist/app.wasm"),
+    );
+    assert_eq!(run_node(&script), "34|34|34|rt+: no se pudo descargar app.wasm (404)");
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn e2e_build_writes_the_start_script() {
     let dir = temp_dir("start_script");
@@ -2288,7 +2355,7 @@ fn e2e_build_writes_the_start_script() {
         fs::write(dir.join(name), format!("module m\nimport rt.console_log(m: str)\n{}", body)).unwrap()
     };
     let build = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("build").args(args).current_dir(&dir).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["build", "--debug"]).args(args).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).into_owned()
     };

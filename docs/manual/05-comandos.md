@@ -16,7 +16,6 @@ template = "app"
 entry = "src/main.rt"
 out_dir = "dist"
 port = 8080
-release = false
 
 [security]
 csp = "strict"
@@ -111,21 +110,34 @@ Si tienes varios servidores, escribe uno por línea. Gana la ruta más larga:
 Genera los archivos para publicar.
 
 ```bash
-rtplus build tareas/app.rt --out-dir tareas/dist --js --release
+rtplus build tareas/app.rt --out-dir tareas/dist --js
 ```
 
 | Opción | Efecto |
 |---|---|
 | `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web** |
 | `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
-| `--release` | Archivos más pequeños, sin datos de depuración |
+| `--debug` | Añade los nombres de tus funciones y variables, para depurar. **No publiques el resultado** |
+| `--release` | Sin datos de depuración. Es lo normal: solo hace falta con `--target wasm-gc` |
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
-| `--source-map` | Mapa para depurar en el navegador |
+| `--source-map` | Mapa con tu código fuente, para depurar. Mira [Qué se publica](#qué-se-publica) |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
 | `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
 | `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
 
-`--release` conserva las comprobaciones de `assert`, de los índices de listas y de los enteros. Consulta [Diferencias con `--release`](06-problemas-y-limites.md#diferencias-con---release).
+Las comprobaciones de `assert`, de los índices de listas y de los enteros siguen activas en los archivos que publicas. Consulta [Diferencias con `--debug`](06-problemas-y-limites.md#diferencias-con---debug).
+
+### Qué se publica
+
+`build` deja en la carpeta de salida solo lo que necesita el navegador, sin nombres de funciones ni código fuente.
+
+- El mapa de `--source-map` contiene todo tu código. Va a una carpeta aparte, `dist-privado` si la salida es `dist`. No la subas al servidor ni a un sitio público.
+- `rtplus dev` y `build --debug` escriben en `dist` archivos con datos de depuración. Ejecuta `rtplus build --js` antes de publicar: los sustituye y borra el mapa.
+- `release = false` en `rt.toml` ya no cambia nada. Puedes borrar esa línea.
+
+Cualquiera puede descargar el `.wasm` y leer sus textos y direcciones. No escribas claves ni contraseñas en el programa, y comprueba los permisos en tu servidor.
+
+Configura tu servidor para enviar los `.wasm` con el tipo `application/wasm`. Con otro tipo la página también carga, pero el navegador no puede compilar el programa mientras lo descarga.
 
 ### Cargar el programa en la página
 

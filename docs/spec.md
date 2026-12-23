@@ -58,7 +58,7 @@
 - **Command Buffer DOM**: `cmd_begin()`, `cmd_set_text(h, s)`, `cmd_set_int(h, v)`, `cmd_set_html(h, s)`, `cmd_add_class(h, c)`, `cmd_remove_class(h, c)`, `cmd_set_attr(h, k, v)`, `cmd_clear(h)`, `cmd_create_append_text(p, tag, text, cls)`, `cmd_flush()`.
 - **Depuración y Optimización**:
   - `assert(cond, "msg")` y `panic("msg")` con archivo, línea y columna (`rt.__rt_trap`), también con `--release`.
-  - Sección Custom `"name"` en modo debug; `--release` la omite y aplica tree-shaking estricto en `.mjs`.
+  - Sección Custom `"name"` en modo debug (`--debug`); la versión para publicar la omite y aplica tree-shaking estricto en `.mjs`.
   - `--source-map` genera Source Map v3 (`<modulo>.wasm.map`).
   - `--target wasm-gc` (experimental) emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
 
