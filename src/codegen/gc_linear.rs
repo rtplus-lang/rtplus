@@ -10,7 +10,7 @@
 //! Bloque: `[u32 tamaño, cabecera incluida][u32 estado][datos...]`, en múltiplos de 8.
 //! Un tramo libre de 16 bytes o más guarda en `+8` el siguiente de su lista.
 
-use crate::codegen::leb128::*;
+use crate::codegen::asm::Asm;
 use crate::codegen::wasm_binary::OOM_MSG;
 
 /// Desde este tamaño, un tramo libre va a la lista de los grandes.
@@ -40,6 +40,8 @@ pub struct GcLayout {
     pub max: u32,
     /// Import `__rt_trap`, para avisar de que se llegó al tope.
     pub trap: Option<u32>,
+    /// Permite `memory.fill`.
+    pub bulk_memory: bool,
 }
 
 impl GcLayout {
@@ -82,112 +84,24 @@ impl GcLayout {
     }
 }
 
-#[derive(Default)]
-struct Asm(Vec<u8>);
-
 impl Asm {
-    fn new(locals: u32) -> Self {
-        let mut a = Self::default();
-        write_u32(&mut a.0, 1);
-        write_u32(&mut a.0, locals);
-        a.0.push(0x7F);
-        a
-    }
-    fn op(&mut self, code: u8) -> &mut Self {
-        self.0.push(code);
-        self
-    }
-    fn idx(&mut self, code: u8, i: u32) -> &mut Self {
-        self.0.push(code);
-        write_u32(&mut self.0, i);
-        self
-    }
-    fn get(&mut self, l: u32) -> &mut Self {
-        self.idx(0x20, l)
-    }
-    fn set(&mut self, l: u32) -> &mut Self {
-        self.idx(0x21, l)
-    }
-    fn tee(&mut self, l: u32) -> &mut Self {
-        self.idx(0x22, l)
-    }
-    fn gget(&mut self, g: u32) -> &mut Self {
-        self.idx(0x23, g)
-    }
-    fn gset(&mut self, g: u32) -> &mut Self {
-        self.idx(0x24, g)
-    }
-    fn call(&mut self, f: u32) -> &mut Self {
-        self.idx(0x10, f)
-    }
-    fn num(&mut self, v: i32) -> &mut Self {
-        self.0.push(0x41);
-        write_i32(&mut self.0, v);
-        self
-    }
-    fn mem(&mut self, code: u8, offset: u32) -> &mut Self {
-        self.0.push(code);
-        write_u32(&mut self.0, 0); // sin exigir alineación
-        write_u32(&mut self.0, offset);
-        self
-    }
-    fn load(&mut self, offset: u32) -> &mut Self {
-        self.mem(0x28, offset)
-    }
-    fn store(&mut self, offset: u32) -> &mut Self {
-        self.mem(0x36, offset)
-    }
-    fn add(&mut self) -> &mut Self {
-        self.op(0x6A)
-    }
-    fn sub(&mut self) -> &mut Self {
-        self.op(0x6B)
-    }
-    fn block(&mut self) -> &mut Self {
-        self.op(0x02).op(0x40)
-    }
-    fn loop_(&mut self) -> &mut Self {
-        self.op(0x03).op(0x40)
-    }
-    fn if_(&mut self) -> &mut Self {
-        self.op(0x04).op(0x40)
-    }
-    fn else_(&mut self) -> &mut Self {
-        self.op(0x05)
-    }
-    fn end(&mut self) -> &mut Self {
-        self.op(0x0B)
-    }
-    fn br(&mut self, d: u32) -> &mut Self {
-        self.idx(0x0C, d)
-    }
-    fn br_if(&mut self, d: u32) -> &mut Self {
-        self.idx(0x0D, d)
-    }
-    /// Comparaciones sin signo: las direcciones pasan de 2 GB.
-    fn lt(&mut self) -> &mut Self {
-        self.op(0x49)
-    }
-    fn gt(&mut self) -> &mut Self {
-        self.op(0x4B)
-    }
-    fn ge(&mut self) -> &mut Self {
-        self.op(0x4F)
-    }
-    fn eqz(&mut self) -> &mut Self {
-        self.op(0x45)
-    }
-
     /// Pone a cero desde `from`, que puede avanzar, hasta `to`. En los bloques pequeños, que son
     /// casi todos, el bucle tarda menos que `memory.fill`.
-    fn zero(&mut self, from: u32, to: u32) -> &mut Self {
-        self.get(to).get(from).sub().num(FILL_FROM).gt().if_();
-        self.get(from).num(0).get(to).get(from).sub().op(0xFC).op(0x0B).op(0x00);
-        self.else_().block().loop_();
+    fn zero(&mut self, from: u32, to: u32, bulk_memory: bool) -> &mut Self {
+        if bulk_memory {
+            self.get(to).get(from).sub().num(FILL_FROM).gt().if_();
+            self.get(from).num(0).get(to).get(from).sub().op(0xFC).op(0x0B).op(0x00);
+            self.else_();
+        }
+        self.block().loop_();
         self.get(from).get(to).ge().br_if(1);
         self.get(from).op(0x42).op(0x00).mem(0x37, 0);
         self.get(from).num(8).add().set(from).br(0);
-        self.end().end().end()
+        self.end().end();
+        if bulk_memory {
+            self.end();
+        }
+        self
     }
 
     /// Detiene el programa por falta de memoria. La próxima limpieza será obligatoria.
@@ -280,7 +194,7 @@ pub fn body_alloc(g: GcLayout, fn_ensure: u32) -> Vec<u8> {
     // size pasa a ser el final del bloque; q recorre los datos
     a.get(p).get(size).add().set(size);
     a.get(p).num(8).add().tee(p).set(q);
-    a.zero(q, size);
+    a.zero(q, size, g.bulk_memory);
     a.get(p).end();
     a.0
 }
@@ -304,7 +218,7 @@ pub fn body_begin(g: GcLayout, fn_ensure: u32, fn_mark: u32, roots: &[u32], stat
     a.get(q).gget(g.top).num(g.start).sub().num(6).op(0x76).add();
     a.num(15).add().num(-8).op(0x71).tee(i).gset(g.stack());
     a.get(i).call(fn_ensure);
-    a.zero(q, i);
+    a.zero(q, i, g.bulk_memory);
     // Un bit por bloque usado; n los cuenta para saber cuánta pila hace falta.
     a.num(g.start).set(q);
     a.block().loop_();

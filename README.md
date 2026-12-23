@@ -202,7 +202,11 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `--no-dce`: desactiva *inlining* y Dead Code Elimination
 - `--no-tail-calls`: no emite llamadas de cola (ver abajo)
 - `--source-map`: genera Source Map v3 multi-archivo (`<modulo>.wasm.map`). Contiene el código fuente: sin `--debug` se escribe en `<salida>-privado/`
-- `--target wasm|wasm-gc`: selecciona el backend: `wasm` (por defecto) o `wasm-gc` (experimental)
+- `--target wasm|wasm-gc`: selecciona el backend: `wasm` (por defecto) o `wasm-gc` (experimental). `--wasm-gc` equivale a `--target wasm-gc`
+- `--simd`: compara y busca textos con SIMD de 128 bits
+- `--no-bulk-memory`: no usa `memory.copy` ni `memory.fill`
+
+Las tres últimas sirven también en `dev`, `test`, `emit-wat`, `stats` y `prerender`, y en `[build]` de `rt.toml` (`wasm_gc`, `simd`, `bulk_memory`). [Navegadores que pide cada una](docs/manual/10-webassembly.md#elegir-las-instrucciones).
 
 ### Opciones de `prerender`
 - `--entry <fn>`: función exportada a ejecutar (por defecto `init`)

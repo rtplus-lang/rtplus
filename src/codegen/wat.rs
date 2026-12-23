@@ -378,14 +378,7 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
         0x28..=0x3E => {
             let (name, natural) = MEMORY_OPS[usize::from(op - 0x28)];
             let (align, offset) = (r.u32(), r.u32());
-            let mut text = name.to_string();
-            if offset != 0 {
-                let _ = write!(text, " offset={}", offset);
-            }
-            if align != natural {
-                let _ = write!(text, " align={}", 1u32 << align);
-            }
-            text
+            memory_op(name, natural, align, offset)
         }
         0x3F => {
             r.byte();
@@ -417,6 +410,20 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
             }
             _ => return None,
         },
+        0xFD => match r.u32() {
+            op @ (0x00 | 0x0B) => {
+                let (align, offset) = (r.u32(), r.u32());
+                let name = if op == 0 { "v128.load" } else { "v128.store" };
+                memory_op(name, 4, align, offset)
+            }
+            0x0F => "i8x16.splat".to_string(),
+            0x23 => "i8x16.eq".to_string(),
+            0x24 => "i8x16.ne".to_string(),
+            0x4E => "v128.and".to_string(),
+            0x53 => "v128.any_true".to_string(),
+            0x64 => "i8x16.bitmask".to_string(),
+            _ => return None,
+        },
         0xD0 => format!("ref.null {}", r.heap_type()),
         0xD1 => "ref.is_null".to_string(),
         0xD3 => "ref.eq".to_string(),
@@ -442,6 +449,17 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
         },
         _ => return None,
     })
+}
+
+fn memory_op(name: &str, natural: u32, align: u32, offset: u32) -> String {
+    let mut text = name.to_string();
+    if offset != 0 {
+        let _ = write!(text, " offset={}", offset);
+    }
+    if align != natural {
+        let _ = write!(text, " align={}", 1u32 << align);
+    }
+    text
 }
 
 fn float(v: f64, finite: String) -> String {
@@ -544,6 +562,7 @@ impl<'a> Reader<'a> {
                     0x7E => "i64",
                     0x7D => "f32",
                     0x7C => "f64",
+                    0x7B => "v128",
                     0x70 => "funcref",
                     0x6E => "anyref",
                     0x6D => "eqref",
