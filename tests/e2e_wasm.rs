@@ -5808,6 +5808,58 @@ fn e2e_too_many_variables_is_a_compile_error() {
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
 
+/// Las cantidades grandes salen con todos sus céntimos, y las normales igual que siempre.
+#[test]
+fn e2e_format_money_is_exact_for_any_i64() {
+    let src = "module m\nimport \"std/format\"\nimport rt.dom_set_text(id: str, t: str)\nexport fn f(n: i64, c: str, l: str) { dom_set_text(l, format_money(n, c, l)) }\n";
+    for release in [false, true] {
+        let out = rtplus::compile_source_with_options("m.rt", src, &CompileOptions { release, ..CompileOptions::default() }).unwrap();
+        let dir = temp_dir("dinero");
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+const {{ loadRtModule }} = await import({mjs:?});
+let visto;
+const document = {{ getElementById: () => ({{ set textContent(t) {{ visto = t; }} }}) }};
+const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document }});
+const texto = (t) => {{ const p = e.__rt_alloc_str(t.length); new Uint8Array(e.memory.buffer, p + 4).set(new TextEncoder().encode(t)); return p; }};
+const da = (n, c, l) => {{ e.f(n, texto(c), texto(l)); return visto; }};
+const casos = [
+  [9007199254740993n, "MXN", "es-MX", "$90,071,992,547,409.93"],
+  [-9007199254740993n, "MXN", "es-MX", "-$90,071,992,547,409.93"],
+  [2n ** 63n - 1n, "MXN", "es-MX", "$92,233,720,368,547,758.07"],
+  [-(2n ** 63n), "MXN", "es-MX", "-$92,233,720,368,547,758.08"],
+  [2n ** 63n - 1n, "JPY", "en-US", "¥9,223,372,036,854,775,807"],
+  [-(2n ** 63n), "JPY", "en-US", "-¥9,223,372,036,854,775,808"],
+  [2n ** 63n - 1n, "KWD", "en-US", "KWD\u00a09,223,372,036,854,775.807"],
+  [-(2n ** 63n), "KWD", "en-US", "-KWD\u00a09,223,372,036,854,775.808"],
+  [1000000000000001n, "KWD", "en-US", "KWD\u00a01,000,000,000,000.001"],
+  [1000000000000007n, "EUR", "de-DE", "10.000.000.000.000,07\u00a0€"],
+];
+for (const [n, c, l, t] of casos) assert.equal(da(n, c, l), t);
+assert.match(da(2n ** 63n - 1n, "EGP", "ar-EG"), /٩٢٬٢٣٣٬٧٢٠٬٣٦٨٬٥٤٧٬٧٥٨٫٠٧/);
+// `format` recibe el texto exacto en Node.js: los dos caminos dan lo mismo a cada lado del límite.
+for (const l of ["es-MX", "en-US", "de-DE", "ar-EG", "hi-IN", "ja-JP"]) for (const [c, d] of [["MXN", 2], ["JPY", 0], ["KWD", 3]]) {{
+  const f = new Intl.NumberFormat(l, {{ style: "currency", currency: c }});
+  for (const n of [0n, 1n, -1n, 99n, -100n, 125050n, 999999999999999n, -999999999999999n, 10n ** 15n, -(10n ** 15n), 2n ** 53n + 1n, 10n ** 18n, 123456789012345678n]) {{
+    const s = String(n < 0n ? -n : n).padStart(d + 1, "0"), exacto = (n < 0n ? "-" : "") + s.slice(0, s.length - d) + (d ? "." + s.slice(-d) : "");
+    assert.equal(da(n, c, l), f.format(exacto));
+    if (n < 10n ** 15n && n > -(10n ** 15n)) assert.equal(da(n, c, l), f.format(Number(n) / 10 ** d));
+  }}
+}}
+console.log("OK");
+"#,
+            mjs = dir.join("m.mjs").to_string_lossy(),
+            wasm = dir.join("m.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "release={}", release);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 /// Web Worker sobre los hilos de Node.js: carga el mismo `.mjs` que cargaría el navegador.
 const NODE_WORKER: &str = r#"
 const { Worker: Hilo } = await import("node:worker_threads");

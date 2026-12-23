@@ -928,6 +928,9 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         ("fmt_decimal", "fmt_decimal(s, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(readStr(mem(), s))); }"),
         ("fmt_number", "fmt_number(x, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(x)); }"),
         ("fmt_money", "fmt_money(x, c, l) { const f = fmt(\"NumberFormat\", readStr(mem(), l), { style: \"currency\", currency: readStr(mem(), c) }); return writeStr(getInstance(), f.format(x / 10 ** f.resolvedOptions().maximumFractionDigits)); }"),
+        // La parte entera y los céntimos por separado: juntos no caben en un número de JavaScript,
+        // y dar el texto a `format` solo es exacto en navegadores recientes.
+        ("fmt_money_big", "fmt_money_big(n, c, l) { const m = mem(), loc = readStr(m, l), f = fmt(\"NumberFormat\", loc, { style: \"currency\", currency: readStr(m, c) }), d = f.resolvedOptions().maximumFractionDigits, v = BigInt(readStr(m, n)), u = BigInt(10 ** d), r = Number(v % u); return writeStr(getInstance(), f.formatToParts(v / u).map((p) => p.type === \"fraction\" ? fmt(\"NumberFormat\", loc, { minimumIntegerDigits: d, useGrouping: false }).format(Math.abs(r)) : p.value).join(\"\")); }"),
         ("fmt_date", "fmt_date(ms, d, t, l, z) { const m = mem(), o = { dateStyle: readStr(m, d), timeStyle: readStr(m, t) || undefined, timeZone: readStr(m, z) || undefined }; return writeStr(getInstance(), Number.isNaN(ms) ? \"\" : fmt(\"DateTimeFormat\", readStr(m, l), o).format(ms)); }"),
         ("page_title", "page_title(t) { if (doc) doc.title = readStr(mem(), t); }"),
         ("page_warn", "page_warn(on) { const w = env.window ?? globalThis.window; if (w) w.onbeforeunload = on ? (ev) => { ev.preventDefault(); return \"\"; } : null; }"),
