@@ -668,7 +668,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
 
     tmod.files = display_names(&sources);
     tmod.place_messages();
-    opt::optimize_module(&mut tmod, true);
+    opt::optimize_module(&mut tmod, true, compile_opts.target == Target::Wasm);
     let mut wasm = match compile_opts.target {
         Target::Wasm => crate::emit_wasm(&tmod, &compile_opts, &mut diags),
         Target::WasmGc => WasmOutput { bytes: wasm_gc::emit(&tmod, &compile_opts), ..WasmOutput::default() },

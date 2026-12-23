@@ -58,7 +58,7 @@ Con `simd`, el programa compara y busca textos de 16 en 16 bytes. Lo aprovechan 
 | Buscar en un texto de 100 000 bytes | 0,124 ms | 0,007 ms |
 | Filtrar 10 000 filas de unos 70 bytes con `str_contains` | 0,65 ms | 0,13 ms |
 
-El `.wasm` crece como mucho 464 bytes en los ejemplos.
+El `.wasm` crece como mucho 456 bytes en los ejemplos.
 
 ### Cuándo quitar la memoria en bloque
 

@@ -63,6 +63,7 @@ archivo.rt (y sus imports)
 | `src/codegen/wasm_gc.rs` | Backend experimental `--target wasm-gc` (congelado, ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
 | `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
+| `src/codegen/shrink.rs` | Reduce el código ya generado en `--release`: código que no se ejecuta, locales compartidas y funciones idénticas |
 | `src/codegen/stops.rs` | Motivos por los que se detiene un programa, números de las comprobaciones en `--release`, archivo `.errores.txt` y `rtplus error` |
 | `src/codegen/dts.rs` | Generador TypeScript `.d.mts` (`--dts`) para integración en Astro/React/Angular/Vite |
 | `src/codegen/js_bridge.rs` | Generador ES Module `.mjs` con tree-shaking estricto por imports, DOM handles, `dom_flush`, `http_get`, `__rt_trap`, tabla de llamadas (`call_table`), filas visibles, tareas en Workers y modo `--release`. También `<modulo>.start.js` (`start_function`, `start_script`), que carga la página y llama a `init` o `main` |
@@ -84,7 +85,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (99 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (100 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
 
 ---
@@ -171,7 +172,7 @@ archivo.rt (y sus imports)
 22. **Eventos de `std/ui`**: van en `VNode.events` y en el DOM en `__rtEv`, que el recolector también marca. Quitar o mover un nodo se hace dentro de `still` (`js_bridge.rs`) porque el navegador dispara `blur` en ese momento, a mitad de un dibujo.
 23. **`rtplus test`** carga el puente generado y sustituye lo de `TEST_RUNNER` (`project.rs`). Un import `rt` nuevo que sea asíncrono necesita ahí su versión simulada; el resto funciona solo.
 24. **Imports `rt` que llaman a un callback o devuelven `str`**: hay que añadirlos a las dos listas de `analyze`, en `runtime_wasm.rs` y en `wasm_gc.rs`.
-25. **Imports `rt` opcionales**: si un módulo de `std` declara un import que casi nadie usa, añádelo a `is_optional_import` (`opt.rs`) o llegará a todos los programas que importen ese módulo.
+25. **Imports `rt` sin usar**: en `wasm`, `opt.rs` quita todos los que el programa no usa. Si uno activaba algo más que su llamada, como el recolector o los avisos de error, guárdalo en `UnusedBridge`. En `wasm-gc` solo quita los de `is_optional_import`.
 26. **Foco**: lo que mueva el foco (`dom_focus`, `showModal`) va en `env.queueMicrotask ?? queueMicrotask`, para que ocurra tras el dibujo y `rtplus test` pueda ejecutarlo.
 27. **`effect` de `std/app`** solo ve el modelo nuevo: no puede saber si `sending` ya era `true`. Por eso `form_view` corta el segundo envío.
 28. **Archivos**: `FILES_BRIDGE` guarda los `File` en `files` y solo entra si el programa usa un import `file_*` que lo necesite. `evValue` los convierte en texto.
@@ -195,6 +196,7 @@ archivo.rt (y sus imports)
 46. **Política de seguridad**: `BASE_POLICY` (`security.rs`) y la cabecera del capítulo 11 del manual deben decir lo mismo: la gente la copia en su servidor. El puente no puede usar `eval`, scripts en línea ni el atributo `style`; `ui_var` funciona porque escribe con `setProperty`.
 47. **Importes grandes**: `format_money` no pasa por un decimal desde 10^15 (`fmt_money_big`). No conviertas un `i64` a `float` para mostrarlo: pierde céntimos.
 48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
+49. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
 
 ---
 
@@ -204,7 +206,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 99 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 100 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

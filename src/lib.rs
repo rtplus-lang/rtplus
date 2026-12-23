@@ -195,7 +195,7 @@ fn compile_loaded(
     }
 
     tmod.files = span::display_names(&sources);
-    let opt_stats = opt::optimize_module(&mut tmod, options.dce);
+    let opt_stats = opt::optimize_module(&mut tmod, options.dce, options.target == Target::Wasm);
     let needs = RuntimeNeeds::analyze(&tmod);
     // La versión para publicar no lleva los textos de `assert` y `panic`.
     if !options.release {
@@ -235,7 +235,7 @@ fn compile_loaded(
     }
     let wasm_bytes = wasm.bytes;
 
-    let wat_text = codegen::wat::emit(&wasm_bytes, &tmod);
+    let wat_text = codegen::wat::emit(&wasm_bytes, &tmod, wasm.kept.as_deref());
     let stats = CompileStats {
         opt: opt_stats,
         needs,

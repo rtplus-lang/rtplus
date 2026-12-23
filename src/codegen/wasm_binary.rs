@@ -11,6 +11,7 @@ use crate::codegen::runtime_wasm::{
     body_str_starts_with, body_str_to_int, body_str_trim, checked_arith, checked_cast, checked_div, GcFuncs,
     RuntimeLayout, RuntimeNeeds,
 };
+use crate::codegen::shrink;
 use crate::codegen::sourcemap::SourceMapEntry;
 use crate::codegen::stops::{self, Reason, Sites};
 use crate::codegen::text_ops::{body_list_remove, body_memcpy, Features};
@@ -124,6 +125,9 @@ pub struct WasmOutput {
     pub too_many_locals: Vec<(usize, usize)>,
     /// Comprobaciones numeradas, en la versión para publicar.
     pub sites: Sites,
+    /// Qué función es cada una del `.wasm`, si `shrink` las cambió: su posición en
+    /// `TypedModule.funcs` o, detrás de esas, la de una función auxiliar.
+    pub kept: Option<Vec<usize>>,
 }
 
 pub fn emit(module: &TypedModule) -> Vec<u8> {
@@ -593,6 +597,79 @@ pub fn emit_with_options(
         );
     }
 
+    // Los cuerpos se generan antes de escribir nada: `shrink` puede cambiar qué funciones hay.
+    let orig_imp_count = module.imports.len() as u32;
+    let mut sites = Sites::default();
+    let mut bodies: Vec<(u32, Vec<u8>)> = Vec::new();
+    // Por función, los lugares del mapa de código y los de sus llamadas.
+    let mut marks = Vec::new();
+    let mut too_many_locals = Vec::new();
+    let std_files: Vec<bool> = module.files.iter().map(|f| f.starts_with("std/")).collect();
+    for (i, (f, &ty)) in module.funcs.iter().zip(&func_type_indices).enumerate() {
+        let (mut entries, mut places) = (Vec::new(), Vec::new());
+        let (body, locals) = emit_func_body(
+            f,
+            orig_imp_count,
+            import_shift,
+            &layout,
+            &indirect_sig_map,
+            options,
+            &module.message_ptrs,
+            &mut sites,
+            &std_files,
+            &mut entries,
+            &mut places,
+        );
+        if locals > MAX_LOCALS {
+            too_many_locals.push((i, locals));
+        }
+        bodies.push((ty, body));
+        marks.push((entries, places));
+    }
+    for (body, &ty) in runtime_bodies.into_iter().zip(&func_type_indices[module.funcs.len()..]) {
+        bodies.push((ty, body));
+        marks.push((Vec::new(), Vec::new()));
+    }
+    let mut extra_exports: Vec<(&str, u32)> = Vec::new();
+    for (name, idx) in [
+        ("__rt_invoke_void", layout.fn_invoke_void),
+        ("__rt_invoke_i32", layout.fn_invoke_i32),
+        ("__rt_invoke_str", layout.fn_invoke_str),
+        ("__rt_alloc_str", layout.fn_alloc_str),
+        ("__rt_gc_due", layout.gc.map(|gc| gc.due)),
+        ("__rt_gc_begin", layout.gc.map(|gc| gc.begin)),
+        ("__rt_gc_mark", layout.gc.map(|gc| gc.mark)),
+        ("__rt_gc_end", layout.gc.map(|gc| gc.end)),
+    ] {
+        extra_exports.extend(idx.map(|i| (name, i)));
+    }
+    let mut kept = None;
+    let mut final_index = None;
+    if options.release && options.dce {
+        let exported = module.exports.iter().filter_map(|e| match e.kind {
+            ExportKind::Func(idx) => Some(idx),
+            ExportKind::Global(_) => None,
+        });
+        let roots: Vec<u32> = exported
+            .chain(module.fn_table.iter().copied())
+            .map(|idx| remap_func_idx(idx, orig_imp_count, import_shift))
+            .chain(extra_exports.iter().map(|(_, idx)| *idx))
+            .collect();
+        let small = shrink::shrink(&type_table, &bodies, total_imports, &roots);
+        debug_assert!(small.is_some(), "shrink.rs no conoce una instrucción de este programa");
+        if let Some(small) = small {
+            let mark = |(was, moved): &(usize, Vec<(u32, u32)>)| {
+                let (entries, places) = std::mem::take(&mut marks[*was]);
+                (moved_places(entries, moved, |e| &mut e.wasm_offset), moved_places(places, moved, |p| &mut p.0))
+            };
+            marks = small.moved.iter().map(mark).collect();
+            kept = Some(small.moved.iter().map(|(was, _)| *was).collect());
+            bodies = small.funcs;
+            final_index = Some(small.index);
+        }
+    }
+    let final_idx = |idx: u32| final_index.as_ref().map_or(idx, |m| m[&idx]);
+
     // 1. Type Section
     if !type_table.is_empty() {
         let mut sec = Vec::new();
@@ -627,11 +704,11 @@ pub fn emit_with_options(
     }
 
     // 3. Function Section
-    if !func_type_indices.is_empty() {
+    if !bodies.is_empty() {
         let mut sec = Vec::new();
-        write_u32(&mut sec, func_type_indices.len() as u32);
-        for &tidx in &func_type_indices {
-            write_u32(&mut sec, tidx);
+        write_u32(&mut sec, bodies.len() as u32);
+        for (tidx, _) in &bodies {
+            write_u32(&mut sec, *tidx);
         }
         write_section(&mut out, 3, &sec);
     }
@@ -728,26 +805,6 @@ pub fn emit_with_options(
 
     // 7. Export Section
     {
-        let mut extra_exports: Vec<(&str, u32)> = Vec::new();
-        if let Some(idx) = layout.fn_invoke_void {
-            extra_exports.push(("__rt_invoke_void", idx));
-        }
-        if let Some(idx) = layout.fn_invoke_i32 {
-            extra_exports.push(("__rt_invoke_i32", idx));
-        }
-        if let Some(idx) = layout.fn_invoke_str {
-            extra_exports.push(("__rt_invoke_str", idx));
-        }
-        if let Some(idx) = layout.fn_alloc_str {
-            extra_exports.push(("__rt_alloc_str", idx));
-        }
-        if let Some(gc) = layout.gc {
-            extra_exports.push(("__rt_gc_due", gc.due));
-            extra_exports.push(("__rt_gc_begin", gc.begin));
-            extra_exports.push(("__rt_gc_mark", gc.mark));
-            extra_exports.push(("__rt_gc_end", gc.end));
-        }
-
         let mut sec = Vec::new();
         write_u32(
             &mut sec,
@@ -757,13 +814,12 @@ pub fn emit_with_options(
         sec.push(0x02);
         write_u32(&mut sec, 0);
 
-        let orig_imp_count = module.imports.len() as u32;
         for exp in &module.exports {
             write_name(&mut sec, &exp.alias);
             match exp.kind {
                 ExportKind::Func(idx) => {
                     sec.push(0x00);
-                    write_u32(&mut sec, remap_func_idx(idx, orig_imp_count, import_shift));
+                    write_u32(&mut sec, final_idx(remap_func_idx(idx, orig_imp_count, import_shift)));
                 }
                 ExportKind::Global(idx) => {
                     sec.push(0x03);
@@ -774,14 +830,13 @@ pub fn emit_with_options(
         for (name, idx) in extra_exports {
             write_name(&mut sec, name);
             sec.push(0x00);
-            write_u32(&mut sec, idx);
+            write_u32(&mut sec, final_idx(idx));
         }
         write_section(&mut out, 7, &sec);
     }
 
     // 9. Element Section (funcref)
     if !module.fn_table.is_empty() {
-        let orig_imp_count = module.imports.len() as u32;
         let mut sec = Vec::new();
         write_u32(&mut sec, 1); // 1 segmento activo
         sec.push(0x00); // table 0 active
@@ -790,60 +845,38 @@ pub fn emit_with_options(
         sec.push(0x0B);
         write_u32(&mut sec, module.fn_table.len() as u32);
         for &fidx in &module.fn_table {
-            write_u32(&mut sec, remap_func_idx(fidx, orig_imp_count, import_shift));
+            write_u32(&mut sec, final_idx(remap_func_idx(fidx, orig_imp_count, import_shift)));
         }
         write_section(&mut out, 9, &sec);
     }
 
     // 10. Code Section
     let mut sm_entries = Vec::new();
-    let mut sites = Sites::default();
     let mut calls = Vec::new();
-    let mut too_many_locals = Vec::new();
-    let std_files: Vec<bool> = module.files.iter().map(|f| f.starts_with("std/")).collect();
-    let total_code_funcs = module.funcs.len() + runtime_bodies.len();
-    if total_code_funcs > 0 {
+    if !bodies.is_empty() {
         let mut sec = Vec::new();
-        write_u32(&mut sec, total_code_funcs as u32);
-        let orig_imp_count = module.imports.len() as u32;
+        write_u32(&mut sec, bodies.len() as u32);
 
-        // Precalculamos el offset base aproximado de la Code Section para SourceMap
-        let code_sec_header_len = 1 + u32_leb_len(sec.len() as u32); // ajustado con offset relativo al inicio del módulo
-        let code_sec_start = out.len() + code_sec_header_len;
+        // El tamaño de la sección va delante de ella y ocupa más o menos bytes según cuál sea.
+        let size = |body: &Vec<u8>| u32_leb_len(body.len() as u32) + body.len();
+        let sec_len = sec.len() + bodies.iter().map(|(_, body)| size(body)).sum::<usize>();
+        let code_sec_start = out.len() + 1 + u32_leb_len(sec_len as u32);
 
-        for (i, f) in module.funcs.iter().enumerate() {
-            let mut local_entries = Vec::new();
-            let mut places = Vec::new();
-            let (body_bytes, locals) = emit_func_body(
-                f,
-                orig_imp_count,
-                import_shift,
-                &layout,
-                &indirect_sig_map,
-                options,
-                &module.message_ptrs,
-                &mut sites,
-                &std_files,
-                &mut local_entries,
-                &mut places,
-            );
-            if locals > MAX_LOCALS {
-                too_many_locals.push((i, locals));
-            }
-            let vec_len_bytes = u32_leb_len(body_bytes.len() as u32);
+        for (i, ((_, body), (entries, mut places))) in bodies.iter().zip(marks).enumerate() {
+            let vec_len_bytes = u32_leb_len(body.len() as u32);
             let body_start_in_wasm = code_sec_start + sec.len() + vec_len_bytes;
-            for mut e in local_entries {
+            for mut e in entries {
                 e.wasm_offset += body_start_in_wasm as u32;
                 sm_entries.push(e);
             }
-            for p in &mut places {
-                p.0 += body_start_in_wasm as u32;
+            let func = kept.as_ref().map_or(i, |k: &Vec<usize>| k[i]);
+            if func < module.funcs.len() {
+                for p in &mut places {
+                    p.0 += body_start_in_wasm as u32;
+                }
+                calls.push(FuncCalls { func, index: total_imports + i as u32, places });
             }
-            calls.push(FuncCalls { func: i, index: user_func_base + i as u32, places });
-            write_vec_bytes(&mut sec, &body_bytes);
-        }
-        for rb in &runtime_bodies {
-            write_vec_bytes(&mut sec, rb);
+            write_vec_bytes(&mut sec, body);
         }
         write_section(&mut out, 10, &sec);
     }
@@ -876,7 +909,18 @@ pub fn emit_with_options(
         }
     }
 
-    WasmOutput { bytes: out, source_map: sm_entries, calls, too_many_locals, sites }
+    WasmOutput { bytes: out, source_map: sm_entries, calls, too_many_locals, sites, kept }
+}
+
+/// Lugares del código fuente en un cuerpo que `shrink` cambió: `at` es su posición. Lo que quitó
+/// pasa a la instrucción siguiente.
+fn moved_places<T>(mut marks: Vec<T>, moved: &[(u32, u32)], at: impl Fn(&mut T) -> &mut u32) -> Vec<T> {
+    marks.retain_mut(|m| {
+        let at = at(m);
+        let next = moved.partition_point(|(was, _)| was < at);
+        moved.get(next).map(|(_, now)| *at = *now).is_some()
+    });
+    marks
 }
 
 fn emit_name_section(

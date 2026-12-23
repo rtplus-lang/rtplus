@@ -2299,6 +2299,84 @@ console.log("ok");
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Reducir el código para publicar no cambia lo que hace.
+#[test]
+fn e2e_release_shrinks_the_code() {
+    let src = r#"module reducir
+import "std/dom"
+
+enum Forma { Circulo(float), Rect(float, float), Nada }
+
+fn area(f: Forma) -> float {
+    match f { Forma::Circulo(r) => r * r * 3.0, Forma::Rect(a, b) => a * b, Forma::Nada => 0.0 }
+}
+export fn uno(n: int) -> int { let a = n * 7
+    let b = a - 3
+    if b > 20 { b * a } else { a - b * 2 } }
+export fn dos(n: int) -> int { let a = n > 20
+    if a and n < 90 { 5 } else if a { 6 } else { 7 } }
+export fn tres(x: int) -> int { let b = x > 20
+    if b and x < 90 { 5 } else if b { 6 } else { 7 } }
+export fn formas(n: int) -> float {
+    let mut total = 0.0
+    let mut i = 0
+    while i < n {
+        let f = if i % 3 == 0 { Forma::Circulo(2.0) } else if i % 3 == 1 { Forma::Rect(1.5, 4.0) } else { Forma::Nada }
+        total = total + area(f)
+        i = i + 1
+    }
+    total
+}
+export fn textos(n: int) -> str {
+    let mut out = ""
+    let mut i = 0
+    while i < n {
+        let mut j = 0
+        while j < i {
+            if (i + j) % 4 == 3 { out = "${out}${i}-${j};" }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    out
+}
+fn aplicar(xs: [int], f: fn(int) -> int) -> int {
+    let mut suma = 0
+    for x in xs { suma = suma + f(x) }
+    suma
+}
+export fn cierres(k: int) -> int { aplicar([1, 2, 3], |x: int| x * k) - aplicar([4, 5], |x: int| x + k) }
+"#;
+    let dir = temp_dir("reducir");
+    let calls = r#"
+const e = m.exports, out = [];
+for (const n of [-9, 0, 3, 4, 50]) out.push(e.uno(n), e.dos(n), e.tres(n), e.formas(n), m.readStr(e.textos(n % 12)), e.cierres(n));
+let error = "";
+try { e.uno(2000000000); } catch (err) { error = "se detuvo"; }
+console.log(JSON.stringify([...out, error]));
+"#;
+    let run = |release: bool| -> (String, usize) {
+        let options = CompileOptions { release, ..CompileOptions::default() };
+        let out = rtplus::compile_source_with_options("reducir.rt", src, &options).unwrap();
+        let name = format!("r{release}.mjs");
+        fs::write(dir.join(&name), &out.js_bridge).unwrap();
+        fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
+        let script = format!(
+            "import fs from 'node:fs'; import {{ loadRtModule }} from {:?};\nconst m = await loadRtModule(fs.readFileSync({:?}));{calls}",
+            dir.join(&name), dir.join("a.wasm")
+        );
+        // Los imports que `std/dom` declara y nadie usa no llegan al programa.
+        assert!(!out.wat_text.contains("dom_create"));
+        (run_node(&script), out.wat_text.matches("\n  (func").count())
+    };
+    let (debug, all) = run(false);
+    let (release, kept) = run(true);
+    assert!(debug.contains("se detuvo"), "{debug}");
+    assert_eq!(debug, release);
+    // `dos` y `tres` son iguales.
+    assert!(kept < all, "{kept} de {all}");
+}
+
 /// Lo que `build` deja en la carpeta de salida no revela el código, salvo con `--debug`.
 #[test]
 fn e2e_build_publishes_no_debug_data() {
@@ -3296,19 +3374,25 @@ fn check_with_options(tag: &str, src: &str, opts: &CompileOptions, env: &str, ch
         .unwrap_or_else(|e| panic!("compilar {} ({:?}): {}", tag, opts, e));
     fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
     fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+    // Publicado, el puente no carga rutas de archivo.
+    let wasm = dir.join("m.wasm");
+    let source = if opts.release {
+        format!("(await import(\"node:fs\")).readFileSync({:?})", wasm.to_string_lossy())
+    } else {
+        format!("{:?}", wasm.to_string_lossy())
+    };
     let script = format!(
         r#"
 import assert from "node:assert/strict";
 import {{ loadRtModule }} from {mjs:?};
 {env}
-const m = await loadRtModule({wasm:?}, env);
+const m = await loadRtModule({source}, env);
 const e = m.exports, str = (p) => m.readStr(p);
 {checks}
 console.log("OK");
 process.exit(0);
 "#,
         mjs = dir.join("m.mjs").to_string_lossy(),
-        wasm = dir.join("m.wasm").to_string_lossy(),
     );
     assert_eq!(run_node(&script), "OK", "{} ({:?})", tag, opts);
     let _ = fs::remove_dir_all(&dir);
@@ -6485,10 +6569,10 @@ fn e2e_disabled_wasm_features_leave_no_instructions() {
     let mut count = 0;
     for name in ["math", "counter", "tasks", "studio", "shop", "notes", "envios", "gastos"] {
         for target in [Target::Wasm, Target::WasmGc] {
-            for features in all_features() {
-                let opts = CompileOptions { target, features, ..CompileOptions::default() };
+            for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
+                let opts = CompileOptions { target, features, release, ..CompileOptions::default() };
                 let out = rtplus::compile_file_with_options(&root.join(name).join(format!("{}.rt", name)), &opts).unwrap();
-                let tag = format!("{} {:?} {:?}", name, target, features);
+                let tag = format!("{} {:?} {:?} release: {}", name, target, features, release);
                 let has = |words: &[&str]| {
                     out.wat_text.lines().map(str::trim_start).any(|l| words.iter().any(|w| l.starts_with(w)))
                 };
@@ -6586,8 +6670,8 @@ const enie = m.writeStr("ñandú y cigüeña"), g = m.writeStr("güeña");
 assert.equal(e.busca(enie, g), Buffer.from("ñandú y ci").length);
 "#;
     for target in [Target::Wasm, Target::WasmGc] {
-        for features in all_features() {
-            let opts = CompileOptions { target, features, ..CompileOptions::default() };
+        for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
+            let opts = CompileOptions { target, features, release, ..CompileOptions::default() };
             check_with_options("resultados", src, &opts, "const env = {};", checks);
         }
     }
