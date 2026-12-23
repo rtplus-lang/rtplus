@@ -288,6 +288,9 @@ pub struct TypedModule {
     pub messages: Vec<String>,
     /// Dónde está cada uno de `messages` en `string_pool`, tras `place_messages`.
     pub message_ptrs: Vec<u32>,
+    /// Quien importa el puente quiere saber por qué se detiene el programa, aunque `opt` quite
+    /// después los imports que no usa.
+    pub wants_trap: bool,
     /// Nombre de cada archivo para los errores de ejecución, por `file_id`. Lo pone quien carga.
     pub files: Vec<String>,
 }
@@ -824,6 +827,7 @@ pub fn check_with_tests(
             restricted: checker.restricted,
             messages: checker.messages,
             message_ptrs: Vec::new(),
+            wants_trap: false,
             files: Vec::new(),
         },
         test_entries,

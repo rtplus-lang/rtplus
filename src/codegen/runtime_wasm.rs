@@ -144,7 +144,7 @@ impl RuntimeNeeds {
         // Para decir que falta memoria hace falta el puente. Un módulo que no lo usa se
         // detiene sin mensaje y se puede seguir cargando solo.
         // Lo mismo vale para las cuentas.
-        if (needs.arena || needs.checks) && module.imports.iter().any(|i| i.module == "rt") {
+        if (needs.arena || needs.checks) && (module.wants_trap || module.imports.iter().any(|i| i.module == "rt")) {
             needs.trap = true;
         }
         needs

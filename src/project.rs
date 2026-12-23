@@ -659,7 +659,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
 
     tmod.files = display_names(&sources);
     tmod.place_messages();
-    opt::optimize_module(&mut tmod, true);
+    opt::optimize_module(&mut tmod, true, opts.target == Target::Wasm);
     let compile_opts = CompileOptions {
         target: opts.target,
         ..base

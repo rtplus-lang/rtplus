@@ -9,7 +9,8 @@ use std::fmt::Write;
 use crate::sema::TypedModule;
 
 /// `wasm` tiene que ser un módulo emitido por este compilador para `module`.
-pub fn emit(wasm: &[u8], module: &TypedModule) -> String {
+/// `kept` dice qué función es cada una si `shrink` las cambió.
+pub fn emit(wasm: &[u8], module: &TypedModule, kept: Option<&[usize]>) -> String {
     let mut sections = Vec::new();
     let mut r = Reader { bytes: wasm, pos: 8 };
     while r.pos < wasm.len() {
@@ -59,7 +60,7 @@ pub fn emit(wasm: &[u8], module: &TypedModule) -> String {
                 for i in 0..count as usize {
                     func_types.push(r.u32());
                     let index = names.funcs.len() as u32;
-                    let name = match module.funcs.get(i) {
+                    let name = match module.funcs.get(kept.map_or(i, |k| k[i])) {
                         Some(f) => f.name.clone(),
                         None => helpers
                             .iter()
@@ -115,7 +116,8 @@ pub fn emit(wasm: &[u8], module: &TypedModule) -> String {
                     let mut body = Reader { bytes: r.take(len), pos: 0 };
                     let index = names.funcs.len() - count as usize + i;
                     let sig = &types[func_types[i] as usize];
-                    let locals = local_names(module, i);
+                    // Con las locales repartidas de nuevo, los nombres del programa ya no valen.
+                    let locals = if kept.is_some() { Vec::new() } else { local_names(module, i) };
                     let _ = writeln!(
                         out,
                         "  (func {} (;{};) (type {}){}",
