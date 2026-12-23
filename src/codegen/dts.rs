@@ -10,7 +10,7 @@ fn ts_type(ty: &Type, target: Target) -> &'static str {
         Type::Bool => "number /* bool */",
         Type::I64 => "bigint",
         Type::Str => "number /* str ptr */",
-        Type::Void | Type::Never => "void",
+        Type::Void | Type::Never | Type::Unknown => "void",
         Type::Struct(_)
         | Type::Enum(_)
         | Type::List(_)

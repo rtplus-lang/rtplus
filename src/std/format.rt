@@ -2,6 +2,7 @@ import "std/time"
 
 import rt.fmt_number(x: float, decimals: int, locale: str) -> str
 import rt.fmt_money(minor: float, currency: str, locale: str) -> str
+import rt.fmt_money_big(minor: str, currency: str, locale: str) -> str
 import rt.fmt_date(ms: float, date_style: str, time_style: str, locale: str, zone: str) -> str
 import rt.fmt_relative(n: float, unit: str, locale: str) -> str
 
@@ -12,7 +13,12 @@ fn format_number(x: float, decimals: int, locale: str) -> str {
 
 // `minor` va en la unidad más pequeña de la moneda: céntimos en EUR o MXN, yenes en JPY.
 fn format_money(minor: i64, currency: str, locale: str) -> str {
-    fmt_money(minor as float, currency, locale)
+    // Un decimal guarda los céntimos exactos hasta esta cantidad.
+    if minor > -1000000000000000i64 and minor < 1000000000000000i64 {
+        fmt_money(minor as float, currency, locale)
+    } else {
+        fmt_money_big("${minor}", currency, locale)
+    }
 }
 
 // `style` es `short`, `medium`, `long` o `full`. `zone` es una zona como `America/Mexico_City`,

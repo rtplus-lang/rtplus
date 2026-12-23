@@ -72,6 +72,10 @@ impl Diagnostic {
     }
 }
 
+/// Así se escribe en un mensaje un tipo que no se conoce por culpa de otro error (`Type::Unknown`).
+/// Es un carácter que Unicode reserva para uso interno.
+pub const UNKNOWN_TYPE: &str = "\u{FDD0}";
+
 #[derive(Debug, Clone, Default)]
 pub struct Diagnostics {
     items: Vec<Diagnostic>,
@@ -82,12 +86,16 @@ impl Diagnostics {
         Self { items: Vec::new() }
     }
 
+    /// Añade un diagnóstico, salvo que ya esté o sea consecuencia de otro anterior.
     pub fn push(&mut self, diag: Diagnostic) {
-        self.items.push(diag);
+        let derived = diag.message.contains(UNKNOWN_TYPE) && self.has_errors();
+        if !derived && !self.items.contains(&diag) {
+            self.items.push(diag);
+        }
     }
 
     pub fn error(&mut self, message: impl Into<String>, span: Span) {
-        self.items.push(Diagnostic::error(message, span));
+        self.push(Diagnostic::error(message, span));
     }
 
     pub fn error_with_hint(
@@ -96,8 +104,7 @@ impl Diagnostics {
         span: Span,
         hint: impl Into<String>,
     ) {
-        self.items
-            .push(Diagnostic::error(message, span).with_hint(hint));
+        self.push(Diagnostic::error(message, span).with_hint(hint));
     }
 
     pub fn error_count(&self) -> usize {

@@ -41,6 +41,11 @@ impl Span {
         }
     }
 
+    /// Para código que añade el compilador y no está en ningún archivo.
+    pub fn nowhere() -> Self {
+        Self { line: 0, ..Self::dummy() }
+    }
+
     pub fn merge(self, other: Span) -> Span {
         if self.start <= other.start {
             Span {

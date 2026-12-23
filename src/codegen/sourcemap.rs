@@ -10,7 +10,7 @@ pub struct SourceMapEntry {
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn encode_vlq(mut val: i64, out: &mut String) {
+pub fn encode_vlq(mut val: i64, out: &mut String) {
     let mut vlq = if val < 0 {
         val = -val;
         ((val as u64) << 1) | 1
