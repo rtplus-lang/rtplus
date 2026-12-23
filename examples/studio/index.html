@@ -22,10 +22,6 @@
       <div id="app-root"></div>
       <canvas id="chart-canvas" width="320" height="120"></canvas>
     </main>
-    <script type="module">
-      import { loadRtModule } from "./dist/studio.mjs";
-      const mod = await loadRtModule("./dist/studio.wasm");
-      mod.exports.init();
-    </script>
+    <script type="module" src="./dist/studio.start.js"></script>
   </body>
 </html>

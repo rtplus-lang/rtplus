@@ -2248,26 +2248,25 @@ fn e2e_new_app_template_works_when_served_by_dev() {
     assert_eq!(server.request("GET", "/dist/main.wasm").0, 200);
     assert_eq!(server.request("GET", "/dist/main.mjs").0, 200);
 
-    // Ejecuta el <script type="module"> real de la plantilla con un DOM mínimo.
-    let start = html.find("<script type=\"module\">").unwrap() + "<script type=\"module\">".len();
-    let end = start + html[start..].find("</script>").unwrap();
-    let app = proj.join("app_prueba.mjs");
-    fs::write(&app, &html[start..end]).unwrap();
+    // La página solo lleva la línea que carga el arranque generado.
+    assert!(html.contains("<script type=\"module\" src=\"./dist/main.start.js\"></script>"));
+    assert!(!html.contains("loadRtModule"));
+    assert_eq!(server.request("GET", "/dist/main.start.js").0, 200);
+
+    // Lo ejecuta con un DOM mínimo.
     let script = format!(
         r#"
 import assert from "node:assert/strict";
 const els = {{ contador: {{ textContent: "" }}, btn: {{ addEventListener(_, f) {{ this.click = f; }} }} }};
-globalThis.document = {{ getElementById: (id) => els[id] ?? null, querySelector: () => null }};
-process.chdir({proj:?}); // En Node el puente lee ./dist/main.wasm del disco.
-await import({app:?});
+globalThis.document = {{ getElementById: (id) => els[id] ?? null, querySelector: (s) => els[s.slice(1)] ?? null }};
+await import({start:?});
 assert.equal(String(els.contador.textContent), "0");
 els.btn.click();
 els.btn.click();
 assert.equal(String(els.contador.textContent), "2");
 console.log("ok");
 "#,
-        proj = proj.display().to_string(),
-        app = format!("file://{}", app.display())
+        start = format!("file://{}", proj.join("dist/main.start.js").display())
     );
     assert_eq!(run_node(&script), "ok");
     drop(server);
@@ -2279,6 +2278,68 @@ console.log("ok");
     drop(outside);
     assert!(!proj.join("src/dist").exists());
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn e2e_build_writes_the_start_script() {
+    let dir = temp_dir("start_script");
+    let src = |name: &str, body: &str| {
+        fs::write(dir.join(name), format!("module m\nimport rt.console_log(m: str)\n{}", body)).unwrap()
+    };
+    let build = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("build").args(args).current_dir(&dir).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // Lo que escribe el programa al cargar su `.start.js`.
+    let start = |file: &str| {
+        run_node(&format!(
+            "import {{ pathToFileURL }} from \"node:url\";\ntry {{ await import(pathToFileURL({:?}).href); }} catch (e) {{ console.log(e.message); }}",
+            dir.join(file).to_string_lossy()
+        ))
+    };
+    let init = "export fn init() { console_log(\"init\") }\n";
+    let main = "export fn main() { console_log(\"main\") }\n";
+
+    // Gana `init`; sin ella sirve `main`, que usaba la plantilla anterior.
+    src("dos.rt", &format!("{}{}", main, init));
+    build(&["dos.rt", "--js"]);
+    assert_eq!(start("dos.start.js"), "init");
+    build(&["dos.rt", "--js", "--out-dir", "sal", "-o", "sal/otro.wasm"]);
+    assert_eq!(start("sal/dos.start.js"), "init");
+    src("con_main.rt", &format!("{}export fn init(n: int) -> int {{ n }}\n", main));
+    build(&["con_main.rt", "--js", "-o", "con_main.wasm"]);
+    assert_eq!(start("con_main.start.js"), "main");
+
+    // El nombre del archivo puede llevar signos que en una URL significan otra cosa.
+    src("mi año #1 100%.rt", init);
+    build(&["mi año #1 100%.rt", "--js"]);
+    assert_eq!(start("mi año #1 100%.start.js"), "init");
+
+    // Una biblioteca no lo recibe, pero uno anterior deja de llamar a lo que ya no existe.
+    src("lib.rt", "export fn doble(n: int) -> int { n * 2 }\n");
+    build(&["lib.rt", "--js"]);
+    assert!(!dir.join("lib.start.js").exists());
+    src("dos.rt", "export fn doble(n: int) -> int { n * 2 }\n");
+    build(&["dos.rt", "--js"]);
+    assert!(start("dos.start.js").contains("falta una función 'export fn init()'"));
+
+    // Sin `--js` no hay puente que cargar, y con el `.wasm` en otra carpeta no se encontraría.
+    src("sin.rt", init);
+    build(&["sin.rt"]);
+    assert!(!dir.join("sin.start.js").exists());
+    fs::create_dir_all(dir.join("aparte")).unwrap();
+    let text = build(&["sin.rt", "--js", "--out-dir", "js", "-o", "aparte/sin.wasm"]);
+    assert!(text.contains("Aviso:") && !dir.join("js/sin.start.js").exists());
+
+    // Lo que genera `dev` no cuenta como un cambio, aunque quede en la carpeta que sirve.
+    fs::write(dir.join("index.html"), "<body></body>").unwrap();
+    let server = DevServer::start(&dir, &["sin.rt", "--out-dir", "."]);
+    assert!(server.reloads_after(|| src("sin.rt", main)));
+    assert!(!server.reloads_after(|| ()));
+    assert_eq!(start("sin.start.js"), "main");
+    drop(server);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

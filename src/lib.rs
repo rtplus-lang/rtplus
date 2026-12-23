@@ -62,6 +62,8 @@ pub struct CompileOutput {
     pub wasm_bytes: Vec<u8>,
     pub wat_text: String,
     pub js_bridge: String,
+    /// Función que llama `<modulo>.start.js`; `None` si el programa no tiene ninguna.
+    pub start_fn: Option<&'static str>,
     pub dts_text: String,
     pub source_map: Option<String>,
     pub stats: CompileStats,
@@ -163,6 +165,7 @@ fn compile_loaded(
     let opt_stats = opt::optimize_module(&mut tmod, options.dce);
     let needs = RuntimeNeeds::analyze(&tmod);
     let js_bridge = codegen::js_bridge::generate_with_options(&tmod, options);
+    let start_fn = codegen::js_bridge::start_function(&tmod);
     let dts_text = codegen::dts::generate(&tmod, options);
 
     let (wasm_bytes, source_map) = match options.target {
@@ -200,6 +203,7 @@ fn compile_loaded(
         wasm_bytes,
         wat_text,
         js_bridge,
+        start_fn,
         dts_text,
         source_map,
         stats,

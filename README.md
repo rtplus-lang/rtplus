@@ -191,9 +191,9 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 
 ### Opciones de `build`
 - `-o <ruta>`: ruta de salida exacta del `.wasm`
-- `--out-dir <dir>`: directorio de salida para `.wasm`, `.wat`, `.mjs`, `.d.mts` y `.wasm.map`
+- `--out-dir <dir>`: directorio de salida para `.wasm`, `.wat`, `.mjs`, `.start.js`, `.d.mts` y `.wasm.map`
 - `--wat`: emite también `<modulo>.wat`, el texto del mismo módulo
-- `--js`: emite el micro-puente `<modulo>.mjs` con tree-shaking
+- `--js`: emite el micro-puente `<modulo>.mjs` con tree-shaking y `<modulo>.start.js`, que carga el programa y llama a `init()`. La página solo necesita `<script type="module" src="./dist/<modulo>.start.js"></script>`
 - `--dts`: emite definiciones TypeScript `<modulo>.d.mts` (`RtExports`, `RtModule`, `loadRtModule`)
 - `--release`: omite sección `"name"`, conserva las comprobaciones de índices, `assert` y enteros, y genera puente JS mínimo de navegador
 - `--no-dce`: desactiva *inlining* y Dead Code Elimination

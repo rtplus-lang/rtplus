@@ -103,10 +103,6 @@
       </div>
     </main>
 
-    <script type="module">
-      import { loadRtModule } from "./dist/counter.mjs";
-      const mod = await loadRtModule("./dist/counter.wasm");
-      mod.exports.init();
-    </script>
+    <script type="module" src="./dist/counter.start.js"></script>
   </body>
 </html>

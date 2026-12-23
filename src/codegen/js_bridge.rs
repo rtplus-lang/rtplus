@@ -725,3 +725,45 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
 
     out
 }
+
+/// Función con la que arranca la aplicación: `init` o, si no la hay, `main`. Debe estar
+/// exportada y no recibir parámetros.
+pub fn start_function(module: &TypedModule) -> Option<&'static str> {
+    let imports = module.imports.len() as u32;
+    ["init", "main"].into_iter().find(|name| {
+        module.exports.iter().any(|e| match e.kind {
+            ExportKind::Func(idx) => {
+                e.alias == *name
+                    && idx
+                        .checked_sub(imports)
+                        .and_then(|i| module.funcs.get(i as usize))
+                        .is_some_and(|f| f.params.is_empty())
+            }
+            ExportKind::Global(_) => false,
+        })
+    })
+}
+
+/// Contenido de `<stem>.start.js`, que carga el programa y llama a `start`. Es lo único que
+/// necesita la página. Sin función de arranque, explica en la consola qué falta.
+pub fn start_script(stem: &str, wasm_file: &str, start: Option<&str>) -> String {
+    let Some(start) = start else {
+        return "// Generado por rtplus: no lo edites.\nthrow new Error(\"rt+: falta una función 'export fn init()' sin parámetros para arrancar la aplicación\");\n".to_string();
+    };
+    format!(
+        "// Generado por rtplus: no lo edites.\nimport {{ loadRtModule }} from \"./{}.mjs\";\nconst {{ exports }} = await loadRtModule(new URL(\"./{}\", import.meta.url));\nexports.{}();\n",
+        url_encode(stem),
+        url_encode(wasm_file),
+        start
+    )
+}
+
+/// Nombre de archivo escrito como parte de una URL.
+fn url_encode(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{:02X}", b),
+        })
+        .collect()
+}

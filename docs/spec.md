@@ -76,6 +76,7 @@
 - **`nombre < a, b > (c)`**: con espacios a ambos lados de `<` y solo nombres dentro se lee como comparación, salvo que `nombre` sea un genérico del mismo archivo.
 - **Textos desde JavaScript**: si una función exportada recibe `str`, el módulo exporta `__rt_alloc_str` y `loadRtModule` devuelve `writeStr(texto)`.
 - **Sistema de proyectos y tests nativos**: manifiesto `rt.toml`, `rtplus new <nombre> [--template app|lib]` y `rtplus test [ruta] [--timeout s] [--target t]` que ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js/V8 (omitidos en builds de producción; `check` y el LSP sí los revisan).
+- **Arranque de la página**: `dev` y `build --js` emiten `<modulo>.start.js`, un ES Module que carga `<modulo>.wasm` con `loadRtModule` (ruta relativa a `import.meta.url`) y llama a la función exportada sin parámetros `init` o, si no existe, `main`. Sin ninguna, `build` no lo emite; `dev`, y `build` si ya había uno, escriben un módulo que lanza un error que lo explica.
 
 ## `std/app`: modelo, update, vista
 

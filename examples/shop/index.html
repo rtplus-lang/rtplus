@@ -20,10 +20,6 @@
   </head>
   <body>
     <div id="shop-root"></div>
-    <script type="module">
-      import { loadRtModule } from "./dist/shop.mjs";
-      const mod = await loadRtModule("./dist/shop.wasm");
-      mod.exports.init();
-    </script>
+    <script type="module" src="./dist/shop.start.js"></script>
   </body>
 </html>

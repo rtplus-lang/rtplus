@@ -571,7 +571,7 @@ export fn init() {
 }
 ```
 
-Con rutas como `/producto`, tu servidor debe devolver `index.html` para cualquier ruta; `rtplus dev` ya lo hace. En `index.html`, usa direcciones que empiecen por `/`, como `/dist/app.mjs`. Si no puedes configurar el servidor, usa las funciones `hash`.
+Con rutas como `/producto`, tu servidor debe devolver `index.html` para cualquier ruta; `rtplus dev` ya lo hace. En `index.html`, usa direcciones que empiecen por `/`, como `/dist/app.start.js`. Si no puedes configurar el servidor, usa las funciones `hash`.
 
 ## std/list
 

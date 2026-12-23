@@ -87,7 +87,7 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js --release
 
 | Opción | Efecto |
 |---|---|
-| `--js` | Genera el puente `.mjs`. **Lo necesitas para la web** |
+| `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web** |
 | `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
 | `--release` | Archivos más pequeños, sin datos de depuración |
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
@@ -97,6 +97,31 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js --release
 | `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
 
 `--release` conserva las comprobaciones de `assert`, de los índices de listas y de los enteros. Consulta [Diferencias con `--release`](06-problemas-y-limites.md#diferencias-con---release).
+
+### Cargar el programa en la página
+
+`rtplus dev` y `rtplus build --js` generan `<nombre>.start.js`, que carga el programa y llama a `init()`. En `index.html` basta una línea:
+
+```html
+<script type="module" src="./dist/app.start.js"></script>
+```
+
+- La función de arranque es `export fn init()`, sin parámetros. Si no existe, se usa `export fn main()`.
+- Publica juntos los tres archivos: `.wasm`, `.mjs` y `.start.js`.
+- `build` no crea `.start.js` si el programa no tiene función de arranque, como en una biblioteca, ni si `-o` deja el `.wasm` en otra carpeta.
+- No edites `.start.js`: se vuelve a escribir en cada compilación.
+
+Las páginas que cargan el programa con su propio código siguen funcionando. Te conviene esa forma si llamas a tus funciones desde JavaScript o si pasas opciones a `loadRtModule`:
+
+```html
+<script type="module">
+  import { loadRtModule } from "./dist/app.mjs";
+  const { exports: app } = await loadRtModule("./dist/app.wasm");
+  app.init();
+</script>
+```
+
+Usa solo una de las dos formas en cada página. Con ambas, la aplicación arranca dos veces.
 
 ### Llamar a tus funciones desde JavaScript
 

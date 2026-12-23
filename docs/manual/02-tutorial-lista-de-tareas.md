@@ -26,11 +26,7 @@ Crea una carpeta `tareas` con este `index.html`. No cambiará en todo el tutoria
 </head>
 <body>
   <div id="app"></div>
-  <script type="module">
-    import { loadRtModule } from "./dist/app.mjs";
-    const { exports: app } = await loadRtModule("./dist/app.wasm");
-    app.init();
-  </script>
+  <script type="module" src="./dist/app.start.js"></script>
 </body>
 </html>
 ```

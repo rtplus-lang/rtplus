@@ -8,10 +8,6 @@
   </head>
   <body>
     <div id="app"></div>
-    <script type="module">
-      import { loadRtModule } from "/dist/envios.mjs";
-      const mod = await loadRtModule("/dist/envios.wasm");
-      mod.exports.init();
-    </script>
+    <script type="module" src="/dist/envios.start.js"></script>
   </body>
 </html>
