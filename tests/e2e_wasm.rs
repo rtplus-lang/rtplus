@@ -6790,3 +6790,125 @@ fn e2e_ai_bank_solutions_pass_their_tests() {
     assert_eq!(count, 20);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_common_mistakes_say_how_to_fix_them() {
+    let cases = [
+        ("let mut x = 1\n    x += 1", "no hay `+=`: escribe `x = x + ...`"),
+        ("let mut x = 1\n    x++", "no hay `++`: escribe `x = x + 1`"),
+        ("for i in 0..10 { push(xs, i) }", "usa `let mut i = 0` y `while i < n"),
+        ("xs.push(2)", "`list_add(xs, valor)`"),
+        ("let n = xs.len()", "usa `len(xs)`"),
+        ("let t = s.trim()", "`str_trim(s, ...)`"),
+        ("let t = s.split(\",\")", "`str_split(s, ...)`, de `std/text`"),
+        ("p.x = 2", "`p = Tipo { ..p, x: ... }`"),
+        ("xs[0] = 2", "`list_set(lista, i, valor)`"),
+        ("let n = null", "se escribe `None`"),
+        ("let f = |x| x", "`|x: int|`"),
+        ("let t = s + 1", "`\"texto ${valor}\"`"),
+        ("let l = list_map(xs, |x: int| x)", "añade `import \"std/list\"`"),
+        ("let t = str_splt(s, \",\")", "`str_split`, de `std/text`"),
+        ("let t = str_slize(s, 0, 1)", "¿querías decir `str_slice`?"),
+        ("let n = p.equis", "sus campos son: x, largo"),
+        ("let n = p.lago", "¿querías decir `largo`?"),
+        ("let m = M::Suma", "¿querías decir `Sumar`?"),
+        ("let m = M::Otra", "sus variantes son: Sumar, Quitar"),
+        ("let q = P { x: 1 }", "es de tipo `int`"),
+        ("let q: string = s", "es `str`"),
+        ("let q: Vec<int> = xs", "se escribe `[T]`"),
+        ("var y = 1", "usa `let x = ...`"),
+        ("const Y = 1", "usa `let x = ...`"),
+        ("let t = 'a'", "comillas dobles"),
+        ("let b = true && false", "se escribe `and`"),
+        ("let b = true || false", "se escribe `or`"),
+        ("let g = |a| a", "`|a: int|`"),
+        ("let l = xs + xs", "`list_concat(a, b)`"),
+        ("let l = [..xs, 1]", "`list_add(lista, valor)`"),
+        ("let n: float = 1.5 + xs[0]", "`valor as float`"),
+        ("total = 1", "`let mut total = ...`"),
+        ("doble(1.5)", "conviértelo con `valor as int`"),
+        ("quiza(1)", "envuélvelo en `Some(...)`"),
+    ];
+    for (code, hint) in cases {
+        let src = format!(
+            "module m\nstruct P {{ x: int, largo: int }}\nenum M {{ Sumar, Quitar }}\n\
+             fn doble(n: int) {{}}\nfn quiza(n: Option<int>) {{}}\n\
+             export fn main() {{\n    let xs = [1]\n    let s = \"a\"\n    let mut p = P {{ x: 1, largo: 2 }}\n    {}\n}}\n",
+            code
+        );
+        let text = rtplus::compile_source_with_options("m.rt", &src, &CompileOptions::default()).err().expect("debía fallar").to_string();
+        let notes: Vec<&str> = text.lines().filter(|l| l.starts_with("nota: ")).collect();
+        assert!(notes.iter().any(|n| n.contains(hint)), "{}:\n{}", code, text);
+    }
+    // Una función que devuelve otra no es un «o».
+    let nested = "module m\nexport fn main() -> int {\n    let g = || || 1\n    let h = |x: int| |y: int| x + y\n    g()() + h(1)(2)\n}\n";
+    assert!(rtplus::compile_source_with_options("m.rt", nested, &CompileOptions::default()).is_ok());
+    // Una función propia con el nombre de una de `std` no recibe la firma de la otra.
+    let own = "module m\nfn list_map(a: int, b: str) {}\nexport fn main() { list_map(\"a\", 1) }\n";
+    let text = rtplus::compile_source_with_options("m.rt", own, &CompileOptions::default()).err().expect("debía fallar").to_string();
+    assert!(!text.contains("se usa así"), "{}", text);
+}
+
+#[test]
+fn e2e_list_helpers_return_new_lists() {
+    let dir = temp_dir("list_helpers");
+    let path = dir.join("l.rt");
+    fs::write(
+        &path,
+        r#"module l
+import "std/list"
+
+test "no cambian la lista" {
+    let xs = [1, 2, 3]
+    assert(list_add(xs, 4) == [1, 2, 3, 4], "add")
+    assert(list_concat(xs, [9]) == [1, 2, 3, 9], "concat")
+    assert(list_concat([], xs) == xs, "concat vacía")
+    assert(list_set(xs, 1, 7) == [1, 7, 3], "set")
+    assert(list_remove(xs, 0) == [2, 3], "remove")
+    assert(list_remove(xs, 3) == xs, "remove fuera")
+    assert(list_slice(xs, 1, 2) == [2], "slice")
+    assert(list_slice(xs, -5, 99) == xs, "slice fuera")
+    assert(len(list_slice(xs, 2, 1)) == 0, "slice al revés")
+    let ys = list_slice(xs, 0, 3)
+    push(ys, 4)
+    assert(xs == [1, 2, 3], "la original sigue igual")
+}
+
+test "posición que no existe" {
+    let _x = list_set([1], 1, 2)
+}
+"#,
+    )
+    .unwrap();
+    for (_, text) in rtplus_test_both(&path) {
+        assert!(text.contains("PASS no cambian la lista"), "{}", text);
+    }
+    let (_, wasm) = &rtplus_test_both(&path)[0];
+    assert!(wasm.contains("FAIL posición que no existe: el índice 1 está fuera de la lista"), "{}", wasm);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_guide_is_short_and_its_examples_work() {
+    let guide = rtplus::guide::text(None).unwrap();
+    assert!(guide.chars().count() <= 7_000, "{}", guide.chars().count());
+    let blocks: Vec<&str> = guide.split("```rust\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
+    let dir = temp_dir("guide");
+    fs::write(dir.join("app.rt"), blocks[0]).unwrap();
+    fs::write(dir.join("lenguaje.rt"), format!("module lenguaje\nimport \"std/json\"\n{}", blocks[2])).unwrap();
+    fs::write(dir.join("prueba.rt"), format!("module prueba\n{}", blocks[3])).unwrap();
+    for (cmd, file) in [("check", "app.rt"), ("check", "lenguaje.rt"), ("test", "prueba.rt")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg(cmd).arg(dir.join(file)).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && !text.contains(" aviso: "), "{}: {}", file, text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+
+    let table = rtplus::guide::text(Some("table")).unwrap();
+    assert!(table.contains("table_update(s: TableState, msg: TableMsg) -> TableState\n    Aplica un clic."), "{}", table);
+    assert_eq!(rtplus::guide::text(Some("std/table")).unwrap(), table);
+    assert!(rtplus::guide::text(Some("nada")).unwrap_err().contains("table"));
+    for module in rtplus::loader::STD_MODULES {
+        assert!(rtplus::guide::text(Some(module)).unwrap().lines().count() > 2, "{}", module);
+    }
+}

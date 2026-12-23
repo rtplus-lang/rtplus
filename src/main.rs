@@ -29,6 +29,7 @@ COMANDOS:
   dev [archivo.rt]           Inicia servidor local con recarga automática (SSE)
   new <nombre>               Crea un proyecto nuevo con rt.toml (--template app|lib)
   test [ruta]                Ejecuta bloques 'test \"...\" {{ ... }}' en Node.js/V8
+  guide [módulo]             Resume el lenguaje, o las funciones de un módulo de std
   error <código>             Explica un código de error de una versión publicada
   prerender [archivo.rt]     Pre-renderiza SSR una app a HTML estático vía Node.js
   lsp                        Inicia el servidor Language Server Protocol (stdio)
@@ -102,6 +103,7 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
         "dev" => &["--port", "--out-dir"],
         "test" => &["--timeout"],
         "error" => &["--dir"],
+        "guide" => &[],
         "prerender" => &["--entry", "--root", "--route", "--template", "-o"],
         "build" => &[
             "-o",
@@ -308,6 +310,13 @@ fn run() {
     }
 
     let positional = check_args(cmd, rest);
+    if cmd == "guide" {
+        match rtplus::guide::text(positional.as_deref()) {
+            Ok(text) => print!("{}", text),
+            Err(e) => fail(e),
+        }
+        return;
+    }
     if cmd == "test" {
         let mut opts = TestOptions {
             wasm: wasm_flags(rest),

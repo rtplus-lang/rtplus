@@ -581,6 +581,11 @@ Con rutas como `/producto`, tu servidor debe devolver `index.html` para cualquie
 
 | Función | Resultado |
 |---|---|
+| `list_add<T>(xs: [T], v: T) -> [T]` | Copia con `v` al final |
+| `list_concat<T>(a: [T], b: [T]) -> [T]` | Las dos seguidas |
+| `list_set<T>(xs: [T], i: int, v: T) -> [T]` | Copia con `v` en la posición `i`. Si no existe, el programa se detiene, como con `xs[i]` |
+| `list_remove<T>(xs: [T], i: int) -> [T]` | Copia sin la posición `i`. Si no existe, es igual |
+| `list_slice<T>(xs: [T], from: int, to: int) -> [T]` | De `from` a `to`, sin incluir `to`. Ignora las posiciones que no existen |
 | `list_map<A, B>(xs: [A], f: fn(A) -> B) -> [B]` | Transforma cada elemento |
 | `list_filter<T>(xs: [T], pred: fn(T) -> bool) -> [T]` | Conserva los que cumplen |
 | `list_fold<T, Acc>(xs: [T], init: Acc, f: fn(Acc, T) -> Acc) -> Acc` | Los combina en un valor |
@@ -590,6 +595,8 @@ Con rutas como `/producto`, tu servidor debe devolver `index.html` para cualquie
 | `list_sort<T>(xs: [T], less: fn(T, T) -> bool) -> [T]` | Copia ordenada. `less(a, b)` dice si `a` va antes que `b` |
 
 Todas devuelven un resultado nuevo y no cambian la lista original. `list_sort` conserva el orden de los empates, así que puedes ordenar primero por un campo y después por otro.
+
+`list_add` copia la lista entera. En un cambio del modelo no se nota, pero para llenar una lista larga en un bucle usa `push` sobre una lista nueva: añadir 10 000 elementos de uno en uno con copias agota la memoria.
 
 ## std/text
 

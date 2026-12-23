@@ -227,7 +227,7 @@ Junto con el target (`wasm_gc`), se eligen en `[build]` de `rt.toml` y con `--[n
 - **`ui_link`** cancela la navegación solo en un clic normal, sin teclas, a una dirección del mismo origen que no empiece por `#` y sin otro `target`. Con teclas o el botón central no llama a `on_click`.
 - **Atributo `checked`**: `cmd_set_attr` y `cmd_remove_attr` cambian también la propiedad.
 - **`http_send`**: `on_done` recibe `HttpResponse { status, headers, body }` también con códigos de error; `status` es `0` si no hubo respuesta completa.
-- **`std/text`**: `str_lower`, `str_upper`, `str_split`, `str_join`, `str_replace`, `str_ends_with`. **`std/list`**: `list_sort`, estable.
+- **`std/text`**: `str_lower`, `str_upper`, `str_split`, `str_join`, `str_replace`, `str_ends_with`. **`std/list`**: `list_sort`, estable; `list_add`, `list_concat`, `list_set`, `list_remove` y `list_slice` devuelven una lista nueva.
 - **`rtplus test`** usa el puente real con un navegador simulado: reloj fijo que empieza el 2026-01-01, almacenamiento vacío y red sin conexión en cada prueba. `std/test` añade `test_http`, `test_wait` y `test_sent_body`; llamarlas fuera de `rtplus test` lanza un error de JavaScript. Los imports de `std/test` y `std/text` que no se usan no llegan al `.wasm`.
 
 ## Extensiones v0.9

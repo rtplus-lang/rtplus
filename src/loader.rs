@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::ast::{
     Block, Expr, ExprKind, Pattern, Program, Stmt, TopLevel, TypeName,
@@ -1511,6 +1512,47 @@ pub fn list_reverse<T>(xs: [T]) -> [T] {
     out
 }
 
+// Copia con `v` al final.
+pub fn list_add<T>(xs: [T], v: T) -> [T] {
+    let out = list_slice<T>(xs, 0, len(xs))
+    push(out, v)
+    out
+}
+
+pub fn list_concat<T>(a: [T], b: [T]) -> [T] {
+    let out = list_slice<T>(a, 0, len(a))
+    for x in b {
+        push(out, x)
+    }
+    out
+}
+
+// Copia con `v` en la posición `i`. Si `i` no existe, falla como `xs[i]`.
+pub fn list_set<T>(xs: [T], i: int, v: T) -> [T] {
+    let out = list_slice<T>(xs, 0, len(xs))
+    set_at(out, i, v)
+    out
+}
+
+// Copia sin la posición `i`. Si `i` no existe, la copia es igual.
+pub fn list_remove<T>(xs: [T], i: int) -> [T] {
+    let out = list_slice<T>(xs, 0, len(xs))
+    remove_at(out, i)
+    out
+}
+
+// Las posiciones de `from` a `to`, sin incluir `to`. Las que no existen se ignoran.
+pub fn list_slice<T>(xs: [T], from: int, to: int) -> [T] {
+    let out: [T] = []
+    let end = if to < len(xs) { to } else { len(xs) }
+    let mut i = if from > 0 { from } else { 0 }
+    while i < end {
+        push(out, xs[i])
+        i = i + 1
+    }
+    out
+}
+
 // Copia ordenada. `less(a, b)` dice si `a` va antes que `b`. Los empates conservan su orden.
 pub fn list_sort<T>(xs: [T], less: fn(T, T) -> bool) -> [T] {
     let n = len(xs)
@@ -1613,6 +1655,75 @@ const STD_REPORT_SRC: &str = include_str!("std/report.rt");
 const STD_REF_SRC: &str = include_str!("std/ref.rt");
 const STD_KIT_SRC: &str = include_str!("std/kit.rt");
 const STD_KIT_CSS: &str = include_str!("std/kit.css");
+
+/// Módulos de `std`, con los más usados primero.
+pub const STD_MODULES: &[&str] = &[
+    "std/app",
+    "std/ui",
+    "std/list",
+    "std/text",
+    "std/json",
+    "std/http",
+    "std/router",
+    "std/form",
+    "std/table",
+    "std/kit",
+    "std/format",
+    "std/math",
+    "std/time",
+    "std/ref",
+    "std/map",
+    "std/api",
+    "std/auth",
+    "std/decimal",
+    "std/i18n",
+    "std/csv",
+    "std/file",
+    "std/task",
+    "std/ws",
+    "std/canvas",
+    "std/dom",
+    "std/report",
+    "std/test",
+];
+
+/// Código fuente de un módulo de `std`.
+pub fn std_source(path: &str) -> Option<&'static str> {
+    static KIT: OnceLock<String> = OnceLock::new();
+    Some(match path {
+        "std/dom" => STD_DOM_SRC,
+        "std/http" => STD_HTTP_SRC,
+        "std/canvas" => STD_CANVAS_SRC,
+        "std/router" => STD_ROUTER_SRC,
+        "std/map" => STD_MAP_SRC,
+        "std/list" => STD_LIST_SRC,
+        "std/text" => STD_TEXT_SRC,
+        "std/test" => STD_TEST_SRC,
+        "std/format" => STD_FORMAT_SRC,
+        "std/api" => STD_API_SRC,
+        "std/auth" => STD_AUTH_SRC,
+        "std/form" => STD_FORM_SRC,
+        "std/table" => STD_TABLE_SRC,
+        "std/decimal" => STD_DECIMAL_SRC,
+        "std/i18n" => STD_I18N_SRC,
+        "std/csv" => STD_CSV_SRC,
+        "std/file" => STD_FILE_SRC,
+        "std/task" => STD_TASK_SRC,
+        "std/report" => STD_REPORT_SRC,
+        "std/ref" => STD_REF_SRC,
+        // La hoja de estilos va dentro del módulo como un texto.
+        "std/kit" => KIT.get_or_init(|| {
+            STD_KIT_SRC.replace("KIT_CSS", &format!("{:?}", STD_KIT_CSS.replace('\n', " ")))
+        }),
+        "std/math" => STD_MATH_SRC,
+        "std/time" => STD_TIME_SRC,
+        "std/ws" => STD_WS_SRC,
+        "std/ui" => STD_UI_SRC,
+        "std/app" => STD_APP_SRC,
+        "std/json" => STD_JSON_SRC,
+        _ => return None,
+    })
+}
 
 /// Clases que `std/kit` tenía sin el prefijo `rt-`.
 const OLD_KIT_CLASSES: &[&str] = &[
@@ -1795,50 +1906,19 @@ impl<'a> Loader<'a> {
     }
 
     fn load_import(&mut self, path: &str, base_dir: Option<&Path>, span: Span) -> Option<usize> {
-        // La hoja de estilos va dentro del módulo como un texto.
-        let kit = STD_KIT_SRC.replace("KIT_CSS", &format!("{:?}", STD_KIT_CSS.replace('\n', " ")));
-        let std_src = match path {
-            "std/dom" => STD_DOM_SRC,
-            "std/http" => STD_HTTP_SRC,
-            "std/canvas" => STD_CANVAS_SRC,
-            "std/router" => STD_ROUTER_SRC,
-            "std/map" => STD_MAP_SRC,
-            "std/list" => STD_LIST_SRC,
-            "std/text" => STD_TEXT_SRC,
-            "std/test" => STD_TEST_SRC,
-            "std/format" => STD_FORMAT_SRC,
-            "std/api" => STD_API_SRC,
-            "std/auth" => STD_AUTH_SRC,
-            "std/form" => STD_FORM_SRC,
-            "std/table" => STD_TABLE_SRC,
-            "std/decimal" => STD_DECIMAL_SRC,
-            "std/i18n" => STD_I18N_SRC,
-            "std/csv" => STD_CSV_SRC,
-            "std/file" => STD_FILE_SRC,
-            "std/task" => STD_TASK_SRC,
-            "std/report" => STD_REPORT_SRC,
-            "std/ref" => STD_REF_SRC,
-            "std/kit" => &kit,
-            "std/math" => STD_MATH_SRC,
-            "std/time" => STD_TIME_SRC,
-            "std/ws" => STD_WS_SRC,
-            "std/ui" => STD_UI_SRC,
-            "std/app" => STD_APP_SRC,
-            "std/json" => STD_JSON_SRC,
-            _ => {
-                let target = match base_dir {
-                    Some(dir) => {
-                        let mut target = dir.join(path);
-                        if target.extension().is_none() {
-                            target.set_extension("rt");
-                        }
-                        target
+        let Some(std_src) = std_source(path) else {
+            let target = match base_dir {
+                Some(dir) => {
+                    let mut target = dir.join(path);
+                    if target.extension().is_none() {
+                        target.set_extension("rt");
                     }
-                    None => PathBuf::from(path),
-                };
-                let canon = fs::canonicalize(&target).unwrap_or(target);
-                return self.load_file(&canon, span);
-            }
+                    target
+                }
+                None => PathBuf::from(path),
+            };
+            let canon = fs::canonicalize(&target).unwrap_or(target);
+            return self.load_file(&canon, span);
         };
         Some(self.load_virtual(path, std_src))
     }

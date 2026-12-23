@@ -1,0 +1,84 @@
+//! `rtplus guide`: lo que necesita saber quien escribe RT+, sin leer el manual entero.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use crate::hints::std_items;
+use crate::loader::STD_MODULES;
+
+const CORE: &str = include_str!("../docs/ia/nucleo.md");
+const REFERENCES: &[&str] = &[
+    include_str!("../docs/manual/04-referencia-std.md"),
+    include_str!("../docs/manual/07-aplicaciones-de-gestion.md"),
+];
+
+/// Nombres que el manual escribe como código, con la explicación de su fila si está en una tabla.
+fn documented() -> &'static HashMap<&'static str, &'static str> {
+    static NAMES: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut out = HashMap::new();
+        for line in REFERENCES.iter().flat_map(|text| text.lines()) {
+            // `| código | explicación |`; dentro del código también puede haber barras.
+            let row = line.strip_prefix("| `").and_then(|r| r.rsplit_once("` | "));
+            if let Some((code, about)) = row {
+                let about = about.trim_end_matches('|').trim();
+                for name in code.split('`').step_by(2).filter_map(leading_name) {
+                    out.insert(name, about);
+                }
+            }
+        }
+        for line in REFERENCES.iter().flat_map(|text| text.lines()) {
+            for name in line.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty()) {
+                out.entry(name).or_insert("");
+            }
+        }
+        out
+    })
+}
+
+fn leading_name(code: &str) -> Option<&str> {
+    let end = code.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(code.len());
+    (end > 0).then(|| &code[..end])
+}
+
+/// `[texto](dirección)` queda en `texto`: en la terminal la dirección no lleva a ningún sitio.
+fn without_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("](") {
+        let (Some(open), Some(close)) = (before.rfind('['), after.find(')')) else { break };
+        out.push_str(&before[..open]);
+        out.push_str(&before[open + 1..]);
+        rest = &after[close + 1..];
+    }
+    out + rest
+}
+
+/// ¿Aparece en la referencia del manual? Lo que no aparece es interno.
+pub fn is_documented(name: &str) -> bool {
+    documented().contains_key(name)
+}
+
+/// La guía corta, o la de un módulo de `std`: `table` y `std/table` valen lo mismo.
+pub fn text(module: Option<&str>) -> Result<String, String> {
+    let Some(module) = module else {
+        return Ok(CORE.to_string());
+    };
+    let full = format!("std/{}", module.trim_start_matches("std/"));
+    if !STD_MODULES.contains(&full.as_str()) {
+        let names = STD_MODULES.iter().map(|m| m.trim_start_matches("std/"));
+        return Err(format!("no existe el módulo '{}'. Hay: {}", full, names.collect::<Vec<_>>().join(", ")));
+    }
+    let mut out = format!("import \"{}\"\n", full);
+    for item in std_items().iter().filter(|i| i.module == full) {
+        let Some(about) = documented().get(item.name.as_str()) else { continue };
+        out.push('\n');
+        out.push_str(&item.signature);
+        if !about.is_empty() {
+            out.push_str("\n    ");
+            out.push_str(&without_links(about));
+        }
+    }
+    out.push('\n');
+    Ok(out)
+}

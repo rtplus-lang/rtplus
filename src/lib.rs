@@ -3,6 +3,8 @@ pub mod codegen;
 pub mod dev_server;
 pub mod diagnostic;
 pub mod fmt;
+pub mod guide;
+pub mod hints;
 pub mod lexer;
 pub mod loader;
 pub mod lsp;

@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::diagnostic::{Diagnostics, UNKNOWN_TYPE};
+use crate::diagnostic::{Diagnostic, Diagnostics, UNKNOWN_TYPE};
+use crate::hints;
 use crate::lexer::{FloatSuffix, IntSuffix};
 use crate::loader;
 use crate::span::Span;
@@ -120,6 +121,13 @@ pub enum Intrinsic {
 }
 
 impl Intrinsic {
+    /// Las que explica el manual.
+    pub const NAMES: &[&str] = &[
+        "str_len", "str_byte", "str_slice", "str_index_of", "str_concat", "str_contains", "str_starts_with",
+        "str_trim", "str_to_int", "str_to_float", "char_to_str", "len", "push", "set_at", "pop", "remove_at",
+        "clear_list",
+    ];
+
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "str_len" => Some(Self::StrLen),
@@ -1490,8 +1498,8 @@ impl<'a> Checker<'a> {
                 } else if let Some(&id) = self.enum_map.get(&name) {
                     Type::Enum(id)
                 } else {
-                    self.diags
-                        .error(format!("tipo desconocido '{}'", raw_name), span);
+                    let hint = hints::unknown_type(raw_name, self.type_names());
+                    self.error_maybe_hint(format!("tipo desconocido '{}'", raw_name), span, hint);
                     Type::Unknown
                 }
             }
@@ -1506,8 +1514,8 @@ impl<'a> Checker<'a> {
                 } else if self.generic_enums.contains_key(&qname) {
                     self.instantiate_enum(&qname, resolved_args, span).map_or(Type::Unknown, Type::Enum)
                 } else {
-                    self.diags
-                        .error(format!("tipo genérico desconocido '{}'", name), span);
+                    let hint = hints::unknown_type(name, self.type_names());
+                    self.error_maybe_hint(format!("tipo genérico desconocido '{}'", name), span, hint);
                     Type::Unknown
                 }
             }
@@ -2077,6 +2085,57 @@ fn and_all(parts: Vec<TypedExpr>) -> TypedExpr {
 
 impl Checker<'_> {
     /// Nombre de un tipo tal como se escribe en el código, para los mensajes.
+    /// Tipos del programa y de los módulos que importa, para sugerir uno parecido.
+    fn type_names(&self) -> impl Iterator<Item = &str> {
+        let names = self.struct_map.keys().chain(self.enum_map.keys());
+        names
+            .chain(self.generic_structs.keys())
+            .chain(self.generic_enums.keys())
+            .map(|n| source_name(n))
+            .filter(|n| !n.contains("__"))
+    }
+
+    fn error_maybe_hint(&mut self, message: String, span: Span, hint: Option<String>) {
+        let mut diag = Diagnostic::error(message, span);
+        diag.hint = hint;
+        self.diags.push(diag);
+    }
+
+    /// Cómo pasar de `got` a `want`, si hay una forma corta.
+    fn conversion_hint(&self, want: &Type, got: &Type) -> Option<String> {
+        let number = |t: &Type| t.is_numeric();
+        match (want, got) {
+            (Type::Str, t) if number(t) || *t == Type::Bool => Some("para pasarlo a texto escribe `\"${valor}\"`".into()),
+            (t, Type::Str) if number(t) => Some("un texto se lee con `str_to_int` o `str_to_float`, que dan un `Option`".into()),
+            (a, b) if number(a) && number(b) => Some(format!("conviértelo con `valor as {}`", self.type_label(a))),
+            (Type::Option(inner), t) if types_compatible(inner, t) => Some("envuélvelo en `Some(...)`".into()),
+            (t, Type::Option(inner)) if types_compatible(t, inner) => {
+                Some("puede faltar: léelo con `match` y sus casos `Some(x)` y `None`".into())
+            }
+            (t, Type::Result(ok, _)) if types_compatible(t, ok) => {
+                Some("puede haber fallado: léelo con `match` y sus casos `Ok(x)` y `Err(e)`".into())
+            }
+            (Type::Fn { ret, .. }, Type::Fn { ret: got, .. }) if **ret == Type::Void && **got != Type::Void => {
+                Some("no debe devolver nada: encierra el cuerpo en `{ ... }` y acaba en `;`".into())
+            }
+            _ => None,
+        }
+    }
+
+    /// Error de un argumento con otro tipo en una llamada a `name`, que admite `params`.
+    fn argument_error(&mut self, name: &str, params: &[Type], i: usize, got: &Type, span: Span) {
+        let want = &params[i];
+        let hint = self.conversion_hint(want, got).or_else(|| hints::usage(source_name(name), params.len()));
+        let message = format!(
+            "argumento {} de '{}': se esperaba '{}', se encontró '{}'",
+            i + 1,
+            source_name(name),
+            self.type_label(want),
+            self.type_label(got)
+        );
+        self.error_maybe_hint(message, span, hint);
+    }
+
     fn type_label(&self, ty: &Type) -> String {
         let list = |ts: &[Type]| ts.iter().map(|t| self.type_label(t)).collect::<Vec<_>>().join(", ");
         match ty {
@@ -2421,6 +2480,13 @@ pub fn source_name(name: &str) -> &str {
         .map_or(name, |(_, original)| original)
 }
 
+fn var_name(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Var(name) => Some(name),
+        _ => None,
+    }
+}
+
 /// Nombre de una función para un mensaje: sin prefijo de archivo ni tipos de un genérico.
 pub fn display_name(name: &str) -> &str {
     let name = source_name(name);
@@ -2504,6 +2570,18 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         self.locals.push(ty);
         self.local_names.push(name.to_string());
         idx
+    }
+
+    /// Variables y funciones que se pueden usar aquí, para sugerir una parecida.
+    fn visible_names(&self) -> impl Iterator<Item = &str> {
+        let checker = &*self.checker;
+        let globals = checker.func_sigs.keys().chain(checker.generic_funcs.keys()).chain(checker.globals_map.keys());
+        let locals = self.scopes.iter().flat_map(|s| s.keys());
+        locals
+            .chain(globals)
+            .map(|n| source_name(n))
+            .filter(|n| !n.contains("__") && !hints::is_internal(n))
+            .chain(Intrinsic::NAMES.iter().copied())
     }
 
     fn lookup_local(&self, name: &str) -> Option<LocalBinding> {
@@ -2709,9 +2787,11 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         span: *span,
                     }
                 } else {
-                    self.checker
-                        .diags
-                        .error(format!("variable '{}' no declarada", name), *span);
+                    self.checker.diags.error_with_hint(
+                        format!("variable '{}' no declarada", name),
+                        *span,
+                        format!("la primera vez se escribe `let mut {} = ...`", name),
+                    );
                     let val_expr = self.check_expr(value, None);
                     TypedStmt::Expr(val_expr)
                 }
@@ -3154,7 +3234,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         // Suele venir de un campo de un tipo `json` cuyo tipo no lo es.
                         self.checker.diags.error_with_hint(text, span, "esa función la crea `json` delante de `struct` o `enum`");
                     } else {
-                        self.checker.diags.error(text, span);
+                        let hint = hints::unknown_name(name, self.visible_names());
+                        self.checker.error_maybe_hint(text, span, hint);
                     }
                     failed(span)
                 }
@@ -3312,21 +3393,30 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             span,
                         }
                     } else {
-                        self.checker.diags.error(
-                            format!("el struct '{}' no tiene el campo '{}'", layout.label, field),
-                            span,
-                        );
+                        let names: Vec<&str> = layout.fields.iter().map(|(n, _, _)| n.as_str()).collect();
+                        let hint = match hints::closest(field, names.iter().copied()) {
+                            Some(near) => format!("¿querías decir `{}`?", near),
+                            None => format!("sus campos son: {}", names.join(", ")),
+                        };
+                        let text = format!("el struct '{}' no tiene el campo '{}'", layout.label, field);
+                        self.checker.diags.error_with_hint(text, span, hint);
                         failed(span)
                     }
                 } else {
-                    self.checker.diags.error(
-                        format!(
-                            "acceso a campo '.{}' requiere un struct, se encontró '{}'",
-                            field,
-                            self.checker.type_label(&tgt.ty)
-                        ),
-                        span,
+                    let hint = match &tgt.ty {
+                        Type::List(_) => Some(hints::method("list", var_name(target).unwrap_or("lista"), field)),
+                        Type::Str => Some(hints::method("str", var_name(target).unwrap_or("texto"), field)),
+                        Type::Option(_) => Some("puede faltar: léelo con `match` y sus casos `Some(x)` y `None`".into()),
+                        Type::Result(..) => Some("puede haber fallado: léelo con `match` y sus casos `Ok(x)` y `Err(e)`".into()),
+                        Type::Enum(_) => Some("lo que lleva un enum se lee con `match`".into()),
+                        _ => None,
+                    };
+                    let text = format!(
+                        "acceso a campo '.{}' requiere un struct, se encontró '{}'",
+                        field,
+                        self.checker.type_label(&tgt.ty)
                     );
+                    self.checker.error_maybe_hint(text, span, hint);
                     failed(span)
                 }
             }
@@ -3779,7 +3869,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     .collect();
                 if let Some(sig) = self.checker.instantiate_func(&name, final_type_args, span) {
                     if typed_args.len() != sig.params.len() {
-                        self.checker.diags.error(
+                        let hint = hints::usage(source_name(&name), sig.params.len());
+                        self.checker.error_maybe_hint(
                             format!(
                                 "la función '{}' espera {} argumento(s), se recibieron {}",
                                 source_name(&name),
@@ -3787,20 +3878,12 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                                 typed_args.len()
                             ),
                             span,
+                            hint,
                         );
                     }
                     for (i, (ta, exp)) in typed_args.iter().zip(&sig.params).enumerate() {
                         if !types_compatible(exp, &ta.ty) {
-                            self.checker.diags.error(
-                                format!(
-                                    "argumento {} de '{}': se esperaba '{}', se encontró '{}'",
-                                    i + 1,
-                                    source_name(&name),
-                                    self.checker.type_label(&exp),
-                                    self.checker.type_label(&ta.ty)
-                                ),
-                                args[i].span,
-                            );
+                            self.checker.argument_error(&name, &sig.params, i, &ta.ty, args[i].span);
                         }
                     }
                     return TypedExpr {
@@ -3894,7 +3977,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         span: Span,
     ) -> TypedExpr {
         if args.len() != sig.params.len() {
-            self.checker.diags.error(
+            let hint = hints::usage(source_name(name), sig.params.len());
+            self.checker.error_maybe_hint(
                 format!(
                     "la función '{}' espera {} argumento(s), se recibieron {}",
                     source_name(name),
@@ -3902,6 +3986,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     args.len()
                 ),
                 span,
+                hint,
             );
         }
         let mut typed_args = Vec::with_capacity(args.len());
@@ -3910,16 +3995,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             let ta = self.check_expr(arg, exp);
             if let Some(e) = exp {
                 if !types_compatible(e, &ta.ty) {
-                    self.checker.diags.error(
-                        format!(
-                            "argumento {} de '{}': se esperaba '{}', se encontró '{}'",
-                            i + 1,
-                            source_name(name),
-                            self.checker.type_label(&e),
-                            self.checker.type_label(&ta.ty)
-                        ),
-                        arg.span,
-                    );
+                    self.checker.argument_error(name, &sig.params, i, &ta.ty, arg.span);
                 }
             }
             typed_args.push(ta);
@@ -4470,9 +4546,13 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     },
                 ));
             } else {
-                self.checker.diags.error(
+                self.checker.diags.error_with_hint(
                     format!("falta el campo '{}' al construir '{}'", fname, source_name(raw_name)),
                     span,
+                    format!(
+                        "es de tipo `{}`; para copiar los demás campos de otro valor escribe antes `..otro`",
+                        self.checker.type_label(fty)
+                    ),
                 );
             }
         }
@@ -4661,9 +4741,14 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
 
         let layout = self.checker.enums[eid as usize].clone();
         let Some(vlayout) = layout.variants.iter().find(|v| v.name == variant) else {
-            self.checker.diags.error(
+            let names: Vec<&str> = layout.variants.iter().map(|v| v.name.as_str()).collect();
+            self.checker.diags.error_with_hint(
                 format!("el enum '{}' no tiene variante '{}'", source_name(raw_enum_name), variant),
                 span,
+                match hints::closest(variant, names.iter().copied()) {
+                    Some(near) => format!("¿querías decir `{}`?", near),
+                    None => format!("sus variantes son: {}", names.join(", ")),
+                },
             );
             return TypedExpr { ty: Type::Enum(eid), ..self.fail_with(args, span) };
         };
@@ -5319,14 +5404,18 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         };
 
         if !types_compatible(&l.ty, &r.ty) {
-            self.checker.diags.error(
-                format!(
-                    "operandos de tipos distintos: '{}' y '{}'",
-                    self.checker.type_label(&l.ty),
-                    self.checker.type_label(&r.ty)
-                ),
-                span,
+            let hint = match (&l.ty, &r.ty) {
+                (Type::Str, _) | (_, Type::Str) if op == BinaryOp::Add => {
+                    Some("para unir un texto con otro valor escribe `\"texto ${valor}\"`".into())
+                }
+                (l, r) => self.checker.conversion_hint(l, r),
+            };
+            let text = format!(
+                "operandos de tipos distintos: '{}' y '{}'",
+                self.checker.type_label(&l.ty),
+                self.checker.type_label(&r.ty)
             );
+            self.checker.error_maybe_hint(text, span, hint);
         }
 
         if op == BinaryOp::Add && op_ty == Type::Str {
@@ -5399,13 +5488,15 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let result_ty = match op {
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
                 if !op_ty.is_numeric() && op_ty != Type::Never {
-                    self.checker.diags.error(
-                        format!(
-                            "operador aritmético inválido para tipo '{}'",
-                            self.checker.type_label(&op_ty)
-                        ),
-                        span,
-                    );
+                    let hint = match &op_ty {
+                        Type::List(_) if op == BinaryOp::Add => {
+                            Some("para unir dos listas usa `list_concat(a, b)`, de `std/list`".to_string())
+                        }
+                        Type::Option(_) => Some("puede faltar: léelo antes con `match`".to_string()),
+                        _ => None,
+                    };
+                    let text = format!("operador aritmético inválido para tipo '{}'", self.checker.type_label(&op_ty));
+                    self.checker.error_maybe_hint(text, span, hint);
                 }
                 op_ty.clone()
             }

@@ -9,9 +9,7 @@ fn agregar(lineas: [Linea], nueva: Linea) -> [Linea] {
     if list_any(lineas, |l: Linea| l.nombre == nueva.nombre) {
         list_map(lineas, |l: Linea| if l.nombre == nueva.nombre { Linea { ..l, piezas: l.piezas + 1 } } else { l })
     } else {
-        let otras = list_map(lineas, |l: Linea| l)
-        push(otras, nueva)
-        otras
+        list_add(lineas, nueva)
     }
 }
 

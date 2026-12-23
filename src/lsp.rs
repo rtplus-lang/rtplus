@@ -153,7 +153,11 @@ fn compute_diagnostics_json(uri: &str, src: &str) -> String {
                 let l = d.span.line.saturating_sub(1);
                 let c = d.span.col.saturating_sub(1);
                 let ec = c + d.span.end.saturating_sub(d.span.start).max(1) as u32;
-                (l, c, ec, d.message.clone())
+                let msg = match &d.hint {
+                    Some(hint) => format!("{}\nnota: {}", d.message, hint),
+                    None => d.message.clone(),
+                };
+                (l, c, ec, msg)
             } else {
                 let fname = sources
                     .get(d.span.file_id as usize)
