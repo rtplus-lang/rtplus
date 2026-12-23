@@ -5901,3 +5901,112 @@ test "archivo, fallo y cancelación" {
     assert_eq!((s.passed, s.failed, s.broken), (1, 0, 0));
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Un fallo da un solo error: ni repetidos ni consecuencias suyas. Los demás del archivo siguen saliendo.
+#[test]
+fn e2e_each_mistake_gives_one_error() {
+    let dir = temp_dir("un_error");
+    fs::write(
+        dir.join("util.rt"),
+        "module util\nfn secreta(a: int) -> int { a }\nconst CLAVE: int = 3\nstruct Oculto { x: int }\npub struct Caja { x: int }\n",
+    )
+    .unwrap();
+    let main = r#"module app
+import "./util.rt" as u
+struct P { x: int }
+fn doble(n: int) -> int { n * 2 }
+fn raro(a: Raro) -> int { a.campo + 1 }
+export fn f() -> int {
+    let r = u.secreta(doble("mal"))
+    let q = u.CLAVE + 1
+    let o = u.Oculto { x: nada }
+    let z = noexiste(2, tampoco)
+    let w: str = z
+    let k = match z { Some(v) => v + 1, None => 2 }
+    for e in z { doble(e) }
+    let (a, b) = z
+    if a > b { doble(a) } else { 1 }
+    let t = if q > 1 { 1 } else { "a" }
+    let y = P { x: 1 }.y + t
+    let c = u.Caja
+    let l: [int] = ["uno"]
+    r + o.x + k + y + c + len(z)
+}
+fn id<T>(x: T) -> T { perdido
+    x }
+fn usa() -> int { let _a = id(1) let _b = id("a") let _c = id(1.5) id(2) }
+"#;
+    let app = dir.join("app.rt");
+    fs::write(&app, main).unwrap();
+    let err = rtplus::compile_file_with_options(&app, &CompileOptions::default()).err().unwrap();
+    let got: Vec<String> = err
+        .lines()
+        .filter_map(|l| l.split_once("app.rt:").map(|(_, r)| r.to_string()))
+        .filter(|l| l.contains(": error: "))
+        .collect();
+    let want = [
+        "5:9: error: tipo desconocido 'Raro'",
+        "7:13: error: el símbolo 'secreta' en el módulo 'u' es privado",
+        "7:29: error: argumento 1 de 'doble': se esperaba 'int', se encontró 'str'",
+        "8:13: error: el símbolo 'CLAVE' en el módulo 'u' es privado",
+        "9:13: error: el símbolo 'Oculto' en el módulo 'u' es privado",
+        "9:27: error: identificador no definido 'nada'",
+        "10:13: error: identificador no definido 'noexiste'",
+        "10:25: error: identificador no definido 'tampoco'",
+        "16:13: error: las ramas 'if' y 'else' tienen tipos incompatibles: 'int' vs 'str'",
+        "17:13: error: el struct 'P' no tiene el campo 'y'",
+        "18:13: error: 'u.Caja' es un tipo, no un valor",
+        "19:21: error: elemento de lista incompatible: se esperaba 'int', se encontró 'str'",
+        "22:23: error: identificador no definido 'perdido'",
+    ];
+    assert_eq!(got, want, "{}", err);
+
+    // El editor recibe los mismos.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let text = "import \\\"./util.rt\\\" as u\\nfn t() -> int { u.secreta(1) + noexiste(2) }\\n";
+    for msg in [
+        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file://{}/n.rt","languageId":"rt","version":1,"text":"{}"}}}}}}"#, dir.display(), text),
+        r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string(),
+    ] {
+        write!(input, "Content-Length: {}\r\n\r\n{}", msg.len(), msg).unwrap();
+    }
+    drop(input);
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert_eq!(out.matches("\"message\"").count(), 2, "{}", out);
+    assert!(out.contains("es privado") && out.contains("no definido 'noexiste'"), "{}", out);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_match_errors_name_the_missing_cases() {
+    let falta = |head: &str, body: &str| {
+        let src = format!("module m\nenum Color {{ Rojo, Verde, Azul(int) }}\nenum Letra {{ A, B, C, D, E, F, G, H }}\nenum Caja<T> {{ Llena(T), Vacia }}\nfn f({head}) -> int {{ match x {{ {body} }} }}\n");
+        rtplus::compile_source("m.rt", &src).err().unwrap_or_default()
+    };
+    for (head, body, want) in [
+        ("x: Color", "Color::Rojo => 1", "'match' sobre 'Color' no es exhaustivo: faltan 'Color::Verde' y 'Color::Azul(_)'; añade esos casos o un brazo '_ => ...'"),
+        ("x: Letra", "Letra::B | Letra::C => 1", "faltan 'Letra::A', 'Letra::D', 'Letra::E', 'Letra::F', 'Letra::G' y 'Letra::H'; añade"),
+        ("x: Letra", "Letra::B => 1", "faltan 'Letra::A', 'Letra::C', 'Letra::D', 'Letra::E', 'Letra::F' y 2 más; añade"),
+        ("x: Option<int>", "Some(v) => v", "falta 'None'; añade ese caso o un brazo"),
+        ("x: Option<int>", "Some(1) => 1, None => 2", "falta 'Some(_)'; añade"),
+        ("x: Result<int, str>", "Ok(v) => v", "falta 'Err(_)'; añade"),
+        ("x: bool", "true => 1", "falta 'false'; añade"),
+        ("x: int", "1 => 1", "'match' sobre 'int' no es exhaustivo: no cubre todos sus valores; añade un brazo '_ => ...'"),
+        ("x: str", "\"a\" => 1", "no cubre todos sus valores"),
+        ("x: Caja<bool>", "Caja::Llena(true) => 1", "faltan 'Caja::Llena(false)' y 'Caja::Vacia'; añade"),
+        ("x: Result<Option<bool>, Color>", "Ok(Some(true)) => 1, Err(Color::Azul(_) | Color::Rojo) => 1", "faltan 'Ok(None)', 'Ok(Some(false))' y 'Err(Color::Verde)'; añade"),
+        ("x: Color", "Color::Rojo if 1 > 0 => 1", "faltan 'Color::Rojo', 'Color::Verde' y 'Color::Azul(_)'; añade"),
+        ("x: Option<int>", "Some(v) if v > 0 => v, None => 2", "un brazo con condición ('if') no cuenta"),
+    ] {
+        let err = falta(head, body);
+        assert!(err.contains(want), "{body}: {err}");
+        assert_eq!(err.matches(": error: ").count(), 1, "{body}: {err}");
+    }
+    assert_eq!(falta("x: Result<Option<bool>, Color>", "Ok(Some(true)) => 1, Ok(_) => 2, Err(_) => 1"), "");
+}
