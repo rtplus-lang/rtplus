@@ -52,10 +52,10 @@ export fn nombre(n: int) -> str {
 ```rust
 module error_global
 
-mut numeros: [int] = [1, 2, 3]
+const NUMEROS: [int] = [1, 2, 3]
 ```
 
-Una variable global solo puede empezar con un valor simple, una operación con valores y otras constantes, como `60 * MINUTO`, `None` o `[]`. Dale su contenido en `init()`.
+Fuera de las funciones solo valen un valor simple, una operación con valores y otras constantes, como `60 * MINUTO`, `None` o `[]`. Para una lista con contenido, escribe una función que la devuelva: `fn numeros() -> [int] { [1, 2, 3] }`.
 
 ### «se esperaba una expresión» al cambiar un campo
 
@@ -75,6 +75,12 @@ export fn mover() -> int {
 ```
 
 Los campos no se reasignan. Declara `let mut p` y crea una copia: `p = Punto { ..p, x: 2 }`.
+
+### Aviso «cambia una lista que no se creó en esta función»
+
+`push`, `set_at`, `pop`, `remove_at` y `clear_list` cambian la lista para todos los que la tienen. Si llegó como parámetro o está en un campo del modelo, el cambio se ve fuera. Usa la función de `std/list` que indica la nota, que devuelve otra lista. Si de verdad quieres compartir algo que cambia, ponlo en una caja de [`std/ref`](04-referencia-std.md#stdref).
+
+Los avisos no impiden compilar. `rtplus migrate` los reúne todos: mira [cómo pasar un programa antiguo](03-estado-y-render.md#pasar-un-programa-antiguo).
 
 ### «el símbolo ... es privado» o «el módulo ... no contiene»
 
@@ -116,9 +122,9 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 
 **«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](04-referencia-std.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo. En la versión publicada solo dice un código, como `rt+: código 4F2-A91C3F:E`: [`rtplus error`](05-comandos.md#rtplus-error) te da la línea, pero no el `id`.
 
-**La pantalla no cambia.** Falta llamar a `render()` después de cambiar el estado.
+**La pantalla no cambia.** El dato no está en el modelo, o `update` cambia una lista en vez de devolver otra. Si usas `ui_render` sin `std/app`, falta llamarlo después de cambiar el estado.
 
-**El campo de texto no se vacía.** Falta guardar el texto en el estado y llamar a `render()` mientras se escribe. RT+ compara con la vista anterior, no con lo que hay en el campo.
+**El campo de texto no se vacía.** Falta un mensaje que guarde en el modelo lo que se escribe. RT+ compara con la vista anterior, no con lo que hay en el campo.
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
@@ -189,7 +195,7 @@ El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-m�
 
 La memoria reservada no baja, porque el navegador no permite devolverla, pero se vuelve a usar.
 
-La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. Con 10 000 filas dibujadas, el clic más lento llegó a 62 ms; si solo [dibujas las visibles](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas), no pasó de 20 ms salvo la primera vez. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de `render()`.
+La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. Con 10 000 filas dibujadas, el clic más lento llegó a 62 ms; si solo [dibujas las visibles](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas), no pasó de 20 ms salvo la primera vez. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de la vista.
 
 ### Pasar una app a la versión con permisos y tope de memoria
 

@@ -69,7 +69,7 @@ fn view_list(m: Model, send: fn(Msg)) -> [VNode] {
     let again = || send(Msg::Go(m.path))
     let edit = may(m, "envios.editar")
     let chosen = len(m.list.selected)
-    let tools = [view_search(t.search_shipments, m.list.query, |q: str| send(Msg::List(TableMsg::Query(q))))]
+    let mut tools = [view_search(t.search_shipments, m.list.query, |q: str| send(Msg::List(TableMsg::Query(q))))]
     if edit {
         if chosen > 0 {
             push(tools, ui_keyed("entregar", kit_button(Kind::Plain, text_fill(t.mark_delivered, [("n", "${chosen}")]), || send(Msg::Deliver))))
@@ -90,7 +90,7 @@ fn view_list(m: Model, send: fn(Msg)) -> [VNode] {
 // --- Envío ---
 
 fn view_facts(t: Texts, s: Shipment) -> VNode {
-    let rows: [VNode] = []
+    let mut rows: [VNode] = []
     for fact in [
         (t.client, s.client), (t.destination, s.city), (t.weight, format_number(s.weight, 1, t.locale)), (t.cost, money(t, s.cost)),
         (t.due, day(t, s.due)), (t.state, state_label(t, s.state)), (t.notes, s.notes),
@@ -106,7 +106,7 @@ fn view_shipment_form(m: Model, s: Shipment, send: fn(Msg)) -> VNode {
     let t = texts_of(m)
     let f = m.form
     let field = |x: FormMsg| send(Msg::Field(x))
-    let clients = [FormOption { value: "", label: t.choose_client }]
+    let mut clients = [FormOption { value: "", label: t.choose_client }]
     match m.clients {
         Remote::Ready(list) => {
             for c in list {
@@ -121,7 +121,7 @@ fn view_shipment_form(m: Model, s: Shipment, send: fn(Msg)) -> VNode {
         },
     }
     let states = list_map(["pendiente", "ruta", "entregado", "cancelado"], |x: str| FormOption { value: x, label: state_label(t, x) })
-    let buttons = [kit_submit(if f.sending { t.saving } else { t.save }, f.sending)]
+    let mut buttons = [kit_submit(if f.sending { t.saving } else { t.save }, f.sending)]
     if s.id != "" and s.state != "cancelado" and s.state != "entregado" {
         push(buttons, kit_button(Kind::Danger, t.cancel_shipment, || send(Msg::AskCancel)))
     }
@@ -179,7 +179,7 @@ fn client_matches(c: Client, query: str) -> bool {
 fn view_clients(m: Model, send: fn(Msg)) -> [VNode] {
     let t = texts_of(m)
     let again = || send(Msg::Go(m.path))
-    let tools = [view_search(t.search_clients, m.client_table.query, |q: str| send(Msg::ClientTable(TableMsg::Query(q))))]
+    let mut tools = [view_search(t.search_clients, m.client_table.query, |q: str| send(Msg::ClientTable(TableMsg::Query(q))))]
     if may(m, "envios.editar") {
         push(tools, ui_keyed("nuevo", kit_button(Kind::Primary, t.new_client, || send(Msg::NewClient))))
     }
@@ -198,7 +198,7 @@ fn view_client_dialog(m: Model, send: fn(Msg)) -> VNode {
     let t = texts_of(m)
     let f = m.client_form
     let field = |x: FormMsg| send(Msg::ClientField(x))
-    let parts = [
+    let mut parts = [
         form_input(f, "nombre", t.name, [ui_attr("autocomplete", "off")], field),
         form_input(f, "ciudad", t.city, [ui_attr("autocomplete", "off")], field),
     ]
@@ -206,7 +206,7 @@ fn view_client_dialog(m: Model, send: fn(Msg)) -> VNode {
     let mut i = 0
     while i < rows {
         let at = i
-        let row = [
+        let mut row = [
             ui_leaf("legend", "", text_fill(t.contact, [("n", "${at + 1}")])),
             form_input(f, "contactos.${at}.nombre", t.contact_name, [ui_attr("autocomplete", "off")], field),
             form_input(f, "contactos.${at}.correo", t.contact_email, [ui_attr("type", "email"), ui_attr("autocomplete", "off")], field),
@@ -229,16 +229,13 @@ fn view_client_dialog(m: Model, send: fn(Msg)) -> VNode {
 
 fn nav_link(to: str, text: str, here: bool, send: fn(Msg)) -> VNode {
     let node = ui_keyed(to, ui_link("", to, text, || send(Msg::Go(to))))
-    if here {
-        push(node.attrs, ui_attr("aria-current", "page"))
-    }
-    node
+    if here { VNode { ..node, attrs: list_add(node.attrs, ui_attr("aria-current", "page")) } } else { node }
 }
 
 fn view_top(m: Model, user: User, page: Page, send: fn(Msg)) -> VNode {
     let t = texts_of(m)
     let go = |to: str| send(Msg::Go(to))
-    let links = [
+    let mut links = [
         nav_link("/envios", t.shipments, route_under("/envios", m.path), send),
         nav_link("/clientes", t.clients, page == Page::Clients, send),
     ]
@@ -290,7 +287,7 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
         Page::Settings => ("ajustes", [prefs_view(m.prefs, t, |x: PrefsMsg| send(Msg::Prefs(x)))]),
         _ => ("nada", [kit_title(if page == Page::Forbidden { t.forbidden_page } else { t.not_found }), ui_link("", "/envios", t.go_shipments, || go("/envios"))]),
     }
-    let parts = [
+    let mut parts = [
         view_top(m, user, page, send),
         ui_keyed("avisos", ui_el("div", "envios-notices", [crash, kit_notice(Tone::Good, m.notice)])),
         ui_keyed(key, ui_el("main", "", body)),

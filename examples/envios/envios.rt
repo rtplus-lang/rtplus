@@ -53,10 +53,8 @@ fn export_list(m: Model, page: int, rows: [Shipment], send: fn(Msg)) {
     let path = "/envios?" + table_to_query(TableState { ..m.list, page: page }) + "&size=100"
     let _c = api_get(api(m, send), path, |r: Result<Json, ApiError>| match api_decode<ShipmentPage>(r, shipment_page_from_json) {
         Ok(p) => {
-            for s in p.rows {
-                push(rows, s)
-            }
-            if len(p.rows) > 0 and len(rows) < p.total { export_list(m, page + 1, rows, send) } else { send(Msg::Exported(Ok(rows))) }
+            let all = list_concat(rows, p.rows)
+            if len(p.rows) > 0 and len(all) < p.total { export_list(m, page + 1, all, send) } else { send(Msg::Exported(Ok(all))) }
         },
         Err(e) => send(Msg::Exported(Err(e))),
     })

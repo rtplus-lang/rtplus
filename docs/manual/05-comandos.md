@@ -231,6 +231,17 @@ Llama siempre a tus funciones con `m.exports`. Lo que devuelven, y lo que crea `
 
 No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. En un programa sin eventos no lo libera, pero desde que usas `m.instance` tampoco libera nada más. Si lees una lista directamente de la memoria, vuelve a leer dónde están sus datos después de cada llamada: pueden haber cambiado de sitio. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
 
+## `rtplus migrate`
+
+Revisa un archivo, o todos los de una carpeta, y dice qué cambia fuera de la función que lo creó: variables globales `mut` y listas ajenas. Son los mismos avisos que dan `check`, `build` y `dev`.
+
+```bash
+rtplus migrate src            # solo lo muestra
+rtplus migrate src --write    # y añade los 'mut' que faltan
+```
+
+Solo escribe `let mut` donde una lista cambia y no lo lleva, que no altera el programa. Lo demás sale como «a mano»: el [capítulo 3](03-estado-y-render.md#pasar-un-programa-antiguo) explica cómo pasarlo a `std/app`. Si algún archivo tiene errores, no escribe nada.
+
 ## `rtplus guide`
 
 Muestra en la terminal lo que hace falta para escribir RT+: el lenguaje y una app completa en unas 100 líneas. Está pensado para darlo a una IA en vez del manual entero, que ocupa treinta veces más.
@@ -327,21 +338,21 @@ Las variables globales de tu programa no se reinician entre un test y el siguien
 module prueba_red
 
 import "std/http"
+import "std/ref"
 import "std/test"
 
-mut mensaje: str = ""
-
-fn guardar() {
+fn guardar(avisar: fn(str)) {
     http_send("POST", "/api/clientes", "", "{}", |r: HttpResponse| {
-        mensaje = if http_ok(r) { "Guardado" } else { r.body }
+        avisar(if http_ok(r) { "Guardado" } else { r.body })
     })
 }
 
 test "muestra el error del servidor" {
     test_http("POST", "/api/clientes", 422, "Falta el nombre")
-    guardar()
+    let aviso = ref_new("")
+    guardar(|texto: str| ref_set(aviso, texto))
     test_wait(0)
-    assert(mensaje == "Falta el nombre", "mensaje")
+    assert(ref_get(aviso) == "Falta el nombre", "mensaje")
 }
 ```
 
@@ -356,19 +367,18 @@ rtplus prerender tareas/app.rt --template tareas/index.html -o publico/index.htm
 | Opción | Por defecto |
 |---|---|
 | `--entry <función>` | `init` |
-| `--root <selector>` | `#app`. Debe ser el mismo que usa tu `dom_query` |
+| `--root <selector>` | `#app`. Debe ser el mismo que pasas a `app_run` |
 | `--route <ruta>` | `/` |
 | `--template <archivo.html>` | Sin plantilla, solo el contenido generado |
 | `-o <archivo.html>` | Sin ella, lo muestra en la terminal |
 
 Con plantilla, el contenido se coloca en `<!--rt-ssr-->` o, si no está, dentro del contenedor. Repite el comando con otra `--route` para cada página.
 
-**Vacía el contenedor antes del primer `render()`.** RT+ no reutiliza el HTML generado, y sin este paso la página mostraría todo dos veces:
+**Vacía el contenedor antes de `app_run`.** RT+ no reutiliza el HTML generado, y sin este paso la página mostraría todo dos veces:
 
 ```rust
-    raiz = dom_query("#app")
     dom_set_text("app", "")
-    render()
+    app_run("#app", modelo, update, view)
 ```
 
 `prerender` no espera respuestas de red ni temporizadores, y `localStorage` está vacío.

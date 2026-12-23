@@ -31,22 +31,26 @@ Una aplicación necesita dos archivos: el código (`app.rt`) y la página que lo
 ```rust
 module hola
 
-import "std/dom"
+import "std/app"
 
-mut clics: int = 0
+enum Msg { Sumar }
 
-fn pintar() {
-    dom_set_text("saludo", "¡Hola desde RT+!")
-    dom_set_int("clics", clics)
+fn update(clics: int, msg: Msg) -> int {
+    match msg {
+        Msg::Sumar => clics + 1,
+    }
+}
+
+fn view(clics: int, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_leaf("h1", "", "¡Hola desde RT+!"),
+        ui_leaf("p", "", "Clics: ${clics}"),
+        ui_btn("", "Sumar", || send(Msg::Sumar)),
+    ])
 }
 
 export fn init() {
-    pintar()
-    let boton = dom_query("#boton")
-    dom_on_click_fn(boton, || {
-        clics = clics + 1
-        pintar()
-    })
+    app_run("#app", 0, update, view)
 }
 ```
 
@@ -60,9 +64,7 @@ export fn init() {
   <title>Hola RT+</title>
 </head>
 <body>
-  <h1 id="saludo">Cargando...</h1>
-  <p>Clics: <span id="clics"></span></p>
-  <button id="boton">Sumar</button>
+  <div id="app"></div>
   <script type="module" src="./dist/app.start.js"></script>
 </body>
 </html>
@@ -78,10 +80,12 @@ Abre <http://127.0.0.1:8080>. Verás el saludo y un contador que sube con cada c
 
 ## Qué acaba de pasar
 
-- `import "std/dom"` trae las funciones para leer y cambiar la página.
-- `mut clics: int = 0` es una variable global que puede cambiar. Sin `mut` ni `let mut`, los valores son fijos.
+- `import "std/app"` trae las funciones para hacer una aplicación y dibujar la página.
+- El **modelo** es el estado de la aplicación. Aquí es un número, que empieza en `0`.
+- `enum Msg` enumera lo que puede pasar. `send(Msg::Sumar)` avisa de que ha pasado.
+- `update` recibe el modelo y el mensaje, y devuelve el modelo nuevo. `view` lo dibuja.
+- `|| send(Msg::Sumar)` es una función anónima. Aquí se ejecuta en cada clic.
 - `export fn init()` es la función que arranca la aplicación. Lleva `export` porque se llama desde la página; las funciones sin `export` solo existen dentro de RT+.
-- `|| { ... }` es una función anónima. Aquí se ejecuta en cada clic.
 - `rtplus dev` compiló `app.rt` y dejó tres archivos en `hola/dist/`: `app.wasm`, el programa; `app.mjs`, el puente que lo conecta con el navegador, y `app.start.js`, que carga los dos y llama a `init()`. Toman el nombre del archivo `.rt`.
 
 Por eso la página solo necesita una línea, la de `app.start.js`, y no tienes que escribir JavaScript.

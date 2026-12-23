@@ -2,7 +2,6 @@
 
 export interface RtExports {
   readonly memory: WebAssembly.Memory;
-  add_sample_task(): void;
   init(): void;
   __rt_alloc_str(len: number): number;
   __rt_invoke_void(closure: unknown): void;
@@ -17,6 +16,7 @@ export interface RtEnvOptions {
   fetch?: typeof fetch;
   localStorage?: Storage;
   WebSocket?: typeof WebSocket;
+  Worker?: typeof Worker;
   console?: Console;
   performance?: Performance;
   Date?: DateConstructor;

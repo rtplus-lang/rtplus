@@ -7,7 +7,7 @@ struct Gasto { categoria: str, centavos: i64 }
 struct Total { categoria: str, centavos: i64 }
 
 fn totales(gastos: [Gasto]) -> [Total] {
-    let salida: [Total] = []
+    let mut salida: [Total] = []
     for g in gastos {
         if not list_any(salida, |t: Total| t.categoria == g.categoria) {
             let suyos = list_filter(gastos, |x: Gasto| x.categoria == g.categoria)

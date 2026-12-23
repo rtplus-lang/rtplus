@@ -1,152 +1,132 @@
 module studio
 
-import "std/ui"
-import "std/json"
+import "std/app"
 import "std/canvas"
-import "std/router"
 import "std/http"
+import "std/json"
+import "std/list"
+import "std/router"
+import "std/test"
 
-mut root_handle: int = 0
-mut input_handle: int = 0
-mut canvas_ctx: int = 0
-mut mounted: Option<MountedNode> = None
-mut current_route: str = "#/notes"
-mut draft_text: str = ""
-mut notes: [str] = []
+const STORAGE_KEY: str = "rt_studio_notes"
 
-fn save_notes() {
-    let items: [Json] = []
-    for n in notes {
-        push(items, Json::Str(n))
-    }
-    let obj = Json::Obj([JsonEntry { key: "notes", val: Json::Arr(items) }])
-    storage_set("rt_studio_notes", json_stringify(obj))
+struct Model {
+    route: str,
+    draft: str,
+    notes: [str],
 }
 
-fn load_notes() {
-    let raw = storage_get("rt_studio_notes")
-    if str_len(raw) == 0 {
-        notes = ["Aprender rt+ standalone", "Renderizar UI declarativa en WASM"]
-        return
-    }
-    match json_parse(raw) {
-        Ok(doc) => match json_get(doc, "notes") {
-            Some(val) => match val {
-                Json::Arr(xs) => {
-                    let loaded: [str] = []
-                    for item in xs {
-                        match json_as_str(item) {
-                            Some(s) => push(loaded, s),
-                            None => {},
-                        }
-                    }
-                    notes = loaded
-                },
-                _ => {},
-            },
-            None => {},
+enum Msg {
+    Go(str),
+    Moved(str),
+    Draft(str),
+    Add,
+}
+
+json struct Saved {
+    notes: [str],
+}
+
+fn load_notes() -> [str] {
+    let first = ["Aprender rt+ standalone", "Dibujar la interfaz con std/app"]
+    match json_parse(storage_get(STORAGE_KEY)) {
+        Ok(doc) => match saved_from_json(doc) {
+            Ok(saved) => saved.notes,
+            Err(_) => first,
         },
-        Err(_) => {},
+        Err(_) => first,
     }
 }
 
-fn draw_chart() {
-    if canvas_ctx == 0 {
+fn update(m: Model, msg: Msg) -> Model {
+    match msg {
+        Msg::Go(route) => Model { ..m, route: route },
+        Msg::Moved(route) => if str_starts_with(route, "#/") { Model { ..m, route: route } } else { m },
+        Msg::Draft(text) => Model { ..m, draft: text },
+        Msg::Add => {
+            let text = str_trim(m.draft)
+            if text == "" { m } else { Model { ..m, draft: "", notes: list_add(m.notes, text) } }
+        },
+    }
+}
+
+fn draw_chart(notes: [str]) {
+    let ctx = canvas_get("#chart-canvas")
+    if ctx == 0 {
         return
     }
-    canvas_clear(canvas_ctx, 320, 120)
-    canvas_fill_style(canvas_ctx, "#0f172a")
-    canvas_fill_rect(canvas_ctx, 0, 0, 320, 120)
-    let mut i = 0
-    for n in notes {
-        let h = str_len(n) * 3
-        let bar_h = if h > 90 { 90 } else { h }
-        let x = 16 + i * 44
-        canvas_fill_style(canvas_ctx, "#38bdf8")
-        canvas_fill_rect(canvas_ctx, x, 105 - bar_h, 30, bar_h)
-        i = i + 1
+    canvas_clear(ctx, 320, 120)
+    canvas_fill_style(ctx, "#0f172a")
+    canvas_fill_rect(ctx, 0, 0, 320, 120)
+    canvas_fill_style(ctx, "#38bdf8")
+    let mut x = 16
+    for note in notes {
+        let height = if str_len(note) > 30 { 90 } else { str_len(note) * 3 }
+        canvas_fill_rect(ctx, x, 105 - height, 30, height)
+        x = x + 44
     }
-    canvas_fill_style(canvas_ctx, "#e2e8f0")
-    canvas_fill_text(canvas_ctx, "Notas: " + int_to_str(len(notes)), 12, 18)
+    canvas_fill_style(ctx, "#e2e8f0")
+    canvas_fill_text(ctx, "Notas: ${len(notes)}", 12, 18)
 }
 
-fn add_note() {
-    let clean = str_trim(draft_text)
-    if str_len(clean) == 0 {
-        return
+// Se llama después de pintar, cuando el lienzo ya existe.
+fn effect(m: Model, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Go(route) => router_set_hash(route),
+        Msg::Add => storage_set(STORAGE_KEY, json_stringify(saved_to_json(Saved { notes: m.notes }))),
+        _ => {},
     }
-    push(notes, clean)
-    draft_text = ""
-    if input_handle != 0 {
-        dom_set_value(input_handle, "")
+    if m.route == "#/chart" {
+        draw_chart(m.notes)
     }
-    save_notes()
-    render_app()
 }
 
-fn nav_to(route: str) {
-    current_route = route
-    router_set_hash(route)
-    render_app()
-}
-
-fn build_view() -> VNode {
-    let nav = ui_el("nav", "tabs", [
-        ui_btn("tab", "Notas", || nav_to("#/notes")),
-        ui_btn("tab", "Gráfica", || nav_to("#/chart")),
+fn notes_view(m: Model, send: fn(Msg)) -> VNode {
+    ui_el("section", "panel", [
+        ui_form("", || send(Msg::Add), [
+            ui_input("", "Escribe una nota...", m.draft, |text: str| send(Msg::Draft(text)), |_key: str| {}),
+            ui_btn("primary", "Agregar nota", || {}),
+        ]),
+        ui_el("ul", "note-list", list_map(m.notes, |n: str| ui_leaf("li", "note-item", n))),
     ])
+}
 
-    let content = if current_route == "#/chart" {
-        ui_el("section", "panel", [
-            ui_leaf("p", "hint", "Gráfica 2D renderizada en <canvas> desde WebAssembly (" + int_to_str(len(notes)) + " notas)"),
-        ])
-    } else {
-        let rows: [VNode] = []
-        for n in notes {
-            push(rows, ui_leaf("li", "note-item", n))
-        }
-        ui_el("section", "panel", [
-            ui_btn("primary", "Agregar nota", || add_note()),
-            ui_el("ul", "note-list", rows),
-        ])
-    }
+fn chart_view(m: Model) -> VNode {
+    ui_el("section", "panel", [
+        ui_leaf("p", "hint", "Gráfica 2D en <canvas> desde WebAssembly (${len(m.notes)} notas)"),
+        ui_el_attrs("canvas", "", [
+            ui_attr("id", "chart-canvas"),
+            ui_attr("width", "320"),
+            ui_attr("height", "120"),
+        ], []),
+    ])
+}
 
+fn view(m: Model, send: fn(Msg)) -> VNode {
     ui_el("div", "studio-app", [
-        ui_leaf("h2", "heading", "rt+ Studio (" + current_route + ")"),
-        nav,
-        content,
+        ui_leaf("h2", "heading", "rt+ Studio (${m.route})"),
+        ui_el("nav", "tabs", [
+            ui_btn("tab", "Notas", || send(Msg::Go("#/notes"))),
+            ui_btn("tab", "Gráfica", || send(Msg::Go("#/chart"))),
+        ]),
+        if m.route == "#/chart" { chart_view(m) } else { notes_view(m, send) },
     ])
-}
-
-fn render_app() {
-    let next = build_view()
-    mounted = Some(ui_render(root_handle, mounted, next))
-    if current_route == "#/chart" {
-        draw_chart()
-    }
 }
 
 export fn init() {
-    root_handle = dom_query("#app-root")
-    input_handle = dom_query("#note-input")
-    canvas_ctx = canvas_get("#chart-canvas")
+    let hash = router_get_hash()
+    let send = app_run_fx("#app-root", Model { route: "#/notes", draft: "", notes: load_notes() }, update, view, effect)
+    router_on_change(|route: str| send(Msg::Moved(route)))
+    send(Msg::Moved(hash))
+}
 
-    let initial_hash = router_get_hash()
-    if str_starts_with(initial_hash, "#/") {
-        current_route = initial_hash
-    }
-
-    load_notes()
-    if input_handle != 0 {
-        dom_set_input_fn(input_handle, |val: str| {
-            draft_text = val
-        })
-    }
-    router_on_change(|h: str| {
-        if str_starts_with(h, "#/") {
-            current_route = h
-            render_app()
-        }
-    })
-    render_app()
+test "guarda las notas" {
+    init()
+    test_type("input", "  Mi nota  ")
+    test_click("Agregar nota")
+    assert(test_count("li") == 3 and test_value("input") == "", "añade y vacía el campo")
+    assert(str_contains(storage_get(STORAGE_KEY), "\"Mi nota\""), "queda guardada")
+    test_click("Gráfica")
+    assert(test_text(".heading") == "rt+ Studio (#/chart)", "cambia de página")
+    assert(test_count("canvas") == 1, "hay lienzo")
 }

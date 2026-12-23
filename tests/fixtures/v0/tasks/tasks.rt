@@ -1,0 +1,56 @@
+module tasks
+
+import "./state.rt"
+import "std/dom"
+
+mut next_id: int = 1
+mut list_handle: int = 0
+mut status_handle: int = 0
+
+fn append_task_ui(t: Task) {
+    let line = format_task_line(t)
+    let cls = if t.done { "task done" } else { "task" }
+    cmd_create_append_text(list_handle, "li", line, cls)
+}
+
+export fn add_sample_task() {
+    assert(next_id > 0, "next_id debe ser positivo")
+    let mark = arena_mark()
+    let t = Task {
+        id: next_id,
+        title: "Tarea WebAssembly #" + int_to_str(next_id),
+        done: (next_id % 2) == 0,
+    }
+    next_id = next_id + 1
+
+    cmd_begin()
+    append_task_ui(t)
+    let summary = filter_label(Filter::All) + ": " + int_to_str(next_id - 1)
+    cmd_set_text(status_handle, summary)
+    cmd_flush()
+    arena_reset(mark)
+}
+
+export fn init() {
+    list_handle = dom_query("#task-list")
+    status_handle = dom_query("#status")
+    let btn = dom_query("#btn-add")
+
+    let initial = [
+        Task { id: 1, title: "Compilar rt+ a WASM", done: true },
+        Task { id: 2, title: "Renderizar vía Command Buffer", done: false },
+    ]
+    next_id = len(initial) + 1
+
+    cmd_begin()
+    cmd_clear(list_handle)
+    let mut i = 0
+    while i < len(initial) {
+        append_task_ui(initial[i])
+        i = i + 1
+    }
+    cmd_set_text(status_handle, filter_label(Filter::All) + ": " + int_to_str(len(initial)))
+    cmd_flush()
+
+    dom_on_click_fn(btn, || add_sample_task())
+}

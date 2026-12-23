@@ -40,7 +40,8 @@ Crea `tareas/app.rt`:
 ```rust
 module tareas
 
-import "std/ui"
+import "std/app"
+import "std/list"
 
 struct Tarea {
     id: int,
@@ -48,43 +49,41 @@ struct Tarea {
     hecha: bool,
 }
 
-mut raiz: int = 0
-mut montado: Option<MountedNode> = None
-mut tareas: [Tarea] = []
-mut siguiente_id: int = 1
-
-fn agregar(titulo: str) {
-    push(tareas, Tarea { id: siguiente_id, titulo: titulo, hecha: false })
-    siguiente_id = siguiente_id + 1
+struct Modelo {
+    tareas: [Tarea],
+    siguiente_id: int,
 }
 
-fn fila(t: Tarea) -> VNode {
+enum Msg {
+    Borrar(int),
+}
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+    }
+}
+
+fn fila(t: Tarea, send: fn(Msg)) -> VNode {
     ui_keyed("t${t.id}", ui_el("li", "", [
         ui_leaf("span", "", t.titulo),
+        ui_btn("borrar", "Borrar", || send(Msg::Borrar(t.id))),
     ]))
 }
 
-fn vista() -> VNode {
-    let filas: [VNode] = []
-    for t in tareas {
-        push(filas, fila(t))
-    }
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_leaf("h1", "", "Mis tareas"),
-        ui_el("ul", "lista", filas),
+        ui_el("ul", "lista", list_map(m.tareas, |t: Tarea| fila(t, send))),
     ])
 }
 
-fn render() {
-    montado = Some(ui_render(raiz, montado, vista()))
-}
-
 export fn init() {
-    raiz = dom_query("#app")
-    tareas = []
-    agregar("Aprender RT+")
-    agregar("Escribir mi primera app")
-    render()
+    let tareas = [
+        Tarea { id: 1, titulo: "Aprender RT+", hecha: false },
+        Tarea { id: 2, titulo: "Escribir mi primera app", hecha: false },
+    ]
+    app_run("#app", Modelo { tareas: tareas, siguiente_id: 3 }, update, view)
 }
 ```
 
@@ -94,365 +93,274 @@ Arranca el servidor y abre <http://127.0.0.1:8080>:
 rtplus dev tareas/app.rt
 ```
 
-Aparecen dos tareas. El programa tiene cuatro partes:
+Aparecen dos tareas, y puedes borrarlas. El programa tiene cuatro partes:
 
-- **Datos.** `struct Tarea` describe una tarea. `tareas` es la lista actual.
-- **Vista.** `vista()` convierte los datos en una descripción de la página. `ui_el` crea un elemento con hijos y `ui_leaf` uno con texto.
-- **Render.** `render()` compara la vista nueva con la anterior y cambia en la página solo lo distinto.
-- **Arranque.** `init()` busca el contenedor, prepara los datos y pinta por primera vez.
+- **Modelo.** `struct Modelo` reúne todo el estado de la aplicación. No hay variables sueltas.
+- **Mensajes.** `enum Msg` enumera lo que puede pasar. Cada uno lleva sus datos: `Borrar(int)` lleva el `id`.
+- **`update`.** Recibe el modelo y un mensaje, y devuelve el modelo nuevo. No cambia el que recibe.
+- **`view`.** Convierte el modelo en una descripción de la página. `ui_el` crea un elemento con hijos y `ui_leaf` uno con texto. `send` envía un mensaje.
+
+`app_run` une las partes: dibuja el modelo inicial y, con cada mensaje, llama a `update` y cambia en la página solo lo distinto.
 
 `ui_keyed` da a cada fila una clave única. Así RT+ reconoce la misma fila aunque la lista cambie de orden o pierda elementos.
 
 ## Paso 2. Añadir tareas
 
-Añade esta variable debajo de `siguiente_id`. Guarda lo que se va escribiendo:
+El modelo guarda también lo que se va escribiendo, y hay dos mensajes nuevos. Sustituye `Modelo` y `Msg`:
 
 ```rust
-mut borrador: str = ""
-```
-
-Añade estas dos funciones después de `agregar`:
-
-```rust
-fn enviar() {
-    let titulo = str_trim(borrador)
-    if titulo != "" {
-        agregar(titulo)
-        borrador = ""
-    }
-    render()
+struct Modelo {
+    tareas: [Tarea],
+    siguiente_id: int,
+    borrador: str,
 }
 
-fn formulario() -> VNode {
-    ui_form("nueva", || enviar(), [
+enum Msg {
+    Borrar(int),
+    Escribir(str),
+    Agregar,
+}
+```
+
+Añade `agregar` antes de `update`:
+
+```rust
+fn agregar(m: Modelo) -> Modelo {
+    let titulo = str_trim(m.borrador)
+    if titulo == "" {
+        m
+    } else {
+        let nueva = Tarea { id: m.siguiente_id, titulo: titulo, hecha: false }
+        Modelo { ..m, tareas: list_add(m.tareas, nueva), siguiente_id: m.siguiente_id + 1, borrador: "" }
+    }
+}
+```
+
+Los campos de un `struct` y las listas no se modifican. `Modelo { ..m, borrador: "" }` crea una copia con ese cambio, y `list_add` devuelve otra lista con un elemento más.
+
+Sustituye `update`. Si olvidas un mensaje, el compilador te dice cuál falta:
+
+```rust
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+        Msg::Escribir(texto) => Modelo { ..m, borrador: texto },
+        Msg::Agregar => agregar(m),
+    }
+}
+```
+
+Añade el formulario antes de `view`:
+
+```rust
+fn formulario(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_form("nueva", || send(Msg::Agregar), [
         ui_input(
             "campo",
             "¿Qué hay que hacer?",
-            borrador,
-            |texto: str| {
-                borrador = texto
-                render()
-            },
-            |tecla: str| {},
+            m.borrador,
+            |texto: str| send(Msg::Escribir(texto)),
+            |_tecla: str| {},
         ),
         ui_btn("", "Añadir", || {}),
     ])
 }
 ```
 
-Y sustituye `vista` para incluir el formulario:
-
-```rust
-fn vista() -> VNode {
-    let filas: [VNode] = []
-    for t in tareas {
-        push(filas, fila(t))
-    }
-    ui_el("main", "", [
-        ui_leaf("h1", "", "Mis tareas"),
-        formulario(),
-        ui_el("ul", "lista", filas),
-    ])
-}
-```
-
 `ui_input` recibe dos funciones: una se ejecuta al escribir y la otra al pulsar una tecla. La segunda no se usa aquí, porque el formulario ya se envía con Enter. El botón también envía el formulario, así que su propia función queda vacía.
 
-Llama a `render()` en cada cambio del campo. Si no lo haces, RT+ no sabrá que el campo tiene texto y no lo vaciará después.
-
-## Paso 3. Completar y borrar
-
-Añade estas funciones después de `agregar`:
+Ponlo en `view`, debajo del título:
 
 ```rust
-fn posicion(id: int) -> int {
-    let mut i = 0
-    while i < len(tareas) {
-        if tareas[i].id == id {
-            return i
-        }
-        i = i + 1
-    }
-    -1
-}
-
-fn alternar(id: int) {
-    let i = posicion(id)
-    if i >= 0 {
-        let t = tareas[i]
-        set_at(tareas, i, Tarea { ..t, hecha: not t.hecha })
-    }
-}
-
-fn eliminar(id: int) {
-    let i = posicion(id)
-    if i >= 0 {
-        remove_at(tareas, i)
-    }
-}
+        ui_leaf("h1", "", "Mis tareas"),
+        formulario(m, send),
 ```
 
-Los campos de un `struct` no se modifican. Se crea una copia con el cambio, `Tarea { ..t, hecha: not t.hecha }`, y `set_at` la coloca en la lista.
+Y en `init`, da un valor al campo nuevo: `Modelo { tareas: tareas, siguiente_id: 3, borrador: "" }`.
+
+## Paso 3. Completar
+
+Añade el mensaje `Alternar(int)` a `Msg` y su caso a `update`:
+
+```rust
+        Msg::Alternar(id) => Modelo { ..m, tareas: alternar(m.tareas, id) },
+```
+
+Añade `alternar` antes de `update`:
+
+```rust
+fn alternar(tareas: [Tarea], id: int) -> [Tarea] {
+    list_map(tareas, |t: Tarea| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t })
+}
+```
 
 Sustituye `fila`:
 
 ```rust
-fn fila(t: Tarea) -> VNode {
-    let id = t.id
-    let clase = if t.hecha { "hecha" } else { "" }
-    let marca = if t.hecha { "Deshacer" } else { "Hecha" }
-    ui_keyed("t${id}", ui_el("li", clase, [
+fn fila(t: Tarea, send: fn(Msg)) -> VNode {
+    ui_keyed("t${t.id}", ui_el("li", if t.hecha { "hecha" } else { "" }, [
         ui_leaf("span", "", t.titulo),
-        ui_btn("marcar", marca, || {
-            alternar(id)
-            render()
-        }),
-        ui_btn("borrar", "Borrar", || {
-            eliminar(id)
-            render()
-        }),
+        ui_btn("marcar", if t.hecha { "Deshacer" } else { "Hecha" }, || send(Msg::Alternar(t.id))),
+        ui_btn("borrar", "Borrar", || send(Msg::Borrar(t.id))),
     ]))
 }
 ```
 
-Cada botón recuerda el `id` de su fila.
-
 ## Paso 4. Filtrar
 
-Añade otra variable global:
+El filtro es una de tres opciones, así que es un `enum`. Añádelo antes de `Modelo`, junto con su campo:
 
 ```rust
-mut filtro: str = "todas"
+enum Filtro { Todas, Pendientes, Hechas }
+
+struct Modelo {
+    tareas: [Tarea],
+    siguiente_id: int,
+    borrador: str,
+    filtro: Filtro,
+}
 ```
 
-Añade estas funciones después de `eliminar`:
+Añade el mensaje `Filtrar(Filtro)` a `Msg`, su caso a `update` y `filtro: Filtro::Todas` al modelo de `init`:
 
 ```rust
-fn visible(t: Tarea) -> bool {
-    if filtro == "pendientes" {
-        not t.hecha
-    } else if filtro == "hechas" {
-        t.hecha
-    } else {
-        true
-    }
-}
+        Msg::Filtrar(filtro) => Modelo { ..m, filtro: filtro },
+```
 
-fn pendientes() -> int {
-    let mut n = 0
-    for t in tareas {
-        if not t.hecha {
-            n = n + 1
-        }
-    }
-    n
-}
+Añade estas funciones antes de `view`:
 
-fn boton_filtro(nombre: str, texto: str) -> VNode {
-    let clase = if filtro == nombre { "activo" } else { "" }
-    ui_btn(clase, texto, || {
-        filtro = nombre
-        render()
+```rust
+fn visibles(tareas: [Tarea], filtro: Filtro) -> [Tarea] {
+    list_filter(tareas, |t: Tarea| match filtro {
+        Filtro::Todas => true,
+        Filtro::Pendientes => not t.hecha,
+        Filtro::Hechas => t.hecha,
     })
 }
+
+fn boton_filtro(m: Modelo, filtro: Filtro, texto: str, send: fn(Msg)) -> VNode {
+    ui_btn(if m.filtro == filtro { "activo" } else { "" }, texto, || send(Msg::Filtrar(filtro)))
+}
 ```
 
-Sustituye `vista`:
+Sustituye `view`:
 
 ```rust
-fn vista() -> VNode {
-    let filas: [VNode] = []
-    for t in tareas {
-        if visible(t) {
-            push(filas, fila(t))
-        }
-    }
-    let aviso = if len(filas) == 0 { "No hay tareas que mostrar." } else { "" }
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let filas = visibles(m.tareas, m.filtro)
+    let pendientes = len(visibles(m.tareas, Filtro::Pendientes))
     ui_el("main", "", [
         ui_leaf("h1", "", "Mis tareas"),
-        formulario(),
+        formulario(m, send),
         ui_el("nav", "filtros", [
-            boton_filtro("todas", "Todas"),
-            boton_filtro("pendientes", "Pendientes"),
-            boton_filtro("hechas", "Hechas"),
+            boton_filtro(m, Filtro::Todas, "Todas", send),
+            boton_filtro(m, Filtro::Pendientes, "Pendientes", send),
+            boton_filtro(m, Filtro::Hechas, "Hechas", send),
         ]),
-        ui_el("ul", "lista", filas),
-        ui_leaf("p", "aviso", aviso),
-        ui_leaf("p", "resumen", "Pendientes: ${pendientes()} de ${len(tareas)}"),
+        ui_el("ul", "lista", list_map(filas, |t: Tarea| fila(t, send))),
+        ui_leaf("p", "aviso", if len(filas) == 0 { "No hay tareas que mostrar." } else { "" }),
+        ui_leaf("p", "resumen", "Pendientes: ${pendientes} de ${len(m.tareas)}"),
     ])
 }
 ```
 
-El aviso siempre está en la página, vacío o con texto. Es más sencillo que ponerlo y quitarlo.
+Las pendientes no están en el modelo: se calculan a partir de las tareas, así que nunca se desfasan. El aviso siempre está en la página, vacío o con texto. Es más sencillo que ponerlo y quitarlo.
 
 ## Paso 5. Guardar en el navegador
 
-Añade dos módulos debajo de `import "std/ui"`. El almacenamiento del navegador está en `std/http`:
+Añade dos módulos. El almacenamiento del navegador está en `std/http`:
 
 ```rust
 import "std/json"
 import "std/http"
 ```
 
-Añade las funciones que convierten las tareas a JSON y de vuelta, después de `boton_filtro`:
+`json` delante de un `struct` crea las funciones que lo convierten a JSON y de vuelta. Sustituye `Tarea` y añade `Guardado`:
 
 ```rust
-fn tareas_a_json() -> str {
-    let items: [Json] = []
-    for t in tareas {
-        push(items, Json::Obj([
-            JsonEntry { key: "id", val: Json::Num(t.id) },
-            JsonEntry { key: "titulo", val: Json::Str(t.titulo) },
-            JsonEntry { key: "hecha", val: Json::Bool(t.hecha) },
-        ]))
-    }
-    json_stringify(Json::Arr(items))
+json struct Tarea {
+    id: int,
+    titulo: str,
+    hecha: bool,
 }
 
-fn campo_int(j: Json, clave: str) -> int {
-    match json_get(j, clave) {
-        Some(v) => match json_as_int(v) {
-            Some(n) => n,
-            None => 0,
-        },
-        None => 0,
-    }
+json struct Guardado {
+    tareas: [Tarea],
+}
+```
+
+Añade antes de `init`:
+
+```rust
+fn a_json(tareas: [Tarea]) -> str {
+    json_stringify(guardado_to_json(Guardado { tareas: tareas }))
 }
 
-fn campo_str(j: Json, clave: str) -> str {
-    match json_get(j, clave) {
-        Some(v) => match json_as_str(v) {
-            Some(s) => s,
-            None => "",
-        },
-        None => "",
-    }
-}
-
-fn campo_bool(j: Json, clave: str) -> bool {
-    match json_get(j, clave) {
-        Some(v) => match json_as_bool(v) {
-            Some(b) => b,
-            None => false,
-        },
-        None => false,
-    }
-}
-
-fn cargar_json(texto: str) {
-    tareas = []
-    siguiente_id = 1
+fn desde_json(texto: str) -> [Tarea] {
     match json_parse(texto) {
-        Ok(doc) => match doc {
-            Json::Arr(items) => {
-                for item in items {
-                    let id = campo_int(item, "id")
-                    push(tareas, Tarea {
-                        id: id,
-                        titulo: campo_str(item, "titulo"),
-                        hecha: campo_bool(item, "hecha"),
-                    })
-                    if id >= siguiente_id {
-                        siguiente_id = id + 1
-                    }
-                }
-            },
-            _ => {},
+        Ok(doc) => match guardado_from_json(doc) {
+            Ok(guardado) => guardado.tareas,
+            Err(_) => [],
         },
-        Err(_) => {},
+        Err(_) => [],
+    }
+}
+
+fn modelo(tareas: [Tarea]) -> Modelo {
+    let mayor = list_fold(tareas, 0, |n: int, t: Tarea| if t.id > n { t.id } else { n })
+    Modelo { tareas: tareas, siguiente_id: mayor + 1, borrador: "", filtro: Filtro::Todas }
+}
+
+fn effect(m: Modelo, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Agregar | Msg::Alternar(_) | Msg::Borrar(_) => storage_set("mis-tareas", a_json(m.tareas)),
+        _ => {},
     }
 }
 ```
+
+`update` y `view` solo calculan. Lo que toca algo de fuera, como guardar o pedir datos, va en `effect`, que se llama después de pintar con el modelo nuevo.
 
 Si no hay datos guardados, `storage_get` devuelve una cadena vacía, `json_parse` da error y la lista queda vacía.
 
-Añade `guardar_y_render` junto a `render`:
-
-```rust
-fn render() {
-    montado = Some(ui_render(raiz, montado, vista()))
-}
-
-fn guardar_y_render() {
-    storage_set("mis-tareas", tareas_a_json())
-    render()
-}
-```
-
-Úsala cuando cambien las tareas. `enviar` queda así:
-
-```rust
-fn enviar() {
-    let titulo = str_trim(borrador)
-    if titulo != "" {
-        agregar(titulo)
-        borrador = ""
-    }
-    guardar_y_render()
-}
-```
-
-`fila` queda así, con el cambio en los dos botones:
-
-```rust
-fn fila(t: Tarea) -> VNode {
-    let id = t.id
-    let clase = if t.hecha { "hecha" } else { "" }
-    let marca = if t.hecha { "Deshacer" } else { "Hecha" }
-    ui_keyed("t${id}", ui_el("li", clase, [
-        ui_leaf("span", "", t.titulo),
-        ui_btn("marcar", marca, || {
-            alternar(id)
-            guardar_y_render()
-        }),
-        ui_btn("borrar", "Borrar", || {
-            eliminar(id)
-            guardar_y_render()
-        }),
-    ]))
-}
-```
-
-Por último, `init` carga lo guardado en lugar de crear tareas de ejemplo:
+Por último, `init` usa `app_run_fx`, que es `app_run` con `effect`, y carga lo guardado en lugar de crear tareas de ejemplo:
 
 ```rust
 export fn init() {
-    raiz = dom_query("#app")
-    cargar_json(storage_get("mis-tareas"))
-    render()
+    app_run_fx("#app", modelo(desde_json(storage_get("mis-tareas"))), update, view, effect)
 }
 ```
 
 Añade una tarea y recarga la página. Sigue ahí.
 
-## Paso 6. Probar la lógica
+## Paso 6. Probar
 
-Los bloques `test` se escriben en el mismo archivo y no se incluyen en la aplicación compilada. Añade al final:
+Los bloques `test` se escriben en el mismo archivo y no se incluyen en la aplicación compilada. Como `update` solo calcula, se prueba sin navegador. Con `std/test` también puedes escribir y pulsar en una página simulada. Añade `import "std/test"` y, al final:
 
 ```rust
-test "agregar, alternar y eliminar" {
-    tareas = []
-    siguiente_id = 1
-    agregar("a")
-    agregar("b")
-    alternar(1)
-    assert(tareas[0].hecha, "la tarea 1 debe quedar hecha")
-    assert(pendientes() == 1, "queda una pendiente")
-    eliminar(1)
-    assert(len(tareas) == 1, "queda una tarea")
-    assert(tareas[0].titulo == "b", "queda la segunda")
+test "agregar, alternar y borrar" {
+    let antes = update(modelo([]), Msg::Escribir("Comprar piñas"))
+    let m = update(update(antes, Msg::Agregar), Msg::Alternar(1))
+    assert(m.tareas[0].hecha, "la tarea 1 debe quedar hecha")
+    assert(m.borrador == "", "vacía el campo")
+    assert(len(update(m, Msg::Borrar(1)).tareas) == 0, "no queda ninguna")
+    assert(len(antes.tareas) == 0, "el modelo anterior no cambia")
 }
 
 test "guardar y cargar conserva los datos" {
-    tareas = []
-    siguiente_id = 1
-    agregar("Comprar piñas")
-    alternar(1)
-    cargar_json(tareas_a_json())
-    assert(len(tareas) == 1, "vuelve una tarea")
-    assert(tareas[0].titulo == "Comprar piñas", "conserva acentos")
-    assert(tareas[0].hecha, "conserva el estado")
-    assert(siguiente_id == 2, "el siguiente id continúa")
+    let tareas = [Tarea { id: 7, titulo: "Comprar piñas", hecha: true }]
+    let m = modelo(desde_json(a_json(tareas)))
+    assert(m.tareas == tareas, "vuelve igual, con acentos")
+    assert(m.siguiente_id == 8, "el siguiente id continúa")
+}
+
+test "la pantalla" {
+    init()
+    test_type("¿Qué hay que hacer?", "Regar")
+    test_click("Añadir")
+    assert(test_text("li span") == "Regar", "aparece")
+    test_click("Hechas")
+    assert(test_count("li") == 0, "aún no está hecha")
 }
 ```
 
@@ -464,12 +372,11 @@ rtplus test tareas/app.rt
 
 ```text
 Tests en tareas/app.rt:
-  PASS agregar, alternar y eliminar
+  PASS agregar, alternar y borrar
   PASS guardar y cargar conserva los datos
-Resumen: 2 pasaron, 0 fallaron
+  PASS la pantalla
+Resumen: 3 pasaron, 0 fallaron
 ```
-
-Los tests de un archivo comparten las variables globales. Por eso cada uno empieza vaciando la lista.
 
 ## Publicar
 
@@ -489,253 +396,169 @@ Sube `index.html` y la carpeta `dist` a cualquier servidor web estático. No fun
 ```rust
 module tareas
 
-import "std/ui"
+import "std/app"
+import "std/list"
 import "std/json"
 import "std/http"
+import "std/test"
 
-struct Tarea {
+json struct Tarea {
     id: int,
     titulo: str,
     hecha: bool,
 }
 
-mut raiz: int = 0
-mut montado: Option<MountedNode> = None
-mut tareas: [Tarea] = []
-mut siguiente_id: int = 1
-mut borrador: str = ""
-mut filtro: str = "todas"
-
-fn agregar(titulo: str) {
-    push(tareas, Tarea { id: siguiente_id, titulo: titulo, hecha: false })
-    siguiente_id = siguiente_id + 1
+json struct Guardado {
+    tareas: [Tarea],
 }
 
-fn posicion(id: int) -> int {
-    let mut i = 0
-    while i < len(tareas) {
-        if tareas[i].id == id {
-            return i
-        }
-        i = i + 1
-    }
-    -1
+enum Filtro { Todas, Pendientes, Hechas }
+
+struct Modelo {
+    tareas: [Tarea],
+    siguiente_id: int,
+    borrador: str,
+    filtro: Filtro,
 }
 
-fn alternar(id: int) {
-    let i = posicion(id)
-    if i >= 0 {
-        let t = tareas[i]
-        set_at(tareas, i, Tarea { ..t, hecha: not t.hecha })
-    }
+enum Msg {
+    Escribir(str),
+    Agregar,
+    Alternar(int),
+    Borrar(int),
+    Filtrar(Filtro),
 }
 
-fn eliminar(id: int) {
-    let i = posicion(id)
-    if i >= 0 {
-        remove_at(tareas, i)
-    }
-}
-
-fn visible(t: Tarea) -> bool {
-    if filtro == "pendientes" {
-        not t.hecha
-    } else if filtro == "hechas" {
-        t.hecha
+fn agregar(m: Modelo) -> Modelo {
+    let titulo = str_trim(m.borrador)
+    if titulo == "" {
+        m
     } else {
-        true
+        let nueva = Tarea { id: m.siguiente_id, titulo: titulo, hecha: false }
+        Modelo { ..m, tareas: list_add(m.tareas, nueva), siguiente_id: m.siguiente_id + 1, borrador: "" }
     }
 }
 
-fn pendientes() -> int {
-    let mut n = 0
-    for t in tareas {
-        if not t.hecha {
-            n = n + 1
-        }
-    }
-    n
+fn alternar(tareas: [Tarea], id: int) -> [Tarea] {
+    list_map(tareas, |t: Tarea| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t })
 }
 
-fn boton_filtro(nombre: str, texto: str) -> VNode {
-    let clase = if filtro == nombre { "activo" } else { "" }
-    ui_btn(clase, texto, || {
-        filtro = nombre
-        render()
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Escribir(texto) => Modelo { ..m, borrador: texto },
+        Msg::Agregar => agregar(m),
+        Msg::Alternar(id) => Modelo { ..m, tareas: alternar(m.tareas, id) },
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+        Msg::Filtrar(filtro) => Modelo { ..m, filtro: filtro },
+    }
+}
+
+fn visibles(tareas: [Tarea], filtro: Filtro) -> [Tarea] {
+    list_filter(tareas, |t: Tarea| match filtro {
+        Filtro::Todas => true,
+        Filtro::Pendientes => not t.hecha,
+        Filtro::Hechas => t.hecha,
     })
 }
 
-fn tareas_a_json() -> str {
-    let items: [Json] = []
-    for t in tareas {
-        push(items, Json::Obj([
-            JsonEntry { key: "id", val: Json::Num(t.id) },
-            JsonEntry { key: "titulo", val: Json::Str(t.titulo) },
-            JsonEntry { key: "hecha", val: Json::Bool(t.hecha) },
-        ]))
-    }
-    json_stringify(Json::Arr(items))
-}
-
-fn campo_int(j: Json, clave: str) -> int {
-    match json_get(j, clave) {
-        Some(v) => match json_as_int(v) {
-            Some(n) => n,
-            None => 0,
-        },
-        None => 0,
-    }
-}
-
-fn campo_str(j: Json, clave: str) -> str {
-    match json_get(j, clave) {
-        Some(v) => match json_as_str(v) {
-            Some(s) => s,
-            None => "",
-        },
-        None => "",
-    }
-}
-
-fn campo_bool(j: Json, clave: str) -> bool {
-    match json_get(j, clave) {
-        Some(v) => match json_as_bool(v) {
-            Some(b) => b,
-            None => false,
-        },
-        None => false,
-    }
-}
-
-fn cargar_json(texto: str) {
-    tareas = []
-    siguiente_id = 1
-    match json_parse(texto) {
-        Ok(doc) => match doc {
-            Json::Arr(items) => {
-                for item in items {
-                    let id = campo_int(item, "id")
-                    push(tareas, Tarea {
-                        id: id,
-                        titulo: campo_str(item, "titulo"),
-                        hecha: campo_bool(item, "hecha"),
-                    })
-                    if id >= siguiente_id {
-                        siguiente_id = id + 1
-                    }
-                }
-            },
-            _ => {},
-        },
-        Err(_) => {},
-    }
-}
-
-fn enviar() {
-    let titulo = str_trim(borrador)
-    if titulo != "" {
-        agregar(titulo)
-        borrador = ""
-    }
-    guardar_y_render()
-}
-
-fn formulario() -> VNode {
-    ui_form("nueva", || enviar(), [
+fn formulario(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_form("nueva", || send(Msg::Agregar), [
         ui_input(
             "campo",
             "¿Qué hay que hacer?",
-            borrador,
-            |texto: str| {
-                borrador = texto
-                render()
-            },
-            |tecla: str| {},
+            m.borrador,
+            |texto: str| send(Msg::Escribir(texto)),
+            |_tecla: str| {},
         ),
         ui_btn("", "Añadir", || {}),
     ])
 }
 
-fn fila(t: Tarea) -> VNode {
-    let id = t.id
-    let clase = if t.hecha { "hecha" } else { "" }
-    let marca = if t.hecha { "Deshacer" } else { "Hecha" }
-    ui_keyed("t${id}", ui_el("li", clase, [
+fn fila(t: Tarea, send: fn(Msg)) -> VNode {
+    ui_keyed("t${t.id}", ui_el("li", if t.hecha { "hecha" } else { "" }, [
         ui_leaf("span", "", t.titulo),
-        ui_btn("marcar", marca, || {
-            alternar(id)
-            guardar_y_render()
-        }),
-        ui_btn("borrar", "Borrar", || {
-            eliminar(id)
-            guardar_y_render()
-        }),
+        ui_btn("marcar", if t.hecha { "Deshacer" } else { "Hecha" }, || send(Msg::Alternar(t.id))),
+        ui_btn("borrar", "Borrar", || send(Msg::Borrar(t.id))),
     ]))
 }
 
-fn vista() -> VNode {
-    let filas: [VNode] = []
-    for t in tareas {
-        if visible(t) {
-            push(filas, fila(t))
-        }
-    }
-    let aviso = if len(filas) == 0 { "No hay tareas que mostrar." } else { "" }
+fn boton_filtro(m: Modelo, filtro: Filtro, texto: str, send: fn(Msg)) -> VNode {
+    ui_btn(if m.filtro == filtro { "activo" } else { "" }, texto, || send(Msg::Filtrar(filtro)))
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let filas = visibles(m.tareas, m.filtro)
+    let pendientes = len(visibles(m.tareas, Filtro::Pendientes))
     ui_el("main", "", [
         ui_leaf("h1", "", "Mis tareas"),
-        formulario(),
+        formulario(m, send),
         ui_el("nav", "filtros", [
-            boton_filtro("todas", "Todas"),
-            boton_filtro("pendientes", "Pendientes"),
-            boton_filtro("hechas", "Hechas"),
+            boton_filtro(m, Filtro::Todas, "Todas", send),
+            boton_filtro(m, Filtro::Pendientes, "Pendientes", send),
+            boton_filtro(m, Filtro::Hechas, "Hechas", send),
         ]),
-        ui_el("ul", "lista", filas),
-        ui_leaf("p", "aviso", aviso),
-        ui_leaf("p", "resumen", "Pendientes: ${pendientes()} de ${len(tareas)}"),
+        ui_el("ul", "lista", list_map(filas, |t: Tarea| fila(t, send))),
+        ui_leaf("p", "aviso", if len(filas) == 0 { "No hay tareas que mostrar." } else { "" }),
+        ui_leaf("p", "resumen", "Pendientes: ${pendientes} de ${len(m.tareas)}"),
     ])
 }
 
-fn render() {
-    montado = Some(ui_render(raiz, montado, vista()))
+fn a_json(tareas: [Tarea]) -> str {
+    json_stringify(guardado_to_json(Guardado { tareas: tareas }))
 }
 
-fn guardar_y_render() {
-    storage_set("mis-tareas", tareas_a_json())
-    render()
+fn desde_json(texto: str) -> [Tarea] {
+    match json_parse(texto) {
+        Ok(doc) => match guardado_from_json(doc) {
+            Ok(guardado) => guardado.tareas,
+            Err(_) => [],
+        },
+        Err(_) => [],
+    }
+}
+
+fn modelo(tareas: [Tarea]) -> Modelo {
+    let mayor = list_fold(tareas, 0, |n: int, t: Tarea| if t.id > n { t.id } else { n })
+    Modelo { tareas: tareas, siguiente_id: mayor + 1, borrador: "", filtro: Filtro::Todas }
+}
+
+fn effect(m: Modelo, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Agregar | Msg::Alternar(_) | Msg::Borrar(_) => storage_set("mis-tareas", a_json(m.tareas)),
+        _ => {},
+    }
 }
 
 export fn init() {
-    raiz = dom_query("#app")
-    cargar_json(storage_get("mis-tareas"))
-    render()
+    app_run_fx("#app", modelo(desde_json(storage_get("mis-tareas"))), update, view, effect)
 }
 
-test "agregar, alternar y eliminar" {
-    tareas = []
-    siguiente_id = 1
-    agregar("a")
-    agregar("b")
-    alternar(1)
-    assert(tareas[0].hecha, "la tarea 1 debe quedar hecha")
-    assert(pendientes() == 1, "queda una pendiente")
-    eliminar(1)
-    assert(len(tareas) == 1, "queda una tarea")
-    assert(tareas[0].titulo == "b", "queda la segunda")
+test "agregar, alternar y borrar" {
+    let antes = update(modelo([]), Msg::Escribir("Comprar piñas"))
+    let m = update(update(antes, Msg::Agregar), Msg::Alternar(1))
+    assert(m.tareas[0].hecha, "la tarea 1 debe quedar hecha")
+    assert(m.borrador == "", "vacía el campo")
+    assert(len(update(m, Msg::Borrar(1)).tareas) == 0, "no queda ninguna")
+    assert(len(antes.tareas) == 0, "el modelo anterior no cambia")
 }
 
 test "guardar y cargar conserva los datos" {
-    tareas = []
-    siguiente_id = 1
-    agregar("Comprar piñas")
-    alternar(1)
-    cargar_json(tareas_a_json())
-    assert(len(tareas) == 1, "vuelve una tarea")
-    assert(tareas[0].titulo == "Comprar piñas", "conserva acentos")
-    assert(tareas[0].hecha, "conserva el estado")
-    assert(siguiente_id == 2, "el siguiente id continúa")
+    let tareas = [Tarea { id: 7, titulo: "Comprar piñas", hecha: true }]
+    let m = modelo(desde_json(a_json(tareas)))
+    assert(m.tareas == tareas, "vuelve igual, con acentos")
+    assert(m.siguiente_id == 8, "el siguiente id continúa")
+}
+
+test "la pantalla" {
+    init()
+    test_type("¿Qué hay que hacer?", "Regar")
+    test_click("Añadir")
+    assert(test_text("li span") == "Regar", "aparece")
+    test_click("Hechas")
+    assert(test_count("li") == 0, "aún no está hecha")
 }
 ```
 
 </details>
 
-Siguiente: [El patrón de estado y `render()`](03-estado-y-render.md)
+Siguiente: [Modelo, mensajes y vista](03-estado-y-render.md)

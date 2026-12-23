@@ -5,6 +5,77 @@ export function readStr(memory, ptr) {
   const len = new DataView(memory.buffer).getUint32(ptr, true);
   return dec.decode(new Uint8Array(memory.buffer, ptr + 4, len));
 }
+const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : ""}: ${why}`;
+const FILES = ["shop.rt", "std/app", "std/ui", "std/dom", "std/http", "std/json", "std/list", "std/router", "std/test"];
+const CALLS = "yDE8SAGAmBAGA+BAOA4CAGA6JAGAUASG1dAILlDO0zlBEwKCgKC8KCgKC4MCkNCEAIM0JCsCKoGCgGtBkEuBsGFEAsBiBwCCoDCsBGwUG8FCoDCoEFkCKkFC8BC4E1DgC2DgCC8HCwCDoCGcPEAWO8BCgEC4FK4CCwCLkCO0DREAgBQgCCoFC8BCkFCkFC4EF8CIoCNEAUSoBCYCkDGsECoFCoFC8FE8FEkGCkBA7FIg0EAoGCsGCsGCIAgBC8fAEACC4FAEAiBC0GAEAOC4FAQAcCwgBAEACC8GAEAEKgGA4GC0CCsCCoEHEAGC0DAIASC0cAEACC8FAaCpEAGAGAGA5CAGAIAGACAGAqBAGApBAGAWAED+GC8rGA", NAMES = ["ui_same_options", "ui_mount_before", "ui_unmount", "ui_patch_same", "ui_patch", "ui_render", "json_write", "app_step", "", "app_draw", "", "", "app_restore", "", "app_redraw"];
+let callTable;
+const readCalls = () => {
+  const table = new Map();
+  let i = 0, func = 0, at = 0, file = 0, line = 0, names = NAMES.values();
+  const next = () => {
+    let v = 0, s = 0, d;
+    do { d = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(CALLS[i++]); v |= (d & 31) << s; s += 5; } while (d & 32);
+    return v & 1 ? -(v >>> 1) : v >>> 1;
+  };
+  while (i < CALLS.length) {
+    const f = next();
+    func += f >> 1;
+    file += next(); line += next();
+    const own = { name: f & 1 ? names.next().value : null, std: FILES[file]?.startsWith("std/"), file, line, calls: [] };
+    for (let n = next(); n > 0; n--) {
+      const d = next();
+      at += d >> 1;
+      if (d & 1) file += next();
+      own.calls.push([at, file, line += next()]);
+    }
+    table.set(func, own);
+  }
+  return table;
+};
+// Funciones del programa que hay en la pila de un error, de la última llamada a la primera.
+const framesOf = (err) => {
+  const out = [];
+  let from;
+  for (const [, url, id, pos] of String(err?.stack ?? "").matchAll(/([^\s(\x40]*)wasm-function\[([^\]]+)\](?::0x([\da-f]+))?/g)) {
+    // En la pila puede haber otro módulo, con otros números.
+    if (url !== (from ??= url)) continue;
+    callTable ??= readCalls();
+    // Safari puede dar el nombre en vez del número.
+    const short = id.replace(/^m\d+__(?=.)/, "").replace(/(?<=.)__.*$/, "");
+    const f = callTable.get(Number(id))  ?? [...callTable.values()].find((o) => o.name && o.name === short);
+    if (!f) continue;
+    let { file, line } = f;
+    for (const [at, inFile, inLine] of pos ? f.calls : []) if (at <= parseInt(pos, 16)) { file = inFile; line = inLine; }
+    out.push({ f, file, line });
+  }
+  return out;
+};
+// `go` con sitio en los errores para más llamadas que las diez de Chrome.
+const canFrames = Error.stackTraceLimit < 100 && Reflect.set(Error, "stackTraceLimit", Error.stackTraceLimit);
+const withFrames = (go) => {
+  const was = Error.stackTraceLimit;
+  if (!canFrames || was >= 100) return go();
+  Error.stackTraceLimit = 100;
+  try { return go(); } finally { Error.stackTraceLimit = was; }
+};
+// Línea del programa que se está ejecutando, si se sabe.
+const whereNow = () => withFrames(() => framesOf(new Error())).find((o) => !o.f.std);
+const placeOf = (o) => (o ? `${FILES[o.file] ?? "?"}:${o.line}` : "");
+export function explain(err, con) {
+  if (err?.rtWhy || !/call stack|too much recursion/i.test(err?.message)) return err;
+  const all = framesOf(err), own = all.filter((o) => !o.f.std);
+  const again = own.filter((o, i) => own.some((p, j) => j > i && p.f === o.f));
+  const last = again.find((o) => o.f.name) ?? again[0] ?? all.find((o) => o.f.name != null) ?? own[0];
+  const from = own[own.indexOf(last) + 1] ?? last, name = last?.f.name;
+  const place = placeOf(from), who = name ? `; la última, a '${name}'` : name === "" ? "; la última, a una función anónima" : "";
+  const why = `demasiadas llamadas anidadas${who}. Revisa que ninguna función se llame a sí misma sin parar`;
+  // La consola muestra `stack`, que el navegador escribió con su propio mensaje.
+  Object.assign(err, { stack: String(err.stack ?? "").replace(err.message, halted(why, place)), message: halted(why, place), rtWhy: why, rtAt: place, rtLine: from?.line, rtCol: 0, rtFile: from?.file });
+  con?.error(err.message);
+  return err;
+}
+const guard = (exports, con) => Object.fromEntries(Object.entries(exports).map(([k, f]) =>
+  [k, typeof f === "function" ? (...a) => { try { return withFrames(() => f(...a)); } catch (e) { throw explain(e, con); } } : f]));
 const enc = new TextEncoder();
 function writeStr(instance, str) {
   const bytes = enc.encode(str);
@@ -15,17 +86,17 @@ function writeStr(instance, str) {
 export function createRtImports(getInstance, env = {}, gc = null) {
   const doc = env.document ?? globalThis.document;
   const con = env.console ?? globalThis.console;
+  let noted = null;
   if (env.extraImports?.rt) gc = null;
   const live = getInstance, held = new Set(), CBS = ["__rtClickCb", "__rtInputCb", "__rtKeyCb", "__rtSubCb"];
   const hold = (...ps) => { held.add(ps); return ps; };
   const forget = (e) => { if (e) for (const k of CBS) if (e[k]) e[k] = null; };
   let queued = false;
   if (gc) getInstance = () => {
-    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect(); }); }
+    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect?.(); }); }
     return live();
   };
   const mem = () => getInstance()?.exports?.memory;
-  const byId = (p) => doc ? doc.getElementById(readStr(mem(), p)) : null;
   const handles = [null];
   const reg = (el) => el ? (handles.push(el) - 1) : 0;
   if (gc) gc.collect = () => {
@@ -37,8 +108,8 @@ export function createRtImports(getInstance, env = {}, gc = null) {
     for (const e of handles) if (e) { for (const k of CBS) if (e[k]) x.__rt_gc_mark(e[k]); for (const s of e.__rtEv ?? []) if (s.cb) x.__rt_gc_mark(s.cb); }
     x.__rt_gc_end();
   };
+  const safeTag = (t) => /^(.*:)?(script|base)$/i.test(t) ? (con?.error(`rt+: etiqueta ${t} no permitida: puede ejecutar código`), "template") : t;
   const httpDone = async (go, okCb, errCb) => { const k = hold(okCb, errCb); let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } held.delete(k); const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };
-  const httpAll = async (go, cb) => { const k = hold(cb); let raw; try { const r = await go(); let h = ""; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\n`; }); raw = `${r.status}\n${h || "\n"}\n${await r.text()}`; } catch { raw = "0\n\n\n"; } held.delete(k); const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };
   const edit = (e, go) => {
     try { go(); e.__rtVal = e.value; } catch (err) {
       const v = e.__rtVal ?? e.defaultValue;
@@ -70,21 +141,20 @@ export function createRtImports(getInstance, env = {}, gc = null) {
     finally { if (s.flags & 8) e.checked = e.hasAttribute("checked"); }
   };
   const rt = {
-    dom_set_text(id, t) { const e = byId(id); if (e) e.textContent = readStr(mem(), t); },
-    dom_set_int(id, v) { const e = byId(id); if (e) e.textContent = String(v); },
-    dom_set_float(id, v) { const e = byId(id); if (e) e.textContent = String(v); },
-    dom_set_html(id, h) { const e = byId(id); if (e) e.innerHTML = readStr(mem(), h); },
-    dom_add_class(id, c) { const e = byId(id); e?.classList?.add(readStr(mem(), c)); },
-    dom_remove_class(id, c) { const e = byId(id); e?.classList?.remove(readStr(mem(), c)); },
-    dom_on_click(id, h) { const e = byId(id), fnName = readStr(mem(), h); if (e) e.addEventListener("click", () => getInstance()?.exports?.[fnName]?.()); },
-    dom_on_input(id, h) { const e = byId(id), fnName = readStr(mem(), h); if (e) e.addEventListener("input", () => getInstance()?.exports?.[fnName]?.()); },
+    app_try(draw, undo, again) { const x = getInstance().exports, from = handles.length;
+      const drop = () => { for (let i = from; i < handles.length; i++) handles[i] = null; };
+      try { x.__rt_invoke_void(draw); } catch (e) {
+        drop();
+        try { x.__rt_invoke_void(undo); } catch (e2) {
+          if (e2.rtMemory) { drop(); const k = hold(again); (env.queueMicrotask ?? queueMicrotask)(() => { gc?.collect(); held.delete(k); getInstance().exports.__rt_invoke_void(again); }); }
+        }
+        throw e;
+      } },
     dom_query(sel) { return doc ? reg(doc.querySelector(readStr(mem(), sel))) : 0; },
-    dom_create(tag) { return doc ? reg(doc.createElement(readStr(mem(), tag))) : 0; },
-    dom_create_in(p, tag) { if (!doc) return 0; const t = readStr(mem(), tag), pe = handles[p], ns = t === "svg" ? "http://www.w3.org/2000/svg" : pe?.localName !== "foreignObject" && pe?.namespaceURI?.endsWith("/svg") ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },
+    dom_create_in(p, tag) { if (!doc) return 0; const t = safeTag(readStr(mem(), tag)), pe = handles[p], ns = t === "svg" ? "http://www.w3.org/2000/svg" : pe?.localName !== "foreignObject" && pe?.namespaceURI?.endsWith("/svg") ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },
     dom_append(p, c) { handles[p]?.appendChild?.(handles[c]); },
     dom_insert_before(p, c, r) { const pe = handles[p], ce = handles[c], re = r ? handles[r] : null; if (pe && ce) still(() => { const act = globalThis.document?.activeElement, foc = act && ce.contains?.(act); if (re && typeof pe.insertBefore === "function") pe.insertBefore(ce, re); else pe.appendChild?.(ce); if (foc && document.activeElement !== act) act.focus?.({ preventScroll: true }); }); },
     dom_remove(h) { still(() => { const e = handles[h]; if (e?.open && e.localName === "dialog") e.close(); e?.remove?.(); }); for (const s of handles[h]?.__rtEv ?? []) s.cb = null; forget(handles[h]); handles[h] = null; },
-    dom_on_click_fn(h, cb) { const k = hold(cb); handles[h]?.addEventListener("click", () => getInstance()?.exports?.__rt_invoke_void(cb)); },
     dom_set_click_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtClickCb = cb; if (!e.__rtClickBound) { e.__rtClickBound = true; e.addEventListener("click", () => { if (e.__rtClickCb != null) getInstance()?.exports?.__rt_invoke_void(e.__rtClickCb); }); } },
     dom_set_input_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtInputCb = cb; if (!e.__rtInputBound) { e.__rtInputBound = true; e.addEventListener("input", () => { if (e.__rtInputCb == null) return; const i = getInstance(); edit(e, () => i?.exports?.__rt_invoke_str(e.__rtInputCb, writeStr(i, e.value ?? ""))); }); } },
     dom_set_keydown_fn(h, cb) { const e = handles[h]; if (!e) return; e.__rtKeyCb = cb; if (!e.__rtKeyBound) { e.__rtKeyBound = true; e.addEventListener("keydown", (ev) => { if (e.__rtKeyCb == null) return; const i = getInstance(); i?.exports?.__rt_invoke_str(e.__rtKeyCb, writeStr(i, ev?.key ?? "")); }); } },
@@ -92,11 +162,6 @@ export function createRtImports(getInstance, env = {}, gc = null) {
     dom_clear_fn(h, k) { const e = handles[h]; if (e) e[["__rtClickCb", "__rtInputCb", "__rtKeyCb", "__rtSubCb"][k]] = null; },
     dom_set_event_fn(h, i, spec, flags, cb) { const e = handles[h]; if (!e) return; const [type, ...keys] = readStr(mem(), spec).split("\n"), evs = e.__rtEv ??= [], old = evs[i]; if (old?.type === type) { Object.assign(old, { keys, flags, cb }); return; } if (old) e.removeEventListener(old.type, old.fn); const s = evs[i] = { type, keys, flags, cb }; s.fn = (ev) => onEvent(e, s, ev ?? { type }); e.addEventListener?.(type, s.fn); if (flags & 16) showModal(e); },
     dom_clear_events(h, from) { const e = handles[h]; for (const s of e?.__rtEv?.splice(from) ?? []) e.removeEventListener?.(s.type, s.fn); },
-    dom_get_value(h) { return writeStr(getInstance(), handles[h]?.value ?? ""); },
-    dom_set_value(h, v) { const e = handles[h]; if (e) e.value = readStr(mem(), v); },
-    router_get_hash() { const l = env.location ?? globalThis.location; return writeStr(getInstance(), l?.hash ?? ""); },
-    router_set_hash(h) { const l = env.location ?? globalThis.location; if (l) l.hash = readStr(mem(), h); },
-    router_on_change(cb) { const k = hold(cb); const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.("hashchange", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? "")); }); },
     router_get_path() { const l = env.location ?? globalThis.location; return writeStr(getInstance(), (l?.pathname ?? "/") + (l?.search ?? "")); },
     router_push(p) { const path = readStr(mem(), p); (env.history ?? globalThis.history)?.pushState?.({}, "", path); const l = env.location; if (l && typeof l === "object") { const q = path.indexOf("?"); l.pathname = q >= 0 ? path.slice(0, q) : path; l.search = q >= 0 ? path.slice(q) : ""; } },
     router_on_popstate(cb) { const k = hold(cb); const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.("popstate", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? "/") + (l?.search ?? ""))); }); },
@@ -112,7 +177,8 @@ export function createRtImports(getInstance, env = {}, gc = null) {
         else if (op === 5) { el?.classList?.remove(readStr(m, dv.getInt32(off + 5, true))); off += 9; }
         else if (op === 6) {
           const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
-          if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
+          if (k.startsWith("--")) el?.style?.setProperty(k, v);
+          else if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
           else el?.setAttribute?.(k, v);
           if (el && k === "checked") el.checked = true;
           off += 13;
@@ -120,7 +186,7 @@ export function createRtImports(getInstance, env = {}, gc = null) {
         else if (op === 7) { if (el) el.textContent = ""; off += 5; }
         else if (op === 8) {
           if (doc && el) {
-            const c = doc.createElement(readStr(m, dv.getInt32(off + 5, true)));
+            const c = doc.createElement(safeTag(readStr(m, dv.getInt32(off + 5, true))));
             c.textContent = readStr(m, dv.getInt32(off + 9, true));
             const cls = readStr(m, dv.getInt32(off + 13, true));
             if (cls) c.className = cls;
@@ -129,27 +195,39 @@ export function createRtImports(getInstance, env = {}, gc = null) {
           off += 17;
         } else if (op === 9) {
           const k = readStr(m, dv.getInt32(off + 5, true));
-          el?.removeAttribute?.(k);
+          if (k.startsWith("--")) el?.style?.removeProperty(k);
+          else el?.removeAttribute?.(k);
           if (el && k === "checked") el.checked = false;
           off += 9;
         } else if (op === 10) {
           if (el) el.__rtVal = el.value = readStr(m, dv.getInt32(off + 5, true));
           off += 9;
         } else if (op === 11) {
-          if (el?.style) el.style[readStr(m, dv.getInt32(off + 5, true))] = readStr(m, dv.getInt32(off + 9, true));
+          const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
+          if (k.startsWith("--")) el?.style?.setProperty(k, v);
+          else if (el?.style) el.style[k] = v;
           off += 13;
         } else break;
       }
     },
-    http_get(urlPtr, okCb, errCb) { const url = readStr(mem(), urlPtr), fn = env.fetch ?? globalThis.fetch; httpDone(() => fn(url), okCb, errCb); },
     http_request(mPtr, urlPtr, hdrPtr, bodyPtr, okCb, errCb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdrRaw = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; const headers = hdrRaw ? JSON.parse(hdrRaw) : {}; httpDone(() => fn(url, { method, headers, body: body || undefined }), okCb, errCb); },
-    http_exchange(mPtr, urlPtr, hdrPtr, bodyPtr, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdr = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, headers = hdr ? JSON.parse(hdr) : {}; httpAll(() => fn(url, { method, headers, body: body || undefined }), cb); },
     text_float(x) { return writeStr(getInstance(), String(x)); },
-    storage_get(k) { let v; try { v = (env.localStorage ?? globalThis.localStorage)?.getItem(readStr(mem(), k)); } catch (e) { con?.warn?.(`storage_get: ${e.message}`); } return writeStr(getInstance(), v ?? ""); },
-    storage_set(k, v) { try { (env.localStorage ?? globalThis.localStorage)?.setItem(readStr(mem(), k), readStr(mem(), v)); } catch (e) { con?.warn?.(`storage_set: ${e.message}`); } },
-    timer_timeout(ms, cb) { const k = hold(cb); setTimeout(() => { held.delete(k); getInstance()?.exports?.__rt_invoke_void(cb); }, ms); },
-    raf_request(cb) { const k = hold(cb); requestAnimationFrame(() => { held.delete(k); getInstance()?.exports?.__rt_invoke_void(cb); }); },
-    __rt_trap(msgPtr, line, col) { const m = msgPtr === -1 ? "integer overflow" : msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },
+    __rt_trap(msgPtr, line, at) {
+      if (msgPtr === -4) { noted = [line, at]; return; }
+      const memory = msgPtr === -2;
+      if (memory) getInstance(); // Deja pedida la limpieza, aunque el programa no haya llamado a nada más.
+      let why = msgPtr > 0 ? readStr(mem(), msgPtr) : memory ? "sin memoria, el programa llegó a su tope de 512 MB (max_memory en rt.toml)" : { "-1": "el resultado no cabe en 'int' (de -2147483648 a 2147483647)", "-3": "índice fuera de la lista", "-5": "división entre cero", "-6": "el resultado no cabe en 'i64'", "-7": "el decimal no cabe en 'int' o no es un número (NaN)", "-8": "el decimal no cabe en 'i64' o no es un número (NaN)" }[msgPtr] ?? "índice fuera de la lista";
+      if (msgPtr === -3 && noted) {
+        const n = new DataView(mem().buffer).getUint32(noted[1], true);
+        why = `el índice ${noted[0]} está fuera de la lista, que ${n ? `tiene ${n} elemento${n === 1 ? "" : "s"}` : "está vacía"}`;
+      }
+      const spot = memory ? whereNow() : null;
+      if (spot) { why += ". Ahí se agotó, pero lo que la ocupa puede estar en otra parte"; line = spot.line; at = spot.file << 16; }
+      const place = line ? `${FILES[at >>> 16] ?? "?"}:${line}${at & 65535 ? `:${at & 65535}` : ""}` : "";
+      const err = Object.assign(new Error(halted(why, place)), { rtWhy: why, rtAt: place, rtMemory: memory, rtLine: line, rtCol: at & 65535, rtFile: at >>> 16 });
+      con?.error(err.message);
+      throw err;
+    },
   };
   if (env.debug) {
     for (const k of Object.keys(rt)) {
@@ -159,22 +237,27 @@ export function createRtImports(getInstance, env = {}, gc = null) {
   }
   return { rt, ...(env.extraImports ?? {}) };
 }
+async function download(src, imports) {
+  const r = await (src instanceof Promise ? src : fetch(src));
+  if (!r.ok) throw new Error(`rt+: no se pudo descargar ${r.url || src} (${r.status})`);
+  return /^application\/wasm$/i.test(r.headers.get("Content-Type") ?? "")
+    ? WebAssembly.instantiateStreaming(r, imports)
+    : WebAssembly.instantiate(await r.arrayBuffer(), imports);
+}
 export async function loadRtModule(src, options = {}) {
-  let instance = null;
+  let instance = null, safe = null;
   const gc = { pins: new Set() }, pin = (p) => { gc.pins.add(p); return p; };
-  const imports = createRtImports(() => instance, options, gc);
+  const imports = createRtImports(() => safe, options, gc);
   let res;
   if (src instanceof Uint8Array || src instanceof ArrayBuffer) {
     res = await WebAssembly.instantiate(src, imports);
   } else if (typeof process !== "undefined" && process.versions?.node) {
     const fs = await import("node:fs/promises");
     res = await WebAssembly.instantiate(await fs.readFile(src), imports);
-  } else if (typeof WebAssembly.instantiateStreaming === "function") {
-    try { res = await WebAssembly.instantiateStreaming(fetch(src), imports); }
-    catch { res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports); }
   } else {
-    res = await WebAssembly.instantiate(await (await fetch(src)).arrayBuffer(), imports);
+    res = await download(src, imports);
   }
   instance = res.instance;
-  return { instance, exports: instance.exports, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p), writeStr: (s) => pin(writeStr(instance, s)) };
+  safe = { exports: guard(instance.exports, options.console ?? globalThis.console) };
+  return { instance, exports: safe.exports, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p), writeStr: (s) => pin(writeStr(safe, s)) };
 }

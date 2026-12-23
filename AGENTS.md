@@ -10,7 +10,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 2. **Compilación limpia**: `cargo build --all-targets` debe terminar con **0 errores y 0 advertencias**.
 3. **Validación real en V8 / Node.js**: cualquier cambio en `src/codegen/` o `src/sema.rs` debe pasar `WebAssembly.validate` y ejecutarse en Node.js mediante `tests/e2e_wasm.rs`.
 4. **Principio *pay-as-you-go***: los módulos que no usan memoria dinámica, listas, Command Buffer o clausuras no deben recibir helpers internos `__rt_*` ni imports innecesarios en `.wasm` o `.mjs`.
-5. **Compatibilidad hacia atrás con v0.1**: `examples/math/math.rt` y `examples/counter/counter.rt` deben seguir compilando y validando sin regresiones.
+5. **Compatibilidad hacia atrás con v0.1**: `examples/math/math.rt` y `tests/fixtures/v0/counter.rt` deben seguir compilando y validando sin regresiones.
 
 ---
 
@@ -71,20 +71,23 @@ archivo.rt (y sus imports)
 | `src/codegen/js_bridge.rs` | Generador ES Module `.mjs` con tree-shaking estricto por imports, DOM handles, `dom_flush`, `http_get`, `__rt_trap`, tabla de llamadas (`call_table`), filas visibles, tareas en Workers y modo `--release`. También `<modulo>.start.js` (`start_function`, `start_script`), que carga la página y llama a `init` o `main` |
 | `src/fmt.rs` | Formateador idempotente sobre los tokens originales: solo cambia espacios y verifica que los tokens no cambien |
 | `src/dev_server.rs` | Servidor HTTP local con `std::net::TcpListener` y recarga SSE (`/__rt_reload`) al cambiar `.rt`/`.html`/`.css`, fallback a `index.html` en rutas de cliente y proxy HTTP/WebSocket (`[dev] proxy`) |
+| `src/hints.rs`, `src/guide.rs` | Sugerencias de los errores y `rtplus guide` |
+| `src/lint.rs`, `src/migrate.rs` | Avisos sobre estado que cambia desde fuera, y `rtplus migrate`, que aplica los que llevan `Diagnostic.insert` |
 | `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |
 | `src/prerender.rs` | Pre-renderizado SSR (`rtplus prerender`) sobre DOM virtual serializable en Node.js |
 | `src/project.rs` | Manifiesto `rt.toml`, `rtplus new` (plantillas `app`/`lib`) y runner nativo `rtplus test` sobre Node.js/V8 |
 | `src/security.rs` | Sección `[security]` de `rt.toml`: permisos (`check_permissions`) y cabeceras de `rtplus dev` |
 | `src/lib.rs` | API pública (`CompileOptions`, `CompileOutput`, `compile_source*`, `compile_file_with_options`, `format_source`) |
-| `src/main.rs` | CLI: `lex`, `parse`, `check`, `emit-wat`, `build`, `stats`, `fmt`, `dev`, `new`, `test`, `error`, `prerender`, `lsp` |
+| `src/main.rs` | CLI: `lex`, `parse`, `check`, `emit-wat`, `build`, `stats`, `fmt`, `dev`, `new`, `test`, `migrate`, `guide`, `error`, `prerender`, `lsp` |
 | `examples/math/math.rt` | Módulo puro WASM (`fib`, `factorial`, `gcd`, `newton_sqrt`, `\|>`, `i64`, `str_len`) |
-| `examples/counter/` | App web v0.1 (`counter.rt`, `index.html`, `dist/`) |
-| `examples/tasks/` | App web multi-archivo v0.2 (`state.rt`, `tasks.rt`, `index.html`, `dist/`) |
+| `examples/counter/` | Contador con `std/app` (`counter.rt`, `index.html`, `dist/`) |
+| `examples/tasks/` | Tareas con `std/app` en dos archivos: `state.rt` (modelo y `update`) y `tasks.rt` (vista) |
 | `examples/notes/` | App con `std/app` (`update`/`view` puras, `app_run_fx` para `localStorage`, bloques `test`) |
 | `examples/envios/` | Herramienta de gestión con `std/api`, `std/auth`, `std/form`, `std/table`, `std/kit`, política de seguridad estricta (`csp = "strict"`), facturas, usuarios, dos idiomas, servidor de demostración y pruebas de pantalla |
 | `examples/gastos/` | App pequeña del [segundo tutorial](docs/manual/09-tutorial-gastos.md): dos páginas, formulario, tabla y `localStorage`. El capítulo copia su código: si cambias uno, cambia el otro |
-| `examples/studio/` | SPA standalone v0.3 (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`) |
-| `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
+| `examples/studio/` | Notas y gráfica con `std/app` (`std/json`, `std/canvas`, `std/router`, `std/http`) |
+| `examples/shop/` | Tienda con `std/app` (`app_run_fx`, `ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
+| `tests/fixtures/v0/` | Los cuatro primeros ejemplos como eran, con globales `mut` y `std/dom`: comprueban que los programas antiguos siguen funcionando |
 | `bench/ia/` | Banco de 20 encargos y 25 errores típicos para medir cuánto le cuesta a una IA escribir RT+ (`node bench/ia/medir.mjs`) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
@@ -200,6 +203,7 @@ archivo.rt (y sus imports)
 47. **Importes grandes**: `format_money` no pasa por un decimal desde 10^15 (`fmt_money_big`). No conviertas un `i64` a `float` para mostrarlo: pierde céntimos.
 48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
 49. **Ayuda en los errores**: `src/hints.rs` conoce los nombres de otros lenguajes y los de `std`, y `Diagnostic.hint` sale como `nota:`. `rtplus guide módulo` saca las firmas del código de `std` y las explicaciones de las tablas de los capítulos 4 y 7 del manual. Una función de `std` que no aparece en ellos se considera interna: ni se sugiere ni sale en la guía. Documéntala allí si es para quien usa RT+.
+50. **Avisos de mutación**: `src/lint.rs` recorre el AST sin conocer los tipos y solo dentro de cada función. Lo que devuelve una llamada se da por nuevo, así que hay casos que no ve; prefiere callar a avisar de más. No revisa `std`. Un `push` dentro de `std` o del código que genera `json struct` debe ir igualmente sobre una lista propia. Los ejemplos y los programas completos del manual no pueden dar avisos: `e2e_examples_and_manual_give_no_warnings` lo comprueba, salvo en los módulos `error_*`.
 49. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
 50. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
 

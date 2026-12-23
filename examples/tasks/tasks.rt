@@ -1,56 +1,39 @@
 module tasks
 
 import "./state.rt"
-import "std/dom"
+import "std/app"
+import "std/test"
 
-mut next_id: int = 1
-mut list_handle: int = 0
-mut status_handle: int = 0
-
-fn append_task_ui(t: Task) {
-    let line = format_task_line(t)
-    let cls = if t.done { "task done" } else { "task" }
-    cmd_create_append_text(list_handle, "li", line, cls)
+fn row(t: Task, send: fn(Msg)) -> VNode {
+    ui_keyed("${t.id}", ui_el("li", if t.done { "task done" } else { "task" }, [
+        ui_checkbox("", t.done, |_on: bool| send(Msg::Toggle(t.id))),
+        ui_leaf("span", "", t.title),
+    ]))
 }
 
-export fn add_sample_task() {
-    assert(next_id > 0, "next_id debe ser positivo")
-    let mark = arena_mark()
-    let t = Task {
-        id: next_id,
-        title: "Tarea WebAssembly #" + int_to_str(next_id),
-        done: (next_id % 2) == 0,
-    }
-    next_id = next_id + 1
-
-    cmd_begin()
-    append_task_ui(t)
-    let summary = filter_label(Filter::All) + ": " + int_to_str(next_id - 1)
-    cmd_set_text(status_handle, summary)
-    cmd_flush()
-    arena_reset(mark)
+fn view(m: Model, send: fn(Msg)) -> VNode {
+    let shown = visible(m)
+    let tab = |f: Filter| ui_btn("", filter_label(f), || send(Msg::Show(f)))
+    ui_el("main", "", [
+        ui_el("header", "", [
+            ui_leaf("strong", "", "rt+ Tasks"),
+            ui_leaf("span", "status", "${filter_label(m.filter)}: ${len(shown)}"),
+        ]),
+        ui_el("nav", "", list_map([Filter::All, Filter::Pending, Filter::Done], tab)),
+        ui_el("ul", "", list_map(shown, |t: Task| row(t, send))),
+        ui_btn("primary", "Agregar tarea", || send(Msg::Add)),
+    ])
 }
 
 export fn init() {
-    list_handle = dom_query("#task-list")
-    status_handle = dom_query("#status")
-    let btn = dom_query("#btn-add")
+    app_run("#app", initial_model(), update, view)
+}
 
-    let initial = [
-        Task { id: 1, title: "Compilar rt+ a WASM", done: true },
-        Task { id: 2, title: "Renderizar vía Command Buffer", done: false },
-    ]
-    next_id = len(initial) + 1
-
-    cmd_begin()
-    cmd_clear(list_handle)
-    let mut i = 0
-    while i < len(initial) {
-        append_task_ui(initial[i])
-        i = i + 1
-    }
-    cmd_set_text(status_handle, filter_label(Filter::All) + ": " + int_to_str(len(initial)))
-    cmd_flush()
-
-    dom_on_click_fn(btn, || add_sample_task())
+test "agrega y filtra" {
+    init()
+    assert(test_text(".status") == "Todas: 2", "las del principio")
+    test_click("Agregar tarea")
+    assert(test_count("li") == 3, "una más")
+    test_click("Completadas")
+    assert(test_text(".status") == "Completadas: 1", "solo las hechas")
 }
