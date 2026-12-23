@@ -232,6 +232,9 @@ fn compile_loaded(
     if let Some(codes) = &error_codes {
         js_bridge = js_bridge.replace(codegen::js_bridge::BUILD_MARK, &codes.build);
     }
+    if options.release && options.target == Target::Wasm {
+        js_bridge = codegen::minify::minify(&js_bridge);
+    }
     let wasm_bytes = wasm.bytes;
 
     let wat_text = codegen::wat::emit(&wasm_bytes, &tmod, wasm.kept.as_deref());

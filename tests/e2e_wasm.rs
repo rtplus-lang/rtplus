@@ -2299,6 +2299,46 @@ console.log("ok");
     let _ = fs::remove_dir_all(dir);
 }
 
+/// El arranque publicado pide los dos archivos a la vez, con una dirección que cambia con ellos.
+#[test]
+fn e2e_published_start_versions_its_files() {
+    let dir = temp_dir("version");
+    let build = |text: &str, extra: &[&str]| -> String {
+        let src = format!("module app\nimport rt.console_log(m: str)\nexport fn init() {{ console_log(\"{text}\") }}\n");
+        fs::write(dir.join("app.rt"), src).unwrap();
+        let args = ["build", "app.rt", "--js", "--out-dir", "dist"];
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).args(extra).current_dir(&dir).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        fs::read_to_string(dir.join("dist/app.start.js")).unwrap()
+    };
+    assert!(!build("hola", &["--debug"]).contains("?v="));
+    let first = build("hola", &[]);
+    assert_eq!(first, build("hola", &[]));
+    let changed = build("adiós", &[]);
+    assert_ne!(first, changed);
+    assert_eq!(changed.matches("?v=").count(), 2);
+    let script = format!(
+        r#"
+import fs from "node:fs";
+import {{ pathToFileURL }} from "node:url";
+const asked = [];
+globalThis.fetch = async (url) => {{
+  asked.push(url.pathname.split("/").pop() + (/^\?v=\w+$/.test(url.search) ? "+v" : ""));
+  const body = globalThis.missing ? null : fs.readFileSync(url);
+  const r = new Response(body, {{ status: body ? 200 : 404, headers: {{ "Content-Type": "application/wasm" }} }});
+  return Object.defineProperty(r, "url", {{ value: url.href }});
+}};
+const start = pathToFileURL({:?}).href;
+await import(start);
+globalThis.missing = true;
+await import(start + "?otra").catch((e) => console.log(e.message.replace(/file:.*\/|=\w+/g, "")));
+console.log(asked.join());
+"#,
+        dir.join("dist/app.start.js")
+    );
+    assert_eq!(run_node(&script), "adiós\nrt+: no se pudo descargar app.wasm?v (404)\napp.wasm+v,app.wasm+v");
+}
+
 /// Reducir el código para publicar no cambia lo que hace.
 #[test]
 fn e2e_release_shrinks_the_code() {

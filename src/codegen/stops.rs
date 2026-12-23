@@ -99,6 +99,11 @@ impl ErrorCodes {
     }
 }
 
+/// Huella del contenido de unos archivos, para su dirección.
+pub fn content_version(parts: &[&[u8]]) -> String {
+    format!("{:016x}", fnv1a(parts))[..10].to_string()
+}
+
 fn fnv1a(parts: &[&[u8]]) -> u64 {
     parts.iter().flat_map(|p| p.iter()).fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
 }

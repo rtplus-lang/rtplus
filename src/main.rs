@@ -5,6 +5,7 @@ use std::process;
 use std::time::Duration;
 
 use rtplus::codegen::js_bridge::start_script;
+use rtplus::codegen::stops::content_version;
 use rtplus::project::{ProjectConfig, TestOptions};
 use rtplus::{CompileOptions, Target};
 
@@ -595,7 +596,8 @@ fn run() {
                             let same_dir = fs::canonicalize(wasm_dir).ok() == fs::canonicalize(&base_dir).ok();
                             match wasm_path.file_name().and_then(|f| f.to_str()).filter(|_| same_dir) {
                                 Some(wasm_file) => {
-                                    let text = start_script(stem, wasm_file, out.start_fn);
+                                    let version = release.then(|| content_version(&[&out.wasm_bytes, out.js_bridge.as_bytes()]));
+                                    let text = start_script(stem, wasm_file, out.start_fn, version.as_deref());
                                     write_output(&start_path, text.as_bytes());
                                     println!("INIT: {}", start_path.display());
                                 }

@@ -137,7 +137,42 @@ Las comprobaciones de `assert`, de los índices de listas y de los enteros sigue
 
 Cualquiera puede descargar el `.wasm` y leer sus textos y direcciones. No escribas claves ni contraseñas en el programa, y comprueba los permisos en tu servidor.
 
-Configura tu servidor para enviar los `.wasm` con el tipo `application/wasm`. Con otro tipo la página también carga, pero el navegador no puede compilar el programa mientras lo descarga.
+### Configurar tu servidor
+
+Con esto la página carga antes, sobre todo a partir de la segunda visita:
+
+- **Tipos**: envía los `.wasm` como `application/wasm` y los `.mjs` como `text/javascript`. Sin el primero, el navegador no puede compilar el programa mientras lo descarga. Sin el segundo, la página no carga.
+- **Compresión**: actívala también para `application/wasm`. Un `.wasm` comprimido ocupa menos de la tercera parte. Brotli comprime algo más que gzip, si tu servidor lo tiene.
+- **Caché**: `.start.js` pide los otros dos archivos con una huella de su contenido, como `app.wasm?v=16ea34cd79`. Lo que lleva `?v=` se puede guardar un año, porque al publicar un cambio la dirección es otra. `index.html`, `.start.js` y tus `.css` se deben comprobar en cada visita (`no-cache`).
+
+Ejemplo para nginx, con tu carpeta en `/var/www/app`:
+
+```nginx
+map $arg_v $cache_rt {
+    ""      "no-cache";
+    default "public, max-age=31536000, immutable";
+}
+
+server {
+    listen 80;
+    root /var/www/app;
+
+    gzip on;
+    gzip_comp_level 6;
+    gzip_vary on;
+    gzip_types application/wasm text/javascript application/javascript text/css application/json;
+
+    add_header Cache-Control $cache_rt;
+
+    location / { try_files $uri /index.html; }
+    location /dist/ { try_files $uri =404; }
+    location ~ \.mjs$ { default_type text/javascript; }
+}
+```
+
+- `map` va fuera de `server`. Añade aquí también [las cabeceras de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp).
+- Un `add_header` dentro de un `location` anula ahí todos los de `server`. Ponlos todos en `server`.
+- Si usas una CDN, comprueba que tenga en cuenta `?v=` al guardar los archivos.
 
 ### Cargar el programa en la página
 
@@ -148,7 +183,7 @@ Configura tu servidor para enviar los `.wasm` con el tipo `application/wasm`. Co
 ```
 
 - La función de arranque es `export fn init()`, sin parámetros. Si no existe, se usa `export fn main()`.
-- Publica juntos los tres archivos: `.wasm`, `.mjs` y `.start.js`.
+- Publica juntos los tres archivos: `.wasm`, `.mjs` y `.start.js`. Sube `.start.js` el último: es el que apunta a los otros dos.
 - `build` no crea `.start.js` si el programa no tiene función de arranque, como en una biblioteca, ni si `-o` deja el `.wasm` en otra carpeta.
 - No edites `.start.js`: se vuelve a escribir en cada compilación.
 

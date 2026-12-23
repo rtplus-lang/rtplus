@@ -58,6 +58,7 @@ archivo.rt (y sus imports)
 | `src/codegen/wasm_gc.rs` | Backend experimental `--target wasm-gc` (congelado, ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
 | `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
+| `src/codegen/minify.rs` | Quita comentarios y espacios del `.mjs` publicado |
 | `src/codegen/shrink.rs` | Reduce el código ya generado en `--release`: código que no se ejecuta, locales compartidas y funciones idénticas |
 | `src/codegen/stops.rs` | Motivos por los que se detiene un programa, números de las comprobaciones en `--release`, archivo `.errores.txt` y `rtplus error` |
 | `src/codegen/dts.rs` | Generador TypeScript `.d.mts` (`--dts`) para integración en Astro/React/Angular/Vite |
@@ -80,7 +81,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (97 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (98 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -184,6 +185,7 @@ archivo.rt (y sus imports)
 42. **Errores en `--release`** (`wasm`): el programa solo lleva el número de cada comprobación (`Sites`) y `CODE_BRIDGE` lo muestra. Los textos de `assert` y `panic` están en `TypedModule.messages`; quien compile sin `release` llama antes a `place_messages`. `build` depende del `.wasm` terminado, así que `BUILD_MARK` se sustituye al final. Un aviso nuevo que diga un archivo, una línea o un nombre necesita ahí su versión con código, y su detalle en `stops::explain`.
 43. **Nada privado en la carpeta de salida**: `build` compila en `release` salvo con `--debug` (`wasm-gc` al revés, porque su `release` quita comprobaciones). Lo que revele el código va a `private_dir` (`main.rs`), y los nombres de archivo salen de `TypedModule.files`, nunca de `SourceFile.name`.
 44. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
+45. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
 
 ---
 
@@ -193,7 +195,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 97 E2E en Node.js / V8
+# Suite completa: 16 unitarias + 98 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

@@ -2,6 +2,7 @@ pub mod dts;
 pub mod gc_linear;
 pub mod js_bridge;
 pub mod leb128;
+pub mod minify;
 pub mod runtime_wasm;
 pub mod shrink;
 pub mod sourcemap;
