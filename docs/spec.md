@@ -51,6 +51,8 @@
   - **Se omite** si el módulo no tiene callbacks, si usa `arena_*`, `mem_load_*` o `mem_store_*`, y en `wasm-gc`. No se activa sin `loadRtModule` ni con `extraImports.rt`.
   - Un puntero obtenido de `instance.exports` solo es válido hasta el final del evento.
   - `dom_remove(h)` suelta los eventos de ese elemento, que dejan de dispararse.
+- **Máximo de memoria (target `wasm`)**: el módulo lo declara, 512 MB o `[build] max_memory`. Con recolector, el montón usa hasta 3/4 y el resto queda para limpiar. Si una reserva no cabe, se avisa con `rt.__rt_trap(-2, 0, 0)`, o `unreachable` si el módulo no importa nada de `rt`. `wasm-gc` no declara máximo.
+- **`rt.app_try(draw, undo, again)`**: si `draw` falla llama a `undo` y relanza el error. Si `undo` también falla por memoria, limpia en una microtarea y llama a `again`.
 - **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `int_to_str`, `float_to_str`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`, `str_concat([str])`.
 - **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`.
 - **Command Buffer DOM**: `cmd_begin()`, `cmd_set_text(h, s)`, `cmd_set_int(h, v)`, `cmd_set_html(h, s)`, `cmd_add_class(h, c)`, `cmd_remove_class(h, c)`, `cmd_set_attr(h, k, v)`, `cmd_clear(h)`, `cmd_create_append_text(p, tag, text, cls)`, `cmd_flush()`.
@@ -101,12 +103,18 @@ Con el target `wasm`, en debug y en `--release`:
 
 - `xs[i]` y `set_at` con un índice fuera de la lista detienen el programa.
 - `+`, `-`, `*` y el cambio de signo de `int` e `i64` se detienen si el resultado no cabe, igual que `i64 as int`. Los desplazamientos y las operaciones de bits no se comprueban.
-- El aviso pasa por `rt.__rt_trap(msg, línea, columna)`; `msg` es `-1` en un desbordamiento y `0` en un índice. El desbordamiento no añade ese import por sí solo: sin él, es un `unreachable`.
+- El aviso pasa por `rt.__rt_trap(msg, línea, columna)`; `msg` es `-1` en un desbordamiento y `0` en un índice. El desbordamiento no añade ese import por sí solo: sin él, es un `unreachable`. `-2` es falta de memoria; el error de JavaScript lleva `rtMemory = true`.
 - En el inicializador de una global, un resultado que no cabe es un error de compilación.
 
 `wasm-gc` conserva el comportamiento anterior: los enteros dan la vuelta y `--release` quita estas comprobaciones.
 
-El puente no pone atributos que empiecen por `on`, `srcdoc` ni valores `javascript:`; quita el atributo y escribe un error en la consola. Un nombre que empiece por `--` es una variable CSS: va a `style.setProperty`, no a un atributo. `cmd_set_html` no filtra nada.
+El puente no pone atributos que empiecen por `on`, `srcdoc` ni valores `javascript:`; quita el atributo y escribe un error en la consola. Un nombre que empiece por `--` es una variable CSS: va a `style.setProperty`, no a un atributo. Las etiquetas `script` y `base` se cambian por `template`, con un error en la consola.
+
+## Permisos y seguridad
+
+`dom_set_html` y `cmd_set_html` no filtran nada, y `mem_load_*` y `mem_store_*` no comprueban la dirección. Usarlas, guardarlas como valor o exportarlas es un error de compilación sin `[security] allow = ["html"]` o `["memory"]` en `rt.toml`; declarar el import, no. `arena_*` no necesita permiso.
+
+`rtplus dev` envía `Content-Security-Policy` con `csp = "strict"`, `Content-Security-Policy-Report-Only` con `"report"` (el valor por defecto) y ninguna con `"off"`. `csp_add` añade fuentes a la política. Las respuestas del proxy no se tocan.
 
 `std/json` escribe y lee los decimales con `rt.text_float` y `rt.text_to_float`, que conservan el valor exacto.
 

@@ -1060,9 +1060,10 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
                 layout.temp_ptr_global.unwrap(),
                 layout.arena_mode_global.unwrap(),
                 temp_base + 512 * 1024,
+                None,
             ));
         } else {
-            runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap()));
+            runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap(), None));
         }
     }
     if needs.memcpy {

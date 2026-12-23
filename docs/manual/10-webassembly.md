@@ -40,6 +40,8 @@ Un programa sin llamadas en posición de cola no contiene `return_call`, aunque 
 
 La recolección de memoria del modo `wasm` es código propio de RT+ dentro del módulo. No usa WebAssembly GC.
 
+El modo `wasm` declara un máximo de memoria, [512 MB si no indicas otro](05-comandos.md#memoria-máxima). El navegador no deja pasar de ahí. Es parte de WebAssembly 1.0, así que no cambia los navegadores mínimos. `wasm-gc` no lo declara.
+
 Las funciones exportadas con `i64` se llaman desde JavaScript con `BigInt`: Chrome 85, Firefox 78 y Safari 14.1.
 
 ## Cómo se comprobó

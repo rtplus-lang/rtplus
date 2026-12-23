@@ -131,7 +131,8 @@ export fn mem_and_str() -> int {
     v + str_len(s) + str_byte(s, 0)
 }
 "#;
-    let compiled = rtplus::compile_source("test_cf.rt", src).expect("compilación exitosa");
+    let options = CompileOptions { allow_memory: true, ..CompileOptions::default() };
+    let compiled = rtplus::compile_source_with_options("test_cf.rt", src, &options).expect("compilación exitosa");
     let dir = temp_dir("cf");
     let wasm_path = dir.join("test_cf.wasm");
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
@@ -3891,6 +3892,7 @@ fn e2e_cli_checks_tests_options_and_projects() {
 #[test]
 fn e2e_prerender_follows_the_dom_for_text_html_and_clear() {
     let dir = temp_dir("prerender_dom");
+    fs::write(dir.join("rt.toml"), "[security]\nallow = [\"html\"]\n").unwrap();
     let file = dir.join("m.rt");
     fs::write(
         &file,
@@ -4179,17 +4181,20 @@ class El {
 const root = new El("root");
 const document = { querySelector: () => root, createElement: (t) => new El(t) };
 const turn = () => new Promise((r) => setImmediate(r));
-const calls = [];
+const calls = [], avisos = [];
 "#;
 
 /// Compila `src` con el puente y ejecuta `checks` con `mod` ya cargado.
 fn check_with_dom(tag: &str, src: &str, target: Target, env: &str, checks: &str) {
+    check_with_dom_options(tag, src, &CompileOptions { target, ..CompileOptions::default() }, env, checks);
+}
+
+fn check_with_dom_options(tag: &str, src: &str, options: &CompileOptions, env: &str, checks: &str) {
     let dir = temp_dir(tag);
     let path = dir.join("app.rt");
     fs::write(&path, src).unwrap();
-    let options = CompileOptions { target, ..CompileOptions::default() };
-    let out = rtplus::compile_file_with_options(&path, &options)
-        .unwrap_or_else(|d| panic!("{}: {:?}", tag, d));
+    let out = rtplus::compile_file_with_options(&path, options)
+        .unwrap_or_else(|d| panic!("{}: {}", tag, d));
     fs::write(dir.join("app.wasm"), &out.wasm_bytes).unwrap();
     fs::write(dir.join("app.mjs"), &out.js_bridge).unwrap();
     let script = format!(
@@ -4204,7 +4209,7 @@ process.exit(0);
         mjs = dir.join("app.mjs").to_string_lossy(),
         wasm = dir.join("app.wasm").to_string_lossy()
     );
-    assert_eq!(run_node(&script), "OK", "{} {:?}", tag, target);
+    assert_eq!(run_node(&script), "OK", "{} {:?}", tag, options.target);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -5194,6 +5199,263 @@ console.log("OK");
             wasm = dir.join("m.wasm").to_string_lossy(),
         );
         assert_eq!(run_node(&script), "OK", "release {release}, tail_calls {tail_calls}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Un programa que agota su memoria lo dice, conserva el último modelo y sigue respondiendo.
+#[test]
+fn e2e_memory_cap_stops_with_its_own_error_and_the_app_recovers() {
+    let src = r##"
+module app
+import "std/app"
+
+struct M { n: int, datos: [str], filas: int }
+enum G { Mas, Lleno, Vista, Fuera }
+
+fn texto(n: int) -> str {
+    let mut t = "0123456789abcdef"
+    let mut i = 0
+    while i < n { t = t + t i = i + 1 }
+    t
+}
+fn update(m: M, g: G) -> M {
+    match g {
+        G::Mas => M { ..m, n: m.n + 1 },
+        G::Lleno => {
+            let xs: [str] = []
+            let mut i = 0
+            while i < 100000 { push(xs, texto(12) + int_to_str(i)) i = i + 1 }
+            M { ..m, datos: xs }
+        },
+        G::Vista => M { ..m, filas: 1000000 },
+        G::Fuera => M { ..m, filas: 0 },
+    }
+}
+fn view(m: M, send: fn(G)) -> VNode {
+    let hijos: [VNode] = [ui_btn("mas", "${m.n}", || send(G::Mas)), ui_btn("lleno", "x", || send(G::Lleno)), ui_btn("vista", "x", || send(G::Vista))]
+    let mut i = 0
+    while i < m.filas { push(hijos, ui_leaf("p", "", "fila ${i}")) i = i + 1 }
+    ui_el("main", "", hijos)
+}
+export fn init() { let _s = app_run("#app", M { n: 0, datos: [], filas: 0 }, update, view) }
+export fn guarda() -> int { let xs: [str] = [] let mut i = 0 while i < 60 { push(xs, texto(12)) i = i + 1 } len(xs) }
+"##;
+    let checks = r#"
+app.init();
+const boton = (i) => root.kids[0].kids[i];
+const sinMemoria = (f) => assert.throws(f, (e) => e.rtMemory === true && e.message.includes("tope de 16 MB (max_memory en rt.toml)"));
+for (let vuelta = 0; vuelta < 6; vuelta++) {
+  for (const i of [1, 2]) {
+    sinMemoria(() => boton(i).fire("click"));
+    await turn();
+    assert.ok(mb() <= 16, `memoria: ${mb()} MB`);
+    assert.equal(root.kids.length, 1);
+    assert.equal(root.kids[0].kids.length, 3);
+    const antes = Number(boton(0).textContent);
+    boton(0).fire("click");
+    assert.equal(boton(0).textContent, String(antes + 1));
+    await turn();
+    // La memoria del intento fallido vuelve a estar libre.
+    assert.equal(app.guarda(), 60);
+    await turn();
+  }
+}
+assert.equal(boton(0).textContent, "12");
+"#;
+    for release in [false, true] {
+        let options = CompileOptions { release, max_memory: 16, ..CompileOptions::default() };
+        check_with_dom_options("tope", src, &options, "console: { error() {}, log() {} }", checks);
+    }
+}
+
+/// Según cuánta memoria falte, falla la vista, el dibujo o hasta rehacer la pantalla. En todos
+/// los casos vuelve el último modelo.
+#[test]
+fn e2e_memory_cap_recovers_wherever_it_runs_out() {
+    let src = r##"
+module app
+import "std/app"
+
+struct M { n: int, filas: int }
+enum G { Mas, Filas(int) }
+fn update(m: M, g: G) -> M { match g { G::Mas => M { ..m, n: m.n + 1 }, G::Filas(f) => M { ..m, filas: f } } }
+fn view(m: M, send: fn(G)) -> VNode {
+    let hijos: [VNode] = [ui_btn("mas", "${m.n}", || send(G::Mas))]
+    let mut i = 0
+    while i < m.filas { push(hijos, ui_leaf("p", "", "fila ${i}")) i = i + 1 }
+    ui_el("main", "", hijos)
+}
+mut envia: Option<fn(G)> = None
+export fn init() { envia = Some(app_run("#app", M { n: 0, filas: 2000 }, update, view)) }
+export fn filas(n: int) { match envia { Some(s) => s(G::Filas(n)), None => {} } }
+"##;
+    let env = r#"
+  console: { error() {}, log() {} },
+  queueMicrotask: (f) => { calls.push(1); queueMicrotask(f); },
+"#;
+    let checks = r#"
+app.init();
+await turn();
+let clics = 0, fallos = 0;
+for (let n = 34000; n < 80000; n += 3000) {
+  try { app.filas(n); } catch (e) { assert.ok(e.rtMemory, e.message); fallos++; }
+  await turn();
+  if (root.kids[0].kids.length !== 2001) { app.filas(2000); await turn(); }
+  assert.equal(root.kids.length, 1);
+  assert.equal(root.kids[0].kids.length, 2001);
+  root.kids[0].kids[0].fire("click");
+  assert.equal(root.kids[0].kids[0].textContent, String(++clics));
+  await turn();
+  assert.ok(mb() <= 16, `memoria: ${mb()} MB`);
+}
+assert.ok(calls.length > 0 && fallos > calls.length, `${fallos} fallos, ${calls.length} sin poder rehacer la pantalla`);
+"#;
+    let options = CompileOptions { max_memory: 16, ..CompileOptions::default() };
+    check_with_dom_options("tope_fases", src, &options, env, checks);
+}
+
+/// Cerca del tope se limpia más a menudo, pero un programa que cabe sigue funcionando.
+#[test]
+fn e2e_memory_cap_is_declared_and_long_loops_fit_under_it() {
+    let src = r#"module m
+export fn vuelve(n: int) -> int {
+    let vivos: [str] = []
+    let mut i = 0
+    while i < 20000 { push(vivos, "vivo ${i}") i = i + 1 }
+    let mut suma = 0
+    i = 0
+    while i < n { let t = "texto que se tira ${i}" suma = (suma + str_len(t)) % 1000 i = i + 1 }
+    str_len(vivos[19999]) + suma * 0
+}
+export fn nada() -> int { let mut xs: [int] = [] while true { push(xs, 1) } len(xs) }
+"#;
+    let dir = temp_dir("tope_puro");
+    let options = CompileOptions { max_memory: 16, ..CompileOptions::default() };
+    let out = rtplus::compile_source_with_options("m.rt", src, &options).unwrap();
+    fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const {{ instance: {{ exports: e }} }} = await WebAssembly.instantiate(fs.readFileSync({:?}), {{ rt: {{ __rt_trap(m) {{ throw new Error("aviso " + m); }} }} }});
+assert.equal(e.vuelve(1000), 10);
+// El módulo declara su tope: ni JavaScript puede pasar de él.
+assert.throws(() => e.memory.grow(256), RangeError);
+assert.throws(() => e.nada(), /aviso -2/);
+assert.ok(e.memory.buffer.byteLength <= 16 << 20);
+console.log("OK");
+"#,
+        dir.join("m.wasm").to_string_lossy()
+    );
+    assert_eq!(run_node(&script), "OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_unfiltered_html_and_raw_memory_need_a_permission() {
+    let html = "module m\nimport rt.dom_set_html(id: str, h: str)\n";
+    let memory = "'mem_load_i32' accede a la memoria sin comprobaciones";
+    let cases = [
+        (format!("{html}export fn f() {{ dom_set_html(\"a\", \"<b>\") }}"), "'dom_set_html' inserta HTML sin filtrar"),
+        (format!("{html}fn usa(g: fn(str, str)) {{ g(\"a\", \"b\") }}\nexport fn f() {{ usa(dom_set_html) }}"), "'dom_set_html' inserta HTML"),
+        ("module m\nimport rt.dom_set_html(id: str, h: str) as pon\nexport fn f() { pon(\"a\", \"b\") }".to_string(), "HTML sin filtrar"),
+        ("module m\nexport fn f() { cmd_set_html(1, \"<b>\") }".to_string(), "'cmd_set_html' inserta HTML"),
+        ("module m\nexport fn f() -> i32 { mem_load_i32(8) }".to_string(), memory),
+        ("module m\nexport fn f() { mem_store_i32(8, 1) }".to_string(), "'mem_store_i32' accede a la memoria"),
+    ];
+    for (src, expected) in &cases {
+        expect_compile_error(src, expected);
+        expect_compile_error(src, "allow = [");
+        let allowed = CompileOptions { allow_html: true, allow_memory: true, ..CompileOptions::default() };
+        if let Err(e) = rtplus::compile_source_with_options("m.rt", src, &allowed) {
+            panic!("con permiso debe compilar: {}\n{}", src, e);
+        }
+    }
+    // Declararla sin usarla no molesta.
+    rtplus::compile_source("m.rt", &format!("{html}export fn f() -> int {{ 1 }}")).unwrap();
+}
+
+#[test]
+fn e2e_project_permissions_reach_check_build_and_test() {
+    let dir = temp_dir("permisos");
+    fs::write(
+        dir.join("app.rt"),
+        "module app\nimport rt.dom_set_html(id: str, h: str)\nexport fn f() { dom_set_html(\"a\", \"<b>x</b>\") }\ntest \"suma\" { assert(1 + 1 == 2, \"suma\") }\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text.into_owned())
+    };
+    let commands: [&[&str]; 3] = [&["check", "app.rt"], &["build", "app.rt", "--out-dir", "dist"], &["test", "app.rt"]];
+    for args in commands {
+        let (ok, text) = run(args);
+        assert!(!ok && text.contains("allow = [\"html\"]"), "{:?}\n{}", args, text);
+    }
+    fs::write(dir.join("rt.toml"), "[build]\nmax_memory = 64\n\n[security]\nallow = [\"html\"]\n").unwrap();
+    for args in commands {
+        let (ok, text) = run(args);
+        assert!(ok, "{:?}\n{}", args, text);
+    }
+    for (bad, expected) in [
+        ("[build]\nmax_memory = 8\n", "entre 16 y 4095"),
+        ("[build]\nmax_memory = mucho\n", "entre 16 y 4095"),
+        ("[security]\nallow = [\"todo\"]\n", "permiso desconocido"),
+        ("[security]\ncsp = \"fuerte\"\n", "csp desconocida"),
+        ("[security]\npermitir = 1\n", "clave desconocida"),
+    ] {
+        fs::write(dir.join("rt.toml"), bad).unwrap();
+        let (ok, text) = run(&["build", "app.rt", "--out-dir", "dist"]);
+        assert!(!ok && text.contains(expected), "{}\n{}", bad, text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `script` y `base` no se crean ni con el nombre calculado al ejecutar.
+#[test]
+fn e2e_dangerous_tags_are_replaced_by_an_inert_one() {
+    let src = r##"
+module app
+import "std/ui"
+import rt.dom_create(tag: str) -> int
+import rt.dom_append(p: int, c: int)
+
+export fn init(tag: str) {
+    let _m = ui_render(dom_query("#app"), None, ui_el("main", "", [ui_leaf(tag, "", "x"), ui_leaf("i", "", "y")]))
+    dom_append(dom_query("#app"), dom_create(tag))
+}
+"##;
+    let checks = r#"
+for (const [tag, esperado] of [["script", "template"], ["SCRIPT", "template"], ["svg:script", "template"], ["base", "template"], ["basefont", "basefont"], ["b", "b"]]) {
+  root.first = root.last = null; avisos.length = 0;
+  app.init(mod.writeStr(tag));
+  assert.deepEqual([root.kids[0].kids[0].tag, root.kids[1].tag], [esperado, esperado], tag);
+  assert.equal(avisos.length, esperado === "template" ? 2 : 0);
+}
+"#;
+    let env = "console: { error(t) { avisos.push(t); }, log() {} }";
+    check_with_dom("etiquetas", src, Target::Wasm, env, checks);
+}
+
+#[test]
+fn e2e_dev_server_sends_security_headers() {
+    let dir = temp_dir("cabeceras");
+    let proj = rtplus::project::create_new_project(&dir, "mi_app", "app").unwrap();
+    let toml = fs::read_to_string(proj.join("rt.toml")).unwrap();
+    for (csp, enforced, report) in [("strict", true, false), ("report", false, true), ("off", false, false)] {
+        fs::write(proj.join("rt.toml"), toml.replace("\"strict\"", &format!("{:?}", csp))).unwrap();
+        let server = DevServer::start(&proj, &[]);
+        let (_, page) = server.request("GET", "/");
+        assert_eq!(page.contains("\r\nContent-Security-Policy: default-src 'none'"), enforced, "{}", csp);
+        assert_eq!(page.contains("\r\nContent-Security-Policy-Report-Only: "), report, "{}", csp);
+        assert!(page.contains("\r\nX-Content-Type-Options: nosniff\r\n"));
+        // La recarga va en su archivo: la política bloquea el código escrito en la página.
+        assert!(page.contains("<script src=\"/__rt_reload.js\"></script>") && !page.contains("<script>"));
+        let (status, js) = server.request("GET", "/__rt_reload.js");
+        assert!(status == 200 && js.contains("EventSource"));
+        assert!(server.request("GET", "/dist/main.wasm").1.contains("nosniff"));
     }
     let _ = fs::remove_dir_all(&dir);
 }

@@ -12,15 +12,17 @@ use std::time::{Duration, SystemTime};
 
 use crate::codegen::js_bridge::start_script;
 use crate::codegen::wasm_binary::CompileOptions;
-use crate::project::ProxyRule;
+use crate::project::{ProjectConfig, ProxyRule};
+use crate::security::CspMode;
 
-pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, proxy: &[ProxyRule]) -> Result<(), String> {
+pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectConfig) -> Result<(), String> {
     let serve_root = find_serve_root(entry_file);
 
     // La instantánea se toma antes de compilar para no perder ediciones simultáneas.
     let mut outside = outside_sources(entry_file, &serve_root);
     let mut last = watch_snapshot(&serve_root, out_dir, entry_file, &outside);
-    rebuild(entry_file, out_dir);
+    let options = CompileOptions { source_map: true, ..config.compile_options() };
+    rebuild(entry_file, out_dir, &options);
 
     let generation = Arc::new(AtomicU64::new(1));
     let gen_watch = Arc::clone(&generation);
@@ -52,7 +54,7 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, proxy: &[ProxyRul
                         })
                         .collect();
                 }
-                rebuild(&watch_entry, &watch_out);
+                rebuild(&watch_entry, &watch_out, &options);
             }
             last = now;
             gen_watch.fetch_add(1, Ordering::SeqCst);
@@ -67,26 +69,27 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, proxy: &[ProxyRul
         serve_root.display(),
         addr
     );
-    for rule in proxy {
+    if config.security.csp == CspMode::Report {
+        println!("[rtplus dev] La política de seguridad solo avisa en la consola del navegador. Para aplicarla, pon csp = \"strict\" en la sección [security] de rt.toml");
+    }
+    for rule in &config.proxy {
         println!("[rtplus dev] {} se envía a http://{}{}", rule.prefix, rule.host, rule.base);
     }
 
-    let proxy: Arc<[ProxyRule]> = proxy.into();
+    let proxy: Arc<[ProxyRule]> = config.proxy.as_slice().into();
+    let headers: Arc<str> = config.security.headers().into();
     for stream in listener.incoming().flatten() {
         let root = serve_root.clone();
         let g = Arc::clone(&generation);
         let proxy = Arc::clone(&proxy);
-        thread::spawn(move || handle_client(stream, &root, g, &proxy));
+        let headers = Arc::clone(&headers);
+        thread::spawn(move || handle_client(stream, &root, g, &proxy, &headers));
     }
     Ok(())
 }
 
-fn rebuild(entry: &Path, out_dir: &Path) {
-    let opts = CompileOptions {
-        source_map: true,
-        ..CompileOptions::default()
-    };
-    match crate::compile_file_with_options(entry, &opts) {
+fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions) {
+    match crate::compile_file_with_options(entry, opts) {
         Ok(out) => {
             let stem = entry
                 .file_stem()
@@ -408,7 +411,7 @@ fn relay_response(server: &TcpStream, client: &mut TcpStream) -> io::Result<()> 
     }
 }
 
-fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>, proxy: &[ProxyRule]) {
+fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>, proxy: &[ProxyRule], security: &str) {
     let mut reader = BufReader::new(match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
@@ -448,6 +451,18 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
         return;
     }
 
+    // En un archivo aparte, porque la política de seguridad bloquea el código escrito en la página.
+    if clean == "/__rt_reload.js" {
+        let body = "new EventSource('/__rt_reload').onmessage=()=>location.reload();";
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        return;
+    }
+
     let mut found = resolve_file(root, clean).and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
     let mut nested_route = false;
     if found.is_none() && is_client_route(method, clean) {
@@ -460,12 +475,12 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
         Some((target, mut body)) => {
             let mime = mime_type(&target);
             if mime.starts_with("text/html") {
-                // Inyectar micro-script SSE para hot reload automático
+                // Recarga automática al cambiar un archivo
                 if let Ok(mut html) = String::from_utf8(body.clone()) {
                     if nested_route {
                         inject_root_base(&mut html);
                     }
-                    let snippet = "<script>new EventSource('/__rt_reload').onmessage=()=>location.reload();</script>";
+                    let snippet = "<script src=\"/__rt_reload.js\"></script>";
                     if let Some(pos) = html.rfind("</body>") {
                         html.insert_str(pos, snippet);
                     } else {
@@ -475,9 +490,10 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
                 }
             }
             let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{}\r\n",
                 mime,
-                body.len()
+                body.len(),
+                security
             );
             let _ = stream.write_all(hdr.as_bytes());
             let _ = stream.write_all(&body);

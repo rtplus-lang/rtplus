@@ -11,6 +11,7 @@ pub mod json_derive;
 pub mod parser;
 pub mod prerender;
 pub mod project;
+pub mod security;
 pub mod sema;
 pub mod span;
 
@@ -160,6 +161,7 @@ fn compile_loaded(
     mut diags: Diagnostics,
 ) -> Result<CompileOutput, String> {
     let mut tmod = sema::check(&prog, &mut diags);
+    security::check_permissions(&tmod, options, &mut diags);
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }

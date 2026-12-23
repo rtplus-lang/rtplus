@@ -9,3 +9,7 @@ port = 8080
 
 [dev]
 proxy = { "/api" = "http://127.0.0.1:8787" }
+
+[security]
+# El navegador bloquea lo que no venga de este sitio.
+csp = "strict"

@@ -41,6 +41,23 @@ const EDIT_BRIDGE: &str = r#"  const edit = (e, go) => {
   };
 "#;
 
+/// Los elementos de un dibujo fallido se olvidan: si no, sus funciones mantendrían vivo el
+/// modelo que falló. Sin memoria, `undo` también falla, así que se repite tras una limpieza.
+const APP_TRY: &str = r#"const x = getInstance().exports, from = handles.length;
+      const drop = () => { for (let i = from; i < handles.length; i++) handles[i] = null; };
+      try { x.__rt_invoke_void(draw); } catch (e) {
+        drop();
+        try { x.__rt_invoke_void(undo); } catch (e2) {
+          if (e2.rtMemory) { drop(); @Hagain@(env.queueMicrotask ?? queueMicrotask)(() => { @C@@F@getInstance().exports.__rt_invoke_void(again); }); }
+        }
+        throw e;
+      }"#;
+
+/// Etiquetas que ejecutan código o cambian a dónde apuntan los enlaces. Se crea en su lugar un
+/// `template`, que no se muestra ni carga nada.
+const SAFE_TAG: &str = r#"  const safeTag = (t) => /^(.*:)?(script|base)$/i.test(t) ? (con?.error(`rt+: etiqueta ${t} no permitida: puede ejecutar código`), "template") : t;
+"#;
+
 const EVENTS_BRIDGE: &str = r##"  let moving = false;
   const still = (go) => { const was = moving; moving = true; try { return go(); } finally { moving = was; } };
   const evValue = (e, ev) => @FILES@ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
@@ -150,6 +167,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
                     "F" => "held.delete(k); ".to_string(),
                     "T" => "held.delete(t.k); ".to_string(),
                     "K" => ", k".to_string(),
+                    "C" => "gc?.collect(); ".to_string(),
                     "D" => "forget(handles[h]); ".to_string(),
                     fns => format!("const k = hold({}); ", &fns[1..]),
                 });
@@ -206,6 +224,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
                 ""
             }
         ));
+    }
+    if used.contains("dom_create") || used.contains("dom_create_in") || used.contains("dom_flush") {
+        out.push_str(SAFE_TAG);
     }
     if uses_timers {
         out.push_str("  const timers = new Map();\n  let nextTimerId = 1;\n");
@@ -283,18 +304,18 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    dom_on_input(id, h) { const e = byId(id), fnName = readStr(mem(), h); if (e) e.addEventListener(\"input\", () => getInstance()?.exports?.[fnName]?.()); },\n");
     }
     if used.contains("app_try") {
-        // `undo` rehace la pantalla; el fallo sigue su curso para que la consola y `std/report` lo vean.
-        out.push_str("    app_try(draw, undo) { const x = getInstance().exports; try { x.__rt_invoke_void(draw); } catch (e) { try { x.__rt_invoke_void(undo); } catch {} throw e; } },\n");
+        // `undo` rehace la pantalla y `again` lo repite si faltó memoria; el fallo sigue su curso para que la consola y `std/report` lo vean.
+        out.push_str("    app_try(draw, undo, again) { @TRY@ },\n".replace("@TRY@", &hold(APP_TRY)).as_str());
     }
     if used.contains("dom_query") {
         out.push_str("    dom_query(sel) { return doc ? reg(doc.querySelector(readStr(mem(), sel))) : 0; },\n");
     }
     if used.contains("dom_create") {
-        out.push_str("    dom_create(tag) { return doc ? reg(doc.createElement(readStr(mem(), tag))) : 0; },\n");
+        out.push_str("    dom_create(tag) { return doc ? reg(doc.createElement(safeTag(readStr(mem(), tag)))) : 0; },\n");
     }
     if used.contains("dom_create_in") {
         // Dentro de un SVG los elementos necesitan su espacio de nombres para dibujarse.
-        out.push_str("    dom_create_in(p, tag) { if (!doc) return 0; const t = readStr(mem(), tag), pe = handles[p], ns = t === \"svg\" ? \"http://www.w3.org/2000/svg\" : pe?.localName !== \"foreignObject\" && pe?.namespaceURI?.endsWith(\"/svg\") ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },\n");
+        out.push_str("    dom_create_in(p, tag) { if (!doc) return 0; const t = safeTag(readStr(mem(), tag)), pe = handles[p], ns = t === \"svg\" ? \"http://www.w3.org/2000/svg\" : pe?.localName !== \"foreignObject\" && pe?.namespaceURI?.endsWith(\"/svg\") ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },\n");
     }
     if used.contains("dom_append") {
         out.push_str("    dom_append(p, c) { handles[p]?.appendChild?.(handles[c]); },\n");
@@ -419,7 +440,7 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
 @ATTR@        else if (op === 7) { if (el) el.textContent = ""; off += 5; }
         else if (op === 8) {
           if (doc && el) {
-            const c = doc.createElement(readStr(m, dv.getInt32(off + 5, true)));
+            const c = doc.createElement(safeTag(readStr(m, dv.getInt32(off + 5, true))));
             c.textContent = readStr(m, dv.getInt32(off + 9, true));
             const cls = readStr(m, dv.getInt32(off + 13, true));
             if (cls) c.className = cls;
@@ -615,7 +636,15 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    ws_ready_state(h) { return handles[h]?.readyState ?? 3; },\n");
     }
     if used.contains("__rt_trap") {
-        out.push_str("    __rt_trap(msgPtr, line, col) { const m = msgPtr === -1 ? \"integer overflow\" : msgPtr ? readStr(mem(), msgPtr) : \"bounds/assert trap\"; const err = new Error(`rt+ trap at ${line}:${col}: ${m}`); con?.error(err.message); throw err; },\n");
+        out.push_str(&r#"    __rt_trap(msgPtr, line, col) {
+      const memory = msgPtr === -2;
+      if (memory) getInstance(); // Deja pedida la limpieza, aunque el programa no haya llamado a nada más.
+      const err = new Error(memory ? "rt+ sin memoria: el programa llegó a su tope de @MAX@ MB (max_memory en rt.toml)" : `rt+ trap at ${line}:${col}: ${msgPtr === -1 ? "integer overflow" : msgPtr ? readStr(mem(), msgPtr) : "bounds/assert trap"}`);
+      err.rtMemory = memory;
+      con?.error(err.message);
+      throw err;
+    },
+"#.replace("@MAX@", &options.max_memory.to_string()));
     }
     out.push_str("  };\n");
 

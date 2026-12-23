@@ -17,11 +17,40 @@ entry = "src/main.rt"
 out_dir = "dist"
 port = 8080
 release = false
+
+[security]
+csp = "strict"
 ```
 
 Con él, los comandos que se ejecutan desde la carpeta del proyecto no necesitan que indiques el archivo `.rt`. Es opcional: sin `rt.toml`, pasa la ruta en cada comando.
 
 Si compilas un archivo del proyecto desde otra carpeta, `build` también usa su `rt.toml`, y `out_dir` cuenta desde la carpeta del proyecto. Un `rt.toml` con errores detiene el comando.
+
+### Memoria máxima
+
+El programa puede ocupar hasta 512 MB. Para cambiarlo, pon un número de MB entre 16 y 4095:
+
+```toml
+[build]
+max_memory = 256
+```
+
+Mira [qué ocurre al llegar al tope](06-problemas-y-limites.md#memoria).
+
+### Seguridad
+
+| Clave de `[security]` | Efecto |
+|---|---|
+| `allow = ["html"]` | Permite `dom_set_html` y `cmd_set_html`, que insertan HTML sin filtrar |
+| `allow = ["memory"]` | Permite `mem_load_*` y `mem_store_*`, que no comprueban dónde leen y escriben |
+| `csp = "strict"` | El navegador bloquea lo que no cumple la [política de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp). Es lo que pone `rtplus new` |
+| `csp = "report"` | El navegador solo avisa en su consola. Es lo que ocurre si no escribes `csp` |
+| `csp = "off"` | Sin política |
+| `csp_add = "connect-src https://api.ejemplo.com"` | Añade sitios permitidos. Separa varias reglas con `;` |
+
+Para dar los dos permisos, escribe `allow = ["html", "memory"]`. Sin permiso, usar esas funciones es un error de compilación en todos los comandos y en el editor. Un archivo suelto, sin `rt.toml`, no tiene ninguno.
+
+`csp` y `csp_add` solo cambian las cabeceras de `rtplus dev`. **Al publicar, las cabeceras las pone tu servidor**: [cópialas del capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp). Reinicia `rtplus dev` después de cambiar `rt.toml`.
 
 ## `rtplus new`
 
@@ -239,7 +268,7 @@ Con plantilla, el contenido se coloca en `<!--rt-ssr-->` o, si no está, dentro 
 
 ```rust
     raiz = dom_query("#app")
-    dom_set_html("app", "")
+    dom_set_text("app", "")
     render()
 ```
 

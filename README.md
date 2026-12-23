@@ -184,7 +184,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 | `rtplus build [archivo.rt] [opciones]` | Compila a `.wasm` (y opcionalmente `.wat`, `.mjs`, `.d.mts`, `.map`) |
 | `rtplus stats [archivo.rt]` | Muestra métricas de DCE, *inlining*, tamaño debug vs release y subsistemas |
 | `rtplus fmt <archivo.rt> [--write]` | Ajusta sangría y espacios; conserva comentarios y saltos de línea |
-| `rtplus dev [archivo.rt] [--port 8080] [--out-dir dir]` | Servidor HTTP local: recompila al cambiar `.rt`, recarga también al cambiar `.html`/`.css` y sirve `index.html` en rutas de cliente (`/productos`). Reenvía a otro servidor las rutas de `[dev] proxy` en `rt.toml` |
+| `rtplus dev [archivo.rt] [--port 8080] [--out-dir dir]` | Servidor HTTP local: recompila al cambiar `.rt`, recarga también al cambiar `.html`/`.css` y sirve `index.html` en rutas de cliente (`/productos`). Reenvía a otro servidor las rutas de `[dev] proxy` en `rt.toml` y envía las cabeceras de seguridad de `[security]` |
 | `rtplus new <nombre> [--template app\|lib]` | Crea un proyecto nuevo con `rt.toml`, código inicial y test |
 | `rtplus test [ruta] [--timeout 30] [--target t]` | Ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js / V8, con un límite de segundos por bloque |
 | `rtplus prerender [archivo.rt] [opciones]` | Pre-renderiza SSR a HTML estático sobre DOM virtual en Node.js |
@@ -227,4 +227,4 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 76 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 83 pruebas de integración validadas y ejecutadas en Node.js / V8

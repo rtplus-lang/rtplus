@@ -90,6 +90,12 @@ export fn nulo() -> str {
 
 De la biblioteca estándar, solo `std/list`, `std/text`, `std/ref` y las funciones de `std/math` que no dependen de JavaScript admiten `as`. Importa los demás módulos sin alias.
 
+### «inserta HTML sin filtrar y necesita permiso»
+
+`dom_set_html` y `cmd_set_html` pueden ejecutar código que venga en el texto. Usa `dom_set_text`, `cmd_set_text` o `std/ui`. Para vaciar un elemento, `dom_set_text("app", "")`. Si necesitas insertar HTML en el que confías, [da el permiso en `rt.toml`](05-comandos.md#seguridad).
+
+`mem_load_*` y `mem_store_*` dan un error parecido: «accede a la memoria sin comprobaciones».
+
 ### «ya hay una exportación llamada»
 
 Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en archivos distintos. Los nombres `memory` y los que empiezan por `__rt_` están reservados.
@@ -112,13 +118,19 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 **«rt+ trap at 12:5».** Falló un `assert`, se ejecutó un `panic` o se usó un índice fuera de la lista (`bounds/assert trap`) o un entero se salió de su rango (`integer overflow`). Los números son la línea y la columna. También ocurre con `--release`. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
 
-**«unreachable».** En un módulo que solo hace cuentas y no usa listas, `assert` ni `panic`, un entero que se sale de su rango da este error sin línea. Así el `.wasm` sigue cargándose sin el puente.
+**«rt+ sin memoria: el programa llegó a su tope».** El programa ocupó todo lo que permite `max_memory`. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
+
+**«unreachable».** En un módulo que solo hace cuentas y no usa listas, `assert` ni `panic`, un entero que se sale de su rango o quedarse sin memoria da este error sin línea. Así el `.wasm` sigue cargándose sin el puente.
 
 **«la clase 'card' ya no es del kit».** Es un aviso, no un error. Las clases de `std/kit` empiezan ahora por `rt-`. Mira [cómo actualizar una app](11-css-y-rtplus.md#pasar-una-app-a-las-clases-con-prefijo).
 
 **Un elemento del kit, un formulario o una tabla perdió su estilo.** Tu CSS usa una clase antigua, como `.btn` o `.table`. Añádele `rt-`.
 
 **«atributo href no permitido».** Un enlace `javascript:`, un atributo que empieza por `on` o un `srcdoc` ejecutarían código, así que RT+ no los pone. Usa `ui_btn` o las funciones `ui_on_*`.
+
+**«etiqueta script no permitida».** RT+ no crea elementos `script` ni `base`. Carga los scripts desde tu `index.html`.
+
+**«Content Security Policy» en la consola.** La página usa algo que la política de seguridad no permite, como otro sitio, un `<style>` o un script escrito en la página. Con «Report Only» es solo un aviso. Mira [Política de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp).
 
 **Una petición a `/api/...` da 404 o 502 con `rtplus dev`.** Con 404, falta indicar tu servidor en `rt.toml`. Con 502, tu servidor no responde. Mira [Conectar con tu API](05-comandos.md#conectar-con-tu-api).
 
@@ -147,9 +159,23 @@ RT+ libera solo la memoria que ya no se usa, entre un evento y el siguiente. En 
 - **Si cargas el `.wasm` sin `loadRtModule`**, o si sustituyes las funciones de `rt` con `extraImports.rt`.
 - **Con lo que guarda JavaScript.** Mira [Llamar a tus funciones desde JavaScript](05-comandos.md#llamar-a-tus-funciones-desde-javascript).
 
+El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-máxima). Al llegar a él, la acción en curso se detiene con «sin memoria». Con `std/app`, la pantalla y el modelo vuelven a como estaban, la memoria se limpia y la aplicación sigue respondiendo.
+
+- Tus datos pueden ocupar unas tres cuartas partes del tope; el resto lo reserva la limpieza.
+- Cada cambio construye la pantalla nueva sin soltar la anterior. Si la pantalla por sí sola casi llena la memoria, ese cambio tampoco cabe: muestra menos filas o sube el tope.
+- Si gestionas tú la memoria con `arena_*` y no la liberas, también te detendrás ahí.
+- `wasm-gc` no tiene este tope.
+
 La memoria reservada no baja, porque el navegador no permite devolverla, pero se vuelve a usar.
 
 La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. Con 10 000 filas, el clic más lento llegó a 62 ms. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de `render()`.
+
+### Pasar una app a la versión con permisos y tope de memoria
+
+1. Ejecuta `rtplus check`. Si usas HTML sin filtrar o memoria directa, un error señala cada línea. Cámbiala o [da el permiso](05-comandos.md#seguridad).
+2. Si tu aplicación maneja más de unos 380 MB de datos, sube `max_memory`.
+3. Abre la aplicación con `rtplus dev` y mira la consola del navegador. Cada aviso de «Content Security Policy» es algo que la política bloquearía. No cambia nada hasta que lo decidas.
+4. Cuando no quede ninguno, pon `csp = "strict"` en `rt.toml` y las mismas cabeceras en tu servidor.
 
 ### Recursión
 

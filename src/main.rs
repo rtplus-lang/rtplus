@@ -283,6 +283,7 @@ fn run() {
     } else {
         None
     };
+    let config = project.as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
     let project_out_dir = project.as_ref().map(|(c, root)| root.join(&c.out_dir));
 
     match cmd {
@@ -318,7 +319,8 @@ fn run() {
                 process::exit(1);
             }
             // Los bloques `test` también se comprueban, pero no cuentan en el resumen.
-            rtplus::sema::check_with_tests(&prog, true, &mut diags);
+            let (tested, _) = rtplus::sema::check_with_tests(&prog, true, &mut diags);
+            rtplus::security::check_permissions(&tested, &config.compile_options(), &mut diags);
             if diags.has_errors() {
                 eprint!("{}", diags.render_all_files(&sources));
                 process::exit(1);
@@ -357,7 +359,7 @@ fn run() {
         "stats" => {
             let debug_out = match rtplus::compile_file_with_options(
                 Path::new(input_path),
-                &CompileOptions::default(),
+                &config.compile_options(),
             ) {
                 Ok(o) => o,
                 Err(e) => {
@@ -367,7 +369,7 @@ fn run() {
             };
             let rel_opts = CompileOptions {
                 release: true,
-                ..CompileOptions::default()
+                ..config.compile_options()
             };
             let rel_out = rtplus::compile_file_with_options(Path::new(input_path), &rel_opts)
                 .expect("release build");
@@ -402,7 +404,7 @@ fn run() {
             let out_file = option(rest, "-o").map(PathBuf::from);
             let opts = CompileOptions {
                 target: target_option(rest),
-                ..CompileOptions::default()
+                ..config.compile_options()
             };
             match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
                 Ok(out) => {
@@ -435,7 +437,7 @@ fn run() {
                     .unwrap_or_else(|| Path::new("."))
                     .join("dist")
             });
-            if let Err(e) = rtplus::dev_server::serve_dev(entry, &dist, port, project.as_ref().map_or(&[], |(c, _)| &c.proxy)) {
+            if let Err(e) = rtplus::dev_server::serve_dev(entry, &dist, port, &config) {
                 eprintln!("error: {}", e);
                 process::exit(1);
             }
@@ -490,7 +492,7 @@ fn run() {
                 tail_calls: !flag("--no-tail-calls"),
                 source_map: flag("--source-map"),
                 target: target_option(rest),
-                ..CompileOptions::default()
+                ..config.compile_options()
             };
             let (emit_wat, emit_js, emit_dts) = (flag("--wat"), flag("--js"), flag("--dts"));
 

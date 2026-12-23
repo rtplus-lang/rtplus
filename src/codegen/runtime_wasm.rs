@@ -1,4 +1,4 @@
-use crate::codegen::gc_linear::GcLayout;
+use crate::codegen::gc_linear::{out_of_memory, GcLayout};
 use crate::codegen::leb128::*;
 use crate::ast::BinaryOp;
 use crate::sema::{
@@ -131,6 +131,11 @@ impl RuntimeNeeds {
         needs.gc = needs.arena
             && !needs.manual_memory
             && (needs.invoke_void || needs.invoke_i32 || needs.invoke_str);
+        // Para decir que falta memoria hace falta el puente. Un módulo que no lo usa se
+        // detiene sin mensaje y se puede seguir cargando solo.
+        if needs.arena && module.imports.iter().any(|i| i.module == "rt") {
+            needs.trap = true;
+        }
         needs
     }
 }
@@ -405,8 +410,31 @@ pub struct RuntimeLayout {
     pub helper_names: Vec<(u32, String)>,
 }
 
+/// Crece hasta que la memoria llegue a `new_end` o detiene el programa.
+/// Locales: 1=ptr, 2=new_end, 3=cur_bytes, 4=páginas que faltan.
+fn emit_grow(c: &mut Vec<u8>, trap: Option<u32>) {
+    // if new_end < ptr { la suma dio la vuelta: no cabe }
+    c.extend_from_slice(&[0x20, 0x02, 0x20, 0x01, 0x49, 0x04, 0x40]);
+    c.extend(out_of_memory(trap));
+    c.push(0x0B);
+    // cur_bytes = memory.size << 16
+    c.extend_from_slice(&[0x3F, 0x00, 0x41, 0x10, 0x74, 0x21, 0x03]);
+    // if new_end > cur_bytes { grow }
+    c.extend_from_slice(&[0x20, 0x02, 0x20, 0x03, 0x4B, 0x04, 0x40]); // i32.gt_u, if void
+    c.extend_from_slice(&[
+        0x20, 0x02, 0x20, 0x03, 0x6B, // new_end - cur_bytes
+        0x41, 0xFF, 0xFF, 0x03, 0x6A, // + 65535
+        0x41, 0x10, 0x76, // >> 16 (shr_u)
+        0x21, 0x04, // local.set 4
+        0x20, 0x04, 0x40, 0x00, // memory.grow
+        0x41, 0x7F, 0x46, 0x04, 0x40, // if resultado == -1
+    ]);
+    c.extend(out_of_memory(trap));
+    c.extend_from_slice(&[0x0B, 0x0B]);
+}
+
 /// Emite el cuerpo de `__rt_alloc(size: i32) -> i32`.
-pub fn body_alloc(heap_global: u32) -> Vec<u8> {
+pub fn body_alloc(heap_global: u32, trap: Option<u32>) -> Vec<u8> {
     // locals: 0=size, 1=ptr, 2=new_end, 3=cur_bytes, 4=pages
     let mut c = Vec::new();
     write_u32(&mut c, 1);
@@ -421,18 +449,7 @@ pub fn body_alloc(heap_global: u32) -> Vec<u8> {
     c.extend_from_slice(&[0x21, 0x01]);
     // new_end = ptr + size
     c.extend_from_slice(&[0x20, 0x01, 0x20, 0x00, 0x6A, 0x21, 0x02]);
-    // cur_bytes = memory.size << 16
-    c.extend_from_slice(&[0x3F, 0x00, 0x41, 0x10, 0x74, 0x21, 0x03]);
-    // if new_end > cur_bytes { grow }
-    c.extend_from_slice(&[0x20, 0x02, 0x20, 0x03, 0x4B, 0x04, 0x40]); // i32.gt_u, if void
-    c.extend_from_slice(&[
-        0x20, 0x02, 0x20, 0x03, 0x6B, // new_end - cur_bytes
-        0x41, 0xFF, 0xFF, 0x03, 0x6A, // + 65535
-        0x41, 0x10, 0x76, // >> 16 (shr_u)
-        0x21, 0x04, // local.set 4
-        0x20, 0x04, 0x40, 0x00, 0x1A, // memory.grow + drop
-    ]);
-    c.push(0x0B); // end if
+    emit_grow(&mut c, trap);
     // global.set heap_global = new_end
     c.extend_from_slice(&[0x20, 0x02, 0x24]);
     write_u32(&mut c, heap_global);
@@ -940,6 +957,7 @@ pub fn body_alloc_dual(
     temp_global: u32,
     mode_global: u32,
     temp_limit: u32,
+    trap: Option<u32>,
 ) -> Vec<u8> {
     // locals: 0=size, 1=ptr, 2=new_end, 3=cur_bytes, 4=pages
     let mut c = Vec::new();
@@ -971,12 +989,7 @@ pub fn body_alloc_dual(
     c.push(0x23);
     write_u32(&mut c, heap_global);
     c.extend_from_slice(&[0x21, 0x01, 0x20, 0x01, 0x20, 0x00, 0x6A, 0x21, 0x02]);
-    c.extend_from_slice(&[0x3F, 0x00, 0x41, 0x10, 0x74, 0x21, 0x03]);
-    c.extend_from_slice(&[0x20, 0x02, 0x20, 0x03, 0x4B, 0x04, 0x40]);
-    c.extend_from_slice(&[
-        0x20, 0x02, 0x20, 0x03, 0x6B, 0x41, 0xFF, 0xFF, 0x03, 0x6A, 0x41, 0x10, 0x76, 0x21, 0x04,
-        0x20, 0x04, 0x40, 0x00, 0x1A, 0x0B,
-    ]);
+    emit_grow(&mut c, trap);
     c.extend_from_slice(&[0x20, 0x02, 0x24]);
     write_u32(&mut c, heap_global);
     c.extend_from_slice(&[0x20, 0x01, 0x0B]);
