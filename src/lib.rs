@@ -21,7 +21,7 @@ use std::path::Path;
 use ast::Program;
 use codegen::runtime_wasm::RuntimeNeeds;
 pub use codegen::wasm_binary::{CompileOptions, Target};
-use codegen::wasm_binary::WasmOutput;
+use codegen::wasm_binary::{WasmOutput, MAX_LOCALS};
 use diagnostic::Diagnostics;
 use lexer::Token;
 use opt::OptimizeStats;
@@ -161,9 +161,19 @@ fn check_target(module: &TypedModule, target: Target, diags: &mut Diagnostics) {
     }
 }
 
-/// Genera el `.wasm`.
-fn emit_wasm(module: &TypedModule, options: &CompileOptions, _diags: &mut Diagnostics) -> WasmOutput {
-    codegen::wasm_binary::emit_with_options(module, options)
+/// Genera el `.wasm`, o informa de por qué ningún navegador podría cargarlo.
+fn emit_wasm(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnostics) -> WasmOutput {
+    let out = codegen::wasm_binary::emit_with_options(module, options);
+    for &(func, locals) in &out.too_many_locals {
+        let f = &module.funcs[func];
+        let name = if f.is_closure_fn { "una función anónima".to_string() } else { format!("la función '{}'", sema::display_name(&f.name)) };
+        diags.error_with_hint(
+            format!("{} tiene {} variables, contando sus parámetros y las que añade el compilador; el máximo es {}", name, locals, MAX_LOCALS),
+            f.span,
+            "divídela en varias funciones o guarda los datos en una lista",
+        );
+    }
+    out
 }
 
 fn compile_loaded(

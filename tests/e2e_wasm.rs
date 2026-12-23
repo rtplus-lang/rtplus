@@ -5789,6 +5789,25 @@ console.log("OK");
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// El navegador admite 50 000 variables por función, contando parámetros y las del compilador.
+#[test]
+fn e2e_too_many_variables_is_a_compile_error() {
+    let src = |n: usize| {
+        let sums = "a + 1, ".repeat(n);
+        format!("module m\nexport fn muchas(a: int) -> int {{\n  let xs = [{sums}]\n  len(xs)\n}}\n")
+    };
+    // Las cuatro que faltan: `a`, `xs` y dos del compilador. Cada suma añade otra.
+    let ok = rtplus::compile_source("m.rt", &src(49_996)).unwrap();
+    let file = temp_dir("variables").join("m.wasm");
+    fs::write(&file, &ok.wasm_bytes).unwrap();
+    let script = format!("import fs from 'node:fs'; console.log(WebAssembly.validate(fs.readFileSync({:?})))", file.to_string_lossy());
+    assert_eq!(run_node(&script), "true");
+    let err = rtplus::compile_source("m.rt", &src(49_997)).err().unwrap();
+    assert!(err.contains("m.rt:2:8: error: la función 'muchas' tiene 50001 variables, contando sus parámetros y las que añade el compilador; el máximo es 50000"), "{err}");
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
+
 /// Web Worker sobre los hilos de Node.js: carga el mismo `.mjs` que cargaría el navegador.
 const NODE_WORKER: &str = r#"
 const { Worker: Hilo } = await import("node:worker_threads");
