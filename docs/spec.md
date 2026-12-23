@@ -146,6 +146,14 @@ Una función del programa llamada como una integrada (`len`, `str_trim`...) la s
 
 `rtplus dev` reenvía a otro servidor las rutas de `rt.toml`: `[dev] proxy = { "/ruta" = "http://host:puerto" }`, o una tabla `[dev.proxy]` con una ruta por línea. El prefijo cubre segmentos completos (`/api` no cubre `/apis`) y gana el más largo. Se conservan método, ruta, cabeceras (también `Host`), cuerpo y respuesta; una ruta en el destino se antepone. Admite WebSocket y respuestas progresivas, no `https`.
 
+## Referencias: `std/ref`
+
+`Ref<T>` es una caja mutable con un solo valor: `ref_new`, `ref_get`, `ref_set` y `ref_update`. Asignarla, pasarla como argumento o capturarla copia la referencia, no el contenido. No hay punteros ni cajas vacías. Se guarda como un `struct` con una lista de un elemento, así que no necesita instrucciones de WebAssembly nuevas y el recolector libera también los ciclos. No se puede convertir a JSON ni usar en el valor inicial de una global.
+
+## Argumentos vacíos en funciones genéricas
+
+`None` y `[]` toman su tipo del parámetro si ya se conoce, por los tipos escritos (`f<Option<P>>(None)`) o por un argumento anterior (`ref_set(r, None)`).
+
 ## Texto `.wat`
 
 `--wat` y `emit-wat` desensamblan el `.wasm` emitido, así que contienen el módulo completo en ambos targets, con las funciones auxiliares. Los caracteres que WAT no admite en un identificador se escriben con su código: `año` es `$a<f1>o`.
@@ -154,7 +162,7 @@ El texto del target `wasm` se ensambla con `wat2wasm` (WABT 1.0.42) y da el mism
 
 ## Igualdad
 
-`==` y `!=` comparan por contenido en ambos targets. Para `struct`, `enum`, `Option`, `Result`, tuplas y listas el compilador genera una función `__rt_eq_<tipo>` por cada tipo comparado (solo si se usa). Comparar un tipo que contiene funciones es un error de compilación. `f32` y `f64` siguen IEEE 754: `NaN != NaN`.
+`==` y `!=` comparan por contenido en ambos targets. Para `struct`, `enum`, `Option`, `Result`, tuplas y listas el compilador genera una función `__rt_eq_<tipo>` por cada tipo comparado (solo si se usa). Comparar un tipo que contiene funciones es un error de compilación. Las cajas `Ref<T>` de `std/ref` se comparan por identidad, también dentro de otro tipo y aunque guarden funciones. `f32` y `f64` siguen IEEE 754: `NaN != NaN`.
 
 ## Formato
 

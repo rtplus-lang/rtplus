@@ -5083,3 +5083,117 @@ fn e2e_kit_classes_have_a_prefix_and_old_names_warn() {
     let own = rtplus::compile_source("k.rt", &format!("module k\nimport \"std/ui\"\nimport \"std/dom\"\n{body}")).unwrap();
     assert_eq!(own.warnings, "");
 }
+
+#[test]
+fn e2e_std_ref_shares_a_value_and_compares_by_identity() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (ok, text) in rtplus_test_both(&root.join("tests/fixtures/ref.rt")) {
+        assert!(ok, "{}", text);
+    }
+
+    // También con alias, y un `Ref` propio se sigue comparando por contenido.
+    check_in_both_targets(
+        "ref_alias",
+        "module m\nimport \"std/ref\" as caja\n\
+         struct Ref<T> { valor: T }\n\
+         export fn propia() -> bool { Ref { valor: 1 } == Ref { valor: 1 } }\n\
+         export fn de_std() -> bool { caja.ref_new(1) == caja.ref_new(1) }\n\
+         export fn tipo(n: int) -> int { let r: caja.Ref<int> = caja.ref_new(n)\n caja.ref_set(r, n * 2)\n caja.ref_get(r) }\n",
+        "const env = {};",
+        "assert.equal(e.propia(), 1); assert.equal(e.de_std(), 0); assert.equal(e.tipo(4), 8);",
+    );
+
+    expect_compile_error(
+        "module m\nexport fn f() -> int { let mut n = 0\n let g = || { n = n + 1 }\n g()\n n }\n",
+        "guárdala en una caja con 'ref_new' (std/ref)",
+    );
+    expect_compile_error(
+        "module m\nexport fn f() { let n = 0\n n = 1 }\n",
+        "declárala como 'let mut n = ...'",
+    );
+    expect_compile_error(
+        "module m\nimport \"std/ref\"\njson struct A { x: Ref<int> }\nexport fn f() -> int { 1 }\n",
+        "guarda el valor en lugar de la caja: 'ref_get' lo lee",
+    );
+}
+
+/// `None` y `[]` toman su tipo de `<...>` o de un argumento anterior.
+#[test]
+fn e2e_empty_arguments_of_generic_functions_take_the_known_type() {
+    check_in_both_targets(
+        "generic_empty",
+        r#"module m
+import "std/ref"
+struct N { a: str }
+fn id<T>(x: T) -> T { x }
+fn cual<T>(x: T, otro: Option<T>, xs: [T]) -> int { match otro { Some(_) => 1, None => len(xs) } }
+export fn explicito() -> bool { id<Option<N>>(None) == None and len(id<[N]>([])) == 0 }
+export fn deducido() -> int { cual(N { a: "x" }, None, []) }
+export fn vaciar() -> bool {
+    let r = ref_new(Some(N { a: "x" }))
+    ref_set(r, None)
+    ref_get(r) == None
+}
+"#,
+        "const env = {};",
+        "assert.equal(e.explicito(), 1); assert.equal(e.deducido(), 0); assert.equal(e.vaciar(), 1);",
+    );
+}
+
+/// Los ciclos se liberan, y una caja que solo guarda un temporizador sobrevive a la limpieza.
+#[test]
+fn e2e_std_ref_cycles_are_freed_and_timers_keep_their_ref() {
+    let src = r#"module m
+import "std/ref"
+import "std/time"
+struct Nodo { nombre: str, sig: Ref<Option<Nodo>> }
+mut vueltas: int = 0
+mut visto: int = 0
+fn ciclos() {
+    let mut i = 0
+    while i < 2000 {
+        let a = Nodo { nombre: "a${i}", sig: ref_new<Option<Nodo>>(None) }
+        let b = Nodo { nombre: "b${i}", sig: ref_new(Some(a)) }
+        ref_set(a.sig, Some(b))
+        i = i + 1
+    }
+}
+fn tic(cuenta: Ref<int>) {
+    ciclos()
+    ref_update(cuenta, |n: int| n + 1)
+    vueltas = vueltas + 1
+    if vueltas < 300 {
+        let _id = time_set_timeout(0, || tic(cuenta))
+    } else {
+        visto = ref_get(cuenta)
+    }
+}
+export fn init() { tic(ref_new(1000)) }
+export fn resultado() -> int { visto }
+"#;
+    let dir = temp_dir("ref_gc");
+    for (release, tail_calls) in [(false, true), (true, true), (true, false)] {
+        let opts = CompileOptions { release, tail_calls, ..CompileOptions::default() };
+        let out = rtplus::compile_source_with_options("m.rt", src, &opts).unwrap();
+        fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {{ loadRtModule }} from {mjs:?};
+const m = await loadRtModule(fs.readFileSync({wasm:?}));
+m.exports.init();
+for (let i = 0; i < 5000 && !m.exports.resultado(); i++) await new Promise((r) => setTimeout(r, 2));
+assert.equal(m.exports.resultado(), 1300);
+const mb = m.exports.memory.buffer.byteLength / 2 ** 20;
+assert.ok(mb < 16, `memoria: ${{mb}} MB`);
+console.log("OK");
+"#,
+            mjs = dir.join("m.mjs").to_string_lossy(),
+            wasm = dir.join("m.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "OK", "release {release}, tail_calls {tail_calls}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

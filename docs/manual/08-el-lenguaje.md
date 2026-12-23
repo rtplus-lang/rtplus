@@ -225,6 +225,7 @@ test "listas" {
 - `|n: int| n * 2` es una función anónima. Con varias líneas, usa llaves. Sin parámetros, `|| ...`.
 - `a |> f(_, b)` pone `a` en el lugar de `_`. Sirve para leer los pasos en orden.
 - `push` y `set_at` cambian la lista, aunque la hayas creado con `let`. Las funciones `list_*` devuelven otra.
+- Una función anónima no puede cambiar una variable de fuera. Para eso están las cajas de [`std/ref`](04-referencia-std.md#stdref).
 - Una lista vacía necesita saber de qué es: `let xs: [str] = []`.
 
 ## Tuplas y tipos genéricos

@@ -2900,6 +2900,7 @@ impl<'a> GcEmitter<'a> {
             (_, BinaryOp::BitXor) => 0x73,
             (_, BinaryOp::Shl) => 0x74,
             (_, BinaryOp::Shr) => 0x75,
+            (Type::Struct(_), BinaryOp::Eq) => 0xD3, // ref.eq, solo para las cajas de std/ref
             (_, BinaryOp::Eq) => 0x46,
             (_, BinaryOp::NotEq) => 0x47,
             (_, BinaryOp::Lt) => 0x48,

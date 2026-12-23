@@ -512,6 +512,8 @@ struct GlobalInfo {
 struct LocalBinding {
     idx: u32,
     mutable: bool,
+    /// Copia de una variable de fuera, dentro de una función anónima.
+    captured: bool,
     ty: Type,
 }
 
@@ -1666,6 +1668,7 @@ impl<'a> Checker<'a> {
                 LocalBinding {
                     idx: i as u32,
                     mutable: false,
+                    captured: false,
                     ty: ty.clone(),
                 },
             );
@@ -1944,8 +1947,14 @@ impl Checker<'_> {
         format!("{}<{}>", source_name(name), args.join(", "))
     }
 
+    /// Una caja de `std/ref`. Se reconoce por su campo: el nombre `Ref` puede ser de otro tipo.
+    fn is_ref(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Struct(id) if self.structs[*id as usize].fields.first().is_some_and(|f| f.0 == "__rt_ref"))
+    }
+
     fn contains_fn(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
-        if seen.contains(ty) {
+        // Dos cajas se comparan sin mirar dentro.
+        if self.is_ref(ty) || seen.contains(ty) {
             return false;
         }
         seen.push(ty.clone());
@@ -1967,7 +1976,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Expresión `a == b` por contenido para cualquier tipo sin funciones.
+    /// Expresión `a == b` por contenido para cualquier tipo sin funciones. Las cajas de
+    /// `std/ref` se comparan por identidad: por contenido, un ciclo no terminaría.
     fn eq_expr(&mut self, ty: &Type, a: TypedExpr, b: TypedExpr, span: Span) -> TypedExpr {
         let kind = match ty {
             Type::Str => TypedExprKind::StrEq {
@@ -1975,7 +1985,7 @@ impl Checker<'_> {
                 rhs: Box::new(b),
                 negate: false,
             },
-            t if is_compound(t) => TypedExprKind::Call {
+            t if is_compound(t) && !self.is_ref(t) => TypedExprKind::Call {
                 func_idx: self.eq_func(t),
                 args: vec![a, b],
             },
@@ -2318,7 +2328,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         self.scopes
             .last_mut()
             .unwrap()
-            .insert(name, LocalBinding { idx, mutable, ty });
+            .insert(name, LocalBinding { idx, mutable, captured: false, ty });
         idx
     }
 
@@ -2479,7 +2489,11 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         self.checker.diags.error_with_hint(
                             format!("no se puede reasignar la variable inmutable '{}'", name),
                             *span,
-                            format!("declárala como 'let mut {} = ...' si necesita cambiar", name),
+                            if local.captured {
+                                format!("una función anónima usa una copia de '{}'; para cambiarla desde dentro, guárdala en una caja con 'ref_new' (std/ref)", name)
+                            } else {
+                                format!("declárala como 'let mut {} = ...' si necesita cambiar", name)
+                            },
                         );
                     }
                     let val_expr = self.check_expr(value, Some(&local.ty));
@@ -3553,12 +3567,30 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     }
                 }
                 let mut pre_args: Vec<Option<TypedExpr>> = vec![None; args.len()];
+                // Tipo de un parámetro con lo inferido hasta el momento.
+                let param_type = |checker: &mut Checker, p: &Param, bindings: &HashMap<String, Type>| {
+                    let env = gdecl
+                        .type_params
+                        .iter()
+                        .map(|tp| (tp.clone(), bindings.get(tp).cloned().unwrap_or(Type::I32)))
+                        .collect();
+                    let saved_env = std::mem::replace(&mut checker.type_env, env);
+                    let ty = checker.resolve_type(&p.ty, p.span);
+                    checker.type_env = saved_env;
+                    ty
+                };
                 // Paso 1: chequear lo que tiene tipo propio para inferir parámetros de tipo
                 let generic_fns: Vec<bool> =
                     args.iter().map(|a| self.generic_fn_name(a).is_some()).collect();
                 for (i, arg) in args.iter().enumerate() {
                     if !matches!(arg.kind, ExprKind::Lambda { .. }) && !generic_fns[i] {
-                        let te = self.check_expr(arg, None);
+                        // Si ya se conoce el tipo, `None` y `[]` lo toman de ahí.
+                        let exp = gdecl
+                            .params
+                            .get(i)
+                            .filter(|p| !mentions_unbound(&p.ty, &gdecl.type_params, &bindings))
+                            .map(|p| param_type(self.checker, p, &bindings));
+                        let te = self.check_expr(arg, exp.as_ref());
                         if let Some(param) = gdecl.params.get(i) {
                             self.checker.unify_type_pattern(&param.ty, &te.ty, param.span, &gdecl.type_params, &mut bindings);
                         }
@@ -3578,17 +3610,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         TypeName::Fn { ret, .. } => !mentions_unbound(ret, &gdecl.type_params, &bindings),
                         _ => true,
                     });
-                    let exp = param.filter(|_| ret_known || generic_fns[i]).map(|p| {
-                        let env = gdecl
-                            .type_params
-                            .iter()
-                            .map(|tp| (tp.clone(), bindings.get(tp).cloned().unwrap_or(Type::I32)))
-                            .collect();
-                        let saved_env = std::mem::replace(&mut self.checker.type_env, env);
-                        let ty = self.checker.resolve_type(&p.ty, p.span);
-                        self.checker.type_env = saved_env;
-                        ty
-                    });
+                    let exp = param
+                        .filter(|_| ret_known || generic_fns[i])
+                        .map(|p| param_type(self.checker, p, &bindings));
                     let te = self.check_expr(arg, exp.as_ref());
                     if let Some(param) = param {
                         self.checker.unify_type_pattern(&param.ty, &te.ty, param.span, &gdecl.type_params, &mut bindings);
@@ -4911,6 +4935,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 LocalBinding {
                     idx: (i + 1) as u32,
                     mutable: false,
+                    captured: false,
                     ty: pty.clone(),
                 },
             );
@@ -4928,6 +4953,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 LocalBinding {
                     idx: lidx,
                     mutable: false,
+                    captured: true,
                     ty: cty.clone(),
                 },
             );

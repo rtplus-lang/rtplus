@@ -121,7 +121,30 @@ test "qué valor ve una función anónima" {
 }
 ```
 
-Dentro de una función anónima no se puede reasignar una variable local de fuera. Si varios eventos deben cambiar un valor, hazlo global.
+Dentro de una función anónima no se puede reasignar una variable local de fuera. Si necesita cambiar un valor, guárdalo en una caja de `std/ref`:
+
+```rust
+module contador
+
+import "std/ref"
+
+fn contador() -> fn() -> int {
+    let n = ref_new(0)
+    let siguiente = || -> int {
+        ref_set(n, ref_get(n) + 1)
+        ref_get(n)
+    }
+    siguiente
+}
+
+test "recuerda el valor entre llamadas" {
+    let siguiente = contador()
+    siguiente()
+    assert(siguiente() == 2, "segunda llamada")
+}
+```
+
+La función copia la caja, no su contenido, así que todas las copias ven el mismo valor. Cambiar una caja no vuelve a dibujar la pantalla: lo que se ve va en el estado. Más en la [referencia](04-referencia-std.md#stdref).
 
 ## Eventos que llegan más tarde
 

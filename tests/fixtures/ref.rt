@@ -1,0 +1,108 @@
+// Cajas de `std/ref`: varias variables ven el mismo valor.
+module cajas
+
+import "std/ref"
+import "std/time"
+import "std/test"
+
+struct Punto { x: int, y: float }
+struct Doc { titulo: str, vistas: Ref<int> }
+struct Nodo { nombre: str, sig: Ref<Option<Nodo>> }
+
+fn contador() -> fn() -> int {
+    let n = ref_new(0)
+    let siguiente = || -> int {
+        ref_update(n, |x: int| x + 1)
+        ref_get(n)
+    }
+    siguiente
+}
+
+fn con_pausa(ms: int, accion: fn()) -> fn() {
+    let espera = ref_new(0)
+    let avisar = || {
+        time_clear_timer(ref_get(espera))
+        ref_set(espera, time_set_timeout(ms, accion))
+    }
+    avisar
+}
+
+fn circulo(nombre: str) -> Nodo {
+    let a = Nodo { nombre: nombre, sig: ref_new<Option<Nodo>>(None) }
+    ref_set(a.sig, Some(a))
+    a
+}
+
+test "dos variables, la misma caja" {
+    let a = ref_new("borrador")
+    let b = a
+    ref_set(b, "enviado")
+    assert(ref_get(a) == "enviado", "a ve el cambio")
+}
+
+test "una función anónima cambia lo de fuera" {
+    let uno = contador()
+    let otro = contador()
+    uno()
+    uno()
+    assert(uno() == 3 and otro() == 1, "cada contador tiene su caja")
+}
+
+test "desde un temporizador" {
+    let veces = ref_new(0)
+    let avisar = con_pausa(800, || ref_set(veces, ref_get(veces) + 1))
+    avisar()
+    avisar()
+    avisar()
+    test_wait(1000)
+    assert(ref_get(veces) == 1, "tres avisos, una acción")
+}
+
+test "cualquier tipo" {
+    let largo: i64 = 9000000000
+    let i = ref_new(largo)
+    ref_update(i, |x: i64| x + x)
+    assert(ref_get(i) == largo + largo, "i64")
+    let f = ref_new(1.5)
+    ref_set(f, 2.25)
+    assert(ref_get(f) == 2.25, "float")
+    let si = ref_new(false)
+    ref_set(si, true)
+    assert(ref_get(si), "bool")
+    let p = ref_new(Punto { x: 1, y: 0.5 })
+    ref_update(p, |q: Punto| Punto { ..q, x: 7 })
+    assert(ref_get(p) == Punto { x: 7, y: 0.5 }, "struct")
+    let o = ref_new<Option<int>>(None)
+    ref_set(o, Some(3))
+    assert(ref_get(o) == Some(3), "Option")
+    let lista: Ref<[int]> = ref_new([])
+    push(ref_get(lista), 4)
+    assert(ref_get(lista) == [4], "lista")
+    let g = ref_new(|x: int| x + 1)
+    ref_set(g, |x: int| x * 10)
+    let llamar = ref_get(g)
+    assert(llamar(5) == 50, "función")
+    let dentro = ref_new(1)
+    let fuera = ref_new(dentro)
+    ref_set(ref_get(fuera), 8)
+    assert(ref_get(dentro) == 8, "caja dentro de caja")
+}
+
+test "== pregunta si es la misma caja" {
+    let a = ref_new(1)
+    let b = ref_new(1)
+    assert(a == a and a != b and not (a == b), "no mira el contenido")
+    assert(ref_get(a) == ref_get(b), "el contenido, con ref_get")
+    assert(Doc { titulo: "t", vistas: a } == Doc { titulo: "t", vistas: a }, "en un struct, la misma")
+    assert(Doc { titulo: "t", vistas: a } != Doc { titulo: "t", vistas: b }, "en un struct, otra")
+    assert([a, b] == [a, b] and [a, b] != [b, a], "en una lista")
+    assert(Some(a) == Some(a) and Some(a) != Some(b), "en un Option")
+    let f = ref_new(|x: int| x)
+    assert(f == f, "también con funciones dentro")
+}
+
+test "comparar un ciclo termina" {
+    let a = circulo("a")
+    let b = circulo("a")
+    assert(a == a and a != b, "dos ciclos iguales por fuera")
+}
