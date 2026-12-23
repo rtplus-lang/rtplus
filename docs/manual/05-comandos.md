@@ -177,7 +177,7 @@ const saludo = m.readStr(m.exports.saludar(m.writeStr("Ana")));
 
 Llama siempre a tus funciones con `m.exports`. Lo que devuelven, y lo que crea `writeStr`, se conserva hasta recargar la página. Si haces muchas llamadas, guarda y reutiliza los textos que se repiten.
 
-No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
+No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. En un programa sin eventos no lo libera, pero desde que usas `m.instance` tampoco libera nada más. Si lees una lista directamente de la memoria, vuelve a leer dónde están sus datos después de cada llamada: pueden haber cambiado de sitio. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
 
 ## `rtplus test`
 

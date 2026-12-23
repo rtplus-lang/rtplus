@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::diagnostic::Diagnostics;
+use crate::diagnostic::{Diagnostics, UNKNOWN_TYPE};
 use crate::lexer::{FloatSuffix, IntSuffix};
 use crate::loader;
 use crate::span::Span;
@@ -16,6 +16,9 @@ pub enum Type {
     Str,
     Void,
     Never,
+    /// Lo que ya dio un error. Encaja con cualquier tipo, y un mensaje que lo nombre se descarta:
+    /// sería una consecuencia del primero.
+    Unknown,
     Struct(u32),
     Enum(u32),
     List(Box<Type>),
@@ -39,7 +42,7 @@ impl Type {
 
     /// Sus valores son punteros a memoria reservada.
     pub fn is_heap(&self) -> bool {
-        !self.is_numeric() && !matches!(self, Self::Bool | Self::Void | Self::Never)
+        !self.is_numeric() && !matches!(self, Self::Bool | Self::Void | Self::Never | Self::Unknown)
     }
 
     pub fn is_64bit(&self) -> bool {
@@ -329,6 +332,8 @@ pub struct TypedGlobal {
 #[derive(Debug, Clone)]
 pub struct TypedFunc {
     pub name: String,
+    /// Dónde está escrita; línea 0 si la añade el compilador.
+    pub span: Span,
     pub param_names: Vec<String>,
     pub params: Vec<Type>,
     pub local_names: Vec<String>,
@@ -1089,29 +1094,30 @@ impl<'a> Checker<'a> {
             .is_some_and(|m| m.contains_key(name))
     }
 
-    fn resolve_qualified_name(&mut self, name: &str, span: Span) -> String {
+    /// Nombre real de `alias.nombre`. Con `None` ya se informó del motivo.
+    fn resolve_qualified_name(&mut self, name: &str, span: Span) -> Option<String> {
         let Some((alias, member)) = name.split_once('.') else {
-            return name.to_string();
+            return Some(name.to_string());
         };
         let Some(syms) = self.module_aliases.get(&span.file_id).and_then(|m| m.get(alias)) else {
-            return name.to_string();
+            return Some(name.to_string());
         };
         match syms.get(member) {
-            Some((true, mangled)) => mangled.clone(),
+            Some((true, mangled)) => Some(mangled.clone()),
             Some((false, _)) => {
                 self.diags.error_with_hint(
                     format!("el símbolo '{}' en el módulo '{}' es privado", member, alias),
                     span,
                     format!("añade 'pub' delante de la definición de '{}' para exportarlo", member),
                 );
-                member.to_string()
+                None
             }
             None => {
                 self.diags.error(
                     format!("el módulo '{}' no contiene '{}'", alias, member),
                     span,
                 );
-                member.to_string()
+                None
             }
         }
     }
@@ -1211,6 +1217,14 @@ impl<'a> Checker<'a> {
         type_params: &[String],
         bindings: &mut HashMap<String, Type>,
     ) {
+        if *actual == Type::Unknown {
+            for tp in type_params {
+                if mentions_unbound(pat, std::slice::from_ref(tp), bindings) {
+                    bindings.insert(tp.clone(), Type::Unknown);
+                }
+            }
+            return;
+        }
         match pat {
             TypeName::Named(n) if type_params.contains(n) => {
                 bindings.entry(n.clone()).or_insert_with(|| actual.clone());
@@ -1261,31 +1275,31 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn instantiate_struct(&mut self, raw_name: &str, args: Vec<Type>, span: Span) -> u32 {
-        let name = self.resolve_qualified_name(raw_name, span);
+    fn instantiate_struct(&mut self, name: &str, args: Vec<Type>, span: Span) -> Option<u32> {
+        let name = name.to_string();
         let key = (name.clone(), args.clone());
         if let Some(&id) = self.mono_struct_cache.get(&key) {
-            return id;
+            return Some(id);
         }
         let Some(decl) = self.generic_structs.get(&name).cloned() else {
             self.diags
-                .error(format!("struct genérico desconocido '{}'", raw_name), span);
-            return 0;
+                .error(format!("struct genérico desconocido '{}'", name), span);
+            return None;
         };
         if decl.type_params.len() != args.len() {
             self.diags.error(
                 format!(
                     "'{}' espera {} parámetro(s) de tipo, se recibieron {}",
-                    source_name(raw_name),
+                    source_name(&name),
                     decl.type_params.len(),
                     args.len()
                 ),
                 span,
             );
-            return 0;
+            return None;
         }
         if !self.enter_generic(&name, span) {
-            return 0;
+            return None;
         }
         let id = self.structs.len() as u32;
         let mangled = format!("{}__{}", name, mangle_types(&args));
@@ -1305,34 +1319,34 @@ impl<'a> Checker<'a> {
         self.type_env = saved_env;
         self.generic_stack.pop();
         self.structs[id as usize] = layout;
-        id
+        Some(id)
     }
 
-    fn instantiate_enum(&mut self, raw_name: &str, args: Vec<Type>, span: Span) -> u32 {
-        let name = self.resolve_qualified_name(raw_name, span);
+    fn instantiate_enum(&mut self, name: &str, args: Vec<Type>, span: Span) -> Option<u32> {
+        let name = name.to_string();
         let key = (name.clone(), args.clone());
         if let Some(&id) = self.mono_enum_cache.get(&key) {
-            return id;
+            return Some(id);
         }
         let Some(decl) = self.generic_enums.get(&name).cloned() else {
             self.diags
-                .error(format!("enum genérico desconocido '{}'", raw_name), span);
-            return 0;
+                .error(format!("enum genérico desconocido '{}'", name), span);
+            return None;
         };
         if decl.type_params.len() != args.len() {
             self.diags.error(
                 format!(
                     "'{}' espera {} parámetro(s) de tipo, se recibieron {}",
-                    source_name(raw_name),
+                    source_name(&name),
                     decl.type_params.len(),
                     args.len()
                 ),
                 span,
             );
-            return 0;
+            return None;
         }
         if !self.enter_generic(&name, span) {
-            return 0;
+            return None;
         }
         let id = self.enums.len() as u32;
         let mangled = format!("{}__{}", name, mangle_types(&args));
@@ -1351,7 +1365,7 @@ impl<'a> Checker<'a> {
         self.type_env = saved_env;
         self.generic_stack.pop();
         self.enums[id as usize] = layout;
-        id
+        Some(id)
     }
 
     fn instantiate_func(&mut self, name: &str, args: Vec<Type>, span: Span) -> Option<FuncSig> {
@@ -1401,6 +1415,7 @@ impl<'a> Checker<'a> {
         self.mono_func_cache.insert(key, (func_idx, sig.clone()));
         self.extra_funcs.push(TypedFunc {
             name: mangled.clone(),
+            span: decl.span,
             param_names: Vec::new(),
             params: params.clone(),
             local_names: Vec::new(),
@@ -1437,7 +1452,9 @@ impl<'a> Checker<'a> {
                 if let Some(bound) = self.type_env.get(raw_name) {
                     return bound.clone();
                 }
-                let name = self.resolve_qualified_name(raw_name, span);
+                let Some(name) = self.resolve_qualified_name(raw_name, span) else {
+                    return Type::Unknown;
+                };
                 if let Some(&id) = self.struct_map.get(&name) {
                     Type::Struct(id)
                 } else if let Some(&id) = self.enum_map.get(&name) {
@@ -1445,23 +1462,23 @@ impl<'a> Checker<'a> {
                 } else {
                     self.diags
                         .error(format!("tipo desconocido '{}'", raw_name), span);
-                    Type::I32
+                    Type::Unknown
                 }
             }
             TypeName::Generic(name, args) => {
                 let resolved_args: Vec<Type> =
                     args.iter().map(|a| self.resolve_type(a, span)).collect();
-                let qname = self.resolve_qualified_name(name, span);
+                let Some(qname) = self.resolve_qualified_name(name, span) else {
+                    return Type::Unknown;
+                };
                 if self.generic_structs.contains_key(&qname) {
-                    let id = self.instantiate_struct(&qname, resolved_args, span);
-                    Type::Struct(id)
+                    self.instantiate_struct(&qname, resolved_args, span).map_or(Type::Unknown, Type::Struct)
                 } else if self.generic_enums.contains_key(&qname) {
-                    let id = self.instantiate_enum(&qname, resolved_args, span);
-                    Type::Enum(id)
+                    self.instantiate_enum(&qname, resolved_args, span).map_or(Type::Unknown, Type::Enum)
                 } else {
                     self.diags
                         .error(format!("tipo genérico desconocido '{}'", name), span);
-                    Type::I32
+                    Type::Unknown
                 }
             }
             TypeName::List(inner) => Type::List(Box::new(self.resolve_type(inner, span))),
@@ -1728,6 +1745,7 @@ impl<'a> Checker<'a> {
 
         TypedFunc {
             name: f.name.clone(),
+            span: f.span,
             param_names,
             params,
             local_names: fctx.local_names,
@@ -1760,17 +1778,15 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Indica si toda combinación de valores de tipos `tys` encaja en alguna fila de
-    /// patrones. Mira la primera columna: abre el tipo por variantes y, en cada una,
-    /// sigue con las filas que la aceptan y sus subpatrones como columnas nuevas.
-    fn is_exhaustive(&self, rows: &[Vec<&Pattern>], tys: &[Type]) -> bool {
+    /// Combinaciones de valores de tipos `tys` que no encajan en ninguna fila de patrones,
+    /// escritas como patrones; como mucho `max`. Mira la primera columna: abre el tipo por
+    /// variantes y, en cada una, sigue con las filas que la aceptan y sus subpatrones como
+    /// columnas nuevas.
+    fn missing_cases(&self, rows: &[Vec<&Pattern>], tys: &[Type], max: usize) -> Vec<Vec<String>> {
         const ANY: &Pattern = &Pattern::Wildcard;
         let Some((ty, rest)) = tys.split_first() else {
-            return !rows.is_empty();
+            return if rows.is_empty() { vec![Vec::new()] } else { Vec::new() };
         };
-        if rows.is_empty() {
-            return false;
-        }
         let is_any = |p: &Pattern| matches!(p, Pattern::Wildcard | Pattern::Bind(_));
         let ctors = if rows.iter().all(|r| is_any(r[0])) {
             None
@@ -1784,9 +1800,21 @@ impl<'a> Checker<'a> {
                 .filter(|r| is_any(r[0]))
                 .map(|r| r[1..].to_vec())
                 .collect();
-            return self.is_exhaustive(&open, rest);
+            let mut cases = self.missing_cases(&open, rest, max);
+            for c in &mut cases {
+                c.insert(0, "_".to_string());
+            }
+            return cases;
         };
-        ctors.iter().all(|(name, fields)| {
+        let owner = match ty {
+            Type::Enum(id) => self.enums[*id as usize].label.split('<').next().map(|n| format!("{}::", n)),
+            _ => None,
+        };
+        let mut out = Vec::new();
+        for (name, fields) in &ctors {
+            if out.len() >= max {
+                break;
+            }
             let matching: Vec<Vec<&Pattern>> = rows
                 .iter()
                 .filter_map(|r| {
@@ -1805,8 +1833,63 @@ impl<'a> Checker<'a> {
                 .collect();
             let mut next_tys = fields.clone();
             next_tys.extend_from_slice(rest);
-            self.is_exhaustive(&matching, &next_tys)
-        })
+            for mut case in self.missing_cases(&matching, &next_tys, max - out.len()) {
+                let tail = case.split_off(fields.len());
+                let args = if case.is_empty() { String::new() } else { format!("({})", case.join(", ")) };
+                let mut full = vec![format!("{}{}{}", owner.as_deref().unwrap_or(""), name, args)];
+                full.extend(tail);
+                out.push(full);
+            }
+        }
+        out
+    }
+
+    /// Aviso de un `match` que no cubre todo, con los casos que faltan.
+    fn check_exhaustive(&mut self, rows: &[Vec<&Pattern>], ty: &Type, guarded: bool, span: Span) {
+        const MAX: usize = 1000;
+        const SHOWN: usize = 6;
+        // Sin ningún brazo que cuente, se nombran las variantes en vez de un `_`.
+        let mut cases: Vec<String> = match self.constructors(ty) {
+            Some(_) if rows.is_empty() => {
+                // Una fila que no encaja con nada obliga a abrir el tipo.
+                let odd = Pattern::Enum { enum_name: None, variant: String::new(), subpats: Vec::new() };
+                self.missing_cases(&[vec![&odd]], std::slice::from_ref(ty), MAX)
+            }
+            _ => self.missing_cases(rows, std::slice::from_ref(ty), MAX),
+        }
+        .into_iter()
+        .map(|c| c.concat())
+        .collect();
+        if cases.is_empty() {
+            return;
+        }
+        let label = self.type_label(ty);
+        let text = if cases[0] == "_" {
+            format!("'match' sobre '{}' no es exhaustivo: no cubre todos sus valores; añade un brazo '_ => ...'", label)
+        } else {
+            let total = cases.len();
+            if total > SHOWN {
+                cases.truncate(SHOWN - 1);
+            }
+            let quoted: Vec<String> = cases.iter().map(|c| format!("'{}'", c)).collect();
+            let list = match total - cases.len() {
+                0 if total == 1 => quoted[0].clone(),
+                0 => format!("{} y {}", quoted[..total - 1].join(", "), quoted[total - 1]),
+                n => format!("{} y {}{} más", quoted.join(", "), if total == MAX { "al menos " } else { "" }, n),
+            };
+            format!(
+                "'match' sobre '{}' no es exhaustivo: falta{} {}; añade {} o un brazo '_ => ...'",
+                label,
+                if total == 1 { "" } else { "n" },
+                list,
+                if total == 1 { "ese caso" } else { "esos casos" }
+            )
+        };
+        if guarded {
+            self.diags.error_with_hint(text, span, "un brazo con condición ('if') no cuenta: puede no cumplirse");
+        } else {
+            self.diags.error(text, span);
+        }
     }
 
     /// Anota el uso de una función que necesita permiso.
@@ -1860,6 +1943,7 @@ impl<'a> Checker<'a> {
         };
         self.extra_funcs.push(TypedFunc {
             name: format!("__rt_wrap_{}", sig.func_idx),
+            span: Span::nowhere(),
             param_names,
             params,
             local_names: Vec::new(),
@@ -1974,6 +2058,7 @@ impl Checker<'_> {
             Type::Str => "str".to_string(),
             Type::Void => "void".to_string(),
             Type::Never => "never".to_string(),
+            Type::Unknown => UNKNOWN_TYPE.to_string(),
             Type::Struct(id) => self.structs[*id as usize].label.clone(),
             Type::Enum(id) => self.enums[*id as usize].label.clone(),
             Type::List(inner) => format!("[{}]", self.type_label(inner)),
@@ -2058,6 +2143,7 @@ impl Checker<'_> {
         self.eq_func_cache.insert(ty.clone(), func_idx);
         let func = |locals: Vec<Type>, stmts: Vec<TypedStmt>, tail: TypedExpr| TypedFunc {
             name: format!("__rt_eq_{}", mangle_one_type(ty)),
+            span: Span::nowhere(),
             param_names: vec!["a".to_string(), "b".to_string()],
             params: vec![ty.clone(), ty.clone()],
             local_names: (0..locals.len()).map(|i| format!("__eq{}", i)).collect(),
@@ -2305,6 +2391,12 @@ pub fn source_name(name: &str) -> &str {
         .map_or(name, |(_, original)| original)
 }
 
+/// Nombre de una función para un mensaje: sin prefijo de archivo ni tipos de un genérico.
+pub fn display_name(name: &str) -> &str {
+    let name = source_name(name);
+    name.get(1..).and_then(|rest| rest.find("__")).map_or(name, |i| &name[..=i])
+}
+
 fn mangle_types(tys: &[Type]) -> String {
     tys.iter().map(mangle_one_type).collect::<Vec<_>>().join("_")
 }
@@ -2319,6 +2411,7 @@ fn mangle_one_type(ty: &Type) -> String {
         Type::Str => "str".to_string(),
         Type::Void => "void".to_string(),
         Type::Never => "never".to_string(),
+        Type::Unknown => "unknown".to_string(),
         Type::Struct(id) => format!("S{}", id),
         Type::Enum(id) => format!("E{}", id),
         Type::List(i) => format!("L{}", mangle_one_type(i)),
@@ -2471,7 +2564,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             ),
                             init.span,
                         );
-                        vec![Type::I32; names.len()]
+                        vec![Type::Unknown; names.len()]
                     }
                 };
                 if elem_tys.len() != names.len() {
@@ -2494,6 +2587,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 for (i, name) in names.iter().enumerate() {
                     if name == "_" {
                         continue;
+                    }
+                    if i >= layout.len() {
+                        self.alloc_local(name.clone(), false, Type::Unknown);
                     }
                     if let Some((fty, off)) = layout.get(i) {
                         let lidx = self.alloc_local(name.clone(), false, fty.clone());
@@ -2627,7 +2723,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             ),
                             iter.span,
                         );
-                        Type::I32
+                        Type::Unknown
                     }
                 };
                 let list_loc = self.alloc_temp("__for_list", iter_t.ty.clone());
@@ -2991,11 +3087,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     "el marcador '_' solo puede usarse dentro de una llamada con '|>'",
                     span,
                 );
-                TypedExpr {
-                    kind: TypedExprKind::I32Const(0),
-                    ty: Type::I32,
-                    span,
-                }
+                failed(span)
             }
             ExprKind::Var(name) => {
                 if let Some(local) = self.lookup_local(name) {
@@ -3034,11 +3126,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     } else {
                         self.checker.diags.error(text, span);
                     }
-                    TypedExpr {
-                        kind: TypedExprKind::I32Const(0),
-                        ty: Type::I32,
-                        span,
-                    }
+                    failed(span)
                 }
             }
             // `-2147483648` cabe en `int` aunque `2147483648` no.
@@ -3143,7 +3231,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         && self.lookup_local(alias).is_none()
                     {
                         let qual = format!("{}.{}", alias, field);
-                        let mangled = self.checker.resolve_qualified_name(&qual, span);
+                        let Some(mangled) = self.checker.resolve_qualified_name(&qual, span) else {
+                            return failed(span);
+                        };
                         if let Some(glob) = self.checker.globals_map.get(&mangled) {
                             return TypedExpr {
                                 kind: TypedExprKind::GlobalGet(glob.idx),
@@ -3167,6 +3257,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         } else if self.checker.generic_funcs.contains_key(&mangled) {
                             return self.generic_fn_value(&mangled, expected, span);
                         }
+                        self.checker.diags.error(format!("'{}' es un tipo, no un valor", qual), span);
+                        return failed(span);
                     }
                 }
 
@@ -3194,11 +3286,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             format!("el struct '{}' no tiene el campo '{}'", layout.label, field),
                             span,
                         );
-                        TypedExpr {
-                            kind: TypedExprKind::I32Const(0),
-                            ty: Type::I32,
-                            span,
-                        }
+                        failed(span)
                     }
                 } else {
                     self.checker.diags.error(
@@ -3209,11 +3297,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         ),
                         span,
                     );
-                    TypedExpr {
-                        kind: TypedExprKind::I32Const(0),
-                        ty: Type::I32,
-                        span,
-                    }
+                    failed(span)
                 }
             }
             ExprKind::TupleLit(elems) => {
@@ -3264,11 +3348,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             format!("índice de tupla '{}' fuera de rango", index),
                             span,
                         );
-                        TypedExpr {
-                            kind: TypedExprKind::I32Const(0),
-                            ty: Type::I32,
-                            span,
-                        }
+                        failed(span)
                     }
                 } else {
                     self.checker.diags.error(
@@ -3279,11 +3359,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         ),
                         span,
                     );
-                    TypedExpr {
-                        kind: TypedExprKind::I32Const(0),
-                        ty: Type::I32,
-                        span,
-                    }
+                    failed(span)
                 }
             }
             ExprKind::EnumLit {
@@ -3354,11 +3430,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             format!("no se puede indexar el tipo '{}'", self.checker.type_label(&other)),
                             span,
                         );
-                        TypedExpr {
-                            kind: TypedExprKind::I32Const(0),
-                            ty: Type::I32,
-                            span,
-                        }
+                        failed(span)
                     }
                 }
             }
@@ -3460,7 +3532,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                                 then_branch: then_t,
                                 else_branch: Some(Box::new(else_t)),
                             },
-                            ty: Type::Void,
+                            ty: Type::Unknown,
                             span,
                         }
                     }
@@ -3574,7 +3646,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         && self.lookup_local(alias).is_none()
                     {
                         let qual = format!("{}.{}", alias, field);
-                        Some(self.checker.resolve_qualified_name(&qual, span))
+                        let Some(name) = self.checker.resolve_qualified_name(&qual, span) else {
+                            return self.fail_with(args, span);
+                        };
+                        Some(name)
                     } else {
                         None
                     }
@@ -3768,13 +3843,17 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     format!("'{}' no es invocable", self.checker.type_label(&other)),
                     callee.span,
                 );
-                TypedExpr {
-                    kind: TypedExprKind::I32Const(0),
-                    ty: Type::I32,
-                    span,
-                }
+                self.fail_with(args, span)
             }
         }
+    }
+
+    /// Para algo que ya dio un error: lo que lleva dentro puede tener otros propios.
+    fn fail_with<'e>(&mut self, inner: impl IntoIterator<Item = &'e Expr>, span: Span) -> TypedExpr {
+        for e in inner {
+            self.check_expr(e, Some(&Type::Unknown));
+        }
+        failed(span)
     }
 
     fn finish_direct_call(
@@ -3998,7 +4077,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             format!("'pop' espera una lista, se encontró '{}'", self.checker.type_label(&other)),
                             args[0].span,
                         );
-                        Type::I32
+                        Type::Unknown
                     }
                 };
                 self.checker.string_pool.intern_none_sentinel();
@@ -4209,7 +4288,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         fields: &[(String, Expr)],
         span: Span,
     ) -> TypedExpr {
-        let name = self.checker.resolve_qualified_name(raw_name, span);
+        let inner = || fields.iter().map(|(_, e)| e).chain(spread);
+        let Some(name) = self.checker.resolve_qualified_name(raw_name, span) else {
+            return self.fail_with(inner(), span);
+        };
         // Campos ya comprobados al deducir los tipos de un genérico, para no repetirlos.
         let mut checked: HashMap<&str, TypedExpr> = HashMap::new();
         let sid = if let Some(&id) = self.checker.struct_map.get(&name) {
@@ -4241,22 +4323,21 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     .map(|tp| bindings.get(tp).cloned().unwrap_or(Type::I32))
                     .collect()
             };
-            self.checker.instantiate_struct(&name, concrete_args, span)
+            match self.checker.instantiate_struct(&name, concrete_args, span) {
+                Some(id) => id,
+                None => return self.fail_with(inner(), span),
+            }
         } else {
             self.checker
                 .diags
                 .error(format!("struct desconocido '{}'", raw_name), span);
-            return TypedExpr {
-                kind: TypedExprKind::I32Const(0),
-                ty: Type::I32,
-                span,
-            };
+            return self.fail_with(inner(), span);
         };
 
         let layout = self.checker.structs[sid as usize].clone();
         let spread_t = spread.map(|s| {
             let se = self.check_expr(s, Some(&Type::Struct(sid)));
-            if se.ty != Type::Struct(sid) {
+            if !types_compatible(&Type::Struct(sid), &se.ty) {
                 self.checker.diags.error(
                     format!(
                         "spread '..' esperaba '{}', se encontró '{}'",
@@ -4483,7 +4564,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
         }
 
-        let enum_name = self.checker.resolve_qualified_name(raw_enum_name, span);
+        let Some(enum_name) = self.checker.resolve_qualified_name(raw_enum_name, span) else {
+            return self.fail_with(args, span);
+        };
         let eid = if let Some(&id) = self.checker.enum_map.get(&enum_name) {
             id
         } else if let Some(gdecl) = self.checker.generic_enums.get(&enum_name).cloned() {
@@ -4535,16 +4618,15 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     .map(|tp| bindings.get(tp).cloned().unwrap_or(Type::I32))
                     .collect()
             };
-            self.checker.instantiate_enum(&enum_name, concrete_args, span)
+            match self.checker.instantiate_enum(&enum_name, concrete_args, span) {
+                Some(id) => id,
+                None => return self.fail_with(args, span),
+            }
         } else {
             self.checker
                 .diags
                 .error(format!("enum desconocido '{}'", raw_enum_name), span);
-            return TypedExpr {
-                kind: TypedExprKind::I32Const(0),
-                ty: Type::I32,
-                span,
-            };
+            return self.fail_with(args, span);
         };
 
         let layout = self.checker.enums[eid as usize].clone();
@@ -4553,11 +4635,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 format!("el enum '{}' no tiene variante '{}'", source_name(raw_enum_name), variant),
                 span,
             );
-            return TypedExpr {
-                kind: TypedExprKind::I32Const(0),
-                ty: Type::I32,
-                span,
-            };
+            return TypedExpr { ty: Type::Enum(eid), ..self.fail_with(args, span) };
         };
         if args.len() != vlayout.fields.len() {
             self.checker.diags.error(
@@ -4712,6 +4790,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                                 format!("variante desconocida '{}' para Option", variant),
                                 span,
                             );
+                            self.bind_unknown(subpats, bindings, span);
                             None
                         }
                     },
@@ -4751,6 +4830,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                                 format!("variante desconocida '{}' para Result", variant),
                                 span,
                             );
+                            self.bind_unknown(subpats, bindings, span);
                             None
                         }
                     },
@@ -4758,7 +4838,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         let layout = self.checker.enums[*eid as usize].clone();
                         if let Some(en) = enum_name {
                             let resolved = self.checker.resolve_qualified_name(en, span);
-                            if resolved != layout.name && !layout.name.starts_with(&format!("{}__", resolved)) {
+                            if resolved.is_some_and(|r| r != layout.name && !layout.name.starts_with(&format!("{}__", r))) {
                                 self.checker.diags.error(
                                     format!("se esperaba variante de '{}'", layout.label),
                                     span,
@@ -4789,6 +4869,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                                 });
                                 self.compile_pattern(sp, fty, p2, gp2, checks, bindings, span);
                             }
+                            self.bind_unknown(subpats.get(vl.fields.len()..).unwrap_or(&[]), bindings, span);
                             Some(vl.tag)
                         } else {
                             self.checker.diags.error(
@@ -4798,6 +4879,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                                 ),
                                 span,
                             );
+                            self.bind_unknown(subpats, bindings, span);
                             None
                         }
                     }
@@ -4809,10 +4891,24 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             ),
                             span,
                         );
+                        self.bind_unknown(subpats, bindings, span);
                         None
                     }
                 }
             }
+        }
+    }
+
+    /// Declara los nombres de un patrón equivocado, para que el brazo no los dé por no definidos.
+    fn bind_unknown(
+        &mut self,
+        pats: &[Pattern],
+        bindings: &mut Vec<(u32, Type, Vec<u32>, Vec<GcPathStep>)>,
+        span: Span,
+    ) {
+        for p in pats {
+            let p = self.resolve_loose_names(p, &Type::Unknown);
+            self.compile_pattern(&p, &Type::Unknown, Vec::new(), Vec::new(), &mut Vec::new(), bindings, span);
         }
     }
 
@@ -4905,15 +5001,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         }
 
         let rows: Vec<Vec<&Pattern>> = rows.iter().map(|p| vec![p]).collect();
-        if !self.checker.is_exhaustive(&rows, std::slice::from_ref(&scr_ty)) {
-            self.checker.diags.error(
-                format!(
-                    "'match' sobre '{}' no es exhaustivo; añade los casos faltantes o un brazo '_ => ...'",
-                    self.checker.type_label(&scr_ty)
-                ),
-                span,
-            );
-        }
+        let guarded = arms.iter().any(|a| a.guard.is_some());
+        self.checker.check_exhaustive(&rows, &scr_ty, guarded, span);
 
         let ty = result_ty.unwrap_or(Type::Void);
         lower_match(scr_t, scr_local, typed_arms, &ty, span)
@@ -5057,6 +5146,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let slot = self.checker.extra_funcs.len();
         self.checker.extra_funcs.push(TypedFunc {
             name: format!("__rt_lambda_{}", lambda_idx),
+            span,
             param_names: Vec::new(),
             params: Vec::new(),
             local_names: Vec::new(),
@@ -5110,6 +5200,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let closure_env_types: Vec<Type> = captures.iter().map(|(_, _, ty, _)| ty.clone()).collect();
         self.checker.extra_funcs[slot] = TypedFunc {
             name: format!("__rt_lambda_{}", lambda_idx),
+            span,
             param_names: lambda_param_names,
             params: lambda_params,
             local_names: lctx.local_names,
@@ -5189,7 +5280,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         };
         let l = self.check_expr(lhs, hint_ty);
         let r = self.check_expr(rhs, Some(&l.ty));
-        let op_ty = if l.ty == Type::Never {
+        let op_ty = if l.ty == Type::Unknown || r.ty == Type::Unknown {
+            Type::Unknown
+        } else if l.ty == Type::Never {
             r.ty.clone()
         } else {
             l.ty.clone()
@@ -5618,15 +5711,25 @@ fn collect_free_vars_block(
 }
 
 fn types_compatible(expected: &Type, actual: &Type) -> bool {
-    expected == actual || *actual == Type::Never || *expected == Type::Never
+    let any = |t: &Type| matches!(t, Type::Never | Type::Unknown);
+    expected == actual || any(actual) || any(expected)
+}
+
+/// Resultado de una expresión de la que ya se informó un error.
+fn failed(span: Span) -> TypedExpr {
+    TypedExpr {
+        kind: TypedExprKind::I32Const(0),
+        ty: Type::Unknown,
+        span,
+    }
 }
 
 fn unify_branch_types(a: &Type, b: &Type) -> Option<Type> {
     if a == b {
         Some(a.clone())
-    } else if *a == Type::Never {
+    } else if matches!(a, Type::Never | Type::Unknown) {
         Some(b.clone())
-    } else if *b == Type::Never {
+    } else if matches!(b, Type::Never | Type::Unknown) {
         Some(a.clone())
     } else {
         None

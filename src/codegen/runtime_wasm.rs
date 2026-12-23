@@ -40,6 +40,8 @@ pub struct RuntimeNeeds {
     pub manual_memory: bool,
     /// Recolector de `gc_linear`. Solo lo usa el target `wasm`.
     pub gc: bool,
+    /// El puente limpia al acabar cada llamada, porque no hay eventos.
+    pub gc_calls: bool,
 }
 
 impl RuntimeNeeds {
@@ -129,10 +131,16 @@ impl RuntimeNeeds {
         if needs.str_concat || needs.str_slice || needs.list_push_4 || needs.list_push_8 {
             needs.memcpy = true;
         }
-        // Sin funciones que el navegador llame después no hay cuándo limpiar.
-        needs.gc = needs.arena
-            && !needs.manual_memory
-            && (needs.invoke_void || needs.invoke_i32 || needs.invoke_str);
+        // Se limpia entre eventos o, si el navegador no llama a nada después, al acabar cada
+        // llamada de JavaScript (`needs.gc_calls`). En ese caso, una global exportada con un
+        // texto o una lista lo impide: JavaScript puede haber guardado su valor anterior.
+        let events = needs.invoke_void || needs.invoke_i32 || needs.invoke_str;
+        let shares_global = module.exports.iter().any(|e| match e.kind {
+            ExportKind::Func(_) => false,
+            ExportKind::Global(idx) => module.globals.get(idx as usize).is_none_or(|g| g.ty.is_heap()),
+        });
+        needs.gc = needs.arena && !needs.manual_memory && (events || !shares_global);
+        needs.gc_calls = needs.gc && !events;
         // Para decir que falta memoria hace falta el puente. Un módulo que no lo usa se
         // detiene sin mensaje y se puede seguir cargando solo.
         // Lo mismo vale para las cuentas.

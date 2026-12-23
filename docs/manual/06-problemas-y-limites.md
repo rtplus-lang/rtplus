@@ -100,6 +100,10 @@ De la biblioteca estándar, solo `std/list`, `std/text`, `std/ref` y las funcion
 
 Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en archivos distintos. Los nombres `memory` y los que empiezan por `__rt_` están reservados.
 
+### «la función tiene 50001 variables»
+
+Los navegadores admiten 50 000 por función, contando los parámetros y las que añade el compilador para sus cuentas. Suele pasar con código generado. Divide la función o guarda los datos en una lista. `rtplus check` no lo detecta; `build` y `test`, sí.
+
 ## Problemas al ejecutar
 
 **La página se queda en blanco.** Abre la consola del navegador. Comprueba que:
@@ -109,6 +113,8 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 - compilaste con `--js`, si usaste `build`;
 - tu función de arranque es `export fn init()`, sin parámetros;
 - el selector de `dom_query` existe. Si no, devuelve `0` y no se pinta nada, sin avisar.
+
+**«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](04-referencia-std.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo.
 
 **La pantalla no cambia.** Falta llamar a `render()` después de cambiar el estado.
 
@@ -128,9 +134,9 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revisa los datos que le pasaste. Las versiones anteriores escribían `rt+ trap at 12:5`; si buscas ese texto en tus avisos, cámbialo.
 
-**«rt+ se detuvo: demasiadas llamadas anidadas».** Una función se llama a sí misma sin parar, o demasiadas veces. Con `rtplus dev` o `--debug`, el mensaje dice cuál fue la última. Mira [Recursión](#recursión).
+**«rt+ se detuvo en pedidos.rt:12: demasiadas llamadas anidadas; la última, a 'total'».** Una función se llama a sí misma sin parar, o demasiadas veces. El mensaje dice la línea desde la que se llamó y, con `rtplus dev` o `--debug`, qué función fue. En Safari, la línea es la de la función. Mira [Recursión](#recursión).
 
-**«rt+ se detuvo: sin memoria».** El programa ocupó todo lo que permite `max_memory`. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
+**«rt+ se detuvo en pedidos.rt:12: sin memoria».** El programa ocupó todo lo que permite `max_memory`. La línea es donde se agotó; el gasto puede estar en otra parte. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
 
 **«unreachable» o «divide by zero», sin archivo ni línea.** En un módulo que solo hace cuentas, sin listas, `assert`, `panic` ni nada del navegador, el error es el de WebAssembly. Así el `.wasm` sigue cargándose sin el puente. También ocurre en algunos casos con `--target wasm-gc`.
 
@@ -166,11 +172,12 @@ Para mostrar tus propios mensajes, declara `import rt.console_log(texto: str)` y
 
 ### Memoria
 
-RT+ libera solo la memoria que ya no se usa, entre un evento y el siguiente. En una lista de 1000 filas, 6000 clics ocuparon 9 MB. No tienes que hacer nada, pero hay casos en los que no ocurre:
+RT+ libera solo la memoria que ya no se usa, entre un evento y el siguiente. En una lista de 1000 filas, 6000 clics ocuparon 9 MB. Si el programa no tiene eventos, como una biblioteca que llamas desde JavaScript, la libera al acabar cada llamada. No tienes que hacer nada, pero hay casos en los que no ocurre:
 
 - **Durante una llamada larga.** La limpieza espera a que tu función termine. Un bucle que crea millones de textos los conserva todos hasta el final.
 - **Si el programa usa `arena_*`, `mem_load_*` o `mem_store_*`.** Entonces la memoria la gestionas tú y RT+ no limpia nada.
 - **Si cargas el `.wasm` sin `loadRtModule`**, o si sustituyes las funciones de `rt` con `extraImports.rt`.
+- **Si el programa no tiene eventos y exporta una variable global con un texto o una lista**, o si usas `m.instance`. JavaScript podría guardar esos datos sin que RT+ lo sepa. Exporta una función que los devuelva y llámala con `m.exports`.
 - **Con lo que guarda JavaScript.** Mira [Llamar a tus funciones desde JavaScript](05-comandos.md#llamar-a-tus-funciones-desde-javascript).
 
 El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-máxima). Al llegar a él, la acción en curso se detiene con «sin memoria». Con `std/app`, la pantalla y el modelo vuelven a como estaban, la memoria se limpia y la aplicación sigue respondiendo.

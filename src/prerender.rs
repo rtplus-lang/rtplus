@@ -183,6 +183,7 @@ const noopStorage = {{ getItem() {{ return null; }}, setItem() {{}} }};
 globalThis.requestAnimationFrame ??= () => 0;
 const mod = await loadRtModule({wasm:?}, {{
   document: mockDoc,
+  simulated: true,
   location: mockLoc,
   history: mockHistory,
   localStorage: noopStorage,

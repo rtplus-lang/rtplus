@@ -465,7 +465,7 @@ Al cambiar de página, lleva el foco al título (`h1` con `tabindex="-1"`). Así
 | Función | Ejemplo |
 |---|---|
 | `format_number(x: float, decimals: int, locale: str) -> str` | `format_number(1234.5, 2, "es-MX")` da `1,234.50` |
-| `format_money(minor: i64, currency: str, locale: str) -> str` | `format_money(125050 as i64, "MXN", "es-MX")` da `$1,250.50` |
+| `format_money(minor: i64, currency: str, locale: str) -> str` | `format_money(125050 as i64, "MXN", "es-MX")` da `$1,250.50`. Es exacto con cualquier `i64` |
 | `format_date(ms: float, style: str, locale: str, zone: str) -> str` | `style` es `short`, `medium`, `long` o `full` |
 | `format_date_time(...)` | Igual, con la hora |
 | `parse_date(s: str) -> Option<float>`, `date_input(ms: float) -> str` | Entre `2026-12-23`, el valor de un campo `date`, y milisegundos |

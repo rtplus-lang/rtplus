@@ -78,7 +78,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (89 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (96 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -94,7 +94,7 @@ archivo.rt (y sus imports)
 ```
 
 - **Con recolector** (`RuntimeNeeds.gc`), cada bloque lleva delante `[u32 tamaño][u32 estado]`; el puntero que ve el programa apunta detrás. El mapa de bits y la pila de marcado se crean por encima del final del montón solo mientras dura la limpieza.
-- `__rt_gc_due`, `__rt_gc_begin`, `__rt_gc_mark(ptr)` y `__rt_gc_end` se exportan para el puente. Solo pueden llamarse sin funciones WASM a medias: no se mira la pila.
+- `__rt_gc_due`, `__rt_gc_begin`, `__rt_gc_mark(ptr)` y `__rt_gc_end` se exportan para el puente. Solo pueden llamarse sin funciones WASM a medias: no se mira la pila. Sin callbacks (`gc_calls`) no hay microtarea en la que confiar: `loadRtModule` cuenta la profundidad de las llamadas y limpia al acabar la de fuera. Todo lo que el puente llame del programa debe pasar por `getInstance()`, que también las cuenta.
 
 - **Command Buffer (`dom_flush(ptr, len)`)**:
   - `1` (`9 B`): `SET_TEXT(handle: i32, str_ptr: i32)`
@@ -176,7 +176,10 @@ archivo.rt (y sus imports)
 36. **Filas visibles de `std/table`**: `ROWS_BRIDGE` mide tras cada dibujo y al desplazar, y `table_scrolled` decide si pide otras. Entra en el puente si el programa contiene el texto `rt-table-window`. `TABLE_NEAR` debe ser bastante menor que `TABLE_SPARE`, o la tabla se redibujaría en cada píxel. Todo lo que `table_view` haga por cada fila de la página, dibujada o no, se repite en cada dibujo: nada de recorrer listas dentro (usa `table_has`).
 37. **Tareas de `std/task`**: el Worker carga el mismo `.mjs` y crea otra instancia con el `WebAssembly.Module` ya compilado. Solo viajan los dos índices de `fn_table` de `task_job` y de `work`, por eso `check_task_work` (`sema.rs`) rechaza las capturas y el puente conoce la forma de la clausura de `task_job` (`taskCode`, `runRtTask`). Un import `rt` nuevo no funciona en una tarea salvo que esté en `TASK_SAFE`; añade solo los que no usen la página ni llamen a un callback. `rtplus test` usa un `Worker` simulado con el mismo `runRtTask`.
 38. **Errores de ejecución**: cada comprobación llama a `emit_trap` con el `Span` de la expresión; `trap_place` guarda ahí el archivo. Los textos están en `TRAP_BRIDGE`, y `rtplus test` usa ese mismo puente. Un código nuevo necesita su constante en `wasm_binary.rs`, su texto y su línea en `docs/spec.md`. `TypedModule.files` lo rellena quien carga el programa (`display_names`): nunca pongas ahí rutas absolutas, porque se publican. Las divisiones y conversiones solo se comprueban si el módulo ya importa `__rt_trap`.
-39. **Nada privado en la carpeta de salida**: `build` compila en `release` salvo con `--debug` (`wasm-gc` al revés, porque su `release` quita comprobaciones). Lo que revele el código va a `private_dir` (`main.rs`), y los nombres de archivo salen de `TypedModule.files`, nunca de `SourceFile.name`.
+39. **Líneas desde la pila**: `mark_call` (`wasm_binary.rs`) anota la posición de cada llamada y `call_table` (`js_bridge.rs`) la guarda en el `.mjs`. Una instrucción nueva que llame a una función debe llamar antes a `mark_call`, o el error señalará la línea de la llamada anterior. El puente se genera después del `.wasm` (`generate_with_calls`). Chrome solo guarda diez marcos: usa `withFrames` al entrar en el programa desde un sitio nuevo.
+40. **Tipos con error**: tras un error, `sema.rs` devuelve `Type::Unknown`, y `Diagnostics::push` descarta los mensajes que lo contienen. No inventes un tipo como `i32` para seguir: daría un segundo error falso.
+41. **`env.simulated`**: lo ponen `rtplus test` y `prerender`. Un aviso nuevo sobre el contenido de la página debe callarse ahí.
+42. **Nada privado en la carpeta de salida**: `build` compila en `release` salvo con `--debug` (`wasm-gc` al revés, porque su `release` quita comprobaciones). Lo que revele el código va a `private_dir` (`main.rs`), y los nombres de archivo salen de `TypedModule.files`, nunca de `SourceFile.name`.
 
 ---
 
@@ -186,7 +189,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 89 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 96 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños
