@@ -116,7 +116,7 @@ Dos funciones con `export` no pueden tener el mismo nombre, tampoco si están en
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
-**«rt+ se detuvo en pedidos.rt:12:5: ...».** El programa hizo algo que no está permitido y RT+ lo paró antes de dar un dato falso. El mensaje dice el archivo, la línea, la columna y la causa. También ocurre en la versión publicada. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
+**«rt+ se detuvo en pedidos.rt:12:5: ...».** El programa hizo algo que no está permitido y RT+ lo paró antes de dar un dato falso. El mensaje dice el archivo, la línea, la columna y la causa. La versión publicada también se detiene, pero solo dice un código, como `rt+ se detuvo: código 4F2-A91C3F`: tradúcelo con [`rtplus error`](05-comandos.md#rtplus-error). Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
 
 | Causa | Qué pasó |
 |---|---|
@@ -261,7 +261,7 @@ Las cajas de `std/ref` son la excepción: `==` pregunta si son la misma caja, si
 - La opción `debug` del puente.
 - Cargar el programa en Node.js con la ruta de un archivo. Sin `--debug`, pasa los bytes: `loadRtModule(fs.readFileSync("app.wasm"))`.
 
-Los `assert`, los índices de las listas y los enteros se comprueban siempre, con archivo, línea y causa. Solo con `--target wasm-gc`, que es experimental, `build` usa la versión de depuración y `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
+Los `assert`, los índices de las listas y los enteros se comprueban siempre. Lo que cambia es el mensaje: `--debug` dice el archivo, la línea y la causa, y la versión publicada, un [código](05-comandos.md#rtplus-error). Solo con `--target wasm-gc`, que es experimental, `build` usa la versión de depuración y `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
 
 ### Otros
 

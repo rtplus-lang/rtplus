@@ -20,6 +20,7 @@ use std::path::Path;
 
 use ast::Program;
 use codegen::runtime_wasm::RuntimeNeeds;
+use codegen::stops::ErrorCodes;
 pub use codegen::wasm_binary::{CompileOptions, Target};
 use diagnostic::Diagnostics;
 use lexer::Token;
@@ -67,6 +68,8 @@ pub struct CompileOutput {
     pub start_fn: Option<&'static str>,
     pub dts_text: String,
     pub source_map: Option<String>,
+    /// Qué significa cada código de error, en la versión para publicar.
+    pub error_codes: Option<ErrorCodes>,
     /// Avisos listos para mostrar; vacío si no hay ninguno.
     pub warnings: String,
     pub stats: CompileStats,
@@ -177,17 +180,21 @@ fn compile_loaded(
     tmod.files = span::display_names(&sources);
     let opt_stats = opt::optimize_module(&mut tmod, options.dce);
     let needs = RuntimeNeeds::analyze(&tmod);
-    let js_bridge = codegen::js_bridge::generate_with_options(&tmod, options);
+    // La versión para publicar no lleva los textos de `assert` y `panic`.
+    if !options.release {
+        tmod.place_messages();
+    }
+    let mut js_bridge = codegen::js_bridge::generate_with_options(&tmod, options);
     let start_fn = codegen::js_bridge::start_function(&tmod);
     let dts_text = codegen::dts::generate(&tmod, options);
 
-    let (wasm_bytes, source_map) = match options.target {
+    let (wasm_bytes, source_map, error_codes) = match options.target {
         Target::Wasm => {
             let mut opts = options.clone();
             if opts.source_map && opts.source_map_url.is_none() {
                 opts.source_map_url = Some(format!("{}.map", wasm_filename));
             }
-            let (bytes, entries) = codegen::wasm_binary::emit_with_options(&tmod, &opts);
+            let (bytes, entries, sites) = codegen::wasm_binary::emit_with_options(&tmod, &opts);
             let sm = if options.source_map {
                 Some(codegen::sourcemap::generate_v3(
                     wasm_filename,
@@ -198,10 +205,14 @@ fn compile_loaded(
             } else {
                 None
             };
-            (bytes, sm)
+            let codes = options.release.then(|| ErrorCodes::new(&tmod, &sites, &bytes)).flatten();
+            (bytes, sm, codes)
         }
-        Target::WasmGc => (codegen::wasm_gc::emit(&tmod, options), None),
+        Target::WasmGc => (codegen::wasm_gc::emit(&tmod, options), None, None),
     };
+    if let Some(codes) = &error_codes {
+        js_bridge = js_bridge.replace(codegen::js_bridge::BUILD_MARK, &codes.build);
+    }
 
     let wat_text = codegen::wat::emit(&wasm_bytes, &tmod);
     let stats = CompileStats {
@@ -220,6 +231,7 @@ fn compile_loaded(
         start_fn,
         dts_text,
         source_map,
+        error_codes,
         warnings: diags.render_all_files(&sources),
         stats,
     })

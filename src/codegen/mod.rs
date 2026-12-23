@@ -4,6 +4,7 @@ pub mod js_bridge;
 pub mod leb128;
 pub mod runtime_wasm;
 pub mod sourcemap;
+pub mod stops;
 pub mod tail;
 pub mod wasm_binary;
 pub mod wasm_gc;

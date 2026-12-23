@@ -1,4 +1,7 @@
 /target
+# Mapas y códigos de error de lo publicado
+*-privado/
+privado/
 node_modules/
 
 # Secretos y configuración local

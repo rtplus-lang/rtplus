@@ -187,6 +187,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 | `rtplus dev [archivo.rt] [--port 8080] [--out-dir dir]` | Servidor HTTP local: recompila al cambiar `.rt`, recarga también al cambiar `.html`/`.css` y sirve `index.html` en rutas de cliente (`/productos`). Reenvía a otro servidor las rutas de `[dev] proxy` en `rt.toml` y envía las cabeceras de seguridad de `[security]` |
 | `rtplus new <nombre> [--template app\|lib]` | Crea un proyecto nuevo con `rt.toml`, código inicial y test |
 | `rtplus test [ruta] [--timeout 30] [--target t]` | Ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js / V8, con un límite de segundos por bloque |
+| `rtplus error <código> [--dir carpeta]` | Dice archivo, línea y causa de un código de error de una versión publicada |
 | `rtplus prerender [archivo.rt] [opciones]` | Pre-renderiza SSR a HTML estático sobre DOM virtual en Node.js |
 | `rtplus lsp` | Inicia el servidor Language Server Protocol (`hover`, `definition`, `completion`, `formatting`) |
 
@@ -197,7 +198,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `--js`: emite el micro-puente `<modulo>.mjs` con tree-shaking y `<modulo>.start.js`, que carga el programa y llama a `init()`. La página solo necesita `<script type="module" src="./dist/<modulo>.start.js"></script>`
 - `--dts`: emite definiciones TypeScript `<modulo>.d.mts` (`RtExports`, `RtModule`, `loadRtModule`)
 - `--debug`: añade la sección `"name"` y las ayudas de depuración del puente. No publiques el resultado
-- `--release` (por defecto con `wasm`; en `wasm-gc` hay que pedirlo): omite sección `"name"`, conserva las comprobaciones de índices, `assert` y enteros, y genera puente JS mínimo de navegador
+- `--release` (por defecto con `wasm`; en `wasm-gc` hay que pedirlo): omite sección `"name"`, muestra los errores como un código (la tabla va a `<salida>-privado/`), conserva las comprobaciones de índices, `assert` y enteros, y genera puente JS mínimo de navegador
 - `--no-dce`: desactiva *inlining* y Dead Code Elimination
 - `--no-tail-calls`: no emite llamadas de cola (ver abajo)
 - `--source-map`: genera Source Map v3 multi-archivo (`<modulo>.wasm.map`). Contiene el código fuente: sin `--debug` se escribe en `<salida>-privado/`

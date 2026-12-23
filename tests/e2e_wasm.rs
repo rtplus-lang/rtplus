@@ -36,6 +36,24 @@ fn run_node(script: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+/// JavaScript que envuelve `exports` como `e` y, en la versión para publicar, cambia cada código
+/// de error por lo que dice de él `rtplus error`. `say` hace lo mismo con un texto.
+fn decoded_exports(dir: &Path, out: &rtplus::CompileOutput) -> String {
+    if let Some(codes) = &out.error_codes {
+        fs::write(dir.join(codes.file_name("app")), &codes.text).unwrap();
+    }
+    format!(
+        r#"
+import {{ execFileSync }} from "node:child_process";
+const say = (m) => m.replace(/: código (\S+)$/, (_, c) => " en " + execFileSync({bin:?}, ["error", c, "--dir", {dir:?}], {{ encoding: "utf8" }}).trim());
+const decoded = (exports) => Object.fromEntries(Object.entries(exports).map(([k, f]) => [k, typeof f !== "function" ? f : (...a) => {{
+  try {{ return f(...a); }} catch (err) {{ err.message = say(err.message); throw err; }}
+}}]));
+"#,
+        bin = env!("CARGO_BIN_EXE_rtplus"),
+    )
+}
+
 #[test]
 fn e2e_math_example_validates_and_runs_in_v8() {
     let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/math/math.rt"))
@@ -2321,6 +2339,18 @@ fn e2e_build_publishes_no_debug_data() {
     fs::write(dir.join("rt.toml"), format!("{toml}release = false\n")).unwrap();
     let (ok, warning) = build(&["--js"]);
     assert!(ok && warning.contains("release = false"), "{warning}");
+
+    // Un código se explica desde la carpeta del proyecto, y solo con el archivo de su versión.
+    let errors: Vec<String> = fs::read_dir(dir.join("dist-privado")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    let build_id = errors.iter().find_map(|n| n.strip_suffix(".errores.txt")).unwrap().rsplit('.').next().unwrap();
+    let explain = |code: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["error", code]).current_dir(&dir).output().unwrap();
+        String::from_utf8_lossy(&if out.status.success() { out.stdout } else { out.stderr }).into_owned()
+    };
+    assert!(explain(&format!("1-{}", build_id.to_lowercase())).starts_with("src/app.rt:4:") || explain(&format!("1-{build_id}")).starts_with("app.rt:4:"));
+    assert!(explain(&format!("FFF-{build_id}")).contains("no tiene el error FFF"));
+    assert!(explain("1-000000").contains("no están los errores de la compilación 000000"));
+    assert!(explain("hola").contains("no es un código de error"));
     assert!(!all("dist").contains("total_secreto"));
     assert!(!build(&["--debug", "--release"]).0);
 
@@ -3095,7 +3125,7 @@ assert.equal(e.set_grow(), 9, "set_at tras reubicar la lista");
 assert.equal(e.lambdas(), 19, "tabla reindexada");
 assert.equal(e.void_tail(), 1, "valor descartado al integrar");
 assert.equal(e.diverge(), 1297, "ramas que terminan en return");
-if (!{release} || {tag:?} === "wasm") for (const i of [2, -1]) assert.throws(() => e.set_out(i), /se detuvo en fixes.rt:/, "set_at " + i);
+if (!{release} || {tag:?} === "wasm") for (const i of [2, -1]) assert.throws(() => e.set_out(i), /se detuvo(: código| en fixes.rt:)/, "set_at " + i);
 console.log("FIXES_OK");
 "#,
                 mjs = dir.join("f.mjs").to_string_lossy(),
@@ -4906,7 +4936,7 @@ export fn narrow(a: i64) -> int { a as int }
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const {{ loadRtModule }} = await import({mjs:?});
-const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports;
+{helper}const e = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports);
 assert.equal(e.at(2), 30);
 assert.equal(e.put(2), 24);
 for (const i of [3, -1, 1e6]) {{
@@ -4929,6 +4959,7 @@ assert.equal(e.neg64(max), -max);
 assert.equal(e.narrow(-(2n ** 31n)), lo);
 console.log("STOP_OK");
 "#,
+            helper = decoded_exports(&dir, &out),
             mjs = dir.join("s.mjs").to_string_lossy(),
             wasm = dir.join("s.wasm").to_string_lossy(),
         );
@@ -5326,7 +5357,7 @@ export fn guarda() -> int { let xs: [str] = [] let mut i = 0 while i < 60 { push
     let checks = r#"
 app.init();
 const boton = (i) => root.kids[0].kids[i];
-const sinMemoria = (f) => assert.throws(f, (e) => e.rtMemory === true && e.message.includes("tope de 16 MB (max_memory en rt.toml)"));
+const sinMemoria = (f) => assert.throws(f, (e) => e.rtMemory === true && /sin memoria($|, .* tope de 16 MB \(max_memory en rt.toml\))/.test(e.message));
 for (let vuelta = 0; vuelta < 6; vuelta++) {
   for (const i of [1, 2]) {
     sinMemoria(() => boton(i).fire("click"));
@@ -5666,7 +5697,8 @@ assert.deepEqual(avisos, []);
     assert!(js(src).contains("rowsDrawn") && !js(other).contains("rows") && !js(other).contains('@'));
 }
 
-/// Los errores de ejecución dicen archivo, línea, columna y causa, también con `--release`.
+/// Los errores de ejecución dicen archivo, línea, columna y causa. En la versión para publicar
+/// lo dice `rtplus error` a partir del código.
 #[test]
 fn e2e_runtime_errors_say_file_place_and_reason() {
     let dir = temp_dir("errores");
@@ -5700,6 +5732,11 @@ export fn hola() { dom_set_text("a", "b") }
         let out = rtplus::compile_file_with_options(&dir.join("app/app.rt"), &opts).unwrap();
         // La ruta del equipo donde se compila no llega a la página.
         assert!(!out.js_bridge.contains(&*dir.to_string_lossy()), "{}", out.js_bridge);
+        // Lo que se publica no dice de qué archivo es cada fallo, ni el texto de los avisos.
+        let public = out.js_bridge.clone() + &String::from_utf8_lossy(&out.wasm_bytes);
+        for secret in ["util.rt", "app.rt", "std/decimal", "el decimal es demasiado grande"] {
+            assert_eq!(public.contains(secret), !release, "{secret}");
+        }
         fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
         fs::write(dir.join("a.mjs"), &out.js_bridge).unwrap();
         let script = format!(
@@ -5707,8 +5744,8 @@ export fn hola() { dom_set_text("a", "b") }
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const {{ loadRtModule }} = await import({mjs:?});
-const seen = [];
-const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error: (m) => seen.push(m), log() {{}} }} }})).exports;
+{helper}const seen = [];
+const e = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error: (m) => seen.push(say(m)), log() {{}} }} }})).exports);
 const lo = -(2 ** 31), min = -(2n ** 63n), INT = "no cabe en 'int' (de -2147483648 a 2147483647)", NAN = "o no es un número (NaN)";
 const bad = [
   [() => e.otro(2), "../util.rt:4:5: el índice 2 está fuera de la lista, que tiene 2 elementos"],
@@ -5739,6 +5776,7 @@ assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.message
 assert.equal(seen.length, 1);
 console.log("OK");
 "#,
+            helper = decoded_exports(&dir, &out),
             mjs = dir.join("a.mjs").to_string_lossy(),
             wasm = dir.join("a.wasm").to_string_lossy(),
         );
@@ -5891,6 +5929,15 @@ assert.match(log().at(-1), /^misma: no: este navegador/);
 "#);
     for release in [false, true] {
         let options = CompileOptions { release, max_memory: 32, ..CompileOptions::default() };
+        // En la versión para publicar, la tarea dice el código y no la causa ni el lugar.
+        let checks = if release {
+            checks
+                .replace(r"/^el índice 3 está fuera de la lista, que tiene 1 elemento @13:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6}:3\/1 @0:0$/")
+                .replace(r"/^el resultado no cabe en 'int'.* @15:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6} @0:0$/")
+                .replace(r"/^sin\ndatos @16:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6} @0:0$/")
+        } else {
+            checks.clone()
+        };
         check_with_dom_options("tareas", &src, &options, "console: { error() {}, log() {} }", &checks);
     }
 

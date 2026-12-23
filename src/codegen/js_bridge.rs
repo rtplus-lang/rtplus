@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::codegen::stops::REASONS;
 use crate::codegen::runtime_wasm::RuntimeNeeds;
 use crate::codegen::wasm_binary::{CompileOptions, Target};
 use crate::opt;
@@ -33,14 +34,7 @@ const TRAP_BRIDGE: &str = r#"    __rt_trap(msgPtr, line, at) {
       if (msgPtr === -4) { noted = [line, at]; return; }
       const memory = msgPtr === -2;
       if (memory) getInstance(); // Deja pedida la limpieza, aunque el programa no haya llamado a nada más.
-      let why = msgPtr > 0 ? readStr(mem(), msgPtr) : {
-        "-1": "el resultado no cabe en 'int' (de -2147483648 a 2147483647)",
-        "-2": "sin memoria, el programa llegó a su tope de @MAX@ MB (max_memory en rt.toml)",
-        "-5": "división entre cero",
-        "-6": "el resultado no cabe en 'i64'",
-        "-7": "el decimal no cabe en 'int' o no es un número (NaN)",
-        "-8": "el decimal no cabe en 'i64' o no es un número (NaN)",
-      }[msgPtr] ?? "índice fuera de la lista";
+      let why = msgPtr > 0 ? readStr(mem(), msgPtr) : memory ? "sin memoria, el programa llegó a su tope de @MAX@ MB (max_memory en rt.toml)" : { @REASONS@ }[msgPtr] ?? "índice fuera de la lista";
       if (msgPtr === -3 && noted) {
         const n = new DataView(mem().buffer).getUint32(noted[1], true);
         why = `el índice ${noted[0]} está fuera de la lista, que ${n ? `tiene ${n} elemento${n === 1 ? "" : "s"}` : "está vacía"}`;
@@ -51,6 +45,22 @@ const TRAP_BRIDGE: &str = r#"    __rt_trap(msgPtr, line, at) {
       throw err;
     },
 "#;
+
+/// `__rt_trap` de la versión para publicar: muestra un código que solo entiende quien tiene el
+/// archivo de errores de esta compilación. El de índice lleva detrás el índice y el tamaño.
+const CODE_BRIDGE: &str = r#"    __rt_trap(kind, id, at) {
+      if (kind === -4) { noted = [id, at]; return; }
+      const memory = kind === -2;
+      if (memory) getInstance(); // Deja pedida la limpieza, aunque el programa no haya llamado a nada más.
+      const more = kind === -3 && noted ? `:${noted[0]}/${new DataView(mem().buffer).getUint32(noted[1], true)}` : "";
+      const why = memory ? "sin memoria" : `código ${id.toString(16).toUpperCase()}-@BUILD@${more}`;
+      const err = Object.assign(new Error(halted(why)), { rtWhy: why, rtAt: "", rtMemory: memory });
+      con?.error(err.message);
+      throw err;
+    },
+"#;
+/// Lugar de `CODE_BRIDGE` donde va `ErrorCodes::build`, que depende del `.wasm` ya terminado.
+pub const BUILD_MARK: &str = "@BUILD@";
 
 /// Demasiadas llamadas anidadas: el error lo crea el navegador, sin decir qué función fue.
 /// `\x40` es la arroba de Firefox y Safari. `explain` lo reescribe y `guard` lo aplica a todo lo que llama JavaScript.
@@ -200,7 +210,7 @@ export function runRtTask({ module, code, input }, onProgress, env = {}) {
     return { ok };
   } catch (e) {
     @EXPLAIN@// La línea se entiende sola si es del archivo principal; si no, hace falta decir cuál es.
-    const cause = (e.rtWhy ?? e.message) + (e.rtFile ? ` (${FILES[e.rtFile]})` : "");
+    const cause = (e.rtWhy ?? e.message)@FILE@;
     return { err: [e.rtMemory ? "memory" : "fail", e.rtLine ?? 0, e.rtCol ?? 0, cause] };
   }
 }
@@ -414,7 +424,8 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
     if uses_trap || deep {
         out.push_str("const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : \"\"}: ${why}`;\n");
     }
-    if uses_trap {
+    let coded = options.release && options.target == Target::Wasm;
+    if uses_trap && !coded {
         let names: Vec<String> = module.files.iter().map(|f| format!("{:?}", f)).collect();
         out.push_str(&format!("const FILES = [{}];\n", names.join(", ")));
     }
@@ -430,7 +441,9 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
 
     let uses_tasks = used.contains("task_start") || used.contains("task_start_file");
     if uses_tasks {
-        out.push_str(&TASK_MODULE.replace("@EXPLAIN@", if deep { "explain(e);\n    " } else { "" }));
+        out.push_str(&TASK_MODULE
+            .replace("@EXPLAIN@", if deep { "explain(e);\n    " } else { "" })
+            .replace("@FILE@", if coded { "" } else { " + (e.rtFile ? ` (${FILES[e.rtFile]})` : \"\")" }));
     }
 
     out.push_str(if gc {
@@ -910,7 +923,14 @@ pub fn generate_with_options(module: &TypedModule, options: &CompileOptions) -> 
         out.push_str("    ws_ready_state(h) { return handles[h]?.readyState ?? 3; },\n");
     }
     if used.contains("__rt_trap") {
-        out.push_str(&TRAP_BRIDGE.replace("@MAX@", &options.max_memory.to_string()));
+        if coded {
+            out.push_str(CODE_BRIDGE);
+        } else {
+            let reasons: Vec<String> = REASONS.iter().map(|(code, text)| format!("\"{}\": {:?}", code, text)).collect();
+            out.push_str(
+                &TRAP_BRIDGE.replace("@MAX@", &options.max_memory.to_string()).replace("@REASONS@", &reasons.join(", ")),
+            );
+        }
     }
     out.push_str("  };\n");
 
