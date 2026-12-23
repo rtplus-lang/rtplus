@@ -4,16 +4,16 @@ Qué características de WebAssembly hay en los archivos que genera `rtplus buil
 
 ## Respuesta corta
 
-RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, usa WebAssembly 1.0 más una sola novedad de la 3.0: las llamadas de cola. Con `--no-tail-calls` el resultado es WebAssembly 1.0.
+RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, usa WebAssembly 1.0 más dos novedades: copiar memoria en bloque, de la 2.0, y las llamadas de cola, de la 3.0. Con `--no-tail-calls` solo queda la primera.
 
 | Modo | WebAssembly que usa | Chrome y Edge | Firefox | Safari (macOS e iOS) |
 |---|---|---|---|---|
-| `wasm` (el normal) | 1.0 + llamadas de cola | 112 | 121 | 18.2 |
-| `wasm` con `--no-tail-calls` | 1.0 | 89 | 89 | 15 |
+| `wasm` (el normal) | 1.0 + memoria en bloque + llamadas de cola | 112 | 121 | 18.2 |
+| `wasm` con `--no-tail-calls` | 1.0 + memoria en bloque | 89 | 89 | 15.1 |
 | `wasm-gc` (experimental) | GC, referencias con tipo y llamadas de cola | 119 | 121 | 18.2 |
 | `wasm-gc` con `--no-tail-calls` | GC y referencias con tipo | 119 | 120 | 18.2 |
 
-- Con `--no-tail-calls`, el límite lo pone el JavaScript que genera RT+, no WebAssembly: el arranque `.start.js` usa `await` fuera de una función. El módulo `.wasm` por sí solo funcionaría en cualquier navegador con WebAssembly 1.0.
+- Con `--no-tail-calls`, el límite lo pone el JavaScript que genera RT+, no WebAssembly: el arranque `.start.js` usa `await` fuera de una función. El módulo `.wasm` por sí solo pide Chrome 75, Firefox 79 o Safari 15.1, por la memoria en bloque.
 - Si usas `std/kit`, su hoja de estilos necesita `@layer`: Chrome 99, Firefox 97 y Safari 15.4. Esto solo cambia la fila de `wasm` con `--no-tail-calls`.
 - `--no-tail-calls` solo existe en `rtplus build`. `rtplus dev`, `test` y `prerender` siempre usan llamadas de cola.
 - En Node.js, `wasm` funciona desde la versión 20 y `wasm-gc` desde la 22.
@@ -30,7 +30,7 @@ RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, u
 | Varias memorias | 3.0 | No, una sola | No, una sola |
 | SIMD y SIMD relajado | 2.0 y 3.0 | No | No |
 | Textos de JavaScript integrados | 3.0 | No | No |
-| Operaciones de memoria en bloque (`memory.copy`, `memory.fill`) | 2.0 | No, copia con un bucle | No. `array.copy` es de GC |
+| Operaciones de memoria en bloque (`memory.copy`, `memory.fill`) | 2.0 | Sí, para textos y listas | `memory.copy` sí, para textos |
 | Tipos de referencia (`ref.null`, `externref`) | 2.0 | No | `ref.null` sí, `externref` no |
 | Varios valores de retorno | 2.0 | No | No |
 | Conversión de decimales sin error (`trunc_sat`) | 2.0 | No | No |
@@ -47,8 +47,8 @@ Las funciones exportadas con `i64` se llaman desde JavaScript con `BigInt`: Chro
 ## Cómo se comprobó
 
 1. **Código.** Se revisaron las instrucciones que escriben `wasm_binary.rs`, `runtime_wasm.rs`, `gc_linear.rs` y `wasm_gc.rs`.
-2. **Ejemplos.** Los 8 ejemplos se compilaron en 5 configuraciones, 40 módulos en total. `wasm-tools` 1.264.0 los validó activando solo las características de la tabla: con `--no-tail-calls`, los 8 de `wasm` son válidos como WebAssembly 1.0.
-3. **Navegadores.** Se ejecutaron versiones reales de Chromium a los dos lados de cada límite:
+2. **Ejemplos.** Los 8 ejemplos se compilaron en 4 configuraciones de `wasm`, con y sin `--release` y `--no-tail-calls`. Binaryen validó los 32 módulos activando solo las características de la tabla. Los de `wasm-gc` se validaron con `wasm-tools` 1.264.0, antes de añadir `memory.copy`.
+3. **Navegadores.** Se ejecutaron versiones reales de Chromium a los dos lados de cada límite, antes de añadir la memoria en bloque, que Chromium admite desde la 75:
 
    | Chromium | `wasm` | `wasm --no-tail-calls` | `wasm-gc` |
    |---|---|---|---|
@@ -68,7 +68,7 @@ Los mínimos de Firefox, Safari y Edge no se ejecutaron: salen de los datos de c
 ```bash
 cargo install wasm-tools --locked
 rtplus build examples/notes/notes.rt --out-dir /tmp/notes --js
-wasm-tools validate --features mvp,mutable-global,tail-call /tmp/notes/notes.wasm
+wasm-tools validate --features mvp,mutable-global,bulk-memory,tail-call /tmp/notes/notes.wasm
 wasm-tools print /tmp/notes/notes.wasm | grep -c return_call
 ```
 

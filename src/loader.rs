@@ -188,7 +188,7 @@ struct Attr {
 
 // `spec` es el nombre del evento y, si solo interesan unas teclas, cada una detrás de un
 // salto de línea. `flags` suma 1 (cancela la acción del navegador), 2 (no sigue hacia los
-// elementos de fuera), 4 (navegación de `ui_link`), 8 (casilla de `ui_checkbox`) y 16 (abre el diálogo modal).
+// elementos de fuera), 4 (navegación de `ui_link`), 8 (casilla de `ui_checkbox`), 16 (abre el diálogo modal) y 32 (filas visibles de `table_view`).
 struct UiEvent {
     spec: str,
     flags: int,

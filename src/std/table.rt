@@ -3,6 +3,9 @@ import "std/list"
 import "std/router"
 
 // Lo que elige la persona. `page` empieza en 1 y `sort` es la clave de una columna, o "".
+// Con `size` 0 no hay páginas. Con `scroll`, la tabla se desplaza dentro de su recuadro y solo
+// se dibujan `drawn` filas a partir de `first`; `row_height` se mide en el navegador, en
+// milésimas de píxel.
 struct TableState {
     sort: str,
     desc: bool,
@@ -10,6 +13,10 @@ struct TableState {
     size: int,
     query: str,
     selected: [str],
+    scroll: bool,
+    first: int,
+    drawn: int,
+    row_height: int,
 }
 
 enum TableMsg {
@@ -18,6 +25,8 @@ enum TableMsg {
     Query(str),
     // Marca o desmarca unas filas.
     Select([str], bool),
+    // Primera fila que hay que dibujar, cuántas y alto de cada una. La envía `table_view`.
+    Scroll(int, int, int),
 }
 
 // `less` ordena en el navegador. Si el orden lo hace el servidor, usa `table_col_remote`.
@@ -58,7 +67,41 @@ struct TablePage<T> {
 }
 
 fn table_state(sort: str, desc: bool, size: int) -> TableState {
-    TableState { sort: sort, desc: desc, page: 1, size: size, query: "", selected: [] }
+    TableState { sort: sort, desc: desc, page: 1, size: size, query: "", selected: [], scroll: false, first: 0, drawn: 60, row_height: 0 }
+}
+
+// Todas las filas en una sola página, dibujando solo las que se ven.
+fn table_state_scroll(sort: str, desc: bool) -> TableState {
+    TableState { ..table_state(sort, desc, 0), scroll: true }
+}
+
+// Dice si una clave está en `keys`. Con una tabla de dispersión, porque pueden ser miles.
+fn table_has(keys: [str]) -> fn(str) -> bool {
+    if len(keys) == 0 {
+        return |_k: str| false
+    }
+    let size = len(keys) * 2 + 1
+    let heads: [int] = []
+    let chain: [int] = []
+    let mut i = 0
+    while i < size {
+        push(heads, -1)
+        i = i + 1
+    }
+    i = 0
+    for k in keys {
+        let b = ui_key_hash(k) % size
+        push(chain, heads[b])
+        set_at(heads, b, i)
+        i = i + 1
+    }
+    |k: str| -> bool {
+        let mut at = heads[ui_key_hash(k) % size]
+        while at >= 0 and keys[at] != k {
+            at = chain[at]
+        }
+        at >= 0
+    }
 }
 
 fn table_update(s: TableState, msg: TableMsg) -> TableState {
@@ -68,7 +111,8 @@ fn table_update(s: TableState, msg: TableMsg) -> TableState {
         TableMsg::Page(n) => TableState { ..s, page: if n < 1 { 1 } else { n } },
         TableMsg::Query(q) => TableState { ..s, query: q, page: 1 },
         TableMsg::Select(keys, on) => {
-            let rest = list_filter(s.selected, |k: str| not list_any(keys, |x: str| x == k))
+            let changed = table_has(keys)
+            let rest = list_filter(s.selected, |k: str| not changed(k))
             if on {
                 for k in keys {
                     push(rest, k)
@@ -76,6 +120,7 @@ fn table_update(s: TableState, msg: TableMsg) -> TableState {
             }
             TableState { ..s, selected: rest }
         },
+        TableMsg::Scroll(first, drawn, row) => TableState { ..s, first: first, drawn: drawn, row_height: row },
     }
 }
 
@@ -135,8 +180,9 @@ fn table_local<T>(t: Table<T>, s: TableState, rows: [T], matches: fn(T, str) -> 
     let last = table_pages(total, s.size)
     let page = if s.page > last { last } else { s.page }
     let out: [T] = []
-    let mut i = (page - 1) * s.size
-    while i < total and i < page * s.size {
+    let mut i = if s.size > 0 { (page - 1) * s.size } else { 0 }
+    let end = if s.size > 0 { i + s.size } else { total }
+    while i < total and i < end {
         push(out, found[i])
         i = i + 1
     }
@@ -144,7 +190,7 @@ fn table_local<T>(t: Table<T>, s: TableState, rows: [T], matches: fn(T, str) -> 
 }
 
 fn table_pages(total: int, size: int) -> int {
-    if total <= size { 1 } else { (total + size - 1) / size }
+    if size <= 0 or total <= size { 1 } else { (total + size - 1) / size }
 }
 
 // Estado como parámetros de la dirección: `q=ana&sort=fecha&dir=desc&page=2`.
@@ -194,14 +240,60 @@ fn table_step(text: str, on: bool, page: int, send: fn(TableMsg)) -> VNode {
     VNode { ..ui_btn("rt-table-step", text, || { if on { send(TableMsg::Page(page)) } }), attrs: attrs }
 }
 
+// Filas que se dibujan de más por cada lado, y cuántas deben quedar para no volver a dibujar.
+const TABLE_SPARE: int = 20
+const TABLE_NEAR: int = 5
+
+fn table_px(v: str) -> int {
+    match str_to_int(v) { Some(x) => x, None => 0 }
+}
+
+// `v` trae lo desplazado y el alto visible, en píxeles, y el alto medio de una fila, en
+// milésimas. Si las filas a la vista se acercan al borde de las dibujadas, pide otras.
+fn table_scrolled(s: TableState, first: int, total: int, v: str, send: fn(TableMsg)) {
+    let a = str_index_of(v, " ")
+    let rest = str_slice(v, a + 1, str_len(v))
+    let b = str_index_of(rest, " ")
+    let height = table_px(str_slice(rest, 0, b))
+    let seen = table_px(str_slice(rest, b + 1, str_len(rest)))
+    if height <= 0 or seen < 1000 {
+        return
+    }
+    // Con filas de altos distintos la media cambia un poco: se conserva la primera.
+    let same = seen / 9 > s.row_height / 10 and seen / 11 < s.row_height / 10
+    let row = if same { s.row_height } else { seen }
+    let from = ((table_px(str_slice(v, 0, a)) as i64) * 1000 / (row as i64)) as int
+    let to = from + ((height as i64) * 1000 / (row as i64)) as int + 1
+    if not same or (first > 0 and from < first + TABLE_NEAR) or (first + s.drawn < total and to > first + s.drawn - TABLE_NEAR) {
+        let start = if from > TABLE_SPARE { from - TABLE_SPARE } else { 0 }
+        send(TableMsg::Scroll(start, to + TABLE_SPARE - start, row))
+    }
+}
+
+// Hueco del alto de `rows` filas sin dibujar.
+fn table_gap(key: str, rows: int, s: TableState, cols: int) -> VNode {
+    let row = if s.row_height > 0 { s.row_height } else { 40000 }
+    let height = ((rows as i64) * (row as i64) / 1000) as int
+    let tr = ui_el_attrs("tr", "rt-table-gap", [ui_attr("aria-hidden", "true")], [
+        ui_el_attrs("td", "", [ui_attr("colspan", int_to_str(cols))], []),
+    ])
+    ui_keyed(key, ui_var(tr, "--rt-table-gap", "${height}px"))
+}
+
 fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)) -> VNode {
     let row_key = t.row_key
     let row_name = t.row_name
     let keys = list_map<T, str>(p.rows, row_key)
-    let chosen = |k: str| -> bool { list_any(s.selected, |x: str| x == k) }
+    let chosen = table_has(s.selected)
+    let total = len(p.rows)
+    // Un filtro puede dejar menos filas de las que ya se habían pasado.
+    let most = if total > s.drawn { total - s.drawn } else { 0 }
+    let first = if not s.scroll { 0 } else if s.first < most { s.first } else { most }
+    let end = if s.scroll and first + s.drawn < total { first + s.drawn } else { total }
+    let before = if s.size > 0 { (p.page - 1) * s.size } else { 0 }
     let head: [VNode] = []
     if t.selectable {
-        let all = len(keys) > 0 and not list_any(keys, |k: str| not chosen(k))
+        let all = len(keys) > 0 and len(s.selected) >= len(keys) and not list_any(keys, |k: str| not chosen(k))
         let box = ui_checkbox("", all, |on: bool| send(TableMsg::Select(keys, on)))
         push(box.attrs, ui_attr("aria-label", t.labels.select_page))
         push(head, ui_el_attrs("th", "rt-table-check", [ui_attr("scope", "col")], [box]))
@@ -210,7 +302,12 @@ fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)
         push(head, table_header<T>(s, c, send))
     }
     let body: [VNode] = []
-    for r in p.rows {
+    if first > 0 {
+        push(body, table_gap("\nantes", first, s, len(head)))
+    }
+    let mut i = first
+    while i < end {
+        let r = p.rows[i]
         let k = row_key(r)
         let cells: [VNode] = []
         if t.selectable {
@@ -223,26 +320,45 @@ fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)
             let cell = c.cell
             push(cells, ui_el_attrs("td", c.cls, [ui_attr("data-label", c.title)], [cell(r)]))
         }
-        push(body, ui_keyed(k, ui_el_attrs("tr", if chosen(k) { "rt-selected" } else { "" }, [ui_attr("id", t.id + "-" + k)], cells)))
+        let attrs = [ui_attr("id", t.id + "-" + k)]
+        if s.scroll {
+            push(attrs, ui_attr("aria-rowindex", int_to_str(before + i + 2)))
+        }
+        push(body, ui_keyed(k, ui_el_attrs("tr", if chosen(k) { "rt-selected" } else { "" }, attrs, cells)))
+        i = i + 1
+    }
+    if end < total {
+        push(body, table_gap("\ndespues", total - end, s, len(head)))
     }
     if len(body) == 0 {
         let span = ui_attr("colspan", int_to_str(len(head)))
         push(body, ui_keyed("", ui_el("tr", "", [VNode { ..ui_leaf("td", "rt-table-empty", t.labels.empty), attrs: [span] }])))
     }
-    let from = if p.total == 0 { 0 } else { (p.page - 1) * s.size + 1 }
+    let from = if p.total == 0 { 0 } else { before + 1 }
     let range = t.labels.range
+    let status = VNode { ..ui_leaf("span", "rt-table-range", range(from, if p.total == 0 { 0 } else { from + total - 1 }, p.total)), attrs: [ui_attr("role", "status")] }
+    let foot = if s.size <= 0 { [status] } else { [
+        table_step(t.labels.previous, p.page > 1, p.page - 1, send),
+        status,
+        table_step(t.labels.next, p.page < table_pages(p.total, s.size), p.page + 1, send),
+    ] }
+    let table = ui_el("table", "", [
+        ui_leaf("caption", "", t.caption),
+        ui_el("thead", "", [ui_el("tr", "", head)]),
+        ui_el("tbody", "", body),
+    ])
+    let area = if s.scroll {
+        // Un lector de pantalla sabe así cuántas filas hay, aunque no estén todas dibujadas.
+        push(table.attrs, ui_attr("aria-rowcount", int_to_str(p.total + 1)))
+        // Con `tabindex` se puede desplazar con el teclado.
+        let box = ui_el_attrs("div", "rt-table-scroll rt-table-window", [ui_attr("tabindex", "0"), ui_attr("role", "region"), ui_attr("aria-label", t.caption)], [table])
+        // Al cambiar lo que va detrás de "scroll", el navegador vuelve arriba.
+        ui_event(box, "scroll\n${s.sort} ${s.desc} ${p.page} ${s.query}", 32, |v: str| table_scrolled(s, first, total, v, send))
+    } else {
+        ui_el("div", "rt-table-scroll", [table])
+    }
     ui_el_attrs("div", "rt-table", [ui_attr("id", t.id)], [
-        ui_el("div", "rt-table-scroll", [
-            ui_el("table", "", [
-                ui_leaf("caption", "", t.caption),
-                ui_el("thead", "", [ui_el("tr", "", head)]),
-                ui_el("tbody", "", body),
-            ]),
-        ]),
-        ui_el_attrs("nav", "rt-table-pages", [ui_attr("aria-label", t.caption)], [
-            table_step(t.labels.previous, p.page > 1, p.page - 1, send),
-            VNode { ..ui_leaf("span", "rt-table-range", range(from, if p.total == 0 { 0 } else { from + len(p.rows) - 1 }, p.total)), attrs: [ui_attr("role", "status")] },
-            table_step(t.labels.next, p.page < table_pages(p.total, s.size), p.page + 1, send),
-        ]),
+        area,
+        ui_el_attrs("nav", "rt-table-pages", [ui_attr("aria-label", t.caption)], foot),
     ])
 }

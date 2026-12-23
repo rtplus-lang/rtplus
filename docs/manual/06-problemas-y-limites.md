@@ -168,7 +168,7 @@ El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-m�
 
 La memoria reservada no baja, porque el navegador no permite devolverla, pero se vuelve a usar.
 
-La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. Con 10 000 filas, el clic más lento llegó a 62 ms. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de `render()`.
+La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. Con 10 000 filas dibujadas, el clic más lento llegó a 62 ms; si solo [dibujas las visibles](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas), no pasó de 20 ms salvo la primera vez. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de `render()`.
 
 ### Pasar una app a la versión con permisos y tope de memoria
 
@@ -252,7 +252,7 @@ Los `assert`, los índices de las listas y los enteros se comprueban siempre, co
 - Una casilla hecha con `ui_el_attrs` cambia cuando cambia su atributo `checked`. `ui_checkbox` además deshace un clic que tu programa no acepte.
 - `http_get`, `http_request` y `http_post_*` solo dan el código de un error. Para leer el cuerpo o las cabeceras usa `http_send`.
 - `std/http` no permite cancelar una petición ni poner un tiempo límite. Usa [`std/api`](07-aplicaciones-de-gestion.md#stdapi).
-- `table_view` dibuja todas las filas de la página. Usa páginas de unas 100 filas como mucho.
+- `table_view` dibuja todas las filas de la página. Usa páginas de unas 100 filas como mucho, o [`table_state_scroll`](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas) para dibujar solo las que se ven.
 - `std/form` no incluye subida de archivos.
 
 Volver al [índice](README.md)

@@ -337,7 +337,8 @@ Una regla para `contactos.*.correo` vale para todas las filas.
 
 | Función | Efecto |
 |---|---|
-| `table_state(sort: str, desc: bool, size: int) -> TableState` | Orden inicial y filas por página |
+| `table_state(sort: str, desc: bool, size: int) -> TableState` | Orden inicial y filas por página. Con `size` 0, todas en una |
+| `table_state_scroll(sort: str, desc: bool) -> TableState` | Todas las filas en una página, [dibujando solo las visibles](#tablas-largas-sin-páginas) |
 | `table_update(s, msg: TableMsg) -> TableState` | Aplica un clic. Buscar y ordenar vuelven a la página 1 |
 | `table_local<T>(t, s, rows, matches) -> TablePage<T>` | Filtra, ordena y pagina datos que ya tienes |
 | `table_view<T>(t, s, page, send) -> VNode` | La dibuja |
@@ -417,6 +418,35 @@ test "ordena y marca" {
 - **Muchos datos**: envía `table_to_query(s)` a tu servidor y construye `TablePage` con `rows`, `total` y `page`.
 
 Las claves de las filas marcadas están en `selected` y se conservan al cambiar de página. `kit_start()`, de [`std/kit`](#stdkit), pone los estilos de la tabla, también para el móvil.
+
+### Tablas largas sin páginas
+
+Con miles de filas, empieza con `table_state_scroll` en lugar de `table_state`. No cambia nada más:
+
+```rust
+    let tabla = table_state_scroll("nombre", false)
+```
+
+La tabla se desplaza dentro de su recuadro, con la cabecera siempre a la vista, y RT+ solo dibuja las filas visibles y unas pocas más. Con 10 000 filas, marcar una pasó de unos 200 ms a unos 12, y ordenar, de 2,2 segundos a unos 26 ms.
+
+- **Buscar, ordenar y marcar todas** trabajan con todas las filas, también las que no están dibujadas. Al buscar u ordenar, la tabla vuelve arriba.
+- **La búsqueda del navegador (Ctrl+F), copiar la página e imprimir** solo ven las filas dibujadas. Ofrece tu propio buscador, y [`csv_save`](#stdcsv) para llevarse los datos.
+- **Lectores de pantalla:** la tabla anuncia el total de filas y el número de cada una. Se puede recorrer con el teclado.
+- **Un campo dentro de una fila** desaparece si la fila sale de la vista. Guarda lo escrito en tu modelo, con `ui_input`.
+- **En `rtplus test`** no hay altura que medir: se dibujan las 60 primeras filas.
+- **El alto** es el 70 % de la ventana. Cámbialo en tu CSS: `:root { --rt-table-height: 30rem; }`.
+- **El ancho de las columnas** depende de las filas dibujadas y puede moverse un poco al desplazarte. Para evitarlo, da un ancho a cada columna con su `cls`.
+
+Necesita `kit_start()`. Con CSS propio, añade al menos esto:
+
+```css
+.rt-table-window { max-height: 70vh; overflow: auto; overflow-anchor: none; }
+.rt-table-gap td { height: var(--rt-table-gap); padding: 0; border: 0; }
+```
+
+`table_local` filtra y ordena todas las filas en cada dibujo, también al desplazarte. Con más de unas 20 000, ordena y filtra en tu servidor y pide los datos por páginas.
+
+Si pides los datos al servidor con cada `TableMsg`, no lo hagas con `TableMsg::Scroll`: solo indica qué filas dibujar.
 
 ## Diálogos y foco
 

@@ -5459,3 +5459,127 @@ fn e2e_dev_server_sends_security_headers() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// `memory.copy` mueve bien tramos que se pisan, textos vacíos y listas de 4 y 8 bytes.
+#[test]
+fn e2e_bulk_memory_copies_texts_and_lists() {
+    let src = r#"module m
+fn rep(n: int) -> str { let mut t = "" let mut i = 0 while i < n { t = t + char_to_str(97 + i % 26) i = i + 1 } t }
+export fn textos() -> str {
+    let a = rep(300)
+    let b = str_slice(a, 1, 299) + "" + a + str_concat(["", "ñ", a, "fin"])
+    "${str_len(b)} ${str_slice(b, 296, 302)} ${str_slice(b, 595, 602)} ${str_slice(a, 5, 5) == ""} ${a == rep(300)}"
+}
+export fn listas() -> str {
+    let xs: [int] = []
+    let ys: [float] = []
+    let mut i = 0
+    while i < 100 { push(xs, i) push(ys, (i as float) / 2.0) i = i + 1 }
+    remove_at(xs, 0)
+    remove_at(xs, 50)
+    remove_at(xs, len(xs) - 1)
+    remove_at(ys, 10)
+    remove_at(ys, 98)
+    let mut suma = 0
+    for x in xs { suma = suma + x }
+    "${len(xs)} ${xs[0]} ${xs[49]} ${xs[50]} ${suma} ${len(ys)} ${ys[9]} ${ys[10]} ${ys[97]}"
+}
+"#;
+    // 4950 menos 0, 51 y 99.
+    let checks = r#"
+const a = "abcdefghijklmnopqrstuvwxyz".repeat(12).slice(0, 300);
+const b = Buffer.from(a.slice(1, 299) + a + "ñ" + a + "fin");
+assert.equal(str(e.textos()), `${b.length} ${b.subarray(296, 302)} ${b.subarray(595, 602)} true true`);
+assert.equal(str(e.listas()), "97 1 50 52 4800 98 4.5 5.5 49");
+"#;
+    check_in_both_targets("bloque", src, "const env = {};", checks);
+    let out = rtplus::compile_source("m.rt", src).unwrap();
+    assert!(out.wat_text.contains("memory.copy") && !out.wat_text.contains("sin traducir"));
+}
+
+/// Una tabla con `table_state_scroll` solo dibuja las filas a la vista, y lo dice a los lectores
+/// de pantalla. La página simulada mide 20 px por fila y 200 px de tabla.
+#[test]
+fn e2e_table_scroll_draws_only_visible_rows() {
+    let src = r##"
+module app
+import "std/app"
+import "std/table"
+
+struct M { t: TableState, n: int }
+enum G { T(TableMsg), N(int) }
+fn update(m: M, g: G) -> M { match g { G::T(x) => M { ..m, t: table_update(m.t, x) }, G::N(n) => M { ..m, n: n } } }
+fn view(m: M, send: fn(G)) -> VNode {
+    let rows: [int] = []
+    let mut i = 0
+    while i < m.n { push(rows, i) i = i + 1 }
+    let t = Table<int> {
+        id: "t", caption: "Números",
+        columns: [table_col("n", "N", |x: int| ui_leaf("b", "", int_to_str(x)), |a: int, b: int| a < b)],
+        row_key: |x: int| int_to_str(x), row_name: |x: int| int_to_str(x), selectable: true, labels: table_labels_es(),
+    }
+    table_view<int>(t, m.t, table_local<int>(t, m.t, rows, |x: int, q: str| str_contains(int_to_str(x), q)), |x: TableMsg| send(G::T(x)))
+}
+mut envia: Option<fn(G)> = None
+fn manda(g: G) { match envia { Some(s) => s(g), None => {} } }
+export fn init() { envia = Some(app_run("#app", M { t: table_state_scroll("n", false), n: 10000 }, update, view)) }
+export fn cuantas(n: int) { manda(G::N(n)) }
+export fn busca(q: str) { manda(G::T(TableMsg::Query(q))) }
+export fn paginas() { manda(G::T(TableMsg::Page(1))) }
+"##;
+    let env = r#"console: { error(t) { avisos.push(t); }, log() {} },"#;
+    let checks = r#"
+const todos = (e) => e.kids.flatMap((k) => [k, ...todos(k)]);
+const de = (f) => todos(root).filter(f);
+Object.defineProperty(El.prototype, "isConnected", { get() { return true; } });
+El.prototype.contains = function (e) { for (; e; e = e.parent) if (e === this) return true; return false; };
+El.prototype.hasAttribute = function (k) { return k in this.attrs; };
+El.prototype.focus = function () { document.activeElement = this; };
+El.prototype.querySelectorAll = () => de((e) => e.tag === "tr" && e.attrs["aria-rowindex"]);
+El.prototype.getBoundingClientRect = function () { const top = 20 * Number(this.attrs["aria-rowindex"]); return { top, bottom: top + 20 }; };
+app.init();
+const caja = de((e) => e.attrs.class?.includes("rt-table-window"))[0];
+Object.assign(caja, { scrollTop: 0, clientHeight: 200 });
+const filas = () => de((e) => e.tag === "tr" && e.attrs["aria-rowindex"]).map((e) => Number(e.attrs["aria-rowindex"]) - 2);
+const huecos = () => de((e) => e.attrs.class === "rt-table-gap").map((e) => Number(e.vars["--rt-table-gap"].replace("px", "")));
+const mide = async () => { const f = filas(); assert.ok(f.every((x, i) => x === f[0] + i), "seguidas"); return [f[0], f.length, huecos()]; };
+await turn();
+assert.deepEqual(await mide(), [0, 31, [9969 * 20]]);
+assert.equal(de((e) => e.tag === "table")[0].attrs["aria-rowcount"], "10001");
+assert.deepEqual([caja.attrs.tabindex, caja.attrs.role, caja.attrs["aria-label"]], ["0", "region", "Números"]);
+// Un desplazamiento corto no vuelve a dibujar; uno largo, sí.
+caja.scrollTop = 100; caja.fire("scroll", { type: "scroll" });
+assert.equal(filas()[0], 0);
+caja.scrollTop = 100000; caja.fire("scroll", { type: "scroll" }); await turn();
+assert.deepEqual(await mide(), [4980, 51, [4980 * 20, 4969 * 20]]);
+// La fila con el foco se va: el foco pasa a la tabla.
+document.activeElement = de((e) => e.tag === "input")[3];
+caja.scrollTop = 0; caja.fire("scroll", { type: "scroll" });
+assert.equal(document.activeElement, caja);
+// Marcar todas marca también las que no están dibujadas.
+const todas = de((e) => e.tag === "input")[0];
+todas.checked = true; todas.type = "checkbox"; todas.fire("change", { type: "change" }); await turn();
+assert.equal(de((e) => e.attrs.class === "rt-selected").length, filas().length);
+// Buscar vuelve arriba. Si llegan menos filas, no queda ninguna zona vacía.
+caja.scrollTop = 150000; caja.fire("scroll", { type: "scroll" }); await turn();
+app.busca(mod.writeStr("99")); await turn();
+assert.equal(caja.scrollTop, 0);
+assert.equal(filas()[0], 0);
+assert.equal(de((e) => e.attrs.role === "status")[0].textContent, "1 a 280 de 280");
+app.busca(mod.writeStr("")); await turn();
+caja.scrollTop = 150000; caja.fire("scroll", { type: "scroll" }); await turn();
+app.cuantas(100); caja.scrollTop = 1800; await turn();
+assert.ok(filas()[0] <= 90 && filas().at(-1) === 99, `${filas()}`);
+app.cuantas(0); await turn();
+assert.equal(de((e) => e.attrs.class === "rt-table-empty").length, 1);
+assert.deepEqual(avisos, []);
+"#;
+    // El DOM mínimo guarda las variables CSS aparte.
+    let vars = "Object.defineProperty(El.prototype, \"style\", { get() { const v = this.vars ??= {}; return { setProperty: (k, x) => { v[k] = x; }, removeProperty: (k) => { delete v[k]; } }; } });";
+    check_with_dom("tabla_visible", src, Target::Wasm, env, &format!("{vars}\n{checks}"));
+
+    // Quien no usa tablas no recibe el código de las filas visibles.
+    let js = |src: &str| rtplus::compile_source("m.rt", src).unwrap().js_bridge;
+    let other = "module m\nimport \"std/app\"\nfn v(_m: int, s: fn(int)) -> VNode { ui_on_focus(ui_btn(\"\", \"\", || s(1)), || {}) }\nexport fn init() { let _s = app_run(\"#app\", 0, |a: int, _g: int| a, v) }";
+    assert!(js(src).contains("rowsDrawn") && !js(other).contains("rows") && !js(other).contains('@'));
+}

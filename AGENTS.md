@@ -54,7 +54,7 @@ archivo.rt (y sus imports)
 | `src/codegen/runtime_wasm.rs` | `RuntimeNeeds::analyze` y cuerpos WASM de `__rt_alloc`, `__rt_memcpy`, `__rt_str_*`, `__rt_int_to_str`, `__rt_char_to_str`, `__rt_list_push_{4,8}`, `__rt_cmd_flush`, `__rt_invoke_*`, `__rt_alloc_str` |
 | `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
 | `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con un ensamblador mínimo |
-| `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
+| `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + `memory.copy`/`memory.fill` + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
 | `src/codegen/wasm_gc.rs` | Backend experimental `--target wasm-gc` (congelado, ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
 | `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
@@ -78,7 +78,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (83 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (85 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -173,6 +173,7 @@ archivo.rt (y sus imports)
 33. **Fallos en `std/app`**: el modelo se guarda después del dibujo; no lo adelantes. `app_try` relanza el error, para que `std/report` y las pruebas lo vean. En `js_bridge.rs`, el código que entregue al programa el valor de un campo debe pasar por `edit`, que lo devuelve a su valor anterior si el programa falla.
 34. **Falta de memoria**: toda reserva pasa por `emit_grow` o `gc_linear.rs`, que avisan con `OOM_MSG` (`-2`). El recolector no puede reservar: usa el cuarto del tope que deja libre `top_limit`. `__rt_trap` pide una limpieza en ese caso; si no, el siguiente clic volvería a fallar.
 35. **Funciones con permiso**: `sema.rs` anota cada uso en `TypedModule.restricted` y quien compila llama a `security::check_permissions`. Un comando nuevo debe llamarla, con `ProjectConfig::compile_options`. Una función nueva que inserte HTML o ejecute texto va en `restrict_import`.
+36. **Filas visibles de `std/table`**: `ROWS_BRIDGE` mide tras cada dibujo y al desplazar, y `table_scrolled` decide si pide otras. Entra en el puente si el programa contiene el texto `rt-table-window`. `TABLE_NEAR` debe ser bastante menor que `TABLE_SPARE`, o la tabla se redibujaría en cada píxel. Todo lo que `table_view` haga por cada fila de la página, dibujada o no, se repite en cada dibujo: nada de recorrer listas dentro (usa `table_has`).
 
 ---
 
@@ -182,7 +183,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 14 unitarias + 83 E2E en Node.js / V8
+# Suite completa: 14 unitarias + 85 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños
