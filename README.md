@@ -22,10 +22,11 @@ RT+ toma ideas de tres lenguajes:
 - **Funciones de primera clase y clausuras**: lambdas con captura (`|x: int| x + factor`) compiladas a tablas `funcref` + `call_indirect`.
 - **Módulos multi-archivo y biblioteca estándar standalone (`std`)**:
   - `import "std/list"`: Combinadores funcionales genéricos (`list_map`, `list_filter`, `list_fold`, `list_any`, `list_find`, `list_reverse`, `list_sort`).
-  - `import "std/text"`: Mayúsculas y minúsculas Unicode, `str_split`, `str_join`, `str_replace` y `str_ends_with`.
+  - `import "std/text"`: Mayúsculas y minúsculas Unicode, `str_split`, `str_join`, `str_replace` y `str_ends_with`. Separar y reemplazar recorren el texto una sola vez, también si es largo.
   - `import "std/test"`: Página, red y reloj simulados para los bloques `test` (`test_click`, `test_type`, `test_text`, `test_http`, `test_wait`...).
-  - `import "std/api"`, `"std/auth"`, `"std/form"`, `"std/table"` y `"std/format"`: Cliente de API, sesión, formularios, tablas y formatos para [aplicaciones de gestión](docs/manual/07-aplicaciones-de-gestion.md).
-  - `import "std/kit"`, `"std/i18n"`, `"std/decimal"`, `"std/csv"`, `"std/file"`, `"std/report"` y `"std/task"`: Componentes con temas, idiomas, decimales exactos, CSV, archivos, avisos de fallos y cálculos en segundo plano. `json struct` crea la conversión a JSON
+  - `import "std/api"`, `"std/auth"`, `"std/form"`, `"std/table"` y `"std/format"`: Cliente de API, sesión, formularios, tablas y formatos para [aplicaciones de gestión](docs/manual/07-aplicaciones-de-gestion.md). Con `table_state_scroll`, una tabla de miles de filas [solo dibuja las visibles](docs/manual/07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas).
+  - `import "std/kit"`, `"std/i18n"`, `"std/decimal"`, `"std/csv"`, `"std/file"` y `"std/report"`: Componentes con temas, idiomas, decimales exactos, CSV, archivos y avisos de fallos. `json struct` crea la conversión a JSON.
+  - `import "std/task"`: Cálculos largos en [segundo plano](docs/manual/07-aplicaciones-de-gestion.md#stdtask), en un Web Worker, sin congelar la página (`task_run`, `task_run_progress`, `task_run_file`, `task_cancel`).
   - `import "std/app"`: arquitectura **modelo, update, vista** sobre `std/ui` (`app_run`, `app_run_fx`), sin variables globales en la app.
   - `import "std/ui"`: **UI declarativa con diffing y reconciliación *keyed* real en WASM** (`VNode`, `MountedNode`, `ui_input`, `ui_checkbox`, `ui_form`, `ui_link`, `ui_on_*`, `ui_stop`, `ui_keyed`, `ui_attr`, `ui_render`, `ui_patch`, `dom_insert_before`) sobre el Command Buffer.
   - `import "std/json"`: **Parser y serializador JSON 100% en WASM** (`json_parse`, `json_stringify`, `json_get`, `Json::Big`, `Json::Float`, `json_as_i64`, `json_as_float`).
@@ -36,9 +37,12 @@ RT+ toma ideas de tres lenguajes:
   - `import "std/canvas"`: Gráficos 2D nativos (`canvas_fill_rect`, `canvas_fill_circle`, `canvas_fill_text`).
   - `import "std/router"`: Enrutado SPA por hash y History API (`router_push`, `router_get_path`, `router_on_popstate`, `router_query_param`).
   - `import "std/dom"` y `import "std/http"`: DOM handles, Command Buffer, `http_get`, `http_request`, `http_send`, `http_post_json`, `http_post_auth`, `localStorage` y timers.
-- **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `str_concat`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`). Un recolector propio libera la memoria entre eventos o, en un módulo sin eventos, al acabar cada llamada desde JavaScript.
+- **Memoria dinámica *pay-as-you-go***: arenas (`arena_mark`/`arena_reset`, doble arena `arena_use_temp`/`arena_reset_temp` con `memory.grow`), cadenas dinámicas (`+`, `==` UTF-8, `int_to_str`, `float_to_str`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `str_concat`) y listas `[T]` (`push`, `pop`, `remove_at`, `clear_list`). Un recolector propio libera la memoria entre eventos o, en un módulo sin eventos, al acabar cada llamada desde JavaScript. El programa tiene un tope de 512 MB, que se cambia con `max_memory` en `rt.toml`.
 - **DOM de alto rendimiento**: handles numéricos (`dom_query`, `dom_create`, `dom_on_click_fn`) y **Command Buffer** en memoria lineal (`cmd_begin` ... `cmd_flush`) para actualizar el DOM en un solo cruce WASM ↔ JS.
-- **Depuración y optimización**: plegado extendido de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`), *inlining* de funciones pequeñas, **Dead Code Elimination (DCE)**, sección Custom `"name"`, `assert`/`panic` con línea y columna, **Source Map v3** (`--source-map`), definiciones TypeScript (`--dts`), tree-shaking automático del puente `.mjs` y modo `--release`.
+- **Depuración y optimización**: plegado extendido de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`), *inlining* de funciones pequeñas, **Dead Code Elimination (DCE)**, sección Custom `"name"`, **Source Map v3** (`--source-map`), definiciones TypeScript (`--dts`), tree-shaking automático del puente `.mjs` y modo `--release`.
+- **Errores claros**: el compilador da un solo error por cada fallo. Al ejecutar, un índice fuera de la lista, una división entre cero, un entero que no cabe, un `assert`, la falta de memoria o una recursión sin fin detienen el programa con [archivo, línea y causa](docs/manual/06-problemas-y-limites.md#problemas-al-ejecutar). La versión publicada muestra solo un código, que se lee con `rtplus error`.
+- **Seguridad por defecto**: insertar HTML sin filtrar o tocar la memoria directamente [necesita permiso en `rt.toml`](docs/manual/05-comandos.md#seguridad), y `rtplus dev` envía una política de seguridad (CSP) que puedes copiar en tu servidor.
+- **CSS separado**: RT+ declara la estructura y el estado; el aspecto va en tu CSS. Las clases y variables del kit empiezan por `rt-` y `--rt-`, y `ui_var` entrega valores calculados. Mira [CSS y RT+](docs/manual/11-css-y-rtplus.md).
 - **Backend experimental `--target wasm-gc`** (congelado; usa `wasm`): `struct` (`0x5F`), `array` (`0x5E`), grupos `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para structs recursivos, enums/`Option`/`Result`, listas dinámicas y clausuras recolectadas por el GC nativo de V8. Los textos no se liberan.
 - **Herramientas integradas**: `rt.toml`, `rtplus new <nombre> [--template app|lib]`, `rtplus test [ruta]` (bloques `test "..." { ... }` en V8), `rtplus prerender` (SSR estático a HTML), `fmt`, `stats`, servidor de desarrollo `dev` con recarga en vivo (SSE), servidor `lsp` completo (`hover`, `definition`, `completion`, `formatting`) y gramáticas para **VS Code** y **Emacs** (`editors/`).
 
@@ -48,9 +52,16 @@ RT+ toma ideas de tres lenguajes:
 
 | Ejemplo | Modo | `.wasm` | `.mjs` (puente) |
 |---|---|---:|---:|
-| `examples/counter/counter.rt` | Debug | 601 B | 2,145 B |
-| `examples/counter/counter.rt` | `--release` | **481 B** | **1,482 B** |
-| `examples/tasks/tasks.rt` (multi-archivo + Command Buffer + ADTs + listas + clausura) | Debug + `"name"` | **3,049 B** | tree-shaken |
+| `examples/counter/counter.rt` | `--debug` | 668 B | 7,758 B |
+| `examples/counter/counter.rt` | Para publicar | **536 B** | **6,121 B** |
+| `examples/tasks/tasks.rt` (varios archivos) | `--debug` | 3,056 B | 15,003 B |
+| `examples/tasks/tasks.rt` | Para publicar | **2,283 B** | **13,326 B** |
+| `examples/gastos/gastos.rt` (`std/kit`, formulario y tabla) | `--debug` | 79,092 B | 26,566 B |
+| `examples/gastos/gastos.rt` | Para publicar | **63,847 B** | **24,090 B** |
+| `examples/envios/envios.rt` (herramienta de gestión completa) | `--debug` | 217,111 B | 36,750 B |
+| `examples/envios/envios.rt` | Para publicar | **172,661 B** | **32,338 B** |
+
+Tamaños sin comprimir, del 2026-12-23, con `rtplus build --js`. Repítelos con `rtplus stats <archivo.rt>`.
 
 ---
 
@@ -216,8 +227,10 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 
 ## Estructura del Proyecto
 
+- `docs/manual/` — [Manual de usuario](docs/manual/README.md): instalación, tutoriales, biblioteca estándar, comandos y límites
 - `docs/spec.md` — Especificación formal del lenguaje y ABI
 - `AGENTS.md` — Guía técnica y contratos internos para mantenedores y agentes
+- `CONTRIBUTING.md` — [Guía para colaborar](CONTRIBUTING.md)
 - `src/` — Compilador completo en Rust sin dependencias externas
 - `editors/vscode/` — Extensión para VS Code: colores y conexión con `rtplus lsp`. Instalación en su [README](editors/vscode/README.md)
 - `editors/emacs/rt-mode.el` — Modo mayor Emacs `rt-mode` con soporte `eglot`
@@ -229,4 +242,5 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 87 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 96 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/fixtures/` — Pruebas de la biblioteca estándar escritas en RT+
