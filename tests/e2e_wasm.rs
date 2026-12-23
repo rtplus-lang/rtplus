@@ -36,6 +36,24 @@ fn run_node(script: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+/// JavaScript que envuelve `exports` como `e` y, en la versión para publicar, cambia cada código
+/// de error por lo que dice de él `rtplus error`. `say` hace lo mismo con un texto.
+fn decoded_exports(dir: &Path, out: &rtplus::CompileOutput) -> String {
+    if let Some(codes) = &out.error_codes {
+        fs::write(dir.join(codes.file_name("app")), &codes.text).unwrap();
+    }
+    format!(
+        r#"
+import {{ execFileSync }} from "node:child_process";
+const say = (m) => m.replace(/: (?:[^:,]+, )?código (\S+)$/, (_, c) => " en " + execFileSync({bin:?}, ["error", c, "--dir", {dir:?}], {{ encoding: "utf8" }}).trim());
+const decoded = (exports) => Object.fromEntries(Object.entries(exports).map(([k, f]) => [k, typeof f !== "function" ? f : (...a) => {{
+  try {{ return f(...a); }} catch (err) {{ const m = say(err.message); err.stack = err.stack.replace(err.message, m); err.message = m; throw err; }}
+}}]));
+"#,
+        bin = env!("CARGO_BIN_EXE_rtplus"),
+    )
+}
+
 #[test]
 fn e2e_math_example_validates_and_runs_in_v8() {
     let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/math/math.rt"))
@@ -2312,7 +2330,7 @@ fn e2e_build_publishes_no_debug_data() {
     // El mapa que dejó la compilación anterior también se va.
     assert_eq!(build(&["--js", "--source-map"]), (true, String::new()));
     let public = all("dist");
-    for secret in ["total_secreto", "sourceMappingURL", "sourcesContent", &here] {
+    for secret in ["total_secreto", "app.rt", "sourceMappingURL", "sourcesContent", &here] {
         assert!(!public.contains(secret), "{secret}");
     }
     let map = fs::read_to_string(dir.join("dist-privado/app.wasm.map")).unwrap();
@@ -2321,6 +2339,18 @@ fn e2e_build_publishes_no_debug_data() {
     fs::write(dir.join("rt.toml"), format!("{toml}release = false\n")).unwrap();
     let (ok, warning) = build(&["--js"]);
     assert!(ok && warning.contains("release = false"), "{warning}");
+
+    // Un código se explica desde la carpeta del proyecto, y solo con el archivo de su versión.
+    let errors: Vec<String> = fs::read_dir(dir.join("dist-privado")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    let build_id = errors.iter().find_map(|n| n.strip_suffix(".errores.txt")).unwrap().rsplit('.').next().unwrap();
+    let explain = |code: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["error", code]).current_dir(&dir).output().unwrap();
+        String::from_utf8_lossy(&if out.status.success() { out.stdout } else { out.stderr }).into_owned()
+    };
+    assert!(explain(&format!("1-{}", build_id.to_lowercase())).starts_with("src/app.rt:4:") || explain(&format!("1-{build_id}")).starts_with("app.rt:4:"));
+    assert!(explain(&format!("FFF-{build_id}")).contains("no tiene el error FFF"));
+    assert!(explain("1-000000").contains("no están los errores de la compilación 000000"));
+    assert!(explain("hola").contains("no es un código de error"));
     assert!(!all("dist").contains("total_secreto"));
     assert!(!build(&["--debug", "--release"]).0);
 
@@ -3095,7 +3125,7 @@ assert.equal(e.set_grow(), 9, "set_at tras reubicar la lista");
 assert.equal(e.lambdas(), 19, "tabla reindexada");
 assert.equal(e.void_tail(), 1, "valor descartado al integrar");
 assert.equal(e.diverge(), 1297, "ramas que terminan en return");
-if (!{release} || {tag:?} === "wasm") for (const i of [2, -1]) assert.throws(() => e.set_out(i), /se detuvo en fixes.rt:/, "set_at " + i);
+if (!{release} || {tag:?} === "wasm") for (const i of [2, -1]) assert.throws(() => e.set_out(i), /se detuvo(: código| en fixes.rt:)/, "set_at " + i);
 console.log("FIXES_OK");
 "#,
                 mjs = dir.join("f.mjs").to_string_lossy(),
@@ -4454,7 +4484,7 @@ app.escucha();
 for (let i = 0; i < 100; i++) {{ boton.fire(); assert.equal(boton.textContent, "4 e0e1e2e3"); if (i % 5 === 0) await null; }}
 assert.ok(recibido.every((p, i) => m.readStr(p) === (i < 50 ? "hola 5" : "clic")));
 // Una llamada que falla no impide limpiar después.
-for (let i = 0; i < 20; i++) assert.throws(() => app.falla(9), /índice 9/);
+for (let i = 0; i < 20; i++) assert.throws(() => app.falla(9), /índice 9|código \S+:9\/3$/);
 for (let i = 0; i < 100; i++) app.junta(3000);
 assert.throws(() => app.junta(30000), /sin memoria/);
 assert.equal(app.junta(3000), 3000);
@@ -5004,7 +5034,7 @@ export fn narrow(a: i64) -> int { a as int }
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const {{ loadRtModule }} = await import({mjs:?});
-const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports;
+{helper}const e = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports);
 assert.equal(e.at(2), 30);
 assert.equal(e.put(2), 24);
 for (const i of [3, -1, 1e6]) {{
@@ -5027,6 +5057,7 @@ assert.equal(e.neg64(max), -max);
 assert.equal(e.narrow(-(2n ** 31n)), lo);
 console.log("STOP_OK");
 "#,
+            helper = decoded_exports(&dir, &out),
             mjs = dir.join("s.mjs").to_string_lossy(),
             wasm = dir.join("s.wasm").to_string_lossy(),
         );
@@ -5424,7 +5455,7 @@ export fn guarda() -> int { let xs: [str] = [] let mut i = 0 while i < 60 { push
     let checks = r#"
 app.init();
 const boton = (i) => root.kids[0].kids[i];
-const sinMemoria = (f) => assert.throws(f, (e) => e.rtMemory === true && e.message.includes("tope de 16 MB (max_memory en rt.toml)"));
+const sinMemoria = (f) => assert.throws(f, (e) => e.rtMemory === true && /sin memoria($|, código \S+:M16$|, .* tope de 16 MB \(max_memory en rt.toml\))/.test(e.message));
 for (let vuelta = 0; vuelta < 6; vuelta++) {
   for (const i of [1, 2]) {
     sinMemoria(() => boton(i).fire("click"));
@@ -5764,7 +5795,8 @@ assert.deepEqual(avisos, []);
     assert!(js(src).contains("rowsDrawn") && !js(other).contains("rows") && !js(other).contains('@'));
 }
 
-/// Los errores de ejecución dicen archivo, línea, columna y causa, también con `--release`.
+/// Los errores de ejecución dicen archivo, línea, columna y causa. En la versión para publicar
+/// lo dice `rtplus error` a partir del código.
 #[test]
 fn e2e_runtime_errors_say_file_place_and_reason() {
     let dir = temp_dir("errores");
@@ -5798,6 +5830,11 @@ export fn hola() { dom_set_text("a", "b") }
         let out = rtplus::compile_file_with_options(&dir.join("app/app.rt"), &opts).unwrap();
         // La ruta del equipo donde se compila no llega a la página.
         assert!(!out.js_bridge.contains(&*dir.to_string_lossy()), "{}", out.js_bridge);
+        // Lo que se publica no dice de qué archivo es cada fallo, ni el texto de los avisos.
+        let public = out.js_bridge.clone() + &String::from_utf8_lossy(&out.wasm_bytes);
+        for secret in ["util.rt", "app.rt", "std/decimal", "el decimal es demasiado grande"] {
+            assert_eq!(public.contains(secret), !release, "{secret}");
+        }
         fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
         fs::write(dir.join("a.mjs"), &out.js_bridge).unwrap();
         let script = format!(
@@ -5805,8 +5842,8 @@ export fn hola() { dom_set_text("a", "b") }
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const {{ loadRtModule }} = await import({mjs:?});
-const seen = [];
-const e = (await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error: (m) => seen.push(m), log() {{}} }} }})).exports;
+{helper}const seen = [];
+const e = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error: (m) => seen.push(say(m)), log() {{}} }} }})).exports);
 const lo = -(2 ** 31), min = -(2n ** 63n), INT = "no cabe en 'int' (de -2147483648 a 2147483647)", NAN = "o no es un número (NaN)";
 const bad = [
   [() => e.otro(2), "../util.rt:4:5: el índice 2 está fuera de la lista, que tiene 2 elementos"],
@@ -5833,14 +5870,13 @@ assert.deepEqual([e.div64(min, 1n), e.resto64(min, -1n)], [min, 0n]);
 assert.deepEqual([e.entero(2147483647.9), e.entero(-2147483648.9), e.entero(-0.5)], [2147483647, lo, 0]);
 assert.deepEqual([e.largo(-(2 ** 63)), e.largo(2 ** 62)], [min, 2n ** 62n]);
 assert.throws(() => e.hondo(), (err) => err instanceof RangeError && err.stack.includes(err.message)
-  && err.message.startsWith("rt+ se detuvo en app.rt:15: demasiadas llamadas anidadas{baja}."));
+  && err.message.startsWith("rt+ se detuvo en app.rt:15: demasiadas llamadas anidadas; la última, a 'baja'."));
 assert.equal(seen.length, 1);
 console.log("OK");
 "#,
+            helper = decoded_exports(&dir, &out),
             mjs = dir.join("a.mjs").to_string_lossy(),
             wasm = dir.join("a.wasm").to_string_lossy(),
-            // La versión para publicar no dice cómo se llaman las funciones.
-            baja = if release { "" } else { "; la última, a 'baja'" },
         );
         assert_eq!(run_node(&script), "OK", "release={}", release);
     }
@@ -5869,7 +5905,7 @@ console.log("OK");
 }
 
 /// La recursión sin fin y la memoria agotada dicen archivo y línea del programa, también con
-/// `--release` y aunque ocurran dentro de `std`. El nombre de la función, solo sin `--release`.
+/// `--release` y aunque ocurran dentro de `std`. En la versión para publicar lo dice `rtplus error`.
 #[test]
 fn e2e_deep_recursion_and_memory_say_where() {
     let dir = temp_dir("lugares");
@@ -5913,6 +5949,11 @@ export fn hola() { dom_set_text("a", "b") }
     for release in [false, true] {
         let opts = CompileOptions { release, max_memory: 16, ..CompileOptions::default() };
         let out = rtplus::compile_file_with_options(&dir.join("app.rt"), &opts).unwrap();
+        // Lo que se publica no dice los archivos ni las funciones que no se exportan.
+        let public = out.js_bridge.clone() + &String::from_utf8_lossy(&out.wasm_bytes);
+        for secret in ["app.rt", "otro.rt", "std/list", "sube", "baja", "arbol", "list_filter"] {
+            assert!(!release || !public.contains(secret), "{secret}");
+        }
         fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
         fs::write(dir.join("a.mjs"), &out.js_bridge).unwrap();
         let script = format!(
@@ -5920,12 +5961,12 @@ export fn hola() { dom_set_text("a", "b") }
 import fs from "node:fs";
 import assert from "node:assert/strict";
 const {{ loadRtModule, explain }} = await import({mjs:?});
-const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, warn() {{}}, log() {{}} }} }});
+{helper}const e = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, warn() {{}}, log() {{}} }} }})).exports);
 const deja = Error.stackTraceLimit;
-assert.throws(e.cruzada, (x) => /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas{sube}\./.test(x.message) && x.rtCol === 0);
-assert.throws(e.en_std, /^RangeError: rt\+ se detuvo en app\.rt:6: demasiadas llamadas anidadas{alguna}/);
+assert.throws(e.cruzada, (x) => /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./.test(x.message) && x.rtCol === ({release} ? undefined : 0));
+assert.throws(e.en_std, /^RangeError: rt\+ se detuvo en app\.rt:6: demasiadas llamadas anidadas; la última, a /);
 for (const [f, line] of [["propia", 15], ["de_std", 23]]) {{
-  const {{ exports }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }});
+  const exports = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ console: {{ error() {{}}, log() {{}} }} }})).exports);
   assert.throws(exports[f], {{ message: `rt+ se detuvo en app.rt:${{line}}: sin memoria, el programa llegó a su tope de 16 MB (max_memory en rt.toml). Ahí se agotó, pero lo que la ocupa puede estar en otra parte` }});
 }}
 assert.equal(Error.stackTraceLimit, deja);
@@ -5935,21 +5976,20 @@ let real;
 try {{ (await WebAssembly.instantiate(fs.readFileSync({wasm:?}), {{ rt: new Proxy({{}}, {{ get: () => () => {{}} }}) }})).instance.exports.cruzada(); }} catch (x) {{ real = x.stack; }}
 const marcos = [...real.matchAll(/wasm-function\[(\d+)\]:(0x[\da-f]+)/g)];
 assert.ok(marcos.length > 2);
-const con = (message, stack) => explain(Object.assign(new Error(message), {{ stack }})).message;
+const con = (message, stack) => say(explain(Object.assign(new Error(message), {{ stack }})).message);
 const firefox = con("too much recursion", marcos.map((m) => `sube@http://localhost/a.wasm:${{m[0]}}`).join("\n"));
-assert.match(firefox, /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas{sube}\./);
+assert.match(firefox, /^rt\+ se detuvo en otro\.rt:[26]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./);
 const safari = con("Maximum call stack size exceeded.", marcos.map((m) => `<?>.wasm-function[${{m[1]}}]@[wasm code]`).join("\n"));
-assert.match(safari, /^rt\+ se detuvo en otro\.rt:[23]: demasiadas llamadas anidadas{sube}\./);
+assert.match(safari, /^rt\+ se detuvo en otro\.rt:[23]: demasiadas llamadas anidadas; la última, a '(sube|baja)'\./);
 // Con los nombres dentro del `.wasm`, Safari da el nombre en vez del número.
 if (!{release}) assert.match(con("Maximum call stack size exceeded.", "<?>.wasm-function[m1__baja]@[wasm code]\n".repeat(3)), /en otro\.rt:3: .* a 'baja'\./);
 for (const rara of ["", "nada", undefined, "wasm-function[999]:0x1", "wasm-function[zz]"])
-  assert.equal(con("too much recursion", rara), "rt+ se detuvo: demasiadas llamadas anidadas. Revisa que ninguna función se llame a sí misma sin parar");
+  assert.equal(con("too much recursion", rara), "rt+ se detuvo: demasiadas llamadas anidadas" + ({release} ? "" : ". Revisa que ninguna función se llame a sí misma sin parar"));
 console.log("OK");
 "#,
             mjs = dir.join("a.mjs").to_string_lossy(),
             wasm = dir.join("a.wasm").to_string_lossy(),
-            sube = if release { "" } else { "; la última, a '(sube|baja)'" },
-            alguna = if release { "\\." } else { "; la última, a " },
+            helper = decoded_exports(&dir, &out),
         );
         assert_eq!(run_node(&script), "OK", "release={}", release);
     }
@@ -6061,10 +6101,12 @@ const ops = {ops:?};
 const carga = async (extra) => {{
   const avisos = [], ids = new Set(["si"]), si = {{ classList: {{ add() {{}}, remove() {{}} }}, addEventListener() {{}} }};
   const document = {{ getElementById: (id) => ids.has(id) ? si : null }};
-  const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, console: {{ warn: (m) => avisos.push(m) }}, ...extra }});
+  const {{ exports: e }} = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, console: {{ warn: (m) => avisos.push(say(m)) }}, ...extra }});
   return {{ e, avisos, ids, si, espera: () => new Promise((r) => setTimeout(r, 5)) }};
 }};
-const aviso = (id, line) => `rt+: la página no tiene ningún elemento con id '${{id}}'; lo que se escribe en él se pierde (m.rt:${{line}})`;
+{helper}const aviso = (id, line) => {release}
+  ? `rt+ en m.rt:${{line}}: la página no tiene el elemento que se quiere cambiar; lo que se escribe en él se pierde`
+  : `rt+: la página no tiene ningún elemento con id '${{id}}'; lo que se escribe en él se pierde (m.rt:${{line}})`;
 const p = await carga();
 p.e.init(); p.e.init(); p.e.sola();
 assert.equal(p.si.textContent, "1.5");
@@ -6091,6 +6133,7 @@ console.log("OK");
             mjs = dir.join("m.mjs").to_string_lossy(),
             wasm = dir.join("m.wasm").to_string_lossy(),
             ops = ops.map(|o| o.0),
+            helper = decoded_exports(&dir, &out),
         );
         assert_eq!(run_node(&script), "OK", "release={}", release);
     }
@@ -6201,7 +6244,7 @@ assert.match(await haz("desborda"), /^el resultado no cabe en 'int'.* @15:\d+$/)
 assert.match(await haz("aborta"), /^sin\ndatos @16:\d+$/);
 assert.equal(await haz("llena"), "memoria");
 assert.match(await haz("pantalla"), /^'dom_set_text' no funciona dentro de una tarea.* @0:0$/);
-assert.match(await haz("pila"), RELEASE ? /^demasiadas llamadas anidadas\. .* @21:0$/ : /^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/);
+assert.match(await haz("pila"), /^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/);
 assert.match(await haz("archivo"), /^no: el archivo ya no/);
 // 8 MB de resultado, varias veces, con un tope de 32: la página libera los anteriores.
 for (let i = 0; i < 6; i++) { const n = log().length; app.haz(mod.writeStr("enorme")); await hasta(() => log().length > n); assert.equal(log().at(-1), "enorme: 8388608"); await turn(); }
@@ -6229,7 +6272,16 @@ assert.match(log().at(-1), /^misma: no: este navegador/);
 "#);
     for release in [false, true] {
         let options = CompileOptions { release, max_memory: 32, ..CompileOptions::default() };
-        let checks = format!("const RELEASE = {release};\n{checks}");
+        // En la versión para publicar, la tarea dice el código y no la causa ni el lugar.
+        let checks = if release {
+            checks
+                .replace(r"/^el índice 3 está fuera de la lista, que tiene 1 elemento @13:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6}:3\/1 @0:0$/")
+                .replace(r"/^el resultado no cabe en 'int'.* @15:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6} @0:0$/")
+                .replace(r"/^sin\ndatos @16:\d+$/", r"/^código [0-9A-F]+-[0-9A-F]{6} @0:0$/")
+                .replace(r"/^demasiadas llamadas anidadas; la última, a 'hondo'\. .* @21:0$/", r"/^demasiadas llamadas anidadas, código [0-9A-F]+-[0-9A-F]{6}:R[0-9A-F]+ @0:0$/")
+        } else {
+            checks.clone()
+        };
         check_with_dom_options("tareas", &src, &options, "console: { error() {}, log() {} }", &checks);
     }
 

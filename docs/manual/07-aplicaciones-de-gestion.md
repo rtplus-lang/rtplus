@@ -762,7 +762,7 @@ Con un CSV de 7,6 MB y 300 000 filas, la página estuvo congelada unos 460 ms si
 
 **Errores.** `TaskError` tiene tres casos, y en ninguno se detiene la página:
 
-- `Failed(causa, línea, columna)`: falló la función. La línea es `0` si el navegador no la dice, como al dividir entre cero.
+- `Failed(causa, línea, columna)`: falló la función. En la versión publicada, la causa es un [código](05-comandos.md#rtplus-error) y la línea es `0`.
 - `OutOfMemory`: la tarea llegó a su tope, o el resultado no cabe en la página.
 - `Unavailable(motivo)`: el navegador no pudo crear la tarea.
 
@@ -784,7 +784,7 @@ En `rtplus test`, la tarea se ejecuta cuando avanza el reloj con `test_wait`.
 report_start("/api/fallos", "1.4.0", |_texto: str| send(Msg::Fallo))
 ```
 
-Envía con POST los fallos que nadie atendió: `message`, `path` sin parámetros, `version`, `agent` y `time`. Como mucho 10 por carga de la página, y sin repetir. La función del final sirve para avisar a la persona: con `std/app` puede llamar a `send`, porque la aplicación [sigue funcionando después de un fallo](04-referencia-std.md#si-algo-falla). `report_note(texto)` envía un aviso propio; no pongas datos personales.
+Envía con POST los fallos que nadie atendió: `message`, `path` sin parámetros, `version`, `agent` y `time`. Como mucho 10 por carga de la página, y sin repetir. En la versión publicada, `message` lleva el código del fallo: tradúcelo con [`rtplus error`](05-comandos.md#rtplus-error). La función del final sirve para avisar a la persona: con `std/app` puede llamar a `send`, porque la aplicación [sigue funcionando después de un fallo](04-referencia-std.md#si-algo-falla). `report_note(texto)` envía un aviso propio; no pongas datos personales.
 
 ## Repartir el estado
 

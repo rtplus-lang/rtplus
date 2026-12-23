@@ -12,6 +12,7 @@ use crate::codegen::runtime_wasm::{
     RuntimeLayout, RuntimeNeeds,
 };
 use crate::codegen::sourcemap::SourceMapEntry;
+use crate::codegen::stops::{self, Reason, Sites};
 use crate::sema::{
     ConstValue, ExportKind, Intrinsic, TypedBlock, TypedExpr, TypedExprKind, TypedFunc,
     TypedMatchCheck, TypedModule, TypedStmt, Type,
@@ -22,16 +23,16 @@ pub const OOM_MSG: i32 = -2;
 /// Tope de memoria si `rt.toml` no dice otro, en MB.
 pub const DEFAULT_MAX_MEMORY: u32 = 512;
 /// Valor de `msg_ptr` con el que el puente sabe que un entero se ha desbordado.
-const OVERFLOW_MSG: u32 = u32::MAX;
+const OVERFLOW_MSG: Reason = Reason::Code(-1);
 
-/// Otros avisos con explicación propia en `TRAP_BRIDGE`.
-const INDEX_MSG: u32 = -3i32 as u32;
+/// Otros avisos, con su explicación en `stops::REASONS`.
+const INDEX_MSG: Reason = Reason::Code(stops::INDEX);
 /// No detiene nada: guarda el índice y la lista (en `line` y `col`) para el aviso siguiente.
 const NOTE_MSG: i32 = -4;
-const DIV_ZERO_MSG: u32 = -5i32 as u32;
-const OVERFLOW64_MSG: u32 = -6i32 as u32;
-const FLOAT_INT_MSG: u32 = -7i32 as u32;
-const FLOAT_I64_MSG: u32 = -8i32 as u32;
+const DIV_ZERO_MSG: Reason = Reason::Code(-5);
+const OVERFLOW64_MSG: Reason = Reason::Code(-6);
+const FLOAT_INT_MSG: Reason = Reason::Code(-7);
+const FLOAT_I64_MSG: Reason = Reason::Code(-8);
 
 /// Tercer dato de `__rt_trap`: la columna en los 16 bits bajos y el archivo en los altos.
 pub fn trap_place(span: crate::span::Span) -> i32 {
@@ -93,13 +94,15 @@ pub struct FuncCalls {
 }
 
 /// Lo que da el generador, además del `.wasm`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct WasmOutput {
     pub bytes: Vec<u8>,
     pub source_map: Vec<SourceMapEntry>,
     pub calls: Vec<FuncCalls>,
     /// Funciones que pasan de `MAX_LOCALS`, con sus variables: el `.wasm` no se podría cargar.
     pub too_many_locals: Vec<(usize, usize)>,
+    /// Comprobaciones numeradas, en la versión para publicar.
+    pub sites: Sites,
 }
 
 pub fn emit(module: &TypedModule) -> Vec<u8> {
@@ -772,6 +775,7 @@ pub fn emit_with_options(
 
     // 10. Code Section
     let mut sm_entries = Vec::new();
+    let mut sites = Sites::default();
     let mut calls = Vec::new();
     let mut too_many_locals = Vec::new();
     let std_files: Vec<bool> = module.files.iter().map(|f| f.starts_with("std/")).collect();
@@ -794,7 +798,9 @@ pub fn emit_with_options(
                 import_shift,
                 &layout,
                 &indirect_sig_map,
-                options.tail_calls,
+                options,
+                &module.message_ptrs,
+                &mut sites,
                 &std_files,
                 &mut local_entries,
                 &mut places,
@@ -848,7 +854,7 @@ pub fn emit_with_options(
         }
     }
 
-    WasmOutput { bytes: out, source_map: sm_entries, calls, too_many_locals }
+    WasmOutput { bytes: out, source_map: sm_entries, calls, too_many_locals, sites }
 }
 
 fn emit_name_section(
@@ -1087,7 +1093,9 @@ fn emit_func_body(
     import_shift: u32,
     layout: &RuntimeLayout,
     indirect_sig_map: &HashMap<(Vec<u8>, Vec<u8>), u32>,
-    tail_calls: bool,
+    options: &CompileOptions,
+    messages: &[u32],
+    sites: &mut Sites,
     std_files: &[bool],
     sm_entries: &mut Vec<SourceMapEntry>,
     places: &mut Vec<(u32, u32, u32)>,
@@ -1106,10 +1114,13 @@ fn emit_func_body(
         base_local_idx,
         extra_locals: &mut extra_locals,
         sm_entries,
+        tails: TailCalls::analyze(f, options.tail_calls),
+        coded: options.release,
+        messages,
+        sites,
         places,
         std_files,
         own: None,
-        tails: TailCalls::analyze(f, tail_calls),
     };
     ctx.own = Some(f.span).filter(|s| ctx.is_own(*s));
     ctx.emit_block(&f.body);
@@ -1168,6 +1179,10 @@ struct FuncEmitter<'a> {
     /// Último sitio escrito por la persona. `None` en las funciones de `std`.
     own: Option<crate::span::Span>,
     tails: TailCalls,
+    /// Avisa con un número de `sites` en lugar del motivo y el lugar.
+    coded: bool,
+    messages: &'a [u32],
+    sites: &'a mut Sites,
 }
 
 impl<'a> FuncEmitter<'a> {
@@ -1356,14 +1371,23 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    fn emit_trap(&mut self, msg_ptr: u32, span: crate::span::Span) {
+    fn emit_trap(&mut self, why: Reason, span: crate::span::Span) {
         if let Some(trap_idx) = self.layout.trap_import_idx {
-            self.code.push(0x41);
-            write_i32(self.code, msg_ptr as i32);
-            self.code.push(0x41);
-            write_i32(self.code, span.line as i32);
-            self.code.push(0x41);
-            write_i32(self.code, trap_place(span));
+            let args = if self.coded {
+                // Solo el aviso de índice necesita que el puente sepa cuál es: añade el índice.
+                let kind = if why == INDEX_MSG { stops::INDEX } else { 0 };
+                [kind, self.sites.number(why, span), 0]
+            } else {
+                let msg = match why {
+                    Reason::Code(code) => code,
+                    Reason::Text(at) => self.messages[at as usize] as i32,
+                };
+                [msg, span.line as i32, trap_place(span)]
+            };
+            for arg in args {
+                self.code.push(0x41);
+                write_i32(self.code, arg);
+            }
             self.code.push(0x10);
             write_u32(self.code, trap_idx);
         }
@@ -1396,11 +1420,11 @@ impl<'a> FuncEmitter<'a> {
     }
 
     /// Consume la condición de la pila y se detiene si es cierta.
-    fn emit_trap_if(&mut self, msg_ptr: u32, span: crate::span::Span) {
+    fn emit_trap_if(&mut self, why: Reason, span: crate::span::Span) {
         self.code.push(0x04);
         self.code.push(0x40);
         self.control_stack.push(ControlFrame::If);
-        self.emit_trap(msg_ptr, span);
+        self.emit_trap(why, span);
         self.code.push(0x0B);
         self.control_stack.pop();
     }
@@ -1896,15 +1920,15 @@ impl<'a> FuncEmitter<'a> {
             }
             TypedExprKind::Assert {
                 cond,
-                msg_ptr,
+                msg,
                 ..
             } => {
                 self.emit_expr(cond);
                 self.code.push(0x45); // i32.eqz
-                self.emit_trap_if(*msg_ptr, expr.span);
+                self.emit_trap_if(Reason::Text(*msg), expr.span);
             }
-            TypedExprKind::Panic { msg_ptr, .. } => {
-                self.emit_trap(*msg_ptr, expr.span);
+            TypedExprKind::Panic { msg, .. } => {
+                self.emit_trap(Reason::Text(*msg), expr.span);
             }
             TypedExprKind::If {
                 cond,

@@ -284,8 +284,19 @@ pub struct TypedModule {
     pub string_pool: StringPool,
     /// Usos de funciones que necesitan permiso en `rt.toml`.
     pub restricted: Vec<RestrictedUse>,
+    /// Textos de `assert` y `panic`. La versión para publicar no los lleva.
+    pub messages: Vec<String>,
+    /// Dónde está cada uno de `messages` en `string_pool`, tras `place_messages`.
+    pub message_ptrs: Vec<u32>,
     /// Nombre de cada archivo para los errores de ejecución, por `file_id`. Lo pone quien carga.
     pub files: Vec<String>,
+}
+
+impl TypedModule {
+    /// Guarda en el programa los textos de `assert` y `panic`, para que pueda mostrarlos.
+    pub fn place_messages(&mut self) {
+        self.message_ptrs = self.messages.iter().map(|m| self.string_pool.intern(m)).collect();
+    }
 }
 
 /// Permiso que el proyecto da en `[security] allow`.
@@ -502,12 +513,14 @@ pub enum TypedExprKind {
     },
     Assert {
         cond: Box<TypedExpr>,
-        msg_ptr: u32,
+        /// Posición en `TypedModule.messages`.
+        msg: u32,
         line: u32,
         col: u32,
     },
     Panic {
-        msg_ptr: u32,
+        /// Posición en `TypedModule.messages`.
+        msg: u32,
         line: u32,
         col: u32,
     },
@@ -581,6 +594,7 @@ pub fn check_with_tests(
         fn_table: Vec::new(),
         wrapped_fn_cache: HashMap::new(),
         string_pool: StringPool::new(),
+        messages: Vec::new(),
         restricted: Vec::new(),
         diags,
     };
@@ -808,6 +822,8 @@ pub fn check_with_tests(
             fn_table: checker.fn_table,
             string_pool: checker.string_pool,
             restricted: checker.restricted,
+            messages: checker.messages,
+            message_ptrs: Vec::new(),
             files: Vec::new(),
         },
         test_entries,
@@ -843,6 +859,7 @@ struct Checker<'a> {
     fn_table: Vec<u32>,
     wrapped_fn_cache: HashMap<u32, u32>,
     string_pool: StringPool,
+    messages: Vec<String>,
     restricted: Vec<RestrictedUse>,
     diags: &'a mut Diagnostics,
 }
@@ -961,6 +978,15 @@ const STR_TO_FLOAT: &str = r#"fn __rt_str_to_float(s: str) -> Option<float> {
 }"#;
 
 impl<'a> Checker<'a> {
+    /// Posición de un texto de `assert` o `panic` en `messages`.
+    fn message(&mut self, text: &str) -> u32 {
+        let at = self.messages.iter().position(|m| m == text).unwrap_or_else(|| {
+            self.messages.push(text.to_string());
+            self.messages.len() - 1
+        });
+        at as u32
+    }
+
     fn add_export(&mut self, alias: &str, kind: ExportKind, span: Span) {
         // El módulo siempre exporta su memoria con ese nombre.
         if alias == "memory" {
@@ -3449,19 +3475,19 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         cond.span,
                     );
                 }
-                let msg_ptr = match &msg.kind {
-                    ExprKind::Str(s) => self.checker.string_pool.intern(s),
+                let msg = match &msg.kind {
+                    ExprKind::Str(s) => self.checker.message(s),
                     _ => {
                         self.checker
                             .diags
                             .error("'assert' requiere un literal de cadena como mensaje", msg.span);
-                        self.checker.string_pool.intern("assertion failed")
+                        0
                     }
                 };
                 TypedExpr {
                     kind: TypedExprKind::Assert {
                         cond: Box::new(c),
-                        msg_ptr,
+                        msg,
                         line: span.line,
                         col: span.col,
                     },
@@ -3470,18 +3496,18 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 }
             }
             ExprKind::Panic { msg } => {
-                let msg_ptr = match &msg.kind {
-                    ExprKind::Str(s) => self.checker.string_pool.intern(s),
+                let msg = match &msg.kind {
+                    ExprKind::Str(s) => self.checker.message(s),
                     _ => {
                         self.checker
                             .diags
                             .error("'panic' requiere un literal de cadena como mensaje", msg.span);
-                        self.checker.string_pool.intern("panic")
+                        0
                     }
                 };
                 TypedExpr {
                     kind: TypedExprKind::Panic {
-                        msg_ptr,
+                        msg,
                         line: span.line,
                         col: span.col,
                     },

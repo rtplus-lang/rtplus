@@ -131,7 +131,7 @@ Las comprobaciones de `assert`, de los índices de listas y de los enteros sigue
 
 `build` deja en la carpeta de salida solo lo que necesita el navegador, sin nombres de funciones ni código fuente.
 
-- El mapa de `--source-map` contiene todo tu código. Va a una carpeta aparte, `dist-privado` si la salida es `dist`. No la subas al servidor ni a un sitio público.
+- Lo que revela tu código va a una carpeta aparte, `dist-privado` si la salida es `dist`. No la subas al servidor ni a un sitio público. Contiene el mapa de `--source-map` y los [códigos de error](#rtplus-error).
 - `rtplus dev` y `build --debug` escriben en `dist` archivos con datos de depuración. Ejecuta `rtplus build --js` antes de publicar: los sustituye y borra el mapa.
 - `release = false` en `rt.toml` ya no cambia nada. Puedes borrar esa línea.
 
@@ -178,6 +178,32 @@ const saludo = m.readStr(m.exports.saludar(m.writeStr("Ana")));
 Llama siempre a tus funciones con `m.exports`. Lo que devuelven, y lo que crea `writeStr`, se conserva hasta recargar la página. Si haces muchas llamadas, guarda y reutiliza los textos que se repiten.
 
 No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. En un programa sin eventos no lo libera, pero desde que usas `m.instance` tampoco libera nada más. Si lees una lista directamente de la memoria, vuelve a leer dónde están sus datos después de cada llamada: pueden haber cambiado de sitio. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
+
+## `rtplus error`
+
+En la página publicada, un fallo no dice el archivo, la línea ni la causa. Muestra un código:
+
+```text
+rt+ se detuvo: código 4F2-A91C3F:9/3
+```
+
+Para saber qué pasó, ejecuta esto en la carpeta del proyecto:
+
+```bash
+rtplus error 4F2-A91C3F:9/3
+```
+
+```text
+pedidos.rt:12:5: el índice 9 está fuera de la lista, que tiene 3 elementos
+```
+
+Copia el código entero, con lo que lleve detrás de `:`. Las seis cifras del medio identifican la compilación. `build` guarda sus errores en `dist-privado/<nombre>.A91C3F.errores.txt`.
+
+- **Guarda ese archivo cada vez que publiques.** Sin él, los códigos de esa versión no se pueden leer. Para recuperarlo, compila el mismo código con la misma versión de RT+.
+- Si lo tienes en otra carpeta, indícala con `--dir`.
+- Puedes borrar los de las versiones que ya nadie usa.
+
+`rtplus dev`, `rtplus test` y `build --debug` siguen mostrando el archivo, la línea y la causa.
 
 ## `rtplus test`
 

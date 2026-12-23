@@ -658,12 +658,13 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     }
 
     tmod.files = display_names(&sources);
+    tmod.place_messages();
     opt::optimize_module(&mut tmod, true);
     let compile_opts = CompileOptions {
         target: opts.target,
         ..base
     };
-    let wasm = match opts.target {
+    let mut wasm = match opts.target {
         Target::Wasm => crate::emit_wasm(&tmod, &compile_opts, &mut diags),
         Target::WasmGc => WasmOutput { bytes: wasm_gc::emit(&tmod, &compile_opts), ..WasmOutput::default() },
     };
@@ -688,7 +689,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
 
     let exports: Vec<String> = tests.iter().map(|(_, exp)| format!("{:?}", exp)).collect();
     let tmp_mjs = tmp_wasm.with_extension("mjs");
-    fs::write(&tmp_mjs, js_bridge::generate_with_calls(&tmod, &compile_opts, &wasm.calls))
+    fs::write(&tmp_mjs, js_bridge::generate_with_calls(&tmod, &compile_opts, &wasm.calls, &mut wasm.sites))
         .map_err(|e| format!("no se pudo escribir el puente temporal: {}", e))?;
 
     let runner_js = format!(

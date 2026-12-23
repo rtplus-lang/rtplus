@@ -28,6 +28,7 @@ COMANDOS:
   dev [archivo.rt]           Inicia servidor local con recarga automática (SSE)
   new <nombre>               Crea un proyecto nuevo con rt.toml (--template app|lib)
   test [ruta]                Ejecuta bloques 'test \"...\" {{ ... }}' en Node.js/V8
+  error <código>             Explica un código de error de una versión publicada
   prerender [archivo.rt]     Pre-renderiza SSR una app a HTML estático vía Node.js
   lsp                        Inicia el servidor Language Server Protocol (stdio)
 
@@ -46,6 +47,7 @@ OPCIONES DE COMPILACIÓN (build):
                              <salida>-privado, porque contiene tu código fuente
   --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc (experimental)
                              (también en emit-wat, test y prerender)
+  --dir <carpeta>            Dónde buscar los errores en 'error' (por defecto dist-privado)
   --port <num>               Puerto para 'dev' (por defecto 8080)
   --timeout <segundos>       Tiempo máximo de cada bloque en 'test' (por defecto 30)
   -h, --help                 Mostrar esta ayuda
@@ -65,6 +67,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "--route",
     "--template",
     "--timeout",
+    "--dir",
 ];
 
 /// Opciones de cada comando que se lee con `check_args`; `None` si el comando no existe.
@@ -75,6 +78,7 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
         "emit-wat" => &["-o", "--target"],
         "dev" => &["--port", "--out-dir"],
         "test" => &["--target", "--timeout"],
+        "error" => &["--dir"],
         "prerender" => &["--entry", "--root", "--route", "--template", "-o", "--target"],
         "build" => &[
             "-o",
@@ -285,6 +289,21 @@ fn run() {
             }
             Err(e) => fail(e),
         }
+    }
+
+    if cmd == "error" {
+        let Some(code) = positional else {
+            fail("falta el código\nUso: rtplus error 4F2-A91C3F [--dir carpeta]");
+        };
+        let dir = option(rest, "--dir").map(PathBuf::from).unwrap_or_else(|| {
+            let cfg = ProjectConfig::load(Path::new("")).unwrap_or_else(|e| fail(e));
+            private_dir(Path::new(&cfg.map(|(c, _)| c).unwrap_or_default().out_dir))
+        });
+        match rtplus::codegen::stops::explain(&dir, &code) {
+            Ok(text) => println!("{}", text),
+            Err(e) => fail(e),
+        }
+        return;
     }
 
     let uses_project = matches!(cmd, "check" | "build" | "dev" | "stats" | "emit-wat" | "prerender");
@@ -595,6 +614,11 @@ fn run() {
                     let map_name = format!("{}.wasm.map", stem);
                     if release {
                         remove_public_map(&base_dir.join(&map_name));
+                    }
+                    if let Some(codes) = &out.error_codes {
+                        let path = private_dir(&base_dir).join(codes.file_name(stem));
+                        write_output(&path, codes.text.as_bytes());
+                        println!("ERR:  {} (privado: guárdalo, no lo publiques)", path.display());
                     }
                     if let Some(sm) = &out.source_map {
                         let map_dir = if release { private_dir(&base_dir) } else { base_dir.clone() };

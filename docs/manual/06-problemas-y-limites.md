@@ -114,7 +114,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 - tu función de arranque es `export fn init()`, sin parámetros;
 - el selector de `dom_query` existe. Si no, devuelve `0` y no se pinta nada, sin avisar.
 
-**«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](04-referencia-std.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo.
+**«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](04-referencia-std.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo. En la versión publicada solo dice un código, como `rt+: código 4F2-A91C3F:E`: [`rtplus error`](05-comandos.md#rtplus-error) te da la línea, pero no el `id`.
 
 **La pantalla no cambia.** Falta llamar a `render()` después de cambiar el estado.
 
@@ -122,7 +122,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
-**«rt+ se detuvo en pedidos.rt:12:5: ...».** El programa hizo algo que no está permitido y RT+ lo paró antes de dar un dato falso. El mensaje dice el archivo, la línea, la columna y la causa. También ocurre en la versión publicada. Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
+**«rt+ se detuvo en pedidos.rt:12:5: ...».** El programa hizo algo que no está permitido y RT+ lo paró antes de dar un dato falso. El mensaje dice el archivo, la línea, la columna y la causa. La versión publicada también se detiene, pero solo dice un código, como `rt+ se detuvo: código 4F2-A91C3F`: tradúcelo con [`rtplus error`](05-comandos.md#rtplus-error). Con `std/app`, la aplicación [sigue respondiendo](04-referencia-std.md#si-algo-falla).
 
 | Causa | Qué pasó |
 |---|---|
@@ -134,9 +134,9 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 
 Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revisa los datos que le pasaste. Las versiones anteriores escribían `rt+ trap at 12:5`; si buscas ese texto en tus avisos, cámbialo.
 
-**«rt+ se detuvo en pedidos.rt:12: demasiadas llamadas anidadas; la última, a 'total'».** Una función se llama a sí misma sin parar, o demasiadas veces. El mensaje dice la línea desde la que se llamó y, con `rtplus dev` o `--debug`, qué función fue. En Safari, la línea es la de la función. Mira [Recursión](#recursión).
+**«rt+ se detuvo en pedidos.rt:12: demasiadas llamadas anidadas; la última, a 'total'».** Una función se llama a sí misma sin parar, o demasiadas veces. El mensaje dice cuál y la línea desde la que se llamó; en la versión publicada, un código. En Safari, la línea es la de la función. Mira [Recursión](#recursión).
 
-**«rt+ se detuvo en pedidos.rt:12: sin memoria».** El programa ocupó todo lo que permite `max_memory`. La línea es donde se agotó; el gasto puede estar en otra parte. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
+**«rt+ se detuvo en pedidos.rt:12: sin memoria».** El programa ocupó todo lo que permite `max_memory`. La línea es donde se agotó; el gasto puede estar en otra parte. La versión publicada dice un código en lugar de la línea. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
 
 **«unreachable» o «divide by zero», sin archivo ni línea.** En un módulo que solo hace cuentas, sin listas, `assert`, `panic` ni nada del navegador, el error es el de WebAssembly. Así el `.wasm` sigue cargándose sin el puente. También ocurre en algunos casos con `--target wasm-gc`.
 
@@ -268,7 +268,7 @@ Las cajas de `std/ref` son la excepción: `==` pregunta si son la misma caja, si
 - La opción `debug` del puente.
 - Cargar el programa en Node.js con la ruta de un archivo. Sin `--debug`, pasa los bytes: `loadRtModule(fs.readFileSync("app.wasm"))`.
 
-Los `assert`, los índices de las listas y los enteros se comprueban siempre, con archivo, línea y causa. Solo con `--target wasm-gc`, que es experimental, `build` usa la versión de depuración y `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
+Los `assert`, los índices de las listas y los enteros se comprueban siempre. Lo que cambia es el mensaje: `--debug` dice el archivo, la línea y la causa, y la versión publicada, un [código](05-comandos.md#rtplus-error). Solo con `--target wasm-gc`, que es experimental, `build` usa la versión de depuración y `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
 
 ### Otros
 

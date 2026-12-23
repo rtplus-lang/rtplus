@@ -2259,19 +2259,19 @@ impl<'a> GcEmitter<'a> {
             }
             TypedExprKind::Assert {
                 cond,
-                msg_ptr,
+                msg,
                 ..
             } => {
                 if !self.release {
                     self.emit_expr(cond);
                     self.code.extend_from_slice(&[0x45, 0x04, 0x40]);
-                    self.emit_trap(*msg_ptr, expr.span);
+                    self.emit_trap(self.module.message_ptrs[*msg as usize], expr.span);
                     self.code.push(0x0B);
                 }
             }
-            TypedExprKind::Panic { msg_ptr, .. } => {
+            TypedExprKind::Panic { msg, .. } => {
                 if !self.release {
-                    self.emit_trap(*msg_ptr, expr.span);
+                    self.emit_trap(self.module.message_ptrs[*msg as usize], expr.span);
                 } else {
                     self.code.push(0x00);
                 }
