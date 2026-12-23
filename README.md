@@ -29,6 +29,7 @@ RT+ toma ideas de tres lenguajes:
   - `import "std/app"`: arquitectura **modelo, update, vista** sobre `std/ui` (`app_run`, `app_run_fx`), sin variables globales en la app.
   - `import "std/ui"`: **UI declarativa con diffing y reconciliación *keyed* real en WASM** (`VNode`, `MountedNode`, `ui_input`, `ui_checkbox`, `ui_form`, `ui_link`, `ui_on_*`, `ui_stop`, `ui_keyed`, `ui_attr`, `ui_render`, `ui_patch`, `dom_insert_before`) sobre el Command Buffer.
   - `import "std/json"`: **Parser y serializador JSON 100% en WASM** (`json_parse`, `json_stringify`, `json_get`, `Json::Big`, `Json::Float`, `json_as_i64`, `json_as_float`).
+  - `import "std/ref"`: Cajas con un valor compartido que una función anónima puede cambiar (`ref_new`, `ref_get`, `ref_set`, `ref_update`).
   - `import "std/map"`: Diccionario `StrMap` en WASM (`map_new`, `map_set`, `map_get`, `map_remove`).
   - `import "std/math"`: Constantes (`PI`, `TAU`, `E`), instrucciones WASM nativas (`math_floor`, `math_ceil`, `math_round`, `math_trunc`, `math_min`, `math_max`, `math_clamp`, `math_abs`, `math_sqrt`) y trigonometría/potencias.
   - `import "std/time"` y `import "std/ws"`: Reloj/temporizadores (`time_now_ms`, `time_format_iso`, `time_set_timeout`, `time_set_interval`, `time_clear_timer`) y WebSockets en tiempo real (`ws_connect`, `ws_send`, `ws_close`, `ws_ready_state`).
@@ -226,4 +227,4 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 73 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — 76 pruebas de integración validadas y ejecutadas en Node.js / V8

@@ -18,7 +18,7 @@ export fn sumar() -> int {
 }
 ```
 
-Declárala con `let mut total = 0`. Si el error aparece dentro de una función anónima, usa una variable global `mut`: las locales de fuera no se pueden cambiar.
+Declárala con `let mut total = 0`. Si el error aparece dentro de una función anónima, la variable es de fuera y ahí solo hay una copia. Guarda el valor en una caja con `ref_new`, de [`std/ref`](04-referencia-std.md#stdref).
 
 ### «operandos de tipos distintos»
 
@@ -88,7 +88,7 @@ export fn nulo() -> str {
 }
 ```
 
-De la biblioteca estándar, solo `std/list`, `std/text` y las funciones de `std/math` que no dependen de JavaScript admiten `as`. Importa los demás módulos sin alias.
+De la biblioteca estándar, solo `std/list`, `std/text`, `std/ref` y las funciones de `std/math` que no dependen de JavaScript admiten `as`. Importa los demás módulos sin alias.
 
 ### «ya hay una exportación llamada»
 
@@ -210,6 +210,8 @@ test "se compara el contenido" {
 ```
 
 Una lista larga se recorre entera, así que comparar cuesta más cuantos más datos haya. No se pueden comparar funciones ni valores que las contengan, como un `VNode`: es un error de compilación.
+
+Las cajas de `std/ref` son la excepción: `==` pregunta si son la misma caja, sin mirar lo que guardan.
 
 ### Diferencias con `--release`
 

@@ -18,7 +18,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 
 ```text
 archivo.rt (y sus imports)
-  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 25 std/*)
+  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 26 std/*)
         └─► lexer.rs   (tokens + Span.file_id + "${...}" + preceded_by_newline)
               └─► parser.rs  (recursivo descendente + Pratt + desazucarado |>)
                     └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
@@ -44,7 +44,7 @@ archivo.rt (y sus imports)
 | `src/parser.rs` | Parser Pratt, desazucarado de `\|>` con `_`, `allow_struct_lit` para `if`/`while`/`match` |
 | `src/json_derive.rs` | Conversiones de `json struct` y `json enum`: escribe código RT+ y lo devuelve como tokens con el `Span` del campo |
 | `src/std/kit.css` | Estilos de `std/kit`, en `@layer rt`. `loader.rs` los pone en lugar de `KIT_CSS` |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref` |
 | `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
 | `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, teclado, diálogos y selectores sencillos |
 | `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
@@ -77,7 +77,7 @@ archivo.rt (y sus imports)
 | `examples/shop/` | Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (73 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (76 pruebas) ejecutada en Node.js / V8 |
 
 ---
 
@@ -144,7 +144,7 @@ archivo.rt (y sus imports)
    - Solo se hace *inlining* de funciones privadas (no exportadas, no en `fn_table`, no `is_closure_fn`, no recursivas, sin `Return` temprano y `<= 12` nodos).
    - `shift_expr_locals` debe desplazar todos los índices locales (`LocalGet`, `LocalSet`, `Match.scrutinee_local` y `MatchArm.bindings[k].0`) al bloque del *caller*.
 8. **Expresiones `never`**: un `if`, `match` o bloque de tipo `Never` no deja valor en la pila; `emit_expr` añade `unreachable` detrás en ambos backends. Las locales `Never` ocupan índice (se emiten como `i32`).
-9. **Igualdad de tipos compuestos**: no comparar punteros ni referencias. `sema.rs` baja `==` a `__rt_eq_*` (`eq_func`), IR tipado normal compartido por los dos backends.
+9. **Igualdad de tipos compuestos**: no comparar punteros ni referencias. `sema.rs` baja `==` a `__rt_eq_*` (`eq_func`), IR tipado normal compartido por los dos backends. La excepción son las cajas de `std/ref` (`is_ref`), que se comparan por identidad: por contenido, un ciclo no terminaría. Se reconocen por su campo `__rt_ref`, no por el nombre del tipo.
 10. **DCE y `fn_table`**: al eliminar funciones hay que podar la tabla y reindexar `ClosureNew.table_idx`.
 11. **Alias de `import`**: `Program.module_aliases` va por `file_id`. Al resolver `alias.nombre` se usa el `file_id` del `Span` de la referencia, así que un nodo AST sintético con `alias.` necesita un span de su archivo.
 12. **Nombres repetidos entre archivos**: `loader.rs` (`final_names`, `module_renames`) decide qué símbolo conserva su nombre y renombra el resto a `m<file_id>__nombre`. Los `import rt.x` idénticos cuentan como uno solo. Un nombre ambiguo se sustituye por un texto que no es identificador, para que `sema.rs` lo muestre en el error.
@@ -179,7 +179,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 13 unitarias + 73 E2E en Node.js / V8
+# Suite completa: 13 unitarias + 76 E2E en Node.js / V8
 cargo test
 
 # Inspección de estadísticas, DCE, inlining y tamaños

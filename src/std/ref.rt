@@ -1,0 +1,23 @@
+// Una caja con un valor que varias variables pueden compartir.
+//
+// Es una lista de un elemento. El compilador reconoce el tipo por el nombre de este campo y
+// compara dos cajas por identidad, no por contenido (`is_ref` en sema.rs).
+pub struct Ref<T> {
+    __rt_ref: [T],
+}
+
+pub fn ref_new<T>(value: T) -> Ref<T> {
+    Ref { __rt_ref: [value] }
+}
+
+pub fn ref_get<T>(r: Ref<T>) -> T {
+    r.__rt_ref[0]
+}
+
+pub fn ref_set<T>(r: Ref<T>, value: T) {
+    set_at(r.__rt_ref, 0, value)
+}
+
+pub fn ref_update<T>(r: Ref<T>, f: fn(T) -> T) {
+    ref_set(r, f(ref_get(r)))
+}

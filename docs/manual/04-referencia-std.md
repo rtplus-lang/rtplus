@@ -12,6 +12,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/router`](#stdrouter) | Rutas y navegación |
 | [`std/list`](#stdlist) | Transformar, buscar y ordenar listas |
 | [`std/text`](#stdtext) | Mayúsculas, separar, unir y reemplazar texto |
+| [`std/ref`](#stdref) | Un valor que varias variables comparten y pueden cambiar |
 | [`std/map`](#stdmap) | Diccionario de texto a texto |
 | [`std/math`](#stdmath) | Matemáticas |
 | [`std/time`](#stdtime) | Reloj y temporizadores |
@@ -620,6 +621,59 @@ test "busca sin distinguir mayúsculas y ordena" {
 ```
 
 `str_lower` y `str_upper` usan el navegador. Las demás no lo necesitan.
+
+## std/ref
+
+Una caja con un valor dentro. Si guardas la misma caja en dos variables, o la usa una función anónima, todas ven el cambio.
+
+| Función | Resultado |
+|---|---|
+| `ref_new<T>(value: T) -> Ref<T>` | Crea una caja |
+| `ref_get<T>(r: Ref<T>) -> T` | Lee lo que hay ahora |
+| `ref_set<T>(r: Ref<T>, value: T)` | Cambia lo que hay |
+| `ref_update<T>(r: Ref<T>, f: fn(T) -> T)` | Lee, aplica `f` y guarda el resultado |
+
+Sirve para detalles que no se ven en pantalla, como un temporizador pendiente. Aquí se guarda solo cuando la persona deja de escribir:
+
+```rust
+module demo_ref
+
+import "std/ref"
+import "std/time"
+import "std/test"
+
+fn con_pausa(ms: int, accion: fn()) -> fn() {
+    let espera = ref_new(0)
+    let avisar = || {
+        time_clear_timer(ref_get(espera))
+        ref_set(espera, time_set_timeout(ms, accion))
+    }
+    avisar
+}
+
+test "tres teclas, un guardado" {
+    let veces = ref_new(0)
+    let avisar = con_pausa(800, || ref_set(veces, ref_get(veces) + 1))
+    avisar()
+    avisar()
+    avisar()
+    test_wait(1000)
+    assert(ref_get(veces) == 1, "solo la última")
+}
+
+test "comparar" {
+    let a = ref_new(1)
+    let b = a
+    assert(a == b, "la misma caja")
+    assert(a != ref_new(1), "otra caja con lo mismo dentro")
+}
+```
+
+- **No pongas cajas en el modelo de `std/app`.** Si la vista falla, `std/app` recupera el modelo anterior, pero no lo que cambió dentro de una caja. Lo que se ve en pantalla va en el modelo y cambia con un mensaje.
+- `==` pregunta si es la misma caja. Para comparar el contenido, escribe `ref_get(a) == ref_get(b)`.
+- Una caja no se puede pasar a JSON. Pasa su contenido con `ref_get`.
+- Una variable global no puede empezar con `ref_new(...)`. Declárala como `mut r: Option<Ref<int>> = None` y créala en `init()`.
+- En una cuenta con millones de vueltas, `let mut` es más rápido.
 
 ## std/map
 

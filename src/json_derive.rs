@@ -122,10 +122,15 @@ pub fn functions(decl: &TopLevel, names: &[String], diags: &mut Diagnostics) -> 
         TopLevel::Struct(s) => {
             for f in &s.fields {
                 if written(&f.ty).is_none() {
+                    let hint = if matches!(&f.ty, TypeName::Generic(n, _) if n.rsplit('.').next() == Some("Ref")) {
+                        "guarda el valor en lugar de la caja: 'ref_get' lo lee"
+                    } else {
+                        "usa int, i64, float, bool, str, Json, listas, Option u otro tipo 'json'"
+                    };
                     diags.error_with_hint(
                         format!("el campo '{}' tiene un tipo que no se puede pasar a JSON", f.name),
                         f.span,
-                        "usa int, i64, float, bool, str, Json, listas, Option u otro tipo 'json'",
+                        hint,
                     );
                 }
             }

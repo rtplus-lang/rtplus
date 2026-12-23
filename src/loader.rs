@@ -1591,6 +1591,7 @@ const STD_I18N_SRC: &str = include_str!("std/i18n.rt");
 const STD_CSV_SRC: &str = include_str!("std/csv.rt");
 const STD_FILE_SRC: &str = include_str!("std/file.rt");
 const STD_REPORT_SRC: &str = include_str!("std/report.rt");
+const STD_REF_SRC: &str = include_str!("std/ref.rt");
 const STD_KIT_SRC: &str = include_str!("std/kit.rt");
 const STD_KIT_CSS: &str = include_str!("std/kit.css");
 
@@ -1796,6 +1797,7 @@ impl<'a> Loader<'a> {
             "std/csv" => STD_CSV_SRC,
             "std/file" => STD_FILE_SRC,
             "std/report" => STD_REPORT_SRC,
+            "std/ref" => STD_REF_SRC,
             "std/kit" => &kit,
             "std/math" => STD_MATH_SRC,
             "std/time" => STD_TIME_SRC,
