@@ -7150,3 +7150,114 @@ fn e2e_lsp_offers_fixes_and_current_names() {
     assert!(out.contains("```rt\\nlet xs\\n```"), "{}", out);
     assert!(out.contains("\"id\":4,\"result\":null"), "{}", out);
 }
+
+/// Un `import` no lee nada de fuera del proyecto, ni archivos que no sean `.rt`.
+#[test]
+fn e2e_imports_stay_inside_the_project() {
+    let dir = temp_dir("import_seguro");
+    let app = dir.join("app");
+    fs::create_dir_all(app.join("src/std")).unwrap();
+    fs::create_dir_all(app.join("src/carpeta.rt")).unwrap();
+    let module = "module x\npub fn x() -> int { 7 }\n";
+    for file in ["fuera.rt", "app/comun.rt", "app/src/x.rt", "app/src/std/x.rt", "app/src/ñandú 日本.rt"] {
+        fs::write(dir.join(file), module).unwrap();
+    }
+    fs::write(app.join("src/claves.conf"), "CLAVE=secreta\n").unwrap();
+    let absolute = app.join("src/x.rt").display().to_string().replace('\\', "/");
+    let main = app.join("src/main.rt");
+    let check = |path: &str| {
+        fs::write(&main, format!("module main\nimport \"{}\"\nexport fn main() -> int {{ x() }}\n", path)).unwrap();
+        rtplus::compile_file_with_options(&main, &CompileOptions::default()).map(|_| ())
+    };
+    let rejects = |path: &str, why: &str| {
+        let err = check(path).expect_err(path);
+        assert!(err.contains(why) && err.contains("main.rt:2:1") && !err.contains("secreta"), "{path:?}: {err}");
+    };
+
+    // Sin rt.toml no hay carpeta de proyecto: vale cualquier ruta relativa a un `.rt`.
+    check("../../fuera.rt").unwrap();
+    rejects(&absolute, "ruta absoluta");
+    rejects("./claves.conf", "no es un archivo .rt");
+
+    fs::write(app.join("rt.toml"), "[package]\nname = \"app\"\n").unwrap();
+    for path in ["./x.rt", "./x", "../comun.rt", "./../src/.././src/x.rt", "./std/x", "./ñandú 日本.rt"] {
+        check(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+    rejects("../../fuera.rt", "sale de la carpeta del proyecto");
+    rejects("./std/../../../fuera", "sale de la carpeta del proyecto");
+    rejects("std/../../../fuera.rt", "no tiene el módulo");
+    rejects("std/x", "no tiene el módulo");
+    rejects(&absolute, "ruta absoluta");
+    rejects("//servidor/x.rt", "ruta absoluta");
+    rejects("https://ejemplo.com/x.rt", "es una URL");
+    rejects("./claves.conf", "no es un archivo .rt");
+    rejects("./carpeta.rt", "no es un archivo .rt");
+    rejects("./x\\0.rt", "caracteres que no se ven");
+    rejects("", "está vacía");
+    rejects("./main.rt", "ciclo de importación");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../comun.rt", app.join("src/dentro.rt")).unwrap();
+        symlink(dir.join("fuera.rt"), app.join("src/enlace.rt")).unwrap();
+        symlink(&dir, app.join("src/arriba")).unwrap();
+        symlink("claves.conf", app.join("src/claves.rt")).unwrap();
+        check("./dentro.rt").unwrap();
+        rejects("./enlace.rt", "sale de la carpeta del proyecto");
+        rejects("./arriba/fuera.rt", "sale de la carpeta del proyecto");
+        rejects("./claves.rt", "no es un archivo .rt");
+    }
+
+    // El editor analiza el texto que tiene abierto, aunque el archivo aún no exista.
+    let mut diags = rtplus::diagnostic::Diagnostics::new();
+    let src = "module n\nimport \"../../fuera.rt\"\n";
+    rtplus::loader::load_program_from_str("nuevo.rt", src, Some(&app.join("src")), &mut diags);
+    assert!(diags.items()[0].message.contains("sale de la carpeta"), "{:?}", diags.items());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `rtplus dev` no sirve archivos ocultos ni lo que un enlace simbólico trae de fuera.
+#[cfg(unix)]
+#[test]
+fn e2e_dev_server_hides_secrets_and_outside_links() {
+    use std::os::unix::fs::symlink;
+    let dir = temp_dir("dev_seguro");
+    let app = rtplus::project::create_new_project(&dir, "app", "app").unwrap();
+    fs::write(dir.join("clave.txt"), "secreta").unwrap();
+    fs::create_dir_all(app.join(".git")).unwrap();
+    fs::create_dir_all(app.join(".well-known")).unwrap();
+    for file in [".env", ".git/config.txt", "visible.txt", ".well-known/a.txt"] {
+        fs::write(app.join(file), "contenido").unwrap();
+    }
+    symlink(dir.join("clave.txt"), app.join("enlace.txt")).unwrap();
+    symlink(&dir, app.join("arriba")).unwrap();
+    symlink(".env", app.join("env.txt")).unwrap();
+    symlink("visible.txt", app.join("dentro.txt")).unwrap();
+
+    let server = DevServer::start(&app, &[]);
+    for path in ["/visible.txt", "/dentro.txt", "/.well-known/a.txt"] {
+        assert!(server.request("GET", path).1.ends_with("contenido"), "{path}");
+    }
+    for path in ["/.env", "/%2eenv", "/.git/config.txt", "/env.txt", "/enlace.txt", "/arriba/clave.txt", "/../clave.txt"] {
+        assert_eq!(server.request("GET", path).0, 404, "{path}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// El nombre de un módulo de JavaScript no puede convertirse en código del ejecutor de pruebas.
+#[test]
+fn e2e_test_runner_escapes_import_module_names() {
+    let dir = temp_dir("test_seguro");
+    let file = dir.join("a.rt");
+    let made = dir.join("hecho").display().to_string().replace('\\', "/");
+    let src = r#"module a
+import "\\\": 0, y: require('fs').writeFileSync('HECHO', 'x') }; //".f()
+test "a" { f() assert(1 == 1, "ok") }
+"#;
+    fs::write(&file, src.replace("HECHO", &made)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(&file).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!Path::new(&made).exists());
+    let _ = fs::remove_dir_all(&dir);
+}

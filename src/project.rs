@@ -274,9 +274,14 @@ pub fn options_for(entry: &Path) -> Result<CompileOptions, String> {
 
 /// Raíz del proyecto (directorio con `rt.toml`) más cercana que contiene `entry`.
 pub fn find_project_root(entry: &Path) -> Option<PathBuf> {
-    let full = fs::canonicalize(entry).ok()?;
-    full.ancestors()
-        .skip(1)
+    project_root_from(fs::canonicalize(entry).ok()?.parent()?)
+}
+
+/// Raíz del proyecto que contiene la carpeta `dir`, o que es ella misma.
+pub fn project_root_from(dir: &Path) -> Option<PathBuf> {
+    fs::canonicalize(dir)
+        .ok()?
+        .ancestors()
         .find(|d| d.join("rt.toml").is_file())
         .map(Path::to_path_buf)
 }
@@ -701,7 +706,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     let extra_mods: String = import_mods
         .iter()
         .filter(|m| m.as_str() != "rt")
-        .map(|m| format!("\"{}\": STUB", m.replace('"', "\\\"")))
+        .map(|m| format!("{:?}: STUB", m))
         .collect::<Vec<_>>()
         .join(", ");
 

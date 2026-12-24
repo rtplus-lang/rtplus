@@ -32,7 +32,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 
 ## 3. Módulos Multi-archivo y Biblioteca Estándar
 
-- Importación de módulos locales: `import "./state.rt"` (resolución topológica con detección de ciclos).
+- Importación de módulos locales: `import "./state.rt"` (resolución topológica con detección de ciclos). La ruta es un texto fijo, relativo al archivo que importa, y se resuelve al compilar. Es un error si es absoluta o una URL, si está vacía o tiene caracteres de control, si no lleva a un archivo normal `.rt` o si, con `rt.toml`, el archivo real (tras seguir los enlaces simbólicos) está fuera de su carpeta. Los nombres que empiezan por `std/` están reservados.
 - Módulos virtuales integrados:
   - `import "std/dom"`: `dom_query`, `dom_create`, `dom_create_in`, `dom_append`, `dom_remove`, `dom_set_text`, `dom_set_int`, `dom_on_click`, `dom_on_click_fn`, `dom_set_click_fn`, `dom_set_input_fn`, `dom_set_keydown_fn`, `dom_set_submit_fn`, `dom_clear_fn`, `dom_get_value`, `dom_set_value`, `dom_flush`.
   - `import "std/ui"`: UI declarativa en WASM (`Attr`, `VNode`, `MountedNode`, `ui_attr`, `ui_el`, `ui_el_attrs`, `ui_leaf`, `ui_btn`, `ui_input`, `ui_form`, `ui_link`, `ui_var`, `ui_keyed`, `ui_mount`, `ui_patch`, `ui_render`) con reconciliación sobre el Command Buffer (`cmd_remove_attr`, `cmd_set_prop_value`, `cmd_set_style`).
