@@ -1,0 +1,13 @@
+{
+  "name": "tree-sitter-rtplus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gramática Tree-sitter de RT+",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test && node test/repositorio.mjs"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.27.3"
+  }
+}

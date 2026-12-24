@@ -1,0 +1,4 @@
+# Los genera `npm run generate`
+src/parser.c linguist-generated -diff
+src/*.json linguist-generated -diff
+src/tree_sitter/* linguist-generated -diff
