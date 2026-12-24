@@ -1,0 +1,40 @@
+module app
+
+import "std/app"
+import "std/list"
+import "std/text"
+
+struct Modelo { actual: [int], antes: [[int]] }
+
+enum Msg { Agregar, Deshacer }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Agregar => {
+            let actual = list_map(m.actual, |n: int| n)
+            push(actual, len(actual) + 1)
+            let antes = list_map(m.antes, |v: [int]| v)
+            push(antes, m.actual)
+            Modelo { actual: actual, antes: antes }
+        },
+        Msg::Deshacer => {
+            let antes = list_map(m.antes, |v: [int]| v)
+            match pop(antes) {
+                Some(version) => Modelo { actual: version, antes: antes },
+                None => m,
+            }
+        },
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_btn("", "Añadir", || send(Msg::Agregar)),
+        ui_btn("", "Deshacer", || send(Msg::Deshacer)),
+        ui_leaf("p", "", str_join(list_map(m.actual, |n: int| "${n}"), ", ")),
+    ])
+}
+
+export fn init() {
+    app_run("#app", Modelo { actual: [], antes: [] }, update, view)
+}

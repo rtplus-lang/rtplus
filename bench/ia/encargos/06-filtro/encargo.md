@@ -1,0 +1,1 @@
+Muestra esta lista de ciudades en un `ul`, un `li` por ciudad: Lima, Quito, Bogotá, La Paz, Montevideo. Un campo con `placeholder` «Buscar» deja solo las que contienen el texto, sin distinguir mayúsculas. Si no hay ninguna, muestra un `p` con `Sin resultados`; si hay, ese `p` no existe.

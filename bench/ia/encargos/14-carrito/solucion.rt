@@ -1,0 +1,37 @@
+module app
+
+import "std/app"
+import "std/list"
+
+struct Linea { nombre: str, centavos: int, piezas: int }
+
+fn agregar(lineas: [Linea], nueva: Linea) -> [Linea] {
+    if list_any(lineas, |l: Linea| l.nombre == nueva.nombre) {
+        list_map(lineas, |l: Linea| if l.nombre == nueva.nombre { Linea { ..l, piezas: l.piezas + 1 } } else { l })
+    } else {
+        let otras = list_map(lineas, |l: Linea| l)
+        push(otras, nueva)
+        otras
+    }
+}
+
+fn dinero(centavos: int) -> str {
+    let resto = centavos % 100
+    let cero = if resto < 10 { "0" } else { "" }
+    "${centavos / 100}.${cero}${resto}"
+}
+
+fn view(lineas: [Linea], send: fn(Linea)) -> VNode {
+    let total = list_fold(lineas, 0, |t: int, l: Linea| t + l.centavos * l.piezas)
+    ui_el("main", "", [
+        ui_btn("", "Añadir taza", || send(Linea { nombre: "Taza", centavos: 250, piezas: 1 })),
+        ui_btn("", "Añadir plato", || send(Linea { nombre: "Plato", centavos: 400, piezas: 1 })),
+        ui_el("ul", "", list_map(lineas, |l: Linea| ui_leaf("li", "", "${l.nombre} x${l.piezas}"))),
+        ui_leaf("p", "", "Total: ${dinero(total)}"),
+    ])
+}
+
+export fn init() {
+    let vacio: [Linea] = []
+    app_run("#app", vacio, agregar, view)
+}

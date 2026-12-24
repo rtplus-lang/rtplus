@@ -1,0 +1,16 @@
+module app
+
+import "std/list"
+import "std/text"
+
+fn palabras(texto: str) -> [str] {
+    list_filter(str_split(texto, " "), |p: str| p != "")
+}
+
+fn iniciales(nombre: str) -> str {
+    str_join(list_map(palabras(nombre), |p: str| str_upper(str_slice(p, 0, 1))), "")
+}
+
+fn contar_palabras(texto: str) -> int {
+    len(palabras(texto))
+}

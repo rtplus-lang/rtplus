@@ -1,0 +1,18 @@
+module prueba
+
+import "./app.rt"
+
+fn falla(texto: str) -> bool {
+    match nombres_activos(texto) {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+test "json" {
+    let r = nombres_activos("[{\"nombre\":\"Ana\",\"activo\":true},{\"nombre\":\"Luis\",\"activo\":false},{\"nombre\":\"Eva\",\"activo\":true}]")
+    assert(r == Ok(["Ana", "Eva"]), "activos en orden")
+    assert(falla("hola"), "no es JSON")
+    assert(falla("{}"), "no es una lista")
+    assert(falla("[{\"nombre\":\"Ana\"}]"), "falta un campo")
+}

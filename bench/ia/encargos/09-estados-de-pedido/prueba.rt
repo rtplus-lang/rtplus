@@ -1,0 +1,11 @@
+module prueba
+
+import "./app.rt"
+
+test "estados" {
+    let e = siguiente(Estado::Nuevo, "77")
+    assert(etiqueta(e) == "Enviado (guía 77)", "guía")
+    assert(siguiente(e, "") == Estado::Entregado, "entregado")
+    assert(siguiente(Estado::Cancelado, "1") == Estado::Cancelado, "cancelado se queda")
+    assert(etiqueta(Estado::Nuevo) == "Nuevo", "nuevo")
+}

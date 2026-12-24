@@ -1,0 +1,35 @@
+module app
+
+import "std/app"
+import "std/table"
+
+struct Producto { nombre: str, piezas: int }
+
+fn tabla() -> Table<Producto> {
+    Table {
+        id: "productos",
+        caption: "Productos",
+        columns: [
+            table_col("nombre", "Nombre", |p: Producto| ui_leaf("span", "", p.nombre), |a: Producto, b: Producto| a.nombre < b.nombre),
+            table_col("piezas", "Piezas", |p: Producto| ui_leaf("span", "", "${p.piezas}"), |a: Producto, b: Producto| a.piezas < b.piezas),
+        ],
+        row_key: |p: Producto| p.nombre,
+        row_name: |p: Producto| p.nombre,
+        selectable: false,
+        labels: table_labels_es(),
+    }
+}
+
+fn view(s: TableState, send: fn(TableMsg)) -> VNode {
+    let productos = [
+        Producto { nombre: "Taza", piezas: 3 },
+        Producto { nombre: "Plato", piezas: 40 },
+        Producto { nombre: "Vaso", piezas: 12 },
+    ]
+    let t = tabla()
+    table_view(t, s, table_local(t, s, productos, |_p: Producto, _q: str| true), send)
+}
+
+export fn init() {
+    app_run("#app", table_state("nombre", false, 20), table_update, view)
+}

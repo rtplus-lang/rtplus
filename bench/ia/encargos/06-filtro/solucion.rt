@@ -1,0 +1,25 @@
+module app
+
+import "std/app"
+import "std/list"
+import "std/text"
+
+fn halladas(texto: str) -> [str] {
+    list_filter(["Lima", "Quito", "Bogotá", "La Paz", "Montevideo"], |c: str| str_contains(str_lower(c), str_lower(texto)))
+}
+
+fn view(texto: str, send: fn(str)) -> VNode {
+    let ciudades = halladas(texto)
+    ui_el("main", "", [
+        ui_input("", "Buscar", texto, send, |_t: str| {}),
+        if len(ciudades) == 0 {
+            ui_leaf("p", "", "Sin resultados")
+        } else {
+            ui_el("ul", "", list_map(ciudades, |c: str| ui_leaf("li", "", c)))
+        },
+    ])
+}
+
+export fn init() {
+    app_run("#app", "", |_antes: str, texto: str| texto, view)
+}

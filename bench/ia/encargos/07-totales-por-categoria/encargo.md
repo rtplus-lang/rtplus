@@ -1,0 +1,1 @@
+Define `struct Gasto { categoria: str, centavos: i64 }` y `struct Total { categoria: str, centavos: i64 }`. Escribe `fn totales(gastos: [Gasto]) -> [Total]`, que suma por categoría y ordena de mayor a menor total. No debe cambiar la lista que recibe. No hace falta interfaz.

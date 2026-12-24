@@ -1,0 +1,17 @@
+module prueba
+
+import "./app.rt"
+
+test "totales" {
+    let gastos = [
+        Gasto { categoria: "casa", centavos: 100 as i64 },
+        Gasto { categoria: "comida", centavos: 300 as i64 },
+        Gasto { categoria: "casa", centavos: 50 as i64 },
+    ]
+    let r = totales(gastos)
+    assert(len(r) == 2, "dos categorías")
+    assert(r[0].categoria == "comida" and r[0].centavos == 300 as i64, "la mayor primero")
+    assert(r[1].centavos == 150 as i64, "suma")
+    assert(len(gastos) == 3 and gastos[0].centavos == 100 as i64, "no cambia la original")
+    assert(len(totales([])) == 0, "vacía")
+}

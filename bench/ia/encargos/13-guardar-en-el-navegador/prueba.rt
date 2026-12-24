@@ -1,0 +1,18 @@
+module prueba
+
+import "./app.rt"
+import "std/http"
+import "std/test"
+
+test "guarda" {
+    storage_set("nota", "antes")
+    init()
+    assert(test_value("input") == "antes", "lee lo guardado")
+    test_type("input", "nueva")
+    assert(storage_get("nota") == "antes", "no guarda al escribir")
+    test_click("Guardar")
+    assert(storage_get("nota") == "nueva", "guarda")
+    assert(test_text("p") == "Guardado", "avisa")
+    test_type("input", "otra")
+    assert(test_text("p") == "", "quita el aviso")
+}

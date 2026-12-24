@@ -1,0 +1,1 @@
+Haz una app con dos páginas: `/` con el `h1` «Inicio» y `/ayuda` con el `h1` «Ayuda». Un menú con los enlaces «Ir a inicio» e «Ir a ayuda» cambia de página y la dirección, sin recargar. Los botones de atrás y adelante del navegador también funcionan. Al abrir `/ayuda` directamente, muestra esa página.

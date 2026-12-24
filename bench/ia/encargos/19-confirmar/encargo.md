@@ -1,0 +1,1 @@
+Muestra dos clientes, Ana y Luis, cada uno en un `li` con su nombre en un `span` y un botón «Borrar». Al pulsarlo aparece un `p` con `¿Borrar a Ana?` y dos botones, «Sí» y «No». Con «Sí» se borra; con «No» no. Mientras no se pregunta, ese `p` y esos botones no existen.

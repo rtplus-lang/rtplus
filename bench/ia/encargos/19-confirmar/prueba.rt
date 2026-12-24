@@ -1,0 +1,17 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "confirmar" {
+    init()
+    assert(test_count("p") == 0, "sin pregunta")
+    test_click("Borrar")
+    assert(test_text("p") == "¿Borrar a Ana?", "pregunta")
+    test_click("No")
+    assert(test_count("li") == 2 and test_count("p") == 0, "no borra")
+    test_click("Borrar")
+    test_click("Sí")
+    assert(test_count("li") == 1 and test_text("li span") == "Luis", "borra")
+    assert(test_count("p") == 0, "cierra la pregunta")
+}

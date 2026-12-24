@@ -1,0 +1,32 @@
+module app
+
+import "std/app"
+import "std/router"
+
+enum Msg { Ir(str), Ruta(str) }
+
+fn update(_antes: str, msg: Msg) -> str {
+    match msg {
+        Msg::Ir(ruta) | Msg::Ruta(ruta) => ruta,
+    }
+}
+
+fn view(ruta: str, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_link("", "/", "Ir a inicio", || send(Msg::Ir("/"))),
+        ui_link("", "/ayuda", "Ir a ayuda", || send(Msg::Ir("/ayuda"))),
+        ui_leaf("h1", "", if route_is("/ayuda", ruta) { "Ayuda" } else { "Inicio" }),
+    ])
+}
+
+fn effect(_ruta: str, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Ir(ruta) => router_push(ruta),
+        Msg::Ruta(_) => {},
+    }
+}
+
+export fn init() {
+    let send = app_run_fx("#app", router_get_path(), update, view, effect)
+    router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))
+}

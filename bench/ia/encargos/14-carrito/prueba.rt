@@ -1,0 +1,15 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "carrito" {
+    init()
+    assert(test_text("p") == "Total: 0.00", "vacío")
+    test_click("Añadir taza")
+    test_click("Añadir plato")
+    test_click("Añadir taza")
+    assert(test_count("li") == 2, "dos productos")
+    assert(test_text("li") == "Taza x2", "cantidad")
+    assert(test_text("p") == "Total: 9.00", "total")
+}

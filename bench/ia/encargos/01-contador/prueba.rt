@@ -1,0 +1,19 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "contador" {
+    init()
+    assert(test_text("p") == "0", "empieza en 0")
+    test_click("Sumar")
+    test_click("Sumar")
+    test_click("Restar")
+    assert(test_text("p") == "1", "suma y resta")
+    test_click("Restar")
+    test_click("Restar")
+    assert(test_text("p") == "0", "no baja de 0")
+    test_click("Sumar")
+    test_click("A cero")
+    assert(test_text("p") == "0", "reinicia")
+}

@@ -1,0 +1,19 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "deshacer" {
+    init()
+    test_click("Deshacer")
+    assert(test_text("p") == "", "nada que deshacer")
+    test_click("Añadir")
+    test_click("Añadir")
+    test_click("Añadir")
+    assert(test_text("p") == "1, 2, 3", "añade")
+    test_click("Deshacer")
+    assert(test_text("p") == "1, 2", "deshace uno")
+    test_click("Deshacer")
+    test_click("Deshacer")
+    assert(test_text("p") == "", "deshace todo")
+}

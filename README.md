@@ -246,5 +246,5 @@ Las tres últimas sirven también en `dev`, `test`, `emit-wat`, `stats` y `prere
 - `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
-- `tests/e2e_wasm.rs` — 99 pruebas de integración validadas y ejecutadas en Node.js / V8
+- `tests/e2e_wasm.rs` — pruebas de integración validadas y ejecutadas en Node.js / V8
 - `tests/fixtures/` — Pruebas de la biblioteca estándar escritas en RT+

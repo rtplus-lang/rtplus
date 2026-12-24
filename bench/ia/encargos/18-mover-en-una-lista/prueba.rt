@@ -1,0 +1,15 @@
+module prueba
+
+import "./app.rt"
+
+test "listas" {
+    let xs = ["a", "b", "c"]
+    assert(insertar(xs, 1, "z") == ["a", "z", "b", "c"], "en medio")
+    assert(insertar(xs, 3, "z") == ["a", "b", "c", "z"], "al final")
+    assert(insertar(xs, 9, "z") == xs, "fuera")
+    assert(quitar(xs, 0) == ["b", "c"], "quita")
+    assert(quitar(xs, 5) == xs, "no existe")
+    assert(subir(xs, 2) == ["a", "c", "b"], "sube")
+    assert(subir(xs, 0) == xs, "la primera")
+    assert(xs == ["a", "b", "c"], "la original no cambia")
+}

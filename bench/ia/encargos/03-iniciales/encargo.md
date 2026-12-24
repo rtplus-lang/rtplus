@@ -1,0 +1,1 @@
+Escribe `fn iniciales(nombre: str) -> str`, que da la primera letra de cada palabra en mayúscula: `"ana maría ruiz"` da `"AMR"`. Ignora los espacios de más. Escribe también `fn contar_palabras(texto: str) -> int`. No hace falta interfaz.

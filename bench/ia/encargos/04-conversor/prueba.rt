@@ -1,0 +1,15 @@
+module prueba
+
+import "./app.rt"
+import "std/test"
+
+test "conversor" {
+    init()
+    assert(test_text("p") == "", "vacío")
+    test_type("input", "100")
+    assert(test_text("p") == "212 °F", "entero")
+    test_type("input", "36.6")
+    assert(test_text("p") == "98 °F", "redondea")
+    test_type("input", "hola")
+    assert(test_text("p") == "Escribe un número", "no es un número")
+}

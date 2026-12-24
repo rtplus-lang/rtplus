@@ -1,0 +1,49 @@
+module app
+
+import "std/app"
+import "std/list"
+
+struct Tarea { id: int, texto: str }
+
+struct Modelo { borrador: str, siguiente: int, tareas: [Tarea] }
+
+enum Msg { Escribir(str), Agregar, Borrar(int) }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Escribir(texto) => Modelo { ..m, borrador: texto },
+        Msg::Agregar => {
+            let texto = str_trim(m.borrador)
+            if texto == "" {
+                m
+            } else {
+                let tareas = list_map(m.tareas, |t: Tarea| t)
+                push(tareas, Tarea { id: m.siguiente, texto: texto })
+                Modelo { borrador: "", siguiente: m.siguiente + 1, tareas: tareas }
+            }
+        },
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+    }
+}
+
+fn fila(t: Tarea, send: fn(Msg)) -> VNode {
+    ui_keyed("${t.id}", ui_el("li", "", [
+        ui_leaf("span", "", t.texto),
+        ui_btn("", "Borrar", || send(Msg::Borrar(t.id))),
+    ]))
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_form("", || send(Msg::Agregar), [
+            ui_input("", "Nueva tarea", m.borrador, |s: str| send(Msg::Escribir(s)), |_t: str| {}),
+            ui_btn("", "Añadir", || {}),
+        ]),
+        ui_el("ul", "", list_map(m.tareas, |t: Tarea| fila(t, send))),
+        ui_leaf("p", "", "Tareas: ${len(m.tareas)}"),
+    ])
+}
+
+export fn init() {
+    app_run("#app", Modelo { borrador: "", siguiente: 1, tareas: [] }, update, view)
+}

@@ -1,0 +1,19 @@
+module app
+
+import "std/list"
+
+struct Gasto { categoria: str, centavos: i64 }
+
+struct Total { categoria: str, centavos: i64 }
+
+fn totales(gastos: [Gasto]) -> [Total] {
+    let salida: [Total] = []
+    for g in gastos {
+        if not list_any(salida, |t: Total| t.categoria == g.categoria) {
+            let suyos = list_filter(gastos, |x: Gasto| x.categoria == g.categoria)
+            let suma = list_fold(suyos, 0 as i64, |acc: i64, x: Gasto| acc + x.centavos)
+            push(salida, Total { categoria: g.categoria, centavos: suma })
+        }
+    }
+    list_sort(salida, |a: Total, b: Total| a.centavos > b.centavos)
+}
