@@ -7060,7 +7060,6 @@ fn e2e_warns_about_state_changed_from_outside() {
         "fn f() { let mut xs = [1] push(xs, 1) }",
         "fn f(m: M) { let mut xs = list_add(m.xs, 1) push(xs, 1) }",
         "fn f(m: M) { let mut xs = m.xs |> list_map(_, |x: int| x) pop(xs) }",
-        "fn f() { let mut a = [1] let mut b = [2] a = b push(a, 1) }",
         "fn f() { let r = ref_new([1]) push(ref_get(r), 1) }",
         "fn f() { let g = |n: int| { let mut xs = [n] push(xs, 1) } g(1) }",
         // `push` es aquí otra función.
@@ -7071,6 +7070,195 @@ fn e2e_warns_about_state_changed_from_outside() {
         let import = if code.starts_with("json") { "module m\nimport \"std/json\"\n" } else { head };
         assert_eq!(warnings(&format!("{}{}\n", import, code)), "", "{}", code);
     }
+}
+
+/// Avisos de todo el compilador, también los que necesitan conocer los tipos.
+fn all_warnings(src: &str) -> String {
+    let mut diags = rtplus::diagnostic::Diagnostics::new();
+    let (prog, sources) = rtplus::loader::load_program_from_str("m.rt", src, None, &mut diags);
+    rtplus::sema::check_with_tests(&prog, true, &mut diags);
+    assert!(!diags.has_errors(), "{}{}", src, diags.render_all_files(&sources));
+    diags.items().iter().map(|d| format!("{}:{}: {}\n", d.span.line, d.span.col, d.message)).collect()
+}
+
+/// Cada caso da un solo aviso, que contiene `text`.
+fn assert_warns(head: &str, text: &str, cases: &[&str]) {
+    for code in cases {
+        let out = all_warnings(&format!("{}{}\n", head, code));
+        assert!(out.lines().count() == 1 && out.contains(text), "{}: {}", code, out);
+    }
+}
+
+#[test]
+fn e2e_warns_about_a_list_kept_in_two_places() {
+    let head = "module m\nimport \"std/list\"\nstruct M { xs: [int] }\nfn same(xs: [int]) -> [int] { xs }\n";
+    assert_warns(head, "que está en dos sitios desde la línea 5", &[
+        "fn f() { let mut a = [1] let mut b = a push(b, 1) }",
+        "fn f() { let mut a = [1] let mut b = a push(a, 1) }",
+        "fn f() { let mut a = [1] let mut b = [2] a = b push(a, 1) }",
+        "fn f() { let a = [1] let mut b = same(a) push(b, 1) }",
+        "fn f() { let a = [1] let mut b = if true { a } else { [] } push(b, 1) }",
+        "fn f() { let mut a = [1] let (b, _n) = (a, 1) push(b, 1) }",
+        "fn f() -> M { let mut a = [1] let m = M { xs: a } push(a, 1) m }",
+        "fn f() -> [[int]] { let mut a = [1] let all = [a] push(a, 1) all }",
+        "fn f() -> Option<[int]> { let mut a = [1] let o = Some(a) push(a, 1) o }",
+        "fn f() { let mut all: [[int]] = [] let mut a = [1] push(all, a) push(a, 1) }",
+        "fn f(c: bool) -> M { let mut a = [1] let mut m = M { xs: [] } if c { m = M { xs: a } } push(a, 1) m }",
+        // Lo guarda una vuelta y lo cambia la siguiente.
+        "fn f() { let mut all: [[int]] = [] let mut a = [1] for i in [1, 2] { push(a, i) push(all, a) } }",
+        // Un aviso por variable.
+        "fn f() { let mut a = [1] let mut b = a push(b, 1) push(b, 2) }",
+    ]);
+    for code in [
+        "fn f() -> M { let mut a = [1] push(a, 1) M { xs: a } }",
+        "fn f(c: bool) -> M { let mut a = [1] if c { return M { xs: a } } push(a, 1) M { xs: a } }",
+        "fn f(o: Option<int>) -> M { let mut a = [1] match o { Some(_) => { return M { xs: a } }, None => {} } push(a, 1) M { xs: a } }",
+        "fn f() { let mut all: [[int]] = [] let mut a = [1] for i in [1, 2] { push(a, i) push(all, a) a = [] } }",
+        "fn f() { let mut all: [[int]] = [] for i in [1, 2] { let mut a = [i] push(a, i) push(all, a) } }",
+        "fn f() { let a = [1] let mut b = list_add(a, 1) push(b, 1) }",
+        "fn f() { let mut b = same([1]) push(b, 1) }",
+        "fn f() -> int { let mut a = [1] push(a, len(a)) len(a) }",
+    ] {
+        assert_eq!(all_warnings(&format!("{}{}\n", head, code)), "", "{}", code);
+    }
+}
+
+#[test]
+fn e2e_warns_about_a_foreign_list_returned_by_a_function() {
+    let head = "module m\nimport \"std/list\"\nstruct M { xs: [int] }\nfn same(xs: [int]) -> [int] { xs }\nfn field(m: M) -> [int] { m.xs }\n";
+    assert_warns(head, "'push' cambia una lista que no se creó en esta función", &[
+        "fn f(m: M) { let mut a = field(m) push(a, 1) }",
+        "fn f(m: M) { push(field(m), 1) }",
+        "fn f(m: M) { let mut a = same(m.xs) push(a, 1) }",
+        "fn f(p: ([int], int)) { let (a, _n) = p push(a, 1) }",
+        "fn f(m: M) { let (a, _n) = (m.xs, 1) push(a, 1) }",
+        // Pasa por dos funciones, y la segunda sale con `return`.
+        "fn again(m: M) -> [int] { if true { return field(m) }\n [] }\nfn f(m: M) { let mut a = again(m) push(a, 1) }",
+    ]);
+    for code in [
+        "fn fresh(m: M) -> [int] { list_add(m.xs, 1) }\nfn f(m: M) { let mut a = fresh(m) push(a, 1) }",
+        "fn count(n: int) -> [int] { if n == 0 { [] } else { let mut a = count(n - 1) push(a, n) a } }",
+    ] {
+        assert_eq!(all_warnings(&format!("{}{}\n", head, code)), "", "{}", code);
+    }
+}
+
+#[test]
+fn e2e_warns_about_a_dictionary_changed_from_outside() {
+    let head = "module m\nimport \"std/map\"\nstruct M { d: StrMap }\n";
+    let foreign = "cambia un diccionario que no se creó en esta función";
+    assert_warns(head, foreign, &[
+        "fn f(d: StrMap) { map_set(d, \"a\", \"b\") }",
+        "fn f(m: M) { map_remove(m.d, \"a\") }",
+    ]);
+    assert_warns(head, "el diccionario 'd', que no está declarado con 'mut'", &["fn f() { let d = map_new() map_set(d, \"a\", \"b\") }"]);
+    assert_warns(head, "el diccionario 'd', que está en dos sitios desde la línea 4", &[
+        "fn f() -> M { let mut d = map_new() let m = M { d: d } map_set(d, \"a\", \"b\") m }",
+    ]);
+    for code in [
+        "fn f() { let mut d = map_new() map_set(d, \"a\", \"b\") }",
+        "fn f(m: M) -> M { M { d: map_with(m.d, \"a\", \"b\") } }",
+        "fn f(m: M) { let mut d = map_without(m.d, \"a\") map_set(d, \"a\", \"b\") }",
+    ] {
+        assert_eq!(all_warnings(&format!("{}{}\n", head, code)), "", "{}", code);
+    }
+    // Una función propia con ese nombre no es la del diccionario.
+    assert_eq!(all_warnings("module m\nfn map_set(_xs: [int]) {}\nfn f(xs: [int]) { map_set(xs) }\n"), "");
+}
+
+#[test]
+fn e2e_std_map_with_and_without_return_another_map() {
+    let dir = temp_dir("map_with");
+    let path = dir.join("m.rt");
+    fs::write(
+        &path,
+        r#"module m
+import "std/map"
+test "no cambian el diccionario" {
+    let a = map_with(map_with(map_new(), "x", "1"), "y", "2")
+    let b = map_with(a, "x", "3")
+    let c = map_without(b, "x")
+    assert(map_len(a) == 2 and map_len(b) == 2 and map_len(c) == 1, "claves")
+    assert(map_get(a, "x") == Some("1") and map_get(b, "x") == Some("3"), "cada uno el suyo")
+    assert(not map_has(c, "x") and map_len(map_without(c, "nada")) == 1, "sin la clave")
+}
+"#,
+    )
+    .unwrap();
+    for (_, text) in rtplus_test_both(&path) {
+        assert!(text.contains("PASS no cambian el diccionario"), "{}", text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_warns_about_a_lost_result() {
+    let head = "module m\nimport \"std/list\"\nimport \"std/text\"\nstruct M { n: int }\nfn save(n: int) -> Result<int, str> { if n > 0 { Ok(n) } else { Err(\"no\") } }\nfn send(n: int) -> int { n }\n";
+    assert_warns(head, "se pierde el resultado de 'save': si falla, no se sabrá", &[
+        "fn f() { save(1) }",
+        "fn f() -> int { save(1)\n 2 }",
+        "fn f() { for i in [1] { save(i) } }",
+        "fn f() { let g = || -> void { save(1) } g() }",
+        "test \"t\" { save(1)\n assert(true, \"\") }",
+    ]);
+    assert_warns(head, "que no hace nada más", &[
+        "fn f(xs: [int]) { list_add(xs, 1) }",
+        "fn f(s: str) -> int { str_trim(s)\n 1 }",
+        "fn f(xs: [int]) { len(xs) }",
+        "fn f(xs: [int]) { for x in xs { list_add(xs, x) } }",
+        "fn f(xs: [int]) { if true { list_add(xs, 1) } else { list_map(xs, |x: int| send(x)) } }",
+    ]);
+    assert_warns(head, "esta línea no hace nada: calcula un valor que nadie usa", &[
+        "fn f(m: M) { M { ..m, n: 1 } }",
+        "fn f(n: int) -> int { n == 1\n n }",
+        "fn f(n: int) -> int { let x = n\n (n + 1)\n x }",
+        "fn f() -> int { let xs = [1]\n [2]\n len(xs) }",
+    ]);
+    for code in [
+        "fn f() { let _r = save(1) }",
+        "fn f() { match save(1) { Ok(_) => {}, Err(_) => {} } }",
+        // Una función del programa puede hacer algo más que devolver.
+        "fn f() { send(1) }",
+        "fn f(xs: [int]) { list_map(xs, |x: int| send(x)) }",
+        "fn f(xs: [int]) { let mut a = [1] pop(a) }",
+    ] {
+        assert_eq!(all_warnings(&format!("{}{}\n", head, code)), "", "{}", code);
+    }
+}
+
+#[test]
+fn e2e_warns_about_code_that_never_runs() {
+    let head = "module m\nenum E { A, B(int) }\n";
+    assert_warns(head, "esta línea no se ejecuta nunca: está después de un 'return'", &[
+        "fn f(n: int) -> int { return n\n n + 1 }",
+        "fn f(n: int) -> int { if n > 0 { return n\n let x = 1\n return x }\n n }",
+    ]);
+    assert_warns(head, "está después de un 'break'", &["fn f() { while true { break\n f() } }"]);
+    assert_warns(head, "está después de un 'continue'", &["fn f() { while true { continue\n f() } }"]);
+    assert_warns(head, "este caso no se usa nunca", &[
+        "fn f(e: E) -> int { match e { _ => 1, E::A => 2 } }",
+        "fn f(n: int) -> int { match n { otro => otro, 1 => 2 } }",
+    ]);
+    for code in [
+        "fn f(e: E) -> int { match e { E::A => 2, _ => 1 } }",
+        "fn f(n: int) -> int { match n { x if x > 1 => x, _ => 1 } }",
+        "fn f(n: int) -> int { return n }",
+    ] {
+        assert_eq!(all_warnings(&format!("{}{}\n", head, code)), "", "{}", code);
+    }
+}
+
+#[test]
+fn e2e_migrate_also_lists_what_needs_the_types() {
+    let dir = temp_dir("migrate_tipos");
+    let app = "module app\nimport \"std/map\"\nfn save() -> Result<int, str> { Ok(1) }\nexport fn f() -> int {\n    let d = map_new()\n    map_set(d, \"a\", \"b\")\n    save()\n    map_len(d)\n}\n";
+    fs::write(dir.join("app.rt"), app).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["migrate", "app.rt", "--write"]).current_dir(&dir).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("app.rt:7: a mano: se pierde el resultado de 'save'"), "{}", text);
+    assert!(text.ends_with("Resumen: 1 arreglados, 1 a mano\n"), "{}", text);
+    assert_eq!(fs::read_to_string(dir.join("app.rt")).unwrap(), app.replace("let d", "let mut d"));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -7132,6 +7320,7 @@ fn e2e_warns_about_a_subtraction_lost_in_a_new_line() {
         "a\n -b",
         "a * 2\n - b\n - 1",
         "let x = a\n - b",
+        "let x = a\n -b",
         "return a\n -b",
         "if a > 1 { let y = a\n - 1\n return y }\n b",
     ] {
@@ -7142,6 +7331,8 @@ fn e2e_warns_about_a_subtraction_lost_in_a_new_line() {
     for code in [
         "let x = a -\n b\n x",
         "let x = a\n -x",
+        "let _x = a\n -b",
+        "let x = a\n -(x + b)",
         "for x in [a] { if x > b { return x } }\n -1",
         "for x in [a] { if x > b { return x } }\n - 1",
         "g(a)\n -1",

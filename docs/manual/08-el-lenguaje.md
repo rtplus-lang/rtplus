@@ -511,9 +511,7 @@ test "funciones como valores" {
 Es lo que más sorprende al empezar. En RT+ no modificas un dato: creas otro a partir de él. La razón se ve con una lista, porque dos variables pueden tener la misma:
 
 ```rust
-module compartir
-
-import "std/list"
+module error_compartir
 
 test "push cambia la lista de los dos" {
     let mut original = [1, 2]
@@ -521,6 +519,14 @@ test "push cambia la lista de los dos" {
     push(copia, 3)
     assert(len(original) == 3, "también cambió: era la misma lista")
 }
+```
+
+El compilador avisa: `'push' cambia la lista 'copia', que está en dos sitios`. Con `list_add` cada una es distinta:
+
+```rust
+module compartir
+
+import "std/list"
 
 test "list_add no cambia nada" {
     let original = [1, 2]

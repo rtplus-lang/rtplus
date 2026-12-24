@@ -176,6 +176,33 @@ fn map_remove(m: StrMap, key: str) {
     }
 }
 
+fn map_with(m: StrMap, key: str, val: str) -> StrMap {
+    let mut entries: [MapEntry] = []
+    let mut found = false
+    for e in m.entries {
+        if e.key == key {
+            push(entries, MapEntry { key: key, val: val })
+            found = true
+        } else {
+            push(entries, e)
+        }
+    }
+    if not found {
+        push(entries, MapEntry { key: key, val: val })
+    }
+    StrMap { entries: entries }
+}
+
+fn map_without(m: StrMap, key: str) -> StrMap {
+    let mut entries: [MapEntry] = []
+    for e in m.entries {
+        if e.key != key {
+            push(entries, e)
+        }
+    }
+    StrMap { entries: entries }
+}
+
 fn map_len(m: StrMap) -> int {
     len(m.entries)
 }
@@ -1989,10 +2016,9 @@ impl<'a> Loader<'a> {
         let mut modules: Vec<Module> = self.modules.into_iter().flatten().collect();
         // Con errores de sintaxis falta código: los avisos esperan a que se arreglen.
         if !self.diags.has_errors() {
-            for (id, m) in modules.iter().enumerate().filter(|(_, m)| !m.label.starts_with("std/")) {
-                for warning in lint::check(&m.prog, |name| sees(&modules, id, name)) {
-                    self.diags.push(warning);
-                }
+            let sources: Vec<lint::Source> = (0..modules.len()).map(|id| lint_source(&modules, id)).collect();
+            for warning in lint::check(&sources) {
+                self.diags.push(warning);
             }
         }
         let module_name = modules.first().and_then(|m| m.prog.module_name.clone());
@@ -2155,6 +2181,27 @@ fn final_names(modules: &[Module], plain: &HashSet<usize>) -> Vec<Names> {
 /// Marca de una llamada a la función del lenguaje, aunque haya otra con su nombre. El espacio
 /// impide que coincida con un nombre del programa.
 pub const INTRINSIC_PREFIX: &str = "rt ";
+
+/// El módulo `id` como lo miran los avisos: qué función es cada nombre que se puede llamar.
+fn lint_source(modules: &[Module], id: usize) -> lint::Source<'_> {
+    let mut visible = HashMap::new();
+    let mut seen = HashSet::from([id]);
+    let mut level = vec![id];
+    // Gana lo más cercano: lo propio y luego el import más directo.
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for &m in &level {
+            for d in module_defs(&modules[m].prog).iter().filter(|d| d.kind == DefKind::Func) {
+                visible.entry(d.name).or_insert(m);
+            }
+            let plain = modules[m].imports.iter().filter(|i| i.alias.is_none());
+            next.extend(plain.filter_map(|i| i.target).filter(|t| seen.insert(*t)));
+        }
+        level = next;
+    }
+    let aliases = modules[id].imports.iter().filter_map(|i| Some((i.alias.as_deref()?, i.target?))).collect();
+    lint::Source { label: &modules[id].label, prog: &modules[id].prog, visible, aliases }
+}
 
 /// Indica si `name` está definido en el módulo `id` o en los que importa sin alias.
 fn sees(modules: &[Module], id: usize, name: &str) -> bool {

@@ -1769,6 +1769,9 @@ impl<'a> Checker<'a> {
 
         let body =
             fctx.check_block_with_expected(&f.body, (ret_type != Type::Void).then_some(&ret_type));
+        if ret_type == Type::Void {
+            fctx.warn_lost_tail(&body, &f.body);
+        }
         if ret_type != Type::Void && !types_compatible(&ret_type, &body.ty) {
             fctx.checker.diags.error(
                 format!(
@@ -2597,6 +2600,35 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         self.check_block_with_expected(block, None)
     }
 
+    /// Un `Result` que nadie lee esconde un fallo.
+    fn warn_lost_error(&mut self, value: &TypedExpr, e: &Expr) {
+        if !matches!(value.ty, Type::Result(..)) {
+            return;
+        }
+        let mut e = e;
+        while let ExprKind::Block(Block { tail: Some(tail), .. }) = &e.kind {
+            e = tail;
+        }
+        let text = match &e.kind {
+            ExprKind::Call { callee, .. } => match &callee.kind {
+                ExprKind::Var(name) => format!("se pierde el resultado de '{}': si falla, no se sabrá", source_name(name)),
+                _ => "se pierde el resultado de esta llamada: si falla, no se sabrá".to_string(),
+            },
+            _ => "se pierde este resultado: si es un error, no se sabrá".to_string(),
+        };
+        self.checker.diags.push(
+            Diagnostic::warning(text, e.span)
+                .with_hint("léelo con `match`; si de verdad no importa, guárdalo con `let _nombre = ...`"),
+        );
+    }
+
+    /// Lo mismo, con la última línea de un bloque cuyo valor no se usa.
+    fn warn_lost_tail(&mut self, typed: &TypedBlock, block: &Block) {
+        if let (Some(value), Some(e)) = (&typed.tail, &block.tail) {
+            self.warn_lost_error(value, e);
+        }
+    }
+
     fn check_block_with_expected(&mut self, block: &Block, expected: Option<&Type>) -> TypedBlock {
         self.push_scope();
         let mut stmts = Vec::with_capacity(block.stmts.len());
@@ -2809,6 +2841,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 }
                 self.loop_depth += 1;
                 let typed_body = self.check_block(body);
+                self.warn_lost_tail(&typed_body, body);
                 self.loop_depth -= 1;
                 TypedStmt::While {
                     cond: cond_expr,
@@ -2843,6 +2876,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let elem_loc = self.alloc_local(var.clone(), false, elem_ty.clone());
                 self.loop_depth += 1;
                 let mut typed_body = self.check_block(body);
+                self.warn_lost_tail(&typed_body, body);
                 self.loop_depth -= 1;
                 self.pop_scope();
 
@@ -3014,7 +3048,11 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     }
                 }
             }
-            Stmt::Expr(e) => TypedStmt::Expr(self.check_expr(e, None)),
+            Stmt::Expr(e) => {
+                let value = self.check_expr(e, None);
+                self.warn_lost_error(&value, e);
+                TypedStmt::Expr(value)
+            }
         }
     }
 
@@ -5041,8 +5079,15 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let mut result_ty: Option<Type> = None;
         let mut typed_arms: Vec<CheckedArm> = Vec::with_capacity(arms.len());
         let mut rows: Vec<Pattern> = Vec::new();
+        let mut covered = false;
 
         for arm in arms {
+            if covered {
+                self.checker.diags.push(
+                    Diagnostic::warning("este caso no se usa nunca: el de arriba ya acepta cualquier valor", arm.span)
+                        .with_hint("bórralo, o ponlo antes"),
+                );
+            }
             self.push_scope();
             let pattern = self.resolve_loose_names(&arm.pattern, &scr_ty);
             let Some(alts) = expand_pattern(&pattern) else {
@@ -5086,6 +5131,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             });
             // Un brazo con condición puede no aplicarse: no cuenta para cubrir los casos.
             if guard.is_none() {
+                covered |= alts.iter().any(|p| matches!(p, Pattern::Wildcard | Pattern::Bind(_)));
                 rows.extend(alts);
             }
 
@@ -5296,6 +5342,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             None => body_t.ty.clone(),
         };
         // Un retorno `void` descarta el valor del cuerpo.
+        if actual_ret == Type::Void {
+            lctx.warn_lost_error(&body_t, body);
+        }
         if actual_ret != Type::Void && !types_compatible(&actual_ret, &body_t.ty) {
             let want = lctx.checker.type_label(&actual_ret);
             let got = lctx.checker.type_label(&body_t.ty);

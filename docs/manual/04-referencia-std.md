@@ -709,12 +709,14 @@ Diccionario con claves y valores de tipo `str`. Busca recorriendo las entradas u
 |---|---|
 | `map_new() -> StrMap` | Diccionario vacío |
 | `map_set(m: StrMap, key: str, val: str)` | Añade o reemplaza |
+| `map_with(m: StrMap, key: str, val: str) -> StrMap` | Otro diccionario con ese valor |
+| `map_without(m: StrMap, key: str) -> StrMap` | Otro diccionario sin esa clave |
 | `map_get(m: StrMap, key: str) -> Option<str>` | Lee un valor |
 | `map_has(m: StrMap, key: str) -> bool` | ¿Existe la clave? |
 | `map_remove(m: StrMap, key: str)` | Borra una clave |
 | `map_len(m: StrMap) -> int` | Número de claves |
 
-`map_set` y `map_remove` cambian el diccionario para todos los que lo tienen, y el compilador no avisa. Úsalo dentro de la función que lo crea, por ejemplo para agrupar datos. En el modelo de `std/app` guarda una lista de `struct`, y busca en ella con `list_find`.
+`map_set` y `map_remove` cambian el diccionario para todos los que lo tienen. Úsalas solo dentro de la función que lo crea con `let mut`, por ejemplo para agrupar datos. Si llegó de fuera, usa `map_with` y `map_without`, que devuelven otro; el compilador avisa si no. En el modelo de `std/app` guarda una lista de `struct`, y busca en ella con `list_find`.
 
 ## std/math
 
@@ -772,7 +774,7 @@ test "std/list" {
 }
 
 test "std/map" {
-    let ajustes = map_new()
+    let mut ajustes = map_new()
     map_set(ajustes, "tema", "claro")
     map_set(ajustes, "tema", "oscuro")
     assert(map_len(ajustes) == 1, "la clave se reemplaza")
@@ -781,6 +783,8 @@ test "std/map" {
         Some(v) => assert(v == "oscuro", "último valor"),
         None => panic("falta la clave"),
     }
+    let con_idioma = map_with(ajustes, "idioma", "es")
+    assert(map_len(con_idioma) == 2 and map_len(ajustes) == 1, "map_with crea otro")
     map_remove(ajustes, "tema")
     assert(map_len(ajustes) == 0, "queda vacío")
 }

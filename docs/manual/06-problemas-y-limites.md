@@ -80,7 +80,21 @@ Los campos no se reasignan. Crea una copia con el cambio: `let movido = Punto { 
 
 ### Aviso «cambia una lista que no se creó en esta función»
 
-`push`, `set_at`, `pop`, `remove_at` y `clear_list` cambian la lista para todos los que la tienen. Si llegó como parámetro o está en un campo del modelo, el cambio se ve fuera. Usa la función de `std/list` que indica la nota, que devuelve otra lista. Si de verdad quieres compartir algo que cambia, ponlo en una caja de [`std/ref`](04-referencia-std.md#stdref).
+`push`, `set_at`, `pop`, `remove_at` y `clear_list` cambian la lista para todos los que la tienen. Si llegó como parámetro o está en un campo del modelo, el cambio se ve fuera. Usa la función de `std/list` que indica la nota, que devuelve otra lista. Con los diccionarios pasa lo mismo: en vez de `map_set` y `map_remove`, usa `map_with` y `map_without`. Si de verdad quieres compartir algo que cambia, ponlo en una caja de [`std/ref`](04-referencia-std.md#stdref).
+
+### Aviso «cambia la lista 'x', que está en dos sitios»
+
+La creaste en esa función, pero después le diste otro nombre o la guardaste en un `struct`, en otra lista o en un `Some`. No se copia: el cambio se ve en los dos sitios. Termina de llenarla antes de guardarla, o crea otra con la función que indica la nota.
+
+### Aviso «se pierde el resultado»
+
+- **«si falla, no se sabrá»**: la función devuelve un `Result` y nadie lo lee. Léelo con `match`. Si de verdad no importa, escribe `let _guardado = guardar()`.
+- **«que no hace nada más»**: la función solo calcula, como `list_add` o `str_trim`. Guarda lo que devuelve o borra la línea.
+- **«esta línea no hace nada»**: es un valor suelto. Suele ser una cuenta partida en dos líneas.
+
+### Aviso «no se ejecuta nunca» o «no se usa nunca»
+
+Hay líneas detrás de un `return`, un `break` o un `continue`, o un caso de `match` detrás de otro que acepta cualquier valor, como `_`. Pon `_` el último.
 
 Los avisos no impiden compilar. `rtplus migrate` los reúne todos: mira [cómo pasar un programa antiguo](03-estado-y-render.md#pasar-un-programa-antiguo).
 
