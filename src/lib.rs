@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Jorge Hernandez. Todos los derechos reservados.
+
 pub mod ast;
 pub mod codegen;
 pub mod css;

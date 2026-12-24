@@ -2,6 +2,8 @@
   "name": "tree-sitter-rtplus",
   "version": "0.1.0",
   "private": true,
+  "author": "Jorge Hernandez",
+  "license": "UNLICENSED",
   "description": "Gramática Tree-sitter de RT+",
   "scripts": {
     "generate": "tree-sitter generate",
