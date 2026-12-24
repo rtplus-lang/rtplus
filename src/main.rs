@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Jorge Hernandez. Todos los derechos reservados.
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};

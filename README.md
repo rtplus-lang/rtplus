@@ -256,3 +256,9 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/shop/` — Tienda con `std/app` (`app_run_fx`, `ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
 - `tests/e2e_wasm.rs` — pruebas de integración validadas y ejecutadas en Node.js / V8
 - `tests/fixtures/` — Pruebas de la biblioteca estándar escritas en RT+
+
+---
+
+## Licencia y autoría
+
+RT+ es obra de Jorge Hernandez. Copyright (c) 2026 Jorge Hernandez, todos los derechos reservados. La licencia es provisional: consulta [LICENSE](LICENSE).
