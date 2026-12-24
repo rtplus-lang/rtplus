@@ -115,6 +115,7 @@ fn primeros(n: int) -> [int] {
 - `xs[i]` detiene el programa si `i` no existe. `list_find` da un `Option`.
 - Sin importar nada: `len`, `push`, `set_at`, `pop`, `remove_at`, `str_trim`, `str_contains`, `str_starts_with`, `str_index_of`, `str_to_int`, `str_to_float`.
 - Módulos: `import "std/list"`, `import "./otro.rt"`. En el otro archivo, lo que se comparte lleva `pub`.
+- JavaScript: `import mapa.pintar(id: str, al_elegir: fn(str))`, con `mapa = "js/mapa.js"` en la sección `[js]` de `rt.toml` y `export function pintar` en ese archivo. Pasan `int`, `i64`, `float`, `bool`, `str` y funciones sin resultado; lo demás, como JSON.
 
 ## No existe
 

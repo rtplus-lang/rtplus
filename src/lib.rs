@@ -76,6 +76,8 @@ pub struct CompileOutput {
     pub js_bridge: String,
     /// Función que llama `<modulo>.start.js`; `None` si el programa no tiene ninguna.
     pub start_fn: Option<&'static str>,
+    /// Módulos con funciones que el programa espera de JavaScript.
+    pub foreign: Vec<String>,
     pub dts_text: String,
     pub source_map: Option<String>,
     /// Qué significa cada código de error, en la versión para publicar.
@@ -167,7 +169,25 @@ pub fn compile_file_with_options(
 }
 
 /// Rechaza lo que solo sabe hacer el target `wasm`.
-pub fn check_target(module: &TypedModule, target: Target, diags: &mut Diagnostics) {
+pub fn check_target(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnostics) {
+    let target = options.target;
+    for imp in module.imports.iter().filter(|i| options.js_modules.contains(&i.module)) {
+        if target == Target::WasmGc {
+            diags.error("la sección [js] de rt.toml no funciona con --target wasm-gc: usa el target normal, wasm", imp.span);
+            continue;
+        }
+        let kind = codegen::js_bridge::js_kind;
+        let bad = match imp.params.iter().position(|p| kind(p).is_none()) {
+            Some(i) => format!("el parámetro {} de", i + 1),
+            None if imp.ret != sema::Type::Void && kind(&imp.ret).is_none_or(|k| k.starts_with('(')) => "el resultado de".to_string(),
+            None => continue,
+        };
+        diags.error_with_hint(
+            format!("{} '{}.{}' tiene un tipo que no puede pasar a JavaScript", bad, imp.module, imp.field),
+            imp.span,
+            "usa int, i64, float, bool, str, o una función sin resultado y con un int, bool o str como mucho. Lo demás, envíalo como texto JSON",
+        );
+    }
     if target == Target::WasmGc && module.imports.iter().any(|i| i.module == "rt" && i.field == "task_result") {
         diags.error("std/task no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
     }
@@ -197,7 +217,7 @@ fn compile_loaded(
 ) -> Result<CompileOutput, String> {
     let mut tmod = sema::check(&prog, &mut diags);
     security::check_permissions(&tmod, options, &mut diags);
-    check_target(&tmod, options.target, &mut diags);
+    check_target(&tmod, options, &mut diags);
     if options.strict {
         diags.make_strict();
     }
@@ -206,6 +226,7 @@ fn compile_loaded(
     }
 
     tmod.files = span::display_names(&sources);
+    tmod.js_modules = options.js_modules.clone();
     let opt_stats = opt::optimize_module(&mut tmod, options.dce, options.target == Target::Wasm);
     let needs = RuntimeNeeds::analyze(&tmod);
     // La versión para publicar no lleva los textos de `assert` y `panic`.
@@ -213,6 +234,12 @@ fn compile_loaded(
         tmod.place_messages();
     }
     let start_fn = codegen::js_bridge::start_function(&tmod);
+    let mut foreign: Vec<String> = Vec::new();
+    for imp in tmod.imports.iter().filter(|i| i.module != "rt") {
+        if !foreign.contains(&imp.module) {
+            foreign.push(imp.module.clone());
+        }
+    }
     let dts_text = codegen::dts::generate(&tmod, options);
 
     let (mut wasm, source_map) = match options.target {
@@ -264,6 +291,7 @@ fn compile_loaded(
         wat_text,
         js_bridge,
         start_fn,
+        foreign,
         dts_text,
         source_map,
         error_codes,

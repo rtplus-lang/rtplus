@@ -2299,6 +2299,152 @@ console.log("ok");
     let _ = fs::remove_dir_all(dir);
 }
 
+/// El arranque carga los archivos de `[js]`, y sus funciones reciben y devuelven valores normales.
+#[test]
+fn e2e_start_script_loads_javascript_modules() {
+    let dir = temp_dir("modulos_js");
+    let src = r#"module app
+import rt.console_log(m: str)
+import bib.junta(t: str, n: int, g: i64, f: float, b: bool) -> str
+import bib.doble(n: int) -> int
+import bib.grande(g: i64) -> i64
+import bib.mitad(f: float) -> float
+import bib.no(b: bool) -> bool
+import bib.avisa(a: fn(), b: fn(str), c: fn(int), d: fn(bool))
+import bib.guarda(f: fn(str))
+import "otro mundo".nada()
+export fn init() {
+    console_log(junta("año", 7, 9007199254740993i64, 1.5, true))
+    console_log("${doble(4)} ${mitad(3.0)} ${no(false)} ${grande(9007199254740993i64) == 9007199254740994i64}")
+    let quien = "yo" + int_to_str(1)
+    avisa(|| console_log("nada ${quien}"), |t: str| console_log("texto ${t} ${quien}"), |n: int| console_log("int ${n}"), |b: bool| console_log("bool ${b}"))
+    nada()
+}
+export fn llena(n: int) {
+    let mut i = 0
+    while i < n {
+        let peso = str_concat(["x${i}", "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"])
+        guarda(|t: str| console_log(peso + t))
+        i = i + 1
+    }
+}
+"#;
+    let toml = "[build]\nentry = \"src/app.rt\"\njs = true\n[js]\nbib = \"js/mi bib.js\"\n\"otro mundo\" = 'js/otro.mjs'\n";
+    let bib = r#"import { sufijo } from "./otro.mjs";
+export const junta = (...a) => a.map((v) => `${typeof v} ${v}`).join() + sufijo;
+export const doble = (n) => globalThis.malo ?? n * 2;
+export const grande = (g) => g + 1n;
+export const mitad = (f) => f / 2;
+export const no = (b) => !b;
+export const avisa = (a, b, c, d) => { a(); b("ñ"); c(-3); d(true); try { c("x"); } catch (e) { console.log(e.message); } };
+export const guarda = (f) => { globalThis.ultima = f; };
+"#;
+    for sub in ["src", "js"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    fs::write(dir.join("src/app.rt"), src).unwrap();
+    fs::write(dir.join("rt.toml"), toml).unwrap();
+    fs::write(dir.join("js/mi bib.js"), bib).unwrap();
+    fs::write(dir.join("js/otro.mjs"), "export const sufijo = \"!\";\nexport function nada() {}\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let start = |before: &str| {
+        run_node(&format!(
+            "import fs from \"node:fs\";\nimport {{ pathToFileURL }} from \"node:url\";\nglobalThis.fetch = async (u) => new Response(fs.readFileSync(u), {{ headers: {{ \"Content-Type\": \"application/wasm\" }} }});\n{before}\ntry {{ await import(pathToFileURL({:?}).href); }} catch (e) {{ console.log(e.message); }}",
+            dir.join("dist/app.start.js")
+        ))
+    };
+    let expected = "string año,number 7,bigint 9007199254740993,number 1.5,boolean true!\n8 1.5 true true\nnada yo1\ntexto ñ yo1\nint -3\nbool true\nrt+: la función que recibe bib.avisa espera un int, no \"x\"";
+    for mode in ["--debug", "--release"] {
+        let (ok, text) = run(&["build", mode]);
+        assert!(ok && !text.contains("Aviso"), "{}", text);
+        assert_eq!(start(""), expected, "{}", mode);
+        // WebAssembly convertiría estos valores en un número sin avisar.
+        for (bad, shown) in [("2.5", "2.5"), ("\"8\"", "\"8\""), ("NaN", "NaN")] {
+            assert!(start(&format!("globalThis.malo = {bad};")).ends_with(&format!("rt+: bib.doble debe devolver un int, no {shown}")));
+        }
+        // Al soltar JavaScript una función del programa, se libera su memoria.
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import v8 from "node:v8";
+import vm from "node:vm";
+import {{ pathToFileURL }} from "node:url";
+v8.setFlagsFromString("--expose-gc");
+const gc = vm.runInNewContext("gc"), url = (f) => pathToFileURL({:?} + f).href;
+const [{{ loadRtModule }}, bib, otro] = await Promise.all([import(url("/dist/app.mjs")), import(url("/js/mi bib.js")), import(url("/js/otro.mjs"))]);
+let dicho = "";
+const m = await loadRtModule(new Uint8Array(fs.readFileSync({:?} + "/dist/app.wasm")), {{ js: {{ bib, "otro mundo": otro }}, console: {{ log: (t) => {{ dicho = t; }}, error: console.error }} }});
+for (let i = 0; i < 300; i++) {{
+  m.exports.llena(1000);
+  const f = globalThis.ultima;
+  gc();
+  await new Promise((r) => setTimeout(r, 0));
+  f("fin");
+  if (!/^x999y+fin$/.test(dicho)) throw new Error(dicho);
+  await null;
+}}
+const mb = m.memory.buffer.byteLength / 1048576;
+console.log(mb < 30 ? "ok" : mb);
+"#,
+            dir, dir
+        );
+        assert_eq!(run_node(&script), "ok", "{}", mode);
+    }
+    // Cada archivo cambia de dirección solo cuando cambia su contenido.
+    let text = fs::read_to_string(dir.join("dist/app.start.js")).unwrap();
+    assert!(text.contains("import(\"../js/mi%20bib.js?v=") && text.contains("\"otro mundo\": js1"), "{}", text);
+    fs::write(dir.join("js/mi bib.js"), bib.replace("export const mitad", "const mitad")).unwrap();
+    run(&["build"]);
+    assert_ne!(text, fs::read_to_string(dir.join("dist/app.start.js")).unwrap());
+    assert_eq!(start(""), "rt+: falta 'export function mitad' en el archivo de JavaScript de 'bib'");
+    // `prerender` no tiene esos archivos: las funciones dan un valor vacío.
+    let (ok, text) = run(&["prerender"]);
+    assert!(ok, "{}", text);
+
+    // Sin el archivo, la página dice qué falta en vez de un error de WebAssembly.
+    fs::write(dir.join("js/fuera.rt"), "").unwrap();
+    let inner = dir.join("js");
+    for (line, why) in [
+        ("", "di cuál es su archivo en la sección [js] de rt.toml, como bib = \"js/bib.js\""),
+        ("bib = \"js/nada.js\"", "el archivo 'js/nada.js' de [js] en rt.toml no existe"),
+        ("bib = \"js/otro.mjs/..\\\\x.js\"", "no existe"),
+    ] {
+        fs::write(dir.join("rt.toml"), toml.replace("bib = \"js/mi bib.js\"", line)).unwrap();
+        let (ok, text) = run(&["build"]);
+        assert!(ok && text.contains(why), "{}", text);
+        assert!(start("").contains(why), "{}", why);
+    }
+    // Un proyecto no puede cargar un archivo de fuera de su carpeta.
+    let (config, _) = rtplus::project::ProjectConfig::load(&dir).unwrap().unwrap();
+    let config = rtplus::project::ProjectConfig { js_files: vec![("bib".to_string(), "../rt.js".to_string())], ..config };
+    fs::write(dir.join("rt.js"), "").unwrap();
+    let error = config.js_for(&inner, &inner, &["bib".to_string()]).err().unwrap();
+    assert!(error.contains("está fuera de la carpeta del proyecto"), "{}", error);
+
+    for (line, why) in [("bib = \"js/bib.ts\"", "rt.toml:5: 'js/bib.ts' debe ser un archivo .js o .mjs"), ("rt = \"js/bib.js\"", "'rt' es el módulo de RT+")] {
+        fs::write(dir.join("rt.toml"), toml.replace("bib = \"js/mi bib.js\"", line)).unwrap();
+        let (ok, text) = run(&["check"]);
+        assert!(!ok && text.contains(why), "{}", text);
+    }
+    fs::write(dir.join("rt.toml"), toml).unwrap();
+    let (ok, text) = run(&["check", "--target", "wasm-gc"]);
+    assert!(!ok && text.contains("no funciona con --target wasm-gc"), "{}", text);
+    for (import, why) in [
+        ("import bib.f(n: int, xs: [int])", "el parámetro 2 de 'bib.f' tiene un tipo que no puede pasar a JavaScript"),
+        ("import bib.f(g: fn(int, int))", "el parámetro 1 de 'bib.f'"),
+        ("import bib.f(g: fn() -> int)", "el parámetro 1 de 'bib.f'"),
+        ("import bib.f() -> fn()", "el resultado de 'bib.f'"),
+    ] {
+        fs::write(dir.join("src/app.rt"), format!("module app\n{import}\nexport fn init() {{}}\n")).unwrap();
+        let (ok, text) = run(&["check"]);
+        assert!(!ok && text.contains(why), "{}", text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// El arranque publicado pide los dos archivos a la vez, con una dirección que cambia con ellos.
 #[test]
 fn e2e_published_start_versions_its_files() {
@@ -4993,6 +5139,9 @@ fn e2e_business_modules_and_shipments_example() {
             assert!(ok, "{}:\n{}", file, text);
         }
     }
+    // Usa la sección `[js]`, que `wasm-gc` no admite.
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(root.join("examples/grafico/grafico.rt")).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
 }
 
 #[test]
@@ -6671,7 +6820,7 @@ fn e2e_disabled_wasm_features_leave_no_instructions() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let dir = temp_dir("caracteristicas");
     let mut count = 0;
-    for name in ["math", "counter", "tasks", "studio", "shop", "notes", "envios", "gastos"] {
+    for name in ["math", "counter", "tasks", "studio", "shop", "notes", "envios", "gastos", "grafico"] {
         for target in [Target::Wasm, Target::WasmGc] {
             for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
                 let opts = CompileOptions { target, features, release, ..CompileOptions::default() };

@@ -54,6 +54,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[dev] port` | `8080` | Puerto de `rtplus dev` | `--port` |
 | `[dev] proxy` | Ninguno | [Conectar con tu API](#conectar-con-tu-api) | |
 | `[security] allow`, `csp`, `csp_add` | Sin permisos, `"report"`, nada | [Seguridad](#seguridad) | |
+| `[js] nombre` | Ninguno | [Archivo de JavaScript](17-bibliotecas-de-javascript.md) con las funciones de `import nombre...` | |
 | `[css] ignore` | `[]` | [Clases sin CSS](#clases-sin-css) de las que no se avisa | |
 | `[package] name`, `version`, `template` | | Solo informan | |
 
@@ -284,6 +285,7 @@ server {
 - Publica juntos los tres archivos: `.wasm`, `.mjs` y `.start.js`. Sube `.start.js` el último: es el que apunta a los otros dos.
 - `build` no crea `.start.js` si el programa no tiene función de arranque, como en una biblioteca, ni si `-o` deja el `.wasm` en otra carpeta.
 - No edites `.start.js`: se vuelve a escribir en cada compilación.
+- Carga también los archivos de la sección `[js]`. Para usar una biblioteca de JavaScript no hace falta escribir el arranque: mira [Usar bibliotecas de JavaScript](17-bibliotecas-de-javascript.md).
 
 Las páginas que cargan el programa con su propio código siguen funcionando. Te conviene esa forma si llamas a tus funciones desde JavaScript o si pasas opciones a `loadRtModule`:
 

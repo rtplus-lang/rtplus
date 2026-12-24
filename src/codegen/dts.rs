@@ -108,7 +108,7 @@ pub fn generate(module: &TypedModule, options: &CompileOptions) -> String {
   clearTimeout?: typeof clearTimeout;
   clearInterval?: typeof clearInterval;
   debug?: boolean;
-  extraImports?: WebAssembly.Imports;
+  extraImports?: WebAssembly.Imports;{js}
 }}
 
 export interface RtModule {{
@@ -127,6 +127,11 @@ export function loadRtModule(
   src: string | URL | Uint8Array | ArrayBuffer,
   options?: RtEnvOptions
 ): Promise<RtModule>;",
+        js = if module.js_modules.is_empty() {
+            ""
+        } else {
+            "\n  /** Los módulos de `[js]` de rt.toml, por su nombre. */\n  js?: Record<string, object>;"
+        },
         write_str = if needs.alloc_str_export {
             "\n  /** Copia un texto en la memoria del módulo para pasarlo a una función con `str`. */\n  writeStr(text: string): number;"
         } else {

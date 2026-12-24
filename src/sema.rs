@@ -301,6 +301,8 @@ pub struct TypedModule {
     pub wants_trap: bool,
     /// Nombre de cada archivo para los errores de ejecución, por `file_id`. Lo pone quien carga.
     pub files: Vec<String>,
+    /// Módulos de `[js]`, cuyas funciones reciben y devuelven valores de JavaScript. Lo pone quien carga.
+    pub js_modules: Vec<String>,
 }
 
 impl TypedModule {
@@ -333,6 +335,7 @@ pub struct TypedImport {
     pub local_name: String,
     pub params: Vec<Type>,
     pub ret: Type,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -711,6 +714,7 @@ pub fn check_with_tests(
                     local_name: imp.local_name.clone(),
                     params,
                     ret,
+                    span: imp.span,
                 });
             }
             TopLevel::Global(g) => {
@@ -837,6 +841,7 @@ pub fn check_with_tests(
             message_ptrs: Vec::new(),
             wants_trap: false,
             files: Vec::new(),
+            js_modules: Vec::new(),
         },
         test_entries,
     )
