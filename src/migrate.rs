@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::diagnostic::{Diagnostic, Diagnostics, Severity};
 use crate::loader;
 use crate::project::collect_rt_files;
+use crate::sema;
 
 /// Revisa un archivo o todos los de una carpeta. Solo escribe si `write`; los errores de
 /// cualquiera lo detienen antes de cambiar nada.
@@ -24,7 +25,10 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
     let mut pending = 0;
     for file in files {
         let mut diags = Diagnostics::new();
-        let (_, sources) = loader::load_program_from_file(&file, &mut diags);
+        let (prog, sources) = loader::load_program_from_file(&file, &mut diags);
+        if !diags.has_errors() {
+            sema::check_with_tests(&prog, true, &mut diags);
+        }
         if diags.has_errors() {
             return Err(diags.render_all_files(&sources));
         }

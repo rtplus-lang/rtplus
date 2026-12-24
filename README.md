@@ -202,7 +202,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 | `rtplus dev [archivo.rt] [--port 8080] [--out-dir dir]` | Servidor HTTP local: recompila al cambiar `.rt`, recarga también al cambiar `.html`/`.css` y sirve `index.html` en rutas de cliente (`/productos`). Reenvía a otro servidor las rutas de `[dev] proxy` en `rt.toml` y envía las cabeceras de seguridad de `[security]` |
 | `rtplus new <nombre> [--template app\|lib]` | Crea un proyecto nuevo con `rt.toml`, código inicial y test |
 | `rtplus test [ruta] [--timeout 30] [--target t]` | Ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js / V8, con un límite de segundos por bloque |
-| `rtplus migrate <ruta> [--write]` | Reúne los avisos sobre estado que cambia desde fuera y añade los `let mut` que faltan |
+| `rtplus migrate <ruta> [--write]` | Reúne los avisos de un archivo o una carpeta y añade los `let mut` que faltan |
 | `rtplus guide [módulo]` | Resume el lenguaje, o las funciones de un módulo de `std`. Es lo que conviene dar a una IA |
 | `rtplus error <código> [--dir carpeta]` | Dice archivo, línea y causa de un código de error de una versión publicada |
 | `rtplus prerender [archivo.rt] [opciones]` | Pre-renderiza SSR a HTML estático sobre DOM virtual en Node.js |

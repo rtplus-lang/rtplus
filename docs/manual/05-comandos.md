@@ -284,14 +284,14 @@ No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ pued
 
 ## `rtplus migrate`
 
-Revisa un archivo, o todos los de una carpeta, y dice qué cambia fuera de la función que lo creó: variables globales `mut` y listas ajenas. Son los mismos avisos que dan `check`, `build` y `dev`.
+Revisa un archivo, o todos los de una carpeta, y reúne sus avisos: variables globales `mut`, listas y diccionarios ajenos que cambian, resultados que se pierden y código que no se ejecuta. Son los mismos que dan `check`, `build` y `dev`.
 
 ```bash
 rtplus migrate src            # solo lo muestra
 rtplus migrate src --write    # y añade los 'mut' que faltan
 ```
 
-Solo escribe `let mut` donde una lista cambia y no lo lleva, que no altera el programa. Lo demás sale como «a mano»: el [capítulo 3](03-estado-y-render.md#pasar-un-programa-antiguo) explica cómo pasarlo a `std/app`. Si algún archivo tiene errores, no escribe nada.
+Solo escribe `let mut` donde una lista o un diccionario cambia y no lo lleva, que no altera el programa. Lo demás sale como «a mano»: el [capítulo 3](03-estado-y-render.md#pasar-un-programa-antiguo) explica cómo pasarlo a `std/app`. Si algún archivo tiene errores, no escribe nada.
 
 ## `rtplus guide`
 

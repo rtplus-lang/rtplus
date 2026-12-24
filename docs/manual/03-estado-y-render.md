@@ -83,7 +83,7 @@ test "pares" {
 }
 ```
 
-El compilador avisa si cambias una lista que llegó como parámetro, que está en un campo o que tiene otra variable. No lo ve si te la devolvió una función.
+El compilador avisa si cambias una lista que llegó como parámetro, que está en un campo, que tiene otra variable o que ya guardaste en otro sitio. También si te la devolvió una función que la sacó de ahí. No lo ve si la función a la que se la pasas la guarda, o si la cambia más tarde una función anónima.
 
 ## Elegir con `match`
 
@@ -203,7 +203,7 @@ export fn init() {
 
 ## Pasar un programa antiguo
 
-`rtplus migrate app.rt` dice qué partes usan variables globales o cambian listas ajenas. Con `--write` añade además los `let mut` que faltan. El resto se pasa a mano:
+`rtplus migrate app.rt` dice qué partes usan variables globales, cambian listas ajenas o tienen cualquier otro aviso. Con `--write` añade además los `let mut` que faltan. El resto se pasa a mano:
 
 1. Reúne las variables globales en un `struct Modelo`.
 2. Convierte cada función que las cambia en un mensaje y un caso de `update`.

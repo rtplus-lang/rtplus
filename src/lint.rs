@@ -1,22 +1,72 @@
-//! Avisos sobre estado que cambia fuera de la función que lo creó, y sobre restas que se pierden.
+//! Avisos sobre datos que cambian fuera de la función que los creó, y sobre valores y código que
+//! se pierden.
 //!
-//! No conoce los tipos: mira de dónde sale cada lista dentro de su función. Lo que devuelve
-//! una llamada se da por nuevo, así que no ve todos los casos.
+//! No conoce los tipos: mira de dónde sale cada lista dentro de su función, y qué funciones
+//! devuelven una que ya tenía otro. No sigue las que guarda la función a la que se pasan, así que
+//! no ve todos los casos.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
+use crate::sema::Intrinsic;
 use crate::span::Span;
 
-/// Funciones del lenguaje que cambian la lista que reciben, y qué usar para no hacerlo.
-const MUTATORS: &[(&str, &str)] = &[
-    ("push", "crea otra con `list_add(lista, valor)`"),
-    ("set_at", "crea otra con `list_set(lista, i, valor)`"),
-    ("remove_at", "crea otra con `list_remove(lista, i)`"),
-    ("pop", "crea otra con `list_slice(lista, 0, len(lista) - 1)`"),
-    ("clear_list", "usa una lista vacía nueva, `[]`"),
+/// Función que cambia lo que recibe.
+#[derive(Clone, Copy)]
+struct Mutator {
+    name: &'static str,
+    /// Qué usar para no cambiarlo.
+    instead: &'static str,
+    /// `una lista`, `un diccionario`.
+    what: (&'static str, &'static str),
+    /// Módulo de `std` donde está; vacío si es del lenguaje.
+    module: &'static str,
+}
+
+const fn on_list(name: &'static str, instead: &'static str) -> Mutator {
+    Mutator { name, instead, what: ("una", "lista"), module: "" }
+}
+
+const fn on_map(name: &'static str, instead: &'static str) -> Mutator {
+    Mutator { name, instead, what: ("un", "diccionario"), module: "std/map" }
+}
+
+const MUTATORS: &[Mutator] = &[
+    on_list("push", "crea otra con `list_add(lista, valor)`, de `std/list`"),
+    on_list("set_at", "crea otra con `list_set(lista, i, valor)`, de `std/list`"),
+    on_list("remove_at", "crea otra con `list_remove(lista, i)`, de `std/list`"),
+    on_list("pop", "crea otra con `list_slice(lista, 0, len(lista) - 1)`, de `std/list`"),
+    on_list("clear_list", "usa una lista vacía nueva, `[]`"),
+    on_map("map_set", "crea otro con `map_with(diccionario, clave, valor)`"),
+    on_map("map_remove", "crea otro con `map_without(diccionario, clave)`"),
 ];
+
+/// Módulos de `std` cuyas funciones solo calculan: si no se usa lo que devuelven, no hacen nada.
+const PURE_MODULES: &[&str] =
+    &["std/list", "std/text", "std/math", "std/map", "std/json", "std/decimal", "std/format"];
+
+/// Llaman a una función del programa con cada elemento, y esa sí puede hacer algo.
+const CALLS_BACK: &[&str] = &["list_map", "list_fold"];
+
+/// Un archivo del programa: el suyo o uno de `std`.
+pub struct Source<'a> {
+    pub label: &'a str,
+    pub prog: &'a Program,
+    /// En qué archivo está cada función que se puede llamar sin alias.
+    pub visible: HashMap<&'a str, usize>,
+    /// Archivo de cada alias.
+    pub aliases: HashMap<&'a str, usize>,
+}
+
+/// Lo que devuelve una función.
+#[derive(Clone, Default, PartialEq)]
+struct Returned {
+    /// Algo que también tiene otro, como un campo de un parámetro.
+    shared: bool,
+    /// Posición de los parámetros que devuelve tal cual.
+    params: Vec<usize>,
+}
 
 /// De dónde sale el valor de una variable.
 #[derive(Clone, Copy, PartialEq)]
@@ -30,35 +80,78 @@ enum Origin {
 }
 
 struct Local {
+    /// Posición en `Lint::stored`.
+    id: usize,
     origin: Origin,
     /// Dónde está el `let`, si no lleva `mut`.
     immutable: Option<Span>,
     /// Funciones anónimas que rodean a la declaración.
     depth: usize,
+    /// Posición, si es un parámetro que aún vale lo que recibió.
+    param: Option<usize>,
 }
 
 struct Lint<'a> {
+    sources: &'a [Source<'a>],
+    file: usize,
+    returned: &'a [HashMap<&'a str, Returned>],
     globals: HashSet<&'a str>,
-    mutators: Vec<(&'static str, &'static str)>,
     scopes: Vec<HashMap<String, Local>>,
     depth: usize,
+    loops: usize,
+    /// Por variable, la línea donde su valor se guardó también en otro sitio.
+    stored: Vec<Option<u32>>,
+    /// Valores anteriores de `stored`, para deshacer lo que hizo una rama.
+    undo: Vec<(usize, Option<u32>)>,
+    /// Trozos de una resta partida, que ya tiene su aviso.
+    split: Vec<Span>,
+    /// Variables de las que ya se avisó que están en dos sitios.
+    reported: HashSet<usize>,
+    /// Lo que devuelve la función que se está mirando.
+    result: Returned,
     out: Vec<Diagnostic>,
 }
 
-/// Avisos de un archivo. `defined` dice si el programa define ahí una función con ese nombre,
-/// que entonces no es la del lenguaje.
-pub fn check(prog: &Program, defined: impl Fn(&str) -> bool) -> Vec<Diagnostic> {
-    let mut lint = Lint {
-        globals: HashSet::new(),
-        mutators: MUTATORS.iter().copied().filter(|(name, _)| !defined(name)).collect(),
-        scopes: Vec::new(),
-        depth: 0,
-        out: Vec::new(),
-    };
-    for item in &prog.items {
+/// Función a la que se llama.
+enum Called<'a> {
+    /// Una del lenguaje, o una variable.
+    Other(&'a str),
+    /// El archivo donde está y su nombre en él.
+    Known(usize, &'a str),
+}
+
+/// Avisos de los archivos del programa, sin los de `std`.
+pub fn check(sources: &[Source]) -> Vec<Diagnostic> {
+    let mut returned: Vec<HashMap<&str, Returned>> = vec![HashMap::new(); sources.len()];
+    // Una función puede devolver lo que devuelve otra: se repite hasta que no cambia nada.
+    loop {
+        let mut next = vec![HashMap::new(); sources.len()];
+        for (file, source) in sources.iter().enumerate() {
+            for item in &source.prog.items {
+                if let TopLevel::Func(f) = item {
+                    let mut lint = Lint::new(sources, file, &returned);
+                    lint.function(&f.params, |l| l.body(&f.body, false));
+                    if lint.result != Returned::default() {
+                        next[file].insert(f.name.as_str(), lint.result);
+                    }
+                }
+            }
+        }
+        if next == returned {
+            break;
+        }
+        returned = next;
+    }
+    let own = sources.iter().enumerate().filter(|(_, s)| !s.label.starts_with("std/"));
+    own.flat_map(|(file, _)| check_file(sources, file, &returned)).collect()
+}
+
+fn check_file(sources: &[Source], file: usize, returned: &[HashMap<&str, Returned>]) -> Vec<Diagnostic> {
+    let mut lint = Lint::new(sources, file, returned);
+    let items = &sources[file].prog.items;
+    for item in items {
         if let TopLevel::Global(g) = item {
             if g.mutable {
-                lint.globals.insert(&g.name);
                 lint.out.push(
                     Diagnostic::warning(format!("cualquier función puede cambiar la variable global '{}'", g.name), g.span)
                         .with_hint("guarda el estado en el modelo de `std/app`: mira `rtplus guide`"),
@@ -66,21 +159,60 @@ pub fn check(prog: &Program, defined: impl Fn(&str) -> bool) -> Vec<Diagnostic> 
             }
         }
     }
-    for item in &prog.items {
+    for item in items {
         match item {
-            TopLevel::Func(f) => lint.function(&f.params, |l| l.block(&f.body)),
-            TopLevel::Test(t) => lint.function(&[], |l| l.block(&t.body)),
+            TopLevel::Func(f) => lint.function(&f.params, |l| l.body(&f.body, f.ret == TypeName::Void)),
+            TopLevel::Test(t) => lint.function(&[], |l| l.body(&t.body, true)),
             _ => {}
         }
     }
     lint.out
 }
 
-impl Lint<'_> {
+impl<'a> Lint<'a> {
+    fn new(sources: &'a [Source<'a>], file: usize, returned: &'a [HashMap<&'a str, Returned>]) -> Self {
+        let globals = sources[file].prog.items.iter().filter_map(|item| match item {
+            TopLevel::Global(g) if g.mutable => Some(g.name.as_str()),
+            _ => None,
+        });
+        Lint {
+            sources,
+            file,
+            returned,
+            globals: globals.collect(),
+            scopes: Vec::new(),
+            depth: 0,
+            loops: 0,
+            stored: Vec::new(),
+            undo: Vec::new(),
+            split: Vec::new(),
+            reported: HashSet::new(),
+            result: Returned::default(),
+            out: Vec::new(),
+        }
+    }
+
+    /// El cuerpo de una función. `void` si no usa el valor de su última línea.
+    fn body(&mut self, b: &Block, void: bool) {
+        self.scoped(|l| {
+            l.statements(b);
+            if let Some(tail) = &b.tail {
+                l.expr(tail);
+                l.returns(tail);
+            }
+        });
+        if let Some(tail) = b.tail.as_ref().filter(|_| void) {
+            self.discard(tail);
+        }
+    }
+
     fn function(&mut self, params: &[Param], body: impl FnOnce(&mut Self)) {
         self.scoped(|l| {
-            for p in params {
+            for (i, p) in params.iter().enumerate() {
                 l.declare(&p.name, Origin::Shared, None);
+                if let Some(local) = l.lookup_mut(&p.name) {
+                    local.param = Some(i);
+                }
             }
             body(l);
         });
@@ -93,9 +225,10 @@ impl Lint<'_> {
     }
 
     fn declare(&mut self, name: &str, origin: Origin, immutable: Option<Span>) {
-        let depth = self.depth;
+        let (id, depth) = (self.stored.len(), self.depth);
+        self.stored.push(None);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), Local { origin, immutable, depth });
+            scope.insert(name.to_string(), Local { id, origin, immutable, depth, param: None });
         }
     }
 
@@ -105,6 +238,137 @@ impl Lint<'_> {
 
     fn lookup_mut(&mut self, name: &str) -> Option<&mut Local> {
         self.scopes.iter_mut().rev().find_map(|s| s.get_mut(name))
+    }
+
+    fn called<'e>(&self, callee: &'e Expr) -> Called<'e> {
+        let source = &self.sources[self.file];
+        let (alias, name) = match &callee.kind {
+            ExprKind::Var(name) => (None, name.as_str()),
+            ExprKind::FieldAccess { target, field } => match &target.kind {
+                ExprKind::Var(alias) => (Some(alias.as_str()), field.as_str()),
+                _ => return Called::Other(""),
+            },
+            _ => return Called::Other(""),
+        };
+        if self.lookup(alias.unwrap_or(name)).is_some() {
+            return Called::Other("");
+        }
+        let file = match alias {
+            Some(alias) => source.aliases.get(alias),
+            None => source.visible.get(name),
+        };
+        match file {
+            Some(file) => Called::Known(*file, name),
+            None if alias.is_some() => Called::Other(""),
+            None => Called::Other(name),
+        }
+    }
+
+    /// Lo que devuelve la función a la que se llama, si es del programa o de `std`.
+    fn returned_by(&self, callee: &Expr) -> Option<&'a Returned> {
+        match self.called(callee) {
+            // Con una caja, compartir es la intención.
+            Called::Known(file, "ref_get") if self.sources[file].label == "std/ref" => None,
+            Called::Known(file, name) => self.returned[file].get(name),
+            Called::Other(_) => None,
+        }
+    }
+
+    /// Variables cuyo valor puede ser el de `e`.
+    fn names<'e>(&self, e: &'e Expr, out: &mut Vec<&'e str>) {
+        match &e.kind {
+            ExprKind::Var(name) => out.push(name),
+            ExprKind::Block(b) => b.tail.iter().for_each(|t| self.names(t, out)),
+            ExprKind::If { then_branch, else_branch, .. } => {
+                then_branch.tail.iter().chain(else_branch).for_each(|e| self.names(e, out));
+            }
+            ExprKind::Match { arms, .. } => arms.iter().for_each(|a| self.names(&a.body, out)),
+            ExprKind::Call { callee, args, .. } => {
+                if let Some(r) = self.returned_by(callee) {
+                    r.params.iter().filter_map(|&i| args.get(i)).for_each(|a| self.names(a, out));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Anota que el valor de `e` queda guardado también en otro sitio.
+    fn store(&mut self, e: &Expr) {
+        let mut names = Vec::new();
+        self.names(e, &mut names);
+        for name in names {
+            if let Some(id) = self.lookup(name).map(|l| l.id) {
+                self.set_stored(id, Some(e.span.line));
+            }
+        }
+    }
+
+    fn set_stored(&mut self, id: usize, line: Option<u32>) {
+        self.undo.push((id, self.stored[id]));
+        self.stored[id] = line;
+    }
+
+    /// Mira una rama y deshace lo que anotó. Devuelve lo que sigue guardado si el programa
+    /// continúa después de ella.
+    fn branch(&mut self, ends: bool, f: impl FnOnce(&mut Self)) -> Vec<(usize, u32)> {
+        let start = self.undo.len();
+        f(self);
+        let changed = self.undo[start..].iter().filter_map(|&(id, _)| Some((id, self.stored[id]?)));
+        let kept = if ends { Vec::new() } else { changed.collect() };
+        while self.undo.len() > start {
+            if let Some((id, line)) = self.undo.pop() {
+                self.stored[id] = line;
+            }
+        }
+        kept
+    }
+
+    fn join(&mut self, branches: Vec<(usize, u32)>) {
+        for (id, line) in branches {
+            self.set_stored(id, Some(line));
+        }
+    }
+
+    /// Anota que la función devuelve `e`.
+    fn returns(&mut self, e: &Expr) {
+        if self.depth > 0 {
+            return;
+        }
+        let mut names = Vec::new();
+        self.names(e, &mut names);
+        for name in names {
+            match self.lookup(name).and_then(|l| l.param) {
+                Some(i) if !self.result.params.contains(&i) => self.result.params.push(i),
+                Some(_) => {}
+                None if self.lookup(name).is_some_and(|l| l.origin == Origin::Shared) => self.result.shared = true,
+                None => {}
+            }
+        }
+        // Un campo o un elemento, en cualquiera de las ramas.
+        self.result.shared |= self.takes_part(e);
+    }
+
+    /// ¿Puede ser `e` una parte de un valor que tiene otro?
+    fn takes_part(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::FieldAccess { .. } | ExprKind::Index { .. } | ExprKind::TupleIndex { .. } => {
+                let own = |name| self.lookup(name).is_some_and(|l| l.origin == Origin::Own);
+                self.origin(e) == Origin::Shared && !root(e).is_some_and(own)
+            }
+            ExprKind::Block(b) => b.tail.as_ref().is_some_and(|t| self.takes_part(t)),
+            ExprKind::If { then_branch, else_branch, .. } => {
+                then_branch.tail.iter().chain(else_branch).any(|e| self.takes_part(e))
+            }
+            ExprKind::Match { scrutinee, arms } => arms.iter().any(|a| match &a.body.kind {
+                // Un nombre del patrón: sale de lo que se compara.
+                ExprKind::Var(name) if self.lookup(name).is_none() => self.origin(scrutinee) == Origin::Shared,
+                _ => self.takes_part(&a.body),
+            }),
+            ExprKind::Call { callee, args, .. } => self
+                .returned_by(callee)
+                .is_some_and(|r| r.shared || r.params.iter().filter_map(|&i| args.get(i)).any(|a| self.takes_part(a))),
+            _ => false,
+        }
     }
 
     /// Quién más puede tener el valor de `e`.
@@ -135,20 +399,119 @@ impl Lint<'_> {
                 arms.iter().map(arm).find(|o| *o != Origin::Own).unwrap_or(Origin::Own)
             }
             ExprKind::Block(b) => b.tail.as_ref().map_or(Origin::Own, |t| self.origin(t)),
+            ExprKind::Call { callee, args, .. } => match self.returned_by(callee) {
+                Some(r) if r.shared => Origin::Shared,
+                Some(r) => {
+                    let given = r.params.iter().filter_map(|&i| args.get(i)).map(|a| self.origin(a));
+                    given.into_iter().find(|o| *o != Origin::Own).unwrap_or(Origin::Own)
+                }
+                None => Origin::Own,
+            },
             _ => Origin::Own,
         }
     }
 
     fn block(&mut self, b: &Block) {
-        self.lost_minus(b);
         self.scoped(|l| {
-            for stmt in &b.stmts {
-                l.stmt(stmt);
-            }
+            l.statements(b);
             if let Some(tail) = &b.tail {
                 l.expr(tail);
             }
         });
+    }
+
+    fn statements(&mut self, b: &Block) {
+        self.lost_minus(b);
+        self.unreachable(b);
+        for stmt in &b.stmts {
+            self.stmt(stmt);
+        }
+    }
+
+    /// Lo que hay detrás de un `return`, un `break` o un `continue` no se ejecuta.
+    fn unreachable(&mut self, b: &Block) {
+        for (i, stmt) in b.stmts.iter().enumerate() {
+            let word = match stmt {
+                Stmt::Return { .. } => "return",
+                Stmt::Break(_) => "break",
+                Stmt::Continue(_) => "continue",
+                _ => continue,
+            };
+            if let Some(span) = b.stmts.get(i + 1).map(stmt_span).or(b.tail.as_ref().map(|t| t.span)) {
+                if self.split.contains(&span) {
+                    return;
+                }
+                self.out.push(
+                    Diagnostic::warning(format!("esta línea no se ejecuta nunca: está después de un '{}'", word), span)
+                        .with_hint("bórrala, o ponla antes"),
+                );
+                return;
+            }
+        }
+    }
+
+    /// Un valor que nadie usa y que no hace nada más es casi siempre un olvido.
+    fn discard(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Block(b) => b.tail.iter().for_each(|t| self.discard(t)),
+            ExprKind::If { then_branch, else_branch, .. } => {
+                then_branch.tail.iter().chain(else_branch).for_each(|e| self.discard(e));
+            }
+            ExprKind::Match { arms, .. } => arms.iter().for_each(|a| self.discard(&a.body)),
+            _ => {
+                if !self.only_computes(e) || self.split.contains(&e.span) {
+                    return;
+                }
+                let (text, hint) = match &e.kind {
+                    ExprKind::Call { callee, .. } => {
+                        let (Called::Other(name) | Called::Known(_, name)) = self.called(callee);
+                        (
+                            format!("se pierde el resultado de '{}', que no hace nada más", name),
+                            "guárdalo con `let`, devuélvelo o borra la línea",
+                        )
+                    }
+                    _ => (
+                        "esta línea no hace nada: calcula un valor que nadie usa".to_string(),
+                        "guárdalo con `let` o borra la línea; si es parte de la anterior, únelas",
+                    ),
+                };
+                self.out.push(Diagnostic::warning(text, e.span).with_hint(hint));
+            }
+        }
+    }
+
+    /// ¿Sirve `e` solo por el valor que da?
+    fn only_computes(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(..)
+            | ExprKind::Float(..)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Var(_)
+            | ExprKind::Lambda { .. } => true,
+            ExprKind::StrInterp(es) | ExprKind::TupleLit(es) | ExprKind::ListLit(es) | ExprKind::EnumLit { args: es, .. } => {
+                es.iter().all(|e| self.only_computes(e))
+            }
+            ExprKind::Unary(_, e) | ExprKind::Cast(e, _) => self.only_computes(e),
+            ExprKind::FieldAccess { target, .. } | ExprKind::TupleIndex { target, .. } => self.only_computes(target),
+            ExprKind::Binary(_, a, b) | ExprKind::Index { target: a, index: b } => {
+                self.only_computes(a) && self.only_computes(b)
+            }
+            ExprKind::StructLit { spread, fields, .. } => {
+                spread.iter().all(|e| self.only_computes(e)) && fields.iter().all(|(_, e)| self.only_computes(e))
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let changes = |name: &str| MUTATORS.iter().any(|m| m.name == name);
+                let pure = match self.called(callee) {
+                    Called::Other(name) => Intrinsic::NAMES.contains(&name) && !changes(name),
+                    Called::Known(file, name) => {
+                        PURE_MODULES.contains(&self.sources[file].label) && !changes(name) && !CALLS_BACK.contains(&name)
+                    }
+                };
+                pure && args.iter().all(|a| self.only_computes(a))
+            }
+            _ => false,
+        }
     }
 
     /// Una línea que empieza por `-` es otra expresión: no continúa la cuenta de la anterior.
@@ -165,17 +528,28 @@ impl Lint<'_> {
                     continue;
                 }
             };
+            let follows = matches!(before, Some(Stmt::Expr(p)) if leading_minus(p).is_some());
             let lost = leading_minus(e).zip(before).is_some_and(|(spaced, prev)| match prev {
                 // Un aviso por cuenta, aunque siga en más líneas.
-                Stmt::Expr(p) if leading_minus(p).is_some() => false,
+                Stmt::Expr(_) if follows => false,
                 _ if !is_tail => true,
                 // Al final del bloque, `-x` suele ser el resultado.
                 Stmt::Expr(p) => spaced || is_plain_value(p),
-                Stmt::Let { .. } | Stmt::LetTuple { .. } | Stmt::Assign { .. } => spaced,
+                // Quien escribe `-x` con la variable de antes quiere el negativo.
+                Stmt::Let { name, .. } | Stmt::Assign { name, .. } => {
+                    spaced || (!name.starts_with('_') && !mentions(e, name))
+                }
+                Stmt::LetTuple { .. } => spaced,
                 Stmt::Return { .. } => true,
                 _ => false,
             });
+            if lost || (follows && leading_minus(e).is_some()) {
+                self.split.push(e.span);
+            }
             if lost {
+                if let Some(Stmt::Expr(p)) = before {
+                    self.split.push(p.span);
+                }
                 self.out.push(
                     Diagnostic::warning("esta línea no continúa la resta: empieza otra expresión", e.span)
                         .with_hint("deja el `-` al final de la línea anterior"),
@@ -190,37 +564,94 @@ impl Lint<'_> {
             Stmt::Let { name, mutable, init, span, .. } => {
                 self.expr(init);
                 let origin = self.origin(init);
+                let mut same = Vec::new();
+                self.names(init, &mut same);
+                let same = same.iter().any(|n| self.lookup(n).is_some());
+                self.store(init);
                 self.declare(name, origin, (!mutable).then_some(*span));
+                // Los dos nombres son la misma lista.
+                if let Some(id) = self.lookup(name).map(|l| l.id).filter(|_| same) {
+                    self.set_stored(id, Some(span.line));
+                }
             }
             Stmt::LetTuple { names, init, .. } => {
                 self.expr(init);
-                for name in names {
-                    self.declare(name, Origin::Own, None);
+                self.store(init);
+                for (i, name) in names.iter().enumerate() {
+                    let (origin, part) = match &init.kind {
+                        ExprKind::TupleLit(es) => (es.get(i).map_or(Origin::Own, |e| self.origin(e)), es.get(i)),
+                        _ => (self.origin(init), None),
+                    };
+                    let mut same = Vec::new();
+                    part.iter().for_each(|e| self.names(e, &mut same));
+                    let same = same.iter().any(|n| self.lookup(n).is_some());
+                    self.declare(name, origin, None);
+                    if let Some(id) = self.lookup(name).map(|l| l.id).filter(|_| same) {
+                        self.set_stored(id, Some(init.span.line));
+                    }
                 }
             }
             Stmt::Assign { name, value, .. } => {
                 self.expr(value);
                 let origin = self.origin(value);
+                let mut same = Vec::new();
+                self.names(value, &mut same);
+                // `xs = xs` no la pone en otro sitio.
+                let same = same.iter().any(|n| n != name && self.lookup(n).is_some());
+                if same {
+                    self.store(value);
+                }
                 if let Some(local) = self.lookup_mut(name) {
                     if origin != Origin::Own {
                         local.origin = origin;
                     }
+                    local.param = None;
+                    let id = local.id;
+                    self.set_stored(id, same.then_some(value.span.line));
                 }
             }
             Stmt::While { cond, body, .. } => {
                 self.expr(cond);
-                self.block(body);
+                self.repeated(|l| l.block(body));
+                self.discard_tail(body);
             }
             Stmt::For { var, iter, body, .. } => {
                 self.expr(iter);
-                self.scoped(|l| {
-                    l.declare(var, Origin::Shared, None);
-                    l.block(body);
+                self.repeated(|l| {
+                    l.scoped(|l| {
+                        l.declare(var, Origin::Shared, None);
+                        l.block(body);
+                    });
                 });
+                self.discard_tail(body);
             }
-            Stmt::Return { value: Some(e), .. } | Stmt::Expr(e) => self.expr(e),
+            Stmt::Return { value: Some(e), .. } => {
+                self.expr(e);
+                self.returns(e);
+            }
+            Stmt::Expr(e) => {
+                self.expr(e);
+                self.discard(e);
+            }
             Stmt::Return { value: None, .. } | Stmt::Break(_) | Stmt::Continue(_) => {}
         }
+    }
+
+    fn discard_tail(&mut self, b: &Block) {
+        if let Some(tail) = &b.tail {
+            self.discard(tail);
+        }
+    }
+
+    /// Mira dos veces un bucle: lo que guarda una vuelta puede cambiarlo la siguiente. Con muchos
+    /// bucles, uno dentro de otro, basta con los de fuera.
+    fn repeated(&mut self, f: impl Fn(&mut Self)) {
+        self.loops += 1;
+        f(self);
+        if self.loops <= 3 {
+            f(self);
+        }
+        self.loops -= 1;
     }
 
     fn pattern(&mut self, p: &Pattern) {
@@ -239,7 +670,10 @@ impl Lint<'_> {
         match &e.kind {
             ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) | ExprKind::Placeholder => {}
             ExprKind::StrInterp(es) | ExprKind::TupleLit(es) | ExprKind::ListLit(es) | ExprKind::EnumLit { args: es, .. } => {
-                es.iter().for_each(|e| self.expr(e));
+                for e in es {
+                    self.expr(e);
+                    self.store(e);
+                }
             }
             ExprKind::Unary(_, e) | ExprKind::Cast(e, _) | ExprKind::Panic { msg: e } => self.expr(e),
             ExprKind::FieldAccess { target, .. } | ExprKind::TupleIndex { target, .. } => self.expr(target),
@@ -250,30 +684,42 @@ impl Lint<'_> {
             ExprKind::Call { callee, args, .. } => {
                 self.expr(callee);
                 args.iter().for_each(|a| self.expr(a));
-                if let (ExprKind::Var(name), Some(list)) = (&callee.kind, args.first()) {
-                    let mutator = self.mutators.iter().copied().find(|(m, _)| m == name);
-                    if let Some((name, instead)) = mutator.filter(|_| self.lookup(name).is_none()) {
-                        self.mutation(name, instead, list, e.span);
+                let mutator = match self.called(callee) {
+                    Called::Other(name) => MUTATORS.iter().find(|m| m.name == name && m.module.is_empty()),
+                    Called::Known(file, name) => {
+                        MUTATORS.iter().find(|m| m.name == name && m.module == self.sources[file].label)
                     }
+                };
+                if let (Some(mutator), Some((list, rest))) = (mutator, args.split_first()) {
+                    self.mutation(mutator, list, e.span);
+                    // `push(filas, fila)` guarda `fila`.
+                    rest.iter().for_each(|a| self.store(a));
                 }
             }
             ExprKind::StructLit { spread, fields, .. } => {
                 if let Some(s) = spread {
                     self.expr(s);
                 }
-                fields.iter().for_each(|(_, e)| self.expr(e));
+                for (_, e) in fields {
+                    self.expr(e);
+                    self.store(e);
+                }
             }
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);
+                let mut kept = Vec::new();
                 for arm in arms {
-                    self.scoped(|l| {
-                        l.pattern(&arm.pattern);
-                        if let Some(guard) = &arm.guard {
-                            l.expr(guard);
-                        }
-                        l.expr(&arm.body);
-                    });
+                    kept.extend(self.branch(ends(&arm.body), |l| {
+                        l.scoped(|l| {
+                            l.pattern(&arm.pattern);
+                            if let Some(guard) = &arm.guard {
+                                l.expr(guard);
+                            }
+                            l.expr(&arm.body);
+                        });
+                    }));
                 }
+                self.join(kept);
             }
             ExprKind::Lambda { params, body, .. } => {
                 self.depth += 1;
@@ -282,40 +728,103 @@ impl Lint<'_> {
             }
             ExprKind::If { cond, then_branch, else_branch } => {
                 self.expr(cond);
-                self.block(then_branch);
+                let mut kept = self.branch(block_ends(then_branch), |l| l.block(then_branch));
                 if let Some(e) = else_branch {
-                    self.expr(e);
+                    kept.extend(self.branch(ends(e), |l| l.expr(e)));
                 }
+                self.join(kept);
             }
             ExprKind::Block(b) => self.block(b),
         }
     }
 
     /// Una llamada que cambia `list`.
-    fn mutation(&mut self, mutator: &str, instead: &str, list: &Expr, span: Span) {
-        // Lo que devuelve una función se da por nuevo; con `ref_get` compartir es la intención.
-        if self.origin(list) == Origin::Global || matches!(list.kind, ExprKind::Call { .. }) {
+    fn mutation(&mut self, mutator: &Mutator, list: &Expr, span: Span) {
+        let Mutator { name: function, instead, what: (one, kind), .. } = mutator;
+        let (the, ending) = if *one == "una" { ("la", "a") } else { ("el", "o") };
+        let origin = self.origin(list);
+        // Lo que crea la propia llamada no lo tiene nadie más.
+        if origin == Origin::Global || (origin == Origin::Own && matches!(list.kind, ExprKind::Call { .. })) {
             return;
         }
+        let share = "para compartir algo que cambia está `std/ref`";
         let depth = self.depth;
         if let ExprKind::Var(name) = &list.kind {
-            if let Some(local) = self.lookup_mut(name).filter(|l| l.origin == Origin::Own && l.depth == depth) {
-                // Un aviso por variable: el arreglo está en su declaración.
-                if let Some(at) = local.immutable.take() {
+            if let Some(id) = self.lookup(name).filter(|l| l.origin == Origin::Own && l.depth == depth).map(|l| l.id) {
+                if let Some(line) = self.stored[id] {
+                    if self.reported.insert(id) {
+                        let text =
+                            format!("'{function}' cambia {the} {kind} '{name}', que está en dos sitios desde la línea {line}");
+                        self.out.push(Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share)));
+                    }
+                } else if let Some(at) = self.lookup_mut(name).and_then(|l| l.immutable.take()) {
+                    // Un aviso por variable: el arreglo está en su declaración.
                     let word = Span { end: at.start + "let".len(), ..at };
-                    let text = format!("'{}' cambia la lista '{}', que no está declarada con 'mut'", mutator, name);
+                    let text = format!("'{function}' cambia {the} {kind} '{name}', que no está declarad{ending} con 'mut'");
                     let hint = format!("escribe `let mut {}`; `rtplus migrate --write` lo hace por ti", name);
                     self.out.push(Diagnostic::warning(text, word).with_hint(hint).with_insert(word.end, " mut"));
                 }
                 return;
             }
         }
-        let hint = format!("{}, de `std/list`; para compartir algo que cambia está `std/ref`", instead);
-        let hint = if mutator == "clear_list" { hint.replace(", de `std/list`", "") } else { hint };
-        self.out.push(
-            Diagnostic::warning(format!("'{}' cambia una lista que no se creó en esta función", mutator), span)
-                .with_hint(hint),
-        );
+        let text = format!("'{}' cambia {} {} que no se creó en esta función", function, one, kind);
+        self.out.push(Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share)));
+    }
+}
+
+fn stmt_span(stmt: &Stmt) -> Span {
+    match stmt {
+        Stmt::Let { span, .. }
+        | Stmt::LetTuple { span, .. }
+        | Stmt::Assign { span, .. }
+        | Stmt::While { span, .. }
+        | Stmt::For { span, .. }
+        | Stmt::Return { span, .. }
+        | Stmt::Break(span)
+        | Stmt::Continue(span) => *span,
+        Stmt::Expr(e) => e.span,
+    }
+}
+
+/// ¿Sale siempre de la función o del bucle?
+fn block_ends(b: &Block) -> bool {
+    let leaves = |s: &Stmt| match s {
+        Stmt::Return { .. } | Stmt::Break(_) | Stmt::Continue(_) => true,
+        Stmt::Expr(e) => ends(e),
+        _ => false,
+    };
+    b.stmts.iter().any(leaves) || b.tail.as_ref().is_some_and(|t| ends(t))
+}
+
+fn ends(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Panic { .. } => true,
+        ExprKind::Block(b) => block_ends(b),
+        ExprKind::If { then_branch, else_branch: Some(e), .. } => block_ends(then_branch) && ends(e),
+        ExprKind::Match { arms, .. } => arms.iter().all(|a| ends(&a.body)),
+        _ => false,
+    }
+}
+
+/// Variable de la que sale `a.b[0].c`.
+fn root(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Var(name) => Some(name),
+        ExprKind::FieldAccess { target, .. } | ExprKind::Index { target, .. } | ExprKind::TupleIndex { target, .. } => root(target),
+        _ => None,
+    }
+}
+
+/// ¿Usa la cuenta `e` la variable `name`? Ante la duda, sí.
+fn mentions(e: &Expr, name: &str) -> bool {
+    match &e.kind {
+        ExprKind::Int(..) | ExprKind::Float(..) => false,
+        ExprKind::Var(n) => n == name,
+        ExprKind::Unary(_, e) | ExprKind::Cast(e, _) => mentions(e, name),
+        ExprKind::FieldAccess { target, .. } | ExprKind::TupleIndex { target, .. } => mentions(target, name),
+        ExprKind::Binary(_, a, b) | ExprKind::Index { target: a, index: b } => mentions(a, name) || mentions(b, name),
+        ExprKind::Call { args, .. } => args.iter().any(|a| mentions(a, name)),
+        _ => true,
     }
 }
 

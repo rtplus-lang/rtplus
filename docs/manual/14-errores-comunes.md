@@ -179,14 +179,14 @@ Una línea que empieza por `-` es otra expresión. Deja el operador al final de 
 
 ### Cambié una lista y cambió otra
 
-Dos variables tenían la misma lista y usaste `push` o `set_at`. Usa `list_add` o `list_set`. Está explicado en [Datos que no cambian](08-el-lenguaje.md#datos-que-no-cambian).
+Dos variables tenían la misma lista y usaste `push` o `set_at`. Usa `list_add` o `list_set`. El compilador avisa con «está en dos sitios» o «no se creó en esta función», salvo que la guarde o la cambie otra función a la que se la pasaste. Está explicado en [Datos que no cambian](08-el-lenguaje.md#datos-que-no-cambian).
 
 ### Llamé a `list_add` y la lista sigue igual
 
 `list_add`, `list_map` y las demás no cambian la lista: devuelven otra. Guarda el resultado:
 
 ```rust
-module resultado
+module error_resultado
 
 import "std/list"
 
@@ -200,7 +200,11 @@ test "guarda lo que devuelve" {
 }
 ```
 
-Lo mismo pasa con `str_trim`, `str_replace` y con `Modelo { ..m, ... }`: si no lo devuelves o lo guardas, no ocurre nada.
+Lo mismo pasa con `str_trim`, `str_replace` y con `Modelo { ..m, ... }`: si no lo devuelves o lo guardas, no ocurre nada. El compilador avisa: «se pierde el resultado de 'list_add'».
+
+### Falló y no me enteré
+
+Llamaste a una función que devuelve un `Result` y no leíste lo que devolvió. El compilador avisa: «si falla, no se sabrá». Léelo con `match`.
 
 ### Un porcentaje da siempre 0
 
