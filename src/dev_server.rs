@@ -254,18 +254,35 @@ fn rt_files(snap: &Snapshot) -> impl Iterator<Item = (&PathBuf, &(Option<SystemT
         .filter(|(p, _)| p.extension().is_some_and(|e| e == "rt"))
 }
 
-/// Archivo que responde a `url_path`, o `None` si la ruta intenta salir de `root`.
+/// Archivo que responde a `url_path`, o `None` si la ruta intenta salir de `root` o el archivo
+/// no se debe servir.
 fn resolve_file(root: &Path, url_path: &str) -> Option<PathBuf> {
     let rel = Path::new(url_path.trim_start_matches('/'));
     if !rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
         return None;
     }
     let target = root.join(rel);
-    Some(if url_path.ends_with('/') {
+    let target = if url_path.ends_with('/') {
         target.join("index.html")
     } else {
         target
-    })
+    };
+    can_serve(root, &target).then_some(target)
+}
+
+/// Un enlace simbólico no sirve lo que está fuera del proyecto: la página de un proyecto ajeno
+/// podría leerlo y enviarlo. Tampoco se sirve lo oculto (`.env`, `.git`), salvo `.well-known`.
+fn can_serve(root: &Path, target: &Path) -> bool {
+    let (Ok(root), Ok(file)) = (fs::canonicalize(root), fs::canonicalize(target)) else {
+        return false;
+    };
+    let project = crate::project::project_root_from(&root);
+    let inside = file.strip_prefix(&root).ok().or_else(|| file.strip_prefix(project?).ok());
+    let hidden = |c: Component| {
+        let name = c.as_os_str().to_string_lossy();
+        name.starts_with('.') && name != ".well-known"
+    };
+    file.is_file() && inside.is_some_and(|rel| !rel.components().any(hidden))
 }
 
 /// Rutas del lado del cliente (`/productos`): sin extensión y fuera de `/api`.
@@ -466,8 +483,7 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
     let mut found = resolve_file(root, clean).and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
     let mut nested_route = false;
     if found.is_none() && is_client_route(method, clean) {
-        let index = root.join("index.html");
-        found = fs::read(&index).ok().map(|b| (index, b));
+        found = resolve_file(root, "/").and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
         nested_route = clean.trim_start_matches('/').contains('/');
     }
 

@@ -94,7 +94,7 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (101 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (114 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
 
 ---
@@ -209,6 +209,7 @@ archivo.rt (y sus imports)
 50. **Avisos de mutación y de restas perdidas**: `src/lint.rs` recorre el AST sin conocer los tipos y solo dentro de cada función. Lo que devuelve una llamada se da por nuevo, así que hay casos que no ve; prefiere callar a avisar de más. No revisa `std`. Un `push` dentro de `std` o del código que genera `json struct` debe ir igualmente sobre una lista propia. Los ejemplos y los programas completos del manual no pueden dar avisos: `e2e_examples_and_manual_give_no_warnings` lo comprueba, salvo en los módulos `error_*`.
 51. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
 52. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
+53. **Rutas de un proyecto ajeno**: compilar, probar o abrir en el editor un proyecto no debe leer ni ejecutar nada de fuera. Todo `import` pasa por `Loader::resolve_import`, que comprueba la ruta real, y todo archivo que sirve `dev`, por `can_serve`. Un texto del programa que acabe dentro de JavaScript se escribe con `{:?}`, nunca escapando las comillas a mano.
 
 ---
 

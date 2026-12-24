@@ -64,6 +64,19 @@ Para dar los dos permisos, escribe `allow = ["html", "memory"]`. Sin permiso, us
 
 `csp` y `csp_add` solo cambian las cabeceras de `rtplus dev`. **Al publicar, las cabeceras las pone tu servidor**: [cópialas del capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp). Reinicia `rtplus dev` después de cambiar `rt.toml`.
 
+### Seguridad de los `import`
+
+`import "./datos.rt"` no es como el `include` de PHP. La ruta es un texto fijo que se lee al compilar: no puede venir de una variable ni de lo que escriba un usuario, y la app publicada no carga archivos `.rt`.
+
+Para que un proyecto que has descargado tampoco pueda leer otros archivos de tu equipo al compilarlo o abrirlo en el editor, el compilador rechaza:
+
+- Lo que está fuera de la carpeta de `rt.toml`, también si se llega por `..` o por un enlace simbólico. Un archivo suelto, sin `rt.toml`, sí puede importar de otras carpetas con `..`.
+- Las rutas absolutas, como `/home/ana/datos.rt`, y las direcciones de internet.
+- Los archivos que no son `.rt`.
+- Los nombres que empiezan por `std/` y no son de la biblioteca estándar. Si tienes una carpeta `std`, escribe `"./std/datos.rt"`.
+
+Para compartir código entre dos proyectos, pon un solo `rt.toml` en la carpeta que los contiene a los dos.
+
 ## `rtplus new`
 
 Crea un proyecto en una carpeta nueva.
@@ -90,6 +103,8 @@ rtplus dev tareas/app.rt --port 3000
 |---|---|
 | `--port <número>` | El de `rt.toml`, o 8080 |
 | `--out-dir <carpeta>` | La de `rt.toml`, o `dist` junto al archivo |
+
+No sirve archivos ni carpetas cuyo nombre empieza por punto, como `.env` o `.git` (salvo `.well-known`), ni enlaces simbólicos que lleven fuera del proyecto. Lo demás de la carpeta sí se puede abrir desde el navegador, también los `.rt`: no guardes ahí claves con otro nombre.
 
 Si hay un error de compilación, aparece en la terminal y el navegador sigue con la última versión correcta. Las rutas sin extensión, como `/productos`, devuelven `index.html`. Solo acepta conexiones de tu propio equipo: es para desarrollo, no para publicar.
 
