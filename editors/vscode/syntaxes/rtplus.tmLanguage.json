@@ -7,6 +7,7 @@
     { "include": "#strings" },
     { "include": "#keywords" },
     { "include": "#types" },
+    { "include": "#functions" },
     { "include": "#numbers" },
     { "include": "#operators" }
   ],
@@ -30,7 +31,7 @@
     "strings": {
       "name": "string.quoted.double.rtplus",
       "begin": "\"",
-      "end": "\"",
+      "end": "\"|$",
       "patterns": [
         {
           "name": "constant.character.escape.rtplus",
@@ -41,8 +42,33 @@
           "begin": "\\$\\{",
           "end": "\\}",
           "patterns": [
+            { "include": "#braces" },
             { "include": "$self" }
           ]
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#braces" },
+        { "include": "$self" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.rtplus",
+          "match": "(?<=\\bfn )[\\p{L}_][\\p{L}\\p{N}_]*"
+        },
+        {
+          "name": "support.function.builtin.rtplus",
+          "match": "\\b(str_len|str_byte|str_slice|str_index_of|str_concat|str_contains|str_starts_with|str_trim|str_to_int|str_to_float|char_to_str|len|push|set_at|pop|remove_at|clear_list)(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.call.rtplus",
+          "match": "\\b[\\p{Ll}_][\\p{L}\\p{N}_]*(?=\\s*\\()"
         }
       ]
     },
@@ -50,7 +76,7 @@
       "patterns": [
         {
           "name": "keyword.control.rtplus",
-          "match": "\\b(if|else|while|for|in|match|break|continue|return)\\b"
+          "match": "\\b(if|else|while|for|in|match|break|continue|return|assert|panic)\\b"
         },
         {
           "name": "keyword.declaration.rtplus",
@@ -82,11 +108,15 @@
       "patterns": [
         {
           "name": "constant.numeric.hex.rtplus",
-          "match": "\\b0x[0-9a-fA-F_]+(i32|i64)?\\b"
+          "match": "\\b0[xX][0-9a-fA-F_]+(i32|i64)?\\b"
+        },
+        {
+          "name": "constant.numeric.binary.rtplus",
+          "match": "\\b0[bB][01_]+(i32|i64)?\\b"
         },
         {
           "name": "constant.numeric.float.rtplus",
-          "match": "\\b[0-9][0-9_]*\\.[0-9_]+(f32|f64)?\\b"
+          "match": "\\b[0-9][0-9_]*(\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?|[eE][+-]?[0-9_]+)(f32|f64)?\\b"
         },
         {
           "name": "constant.numeric.integer.rtplus",

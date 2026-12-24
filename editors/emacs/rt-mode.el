@@ -17,7 +17,7 @@
 
 (defconst rt-font-lock-keywords
   (let ((kw-decl '("module" "import" "as" "pub" "export" "fn" "struct" "enum" "let" "mut" "const" "test"))
-        (kw-ctrl '("if" "else" "while" "for" "in" "match" "break" "continue" "return" "and" "or" "not"))
+        (kw-ctrl '("if" "else" "while" "for" "in" "match" "break" "continue" "return" "assert" "panic" "and" "or" "not"))
         (kw-types '("int" "i32" "i64" "f32" "float" "f64" "bool" "str" "void" "never" "Option" "Result"))
         (kw-consts '("true" "false" "Some" "None" "Ok" "Err")))
     `((,(regexp-opt kw-decl 'symbols) . font-lock-keyword-face)

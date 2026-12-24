@@ -97,6 +97,34 @@ exports.run = async function () {
     await replace(doc, MAIN);
     await until('error retirado', () => errors(doc).length === 0);
   });
+  for (const [name, before, after, title] of [
+    ['arreglo rápido: errata', MAIN.replace('suma(p.x', 'sumo(p.x'), MAIN, 'Cambiar por `suma`'],
+    [
+      'arreglo rápido: falta un import',
+      MAIN.replace('str_len(año)', 'len(list_add([1], 2))'),
+      MAIN.replace('str_len(año)', 'len(list_add([1], 2))').replace('as text\n', 'as text\nimport "std/list"\n'),
+      'Añadir `import "std/list"`',
+    ],
+    [
+      'arreglo rápido: falta mut',
+      MAIN.replace('let n = str_len(año)', 'let xs = [1]\n    push(xs, 2)\n    let n = len(xs)'),
+      MAIN.replace('let n = str_len(año)', 'let mut xs = [1]\n    push(xs, 2)\n    let n = len(xs)'),
+      'Añadir `mut`',
+    ],
+  ]) {
+    await step(name, async () => {
+      await replace(doc, before);
+      const [d] = await until('diagnóstico', () => errors(doc).length && errors(doc));
+      const actions = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, d.range);
+      const action = actions.find((a) => a.title === title);
+      assert(action, `salen: ${actions.map((a) => a.title).join(', ')}`);
+      await vscode.workspace.applyEdit(action.edit);
+      assert.strictEqual(doc.getText(), after);
+      await until('sin diagnósticos', () => errors(doc).length === 0);
+    });
+  }
+  await replace(doc, MAIN);
+  await until('main.rt limpio', () => errors(doc).length === 0);
   await step('definición en el mismo archivo', async () => {
     const [d] = await definition(doc, at(doc, 'suma(p', 1));
     assert.strictEqual((d.range || d.targetRange).start.line, 7);
