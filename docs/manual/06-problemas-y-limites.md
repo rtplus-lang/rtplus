@@ -86,6 +86,8 @@ Los campos no se reasignan. Crea una copia con el cambio: `let movido = Punto { 
 
 La creaste en esa función, pero después le diste otro nombre o la guardaste en un `struct`, en otra lista o en un `Some`. No se copia: el cambio se ve en los dos sitios. Termina de llenarla antes de guardarla, o crea otra con la función que indica la nota.
 
+También sale si se la pasaste a una función que la guarda, como `ui_el`, y después la cambias y usas lo que te devolvió. Si dice «que usa la función anónima de la línea N», esa función la leerá ya cambiada.
+
 ### Aviso «se pierde el resultado»
 
 - **«si falla, no se sabrá»**: la función devuelve un `Result` y nadie lo lee. Léelo con `match`. Si de verdad no importa, escribe `let _guardado = guardar()`.

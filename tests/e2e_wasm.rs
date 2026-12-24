@@ -8069,3 +8069,66 @@ fn e2e_ranges_and_lambdas_without_types() {
         assert!(out.contains(want), "{}", out);
     }
 }
+
+#[test]
+fn e2e_warns_about_lists_kept_by_a_call_or_a_lambda() {
+    let head = "module m\nimport \"std/list\"\nimport \"std/ref\"\nimport \"std/ui\"\nimport \"std/map\"\n\
+        struct C { xs: [int], n: int }\nstruct F { leer: fn() -> int }\n\
+        fn guarda(xs: [int]) -> C { C { xs: xs, n: len(xs) } }\n\
+        fn otra(xs: [int]) -> C { let c = guarda(xs) C { ..c, n: 0 } }\n\
+        fn quiza(xs: [int], si: bool) -> Option<C> { if si { return Some(otra(xs)) } None }\n\
+        fn fila(xs: [int]) -> [[int]] { let mut out: [[int]] = [] push(out, xs) out }\n\
+        fn fuera(r: Ref<[int]>, xs: [int]) { ref_set(r, xs) }\n\
+        fn lector(xs: [int]) -> fn() -> int { || len(xs) }\n\
+        fn cuenta(xs: [int]) -> int { let c = guarda(xs) len(c.xs) }\n\
+        fn llama(f: fn() -> int) -> int { f() }\n";
+    let out = |code: &str| warnings(&format!("{head}{code}\n"));
+    // Se cambia una lista que otra variable, o algo de fuera, sigue teniendo dentro.
+    for code in [
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) push(ys, 2) c.n }",
+        "fn f() -> int { let mut ys = [1] let c = otra(ys) push(ys, 2) c.n }",
+        "fn f() -> bool { let mut ys = [1] let c = quiza(ys, true) set_at(ys, 0, 2) c == None }",
+        "fn f() -> int { let mut ys = [1] let c = fila(ys) push(ys, 2) len(c) }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) let d = c push(ys, 2) d.n }",
+        "fn f() -> int { let mut ys = [1] let mut c = guarda([]) c = guarda(ys) push(ys, 2) c.n }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) if true { push(ys, 2) } c.n }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) let mut n = 0 for _i in 0..3 { n = n + c.n push(ys, 2) } n }",
+        "fn f(r: Ref<[int]>) { let mut ys = [1] fuera(r, ys) push(ys, 2) }",
+        "fn f() -> VNode { let mut ys = [ui_leaf(\"li\", \"\", \"a\")] let v = ui_el(\"ul\", \"\", ys) push(ys, v) v }",
+    ] {
+        let got = out(code);
+        assert!(got.lines().count() == 1 && got.contains("que está en dos sitios desde la línea 16"), "{}\n{}", code, got);
+    }
+    for code in [
+        "fn f() -> int { let mut ys = [1] let leer = || len(ys) push(ys, 2) leer() }",
+        "fn f() -> int { let mut ys = [1] let leer = || len(ys) push(ys, 2) llama(leer) }",
+    ] {
+        let got = out(code);
+        assert!(got.lines().count() == 1 && got.contains("que usa la función anónima de la línea 16"), "{}\n{}", code, got);
+    }
+    for code in [
+        "fn f() -> F { let mut ys = [1] let r = F { leer: || len(ys) } push(ys, 2) r }",
+        "fn f() -> int { let mut ys = [1] let leer = lector(ys) push(ys, 2) leer() }",
+        "fn f() -> VNode { let mut ys = [1] let b = ui_btn(\"\", \"\", || { let _n = len(ys) }) push(ys, 2) b }",
+    ] {
+        assert!(out(code).contains("'push' cambia la lista 'ys'"), "{}", code);
+    }
+    // Aquí nadie nota el cambio.
+    for code in [
+        "fn f() -> int { let mut ys = [1] let n = cuenta(ys) push(ys, 2) n + len(ys) }",
+        "fn f() -> int { let mut ys = [1] let n = guarda(ys).n push(ys, 2) n + len(ys) }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) let n = c.n push(ys, 2) n }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) if c.n > 1 { push(ys, 2) } else { return c.n } len(ys) }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) if true { push(ys, 2) return 1 } c.n }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) if true { push(ys, 2) } else { return c.n } len(ys) }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) ys = [] push(ys, 2) c.n }",
+        "fn f() -> int { let mut ys = [1] let mut c = guarda(ys) push(ys, 2) c = guarda([]) c.n }",
+        "fn f() -> [int] { let mut ys = [1] push(ys, len(list_map(ys, |x| x + len(ys)))) push(ys, 2) ys }",
+        "fn f() -> int { let mut ys = [1] let n = llama(|| len(ys)) push(ys, 2) n }",
+        "fn f() -> [int] { let mut ys: [int] = [] for i in 0..9 { let esta = |k: int| list_any(ys, |y| y == k) if not esta(i) { push(ys, i) } } ys }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(list_add(ys, 3)) push(ys, 2) c.n }",
+        "fn f() -> int { let mut ys = [1] let c = guarda(ys) ys = list_add(ys, 2) c.n + len(ys) }",
+    ] {
+        assert_eq!(out(code), "", "{}", code);
+    }
+}
