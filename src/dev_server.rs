@@ -37,7 +37,7 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
             if now == last {
                 continue;
             }
-            if rt_files(&now).eq(rt_files(&last)) {
+            if compiled_files(&now).eq(compiled_files(&last)) {
                 println!("[rtplus dev] Cambio en un archivo estático, recargando...");
             } else {
                 println!("[rtplus dev] Cambio detectado, recompilando...");
@@ -249,9 +249,10 @@ pub(crate) fn percent_decode(url_path: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn rt_files(snap: &Snapshot) -> impl Iterator<Item = (&PathBuf, &(Option<SystemTime>, u64))> {
+/// Lo que lee el compilador: el código, y el CSS para avisar de las clases que no están en él.
+fn compiled_files(snap: &Snapshot) -> impl Iterator<Item = (&PathBuf, &(Option<SystemTime>, u64))> {
     snap.iter()
-        .filter(|(p, _)| p.extension().is_some_and(|e| e == "rt"))
+        .filter(|(p, _)| p.extension().is_some_and(|e| e == "rt" || e == "css"))
 }
 
 /// Archivo que responde a `url_path`, o `None` si la ruta intenta salir de `root` o el archivo

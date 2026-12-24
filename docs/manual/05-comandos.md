@@ -54,6 +54,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[dev] port` | `8080` | Puerto de `rtplus dev` | `--port` |
 | `[dev] proxy` | Ninguno | [Conectar con tu API](#conectar-con-tu-api) | |
 | `[security] allow`, `csp`, `csp_add` | Sin permisos, `"report"`, nada | [Seguridad](#seguridad) | |
+| `[css] ignore` | `[]` | [Clases sin CSS](#clases-sin-css) de las que no se avisa | |
 | `[package] name`, `version`, `template` | | Solo informan | |
 
 Manda la línea de comandos, después `rt.toml` y después el valor por defecto. Si repites una opción en el comando, vale la última. `js`, `dts` y `source_map` solo cambian `build`; `rtplus dev` genera siempre lo que necesita la página.
@@ -102,6 +103,15 @@ wasm_gc = false
 ```
 
 Mira [qué hace cada una y qué navegadores pide](10-webassembly.md#elegir-las-instrucciones).
+
+### Clases sin CSS
+
+`ignore`, en la sección `[css]`, es la lista de clases de las que no quieres [avisos por no tener CSS](11-css-y-rtplus.md#clases-sin-css):
+
+```toml
+[css]
+ignore = ["mapa", "js-*"]
+```
 
 ### Seguridad
 

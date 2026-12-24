@@ -6,7 +6,9 @@ use std::sync::OnceLock;
 use crate::ast::{
     Block, Expr, ExprKind, Pattern, Program, Stmt, TopLevel, TypeName,
 };
+use crate::css;
 use crate::diagnostic::{Diagnostic, Diagnostics};
+use crate::hints;
 use crate::lexer;
 use crate::lint;
 use crate::parser;
@@ -1763,8 +1765,9 @@ const OLD_KIT_CLASSES: &[&str] = &[
     "table-range", "table-scroll", "table-sort", "table-step", "tabs", "title", "warn",
 ];
 
-/// Busca clases antiguas del kit escritas entre comillas en las llamadas a `std/ui` y `std/form`.
-fn style_warnings(tokens: &[lexer::Token]) -> Vec<Diagnostic> {
+/// Clases escritas entre comillas en las llamadas a `std/ui` y `std/form`, con el texto que las
+/// contiene. Las que se forman uniendo textos no se pueden conocer.
+fn written_classes(tokens: &[lexer::Token]) -> Vec<(String, Span)> {
     use lexer::TokenKind as T;
     let mut out = Vec::new();
     for (i, tok) in tokens.iter().enumerate() {
@@ -1783,13 +1786,72 @@ fn style_warnings(tokens: &[lexer::Token]) -> Vec<Diagnostic> {
             }
             _ => continue,
         };
-        let Some(lexer::Token { kind: T::Str(classes), span, .. }) = tokens.get(i + at) else { continue };
-        for class in classes.split_whitespace().filter(|c| OLD_KIT_CLASSES.contains(c)) {
-            out.push(
-                Diagnostic::warning(format!("la clase '{}' ya no es del kit: ahora se llama 'rt-{}'", class, class), *span)
-                    .with_hint("si es una clase tuya, dale un nombre propio, como el del archivo y la parte: 'gastos-total'"),
-            );
+        let start = i + at;
+        // El argumento acaba en su coma o en el cierre de la llamada.
+        let mut depth = 0;
+        let end = tokens[start.min(tokens.len())..].iter().position(|t| {
+            match t.kind {
+                T::LParen | T::LBrace | T::LBracket => depth += 1,
+                T::RParen | T::RBrace | T::RBracket => depth -= 1,
+                T::Comma => return depth == 0,
+                _ => {}
+            }
+            depth < 0
+        });
+        for j in start..start + end.unwrap_or(0) {
+            // El argumento es el texto, o lo es una rama de su `if` o de su `match`.
+            let branch = j > start && matches!(tokens[j - 1].kind, T::LBrace | T::FatArrow);
+            let T::Str(classes) = &tokens[j].kind else { continue };
+            if j != start && !branch {
+                continue;
+            }
+            let mut names: Vec<&str> = classes.split_whitespace().collect();
+            // En `"fila-" + tipo`, la última puede ser solo el principio de una clase.
+            if tokens.get(j + 1).is_some_and(|t| t.kind == T::Plus) && !classes.ends_with(char::is_whitespace) {
+                names.pop();
+            }
+            out.extend(names.into_iter().map(|c| (c.to_string(), tokens[j].span)));
         }
+    }
+    out
+}
+
+fn old_class_warning(class: &str, span: Span) -> Diagnostic {
+    Diagnostic::warning(format!("la clase '{}' ya no es del kit: ahora se llama 'rt-{}'", class, class), span)
+        .with_hint("si es una clase tuya, dale un nombre propio, como el del archivo y la parte: 'gastos-total'")
+}
+
+/// La clase más parecida. Si comparten el inicio, como en `envios-app` y `envios-top`, solo cuenta
+/// el resto: con el nombre entero se parecerían casi todas las de un archivo.
+fn closest_class<'a>(class: &str, options: &[&'a str]) -> Option<&'a str> {
+    let Some((start, rest)) = class.split_once('-') else {
+        return hints::closest(class, options.iter().copied());
+    };
+    let start = &class[..start.len() + 1];
+    let (same, other): (Vec<&str>, Vec<&str>) = options.iter().copied().partition(|o| o.starts_with(start));
+    let near = hints::closest(rest, same.iter().map(|o| &o[start.len()..]));
+    near.and_then(|n| same.into_iter().find(|o| &o[start.len()..] == n)).or_else(|| hints::closest(class, other))
+}
+
+/// Un aviso por cada clase de `written` que no tiene CSS en el proyecto, donde aparece primero.
+fn unstyled_warnings(written: &[(String, Span)], styles: &css::ProjectStyles) -> Vec<Diagnostic> {
+    let mut known = HashSet::new();
+    css::class_selectors(STD_KIT_CSS, &mut known);
+    known.extend(OLD_KIT_CLASSES.iter().map(|c| format!("rt-{}", c)));
+    let mut out = Vec::new();
+    for (class, span) in written {
+        if styles.has(class) || !known.insert(class.clone()) {
+            continue;
+        }
+        let kit = OLD_KIT_CLASSES.iter().map(|c| format!("rt-{}", c)).collect::<Vec<_>>();
+        let mut options: Vec<&str> = styles.names().chain(kit.iter().map(String::as_str)).collect();
+        // El orden de un `HashSet` cambia en cada ejecución.
+        options.sort_unstable();
+        let hint = match closest_class(class, &options) {
+            Some(near) => format!("¿querías decir '{}'?", near),
+            None => "dale estilo en un .css, quítala o ponla en `ignore`, en la sección [css] de rt.toml".to_string(),
+        };
+        out.push(Diagnostic::warning(format!("la clase '{}' no está en ningún .css del proyecto", class), *span).with_hint(hint));
     }
     out
 }
@@ -1842,8 +1904,8 @@ struct Loader<'a> {
     visiting: HashSet<String>,
     sources: Vec<SourceFile>,
     modules: Vec<Option<Module>>,
-    /// Avisos sobre clases antiguas; solo se dan si el programa usa `std/kit`.
-    kit_warnings: Vec<Diagnostic>,
+    /// Clases escritas en los archivos del proyecto.
+    written_classes: Vec<(String, Span)>,
     diags: &'a mut Diagnostics,
 }
 
@@ -1855,7 +1917,7 @@ impl<'a> Loader<'a> {
             visiting: HashSet::new(),
             sources: Vec::new(),
             modules: Vec::new(),
-            kit_warnings: Vec::new(),
+            written_classes: Vec::new(),
             diags,
         }
     }
@@ -1905,7 +1967,7 @@ impl<'a> Loader<'a> {
         let tokens = lexer::tokenize_with_file(src, id as u32, self.diags);
         let prog = parser::parse(&tokens, self.diags);
         if !name.starts_with("std/") {
-            self.kit_warnings.extend(style_warnings(&tokens));
+            self.written_classes.extend(written_classes(&tokens));
         }
         let mut imports: Vec<ModuleImport> = Vec::new();
         for item in &prog.items {
@@ -2008,8 +2070,18 @@ impl<'a> Loader<'a> {
     }
 
     fn finish(self) -> (Program, Vec<SourceFile>) {
+        let mut written = self.written_classes;
         if self.loaded.contains_key("std/kit") {
-            for warning in self.kit_warnings {
+            // El aviso de clase antigua ya dice cómo se llama ahora: basta con ese.
+            let (old, rest) = written.into_iter().partition(|(c, _)| OLD_KIT_CLASSES.contains(&c.as_str()));
+            written = rest;
+            for (class, span) in old {
+                self.diags.push(old_class_warning(&class, span));
+            }
+        }
+        let dir = self.sources.first().map(|s| Path::new(&s.name)).filter(|p| p.is_absolute()).and_then(Path::parent);
+        if let Some(styles) = dir.filter(|_| !written.is_empty()).and_then(css::ProjectStyles::find) {
+            for warning in unstyled_warnings(&written, &styles) {
                 self.diags.push(warning);
             }
         }

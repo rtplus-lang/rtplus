@@ -49,6 +49,7 @@ archivo.rt (y sus imports)
 | `src/parser.rs` | Parser Pratt, desazucarado de `\|>` con `_`, `allow_struct_lit` para `if`/`while`/`match` |
 | `src/json_derive.rs` | Conversiones de `json struct` y `json enum`: escribe código RT+ y lo devuelve como tokens con el `Span` del campo |
 | `src/std/kit.css` | Estilos de `std/kit`, en `@layer rt`. `loader.rs` los pone en lugar de `KIT_CSS` |
+| `src/css.rs` | Clases de los `.css` del proyecto, para avisar de las que no tienen estilo. Ante la duda da la clase por buena |
 | `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task` |
 | `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
 | `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, teclado, diálogos y selectores sencillos |

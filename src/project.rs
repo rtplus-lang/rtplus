@@ -83,6 +83,8 @@ pub struct ProjectConfig {
     /// Los avisos son errores.
     pub strict: bool,
     pub security: SecurityConfig,
+    /// Clases de las que no se avisa aunque no tengan CSS. Un `*` al final vale por el resto.
+    pub css_ignore: Vec<String>,
 }
 
 impl Default for ProjectConfig {
@@ -105,6 +107,7 @@ impl Default for ProjectConfig {
             source_map: false,
             strict: false,
             security: SecurityConfig::default(),
+            css_ignore: Vec::new(),
         }
     }
 }
@@ -117,6 +120,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
     ("security", &["allow", "csp", "csp_add"]),
+    ("css", &["ignore"]),
 ];
 
 impl ProjectConfig {
@@ -186,6 +190,13 @@ impl ProjectConfig {
             }
             ("security", "allow") => self.security.set(key, value)?,
             ("security", "csp" | "csp_add") => self.security.set(key, &text()?)?,
+            ("css", "ignore") => {
+                let list = value
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("ignore debe ser una lista de clases, como [\"mi-clase\"]")?;
+                self.css_ignore = manifest::split_items(list).into_iter().map(manifest::text).collect::<Result<_, _>>()?;
+            }
             _ => return Err(manifest::unknown(section, key, KNOWN_KEYS)),
         }
         Ok(())
