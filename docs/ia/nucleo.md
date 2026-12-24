@@ -6,7 +6,7 @@ RT+ compila a WebAssembly y hace interfaces web. Es un lenguaje funcional con ti
 
 1. El estado de la app vive en el modelo de `std/app`. No uses variables globales `mut`.
 2. `update` devuelve un modelo nuevo: `Modelo { ..m, texto: t }`. Un campo no se cambia.
-3. Las listas se tratan como valores: `list_add(xs, v)`, `list_map(xs, f)`. `push` cambia la lista de todos los que la tienen, así que úsalo solo con una lista que creaste con `let mut` en esa misma función. El compilador avisa si no.
+3. Las listas se tratan como valores: `list_add(xs, v)`, `list_map(xs, f)`. `push` cambia la lista de todos los que la tienen, así que úsalo solo con una lista que creaste con `let mut` en esa misma función y que aún no guardaste en otro sitio. El compilador avisa si no, y con `strict = true` en `rt.toml` es un error.
 4. `let` no cambia. `let mut` es solo para contadores y acumuladores dentro de una función.
 5. Lo que puede faltar es `Option<T>` y lo que puede fallar es `Result<T, E>`. Se leen con `match`.
 6. La red, el almacenamiento y la dirección se tocan en `effect`, no en `update` ni en `view`.

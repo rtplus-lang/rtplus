@@ -59,6 +59,10 @@ INSTRUCCIONES DE WEBASSEMBLY (build, check, dev, test, emit-wat, stats y prerend
   --no-simd, --bulk-memory, --no-wasm-gc, --tail-calls
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
 
+MODO ESTRICTO (los mismos comandos):
+  --strict, --no-strict      Los avisos son errores, o solo avisos. Manda sobre
+                             'strict' de [check] en rt.toml
+
 OTRAS OPCIONES:
   --dir <carpeta>            Dónde buscar los errores en 'error' (por defecto dist-privado)
   --port <num>               Puerto para 'dev' (por defecto 8080)
@@ -83,7 +87,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "--dir",
 ];
 
-/// Opciones que elige `wasm_flags`.
+/// Opciones que elige `wasm_flags`: las de WebAssembly y el modo estricto.
 const WASM_OPTIONS: &[&str] = &[
     "--target",
     "--simd",
@@ -94,6 +98,8 @@ const WASM_OPTIONS: &[&str] = &[
     "--no-wasm-gc",
     "--tail-calls",
     "--no-tail-calls",
+    "--strict",
+    "--no-strict",
 ];
 
 /// Comandos que admiten `WASM_OPTIONS`.
@@ -171,7 +177,7 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     found
 }
 
-/// Opciones de WebAssembly ya comprobadas con `check_args`; si se contradicen vale la última.
+/// `WASM_OPTIONS` ya comprobadas con `check_args`; si se contradicen vale la última.
 fn wasm_flags(args: &[String]) -> WasmFlags {
     let mut flags = WasmFlags::default();
     let mut args = args.iter();
@@ -185,6 +191,8 @@ fn wasm_flags(args: &[String]) -> WasmFlags {
             "--no-wasm-gc" => flags.target = Some(Target::Wasm),
             "--tail-calls" => flags.tail_calls = Some(true),
             "--no-tail-calls" => flags.tail_calls = Some(false),
+            "--strict" => flags.strict = Some(true),
+            "--no-strict" => flags.strict = Some(false),
             "--target" => {
                 flags.target = Some(match args.next().map(String::as_str) {
                     Some("wasm") => Target::Wasm,
@@ -455,6 +463,9 @@ fn run() {
             let (tested, _) = rtplus::sema::check_with_tests(&prog, true, &mut diags);
             rtplus::security::check_permissions(&tested, &compile_options, &mut diags);
             rtplus::check_target(&tested, compile_options.target, &mut diags);
+            if compile_options.strict {
+                diags.make_strict();
+            }
             if diags.has_errors() {
                 eprint!("{}", diags.render_all_files(&sources));
                 process::exit(1);

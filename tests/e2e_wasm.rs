@@ -7249,6 +7249,95 @@ fn e2e_warns_about_code_that_never_runs() {
 }
 
 #[test]
+fn e2e_strict_mode_turns_warnings_into_errors() {
+    let dir = temp_dir("estricto");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let toml = |check: &str| fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"m.rt\"\n{}", check)).unwrap();
+    // El aviso está en un archivo importado. `std` no cuenta.
+    fs::write(dir.join("otro.rt"), "module otro\npub fn add(xs: [int]) { push(xs, 1) }\n").unwrap();
+    let main = "module m\nimport \"std/app\"\nimport \"./otro.rt\"\nexport fn f() -> int { let xs = [1] add(xs) len(xs) }\ntest \"f\" { assert(f() == 2, \"dos\") }\n";
+    fs::write(dir.join("m.rt"), main).unwrap();
+    let commands: &[&[&str]] = &[&["check"], &["build"], &["test"], &["stats"], &["emit-wat"], &["prerender", "--entry", "f"]];
+    let expect = |extra: &[&str], strict: bool| {
+        for command in commands {
+            let (ok, text) = run(&[*command, extra].concat());
+            let kind = if strict { "error" } else { "aviso" };
+            // Estos no enseñan los avisos.
+            let quiet = matches!(command[0], "stats" | "emit-wat" | "prerender");
+            assert_eq!(ok, !strict, "{:?} {:?}: {}", command, extra, text);
+            assert!(text.contains(&format!("otro.rt:2:25: {}: 'push' cambia una lista", kind)) || (quiet && !strict), "{:?}: {}", command, text);
+            assert_eq!(text.contains("en modo estricto los avisos son errores"), strict, "{:?}: {}", command, text);
+        }
+    };
+    toml("");
+    expect(&[], false);
+    let relaxed = fs::read(dir.join("dist/m.wasm")).unwrap();
+    expect(&["--strict"], true);
+    toml("[check]\nstrict = true\n");
+    expect(&[], true);
+    expect(&["--no-strict"], false);
+    expect(&["--no-strict", "--strict"], true);
+
+    // El editor lo muestra como error, también lo del archivo importado.
+    let uri = format!("file://{}/m.rt", dir.display());
+    let out = lsp_session(&uri, main, &[]);
+    assert!(out.contains("\"severity\":1") && out.contains("otro.rt:2: 'push' cambia una lista"), "{}", out);
+    toml("");
+    assert!(lsp_session(&uri, main, &[]).contains("\"diagnostics\":[]"));
+
+    // Sin avisos compila, y da el mismo `.wasm` que sin el modo estricto.
+    toml("[check]\nstrict = true\n");
+    fs::write(dir.join("otro.rt"), "module otro\npub fn add(_xs: [int]) {}\n").unwrap();
+    assert!(run(&["build"]).0);
+    let strict = fs::read(dir.join("dist/m.wasm")).unwrap();
+    assert!(run(&["build", "--no-strict"]).0);
+    assert!(strict == fs::read(dir.join("dist/m.wasm")).unwrap() && strict != relaxed);
+
+    toml("[check]\nstrict = si\n");
+    assert!(run(&["check"]).1.contains("rt.toml:4: booleano inválido 'si'"));
+    toml("[check]\nestrict = true\n");
+    assert!(run(&["check"]).1.contains("¿querías decir 'strict'?"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_strict_mode_in_new_projects_and_migrate() {
+    let dir = temp_dir("estricto_nuevo");
+    let run = |cwd: &Path, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(cwd).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    for template in ["app", "lib"] {
+        assert!(run(&dir, &["new", template, "--template", template]).0);
+        let project = dir.join(template);
+        assert!(fs::read_to_string(project.join("rt.toml")).unwrap().contains("[check]\n# Los avisos del compilador son errores.\nstrict = true\n"));
+        for command in ["check", "test"] {
+            let (ok, text) = run(&project, &[command]);
+            assert!(ok && !text.contains("aviso:"), "{}", text);
+        }
+    }
+
+    // `migrate` lista los avisos también en un proyecto estricto.
+    let project = dir.join("lib");
+    fs::write(project.join("src/lib.rt"), "module lib\npub fn f() -> [int] {\n    let xs = [1]\n    push(xs, 2)\n    xs\n}\n").unwrap();
+    assert!(!run(&project, &["check"]).0);
+    let (ok, text) = run(&project, &["migrate", "src"]);
+    assert!(ok && text.ends_with("Resumen: 1 se arreglan con --write, 0 a mano\n"), "{}", text);
+    // Sin la clave, invita a ponerla solo cuando no queda ninguno en todo el programa.
+    let toml = fs::read_to_string(project.join("rt.toml")).unwrap().replace("strict = true\n", "");
+    fs::write(project.join("rt.toml"), &toml).unwrap();
+    assert!(!run(&project, &["migrate", "src"]).1.contains("strict = true"));
+    assert!(run(&project, &["migrate", "src", "--write"]).1.contains("Puedes poner `strict = true` en [check]"));
+    assert!(run(&project, &["migrate", "."]).1.contains("Puedes poner `strict = true` en [check]"));
+    assert!(!run(&project, &["migrate", "src/lib.rt"]).1.contains("strict = true"));
+    assert_eq!(fs::read_to_string(project.join("rt.toml")).unwrap(), toml, "no cambia rt.toml");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn e2e_migrate_also_lists_what_needs_the_types() {
     let dir = temp_dir("migrate_tipos");
     let app = "module app\nimport \"std/map\"\nfn save() -> Result<int, str> { Ok(1) }\nexport fn f() -> int {\n    let d = map_new()\n    map_set(d, \"a\", \"b\")\n    save()\n    map_len(d)\n}\n";

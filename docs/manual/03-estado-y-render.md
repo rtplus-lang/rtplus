@@ -210,7 +210,7 @@ export fn init() {
 3. Pasa `m` y `send` a las funciones de la vista, y cambia `render()` por `send(...)`.
 4. Lleva a `effect` lo que guarda, pide o navega.
 
-Los programas con variables globales y `ui_render` siguen funcionando: el compilador solo avisa.
+Los programas con variables globales y `ui_render` siguen funcionando: el compilador solo avisa. Cuando no quede ningún aviso, activa el [modo estricto](05-comandos.md#modo-estricto) para que no vuelvan.
 
 ## Varias partes en un archivo grande
 

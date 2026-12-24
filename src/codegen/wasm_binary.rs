@@ -55,6 +55,7 @@ pub struct WasmFlags {
     pub bulk_memory: Option<bool>,
     pub simd: Option<bool>,
     pub tail_calls: Option<bool>,
+    pub strict: Option<bool>,
 }
 
 impl WasmFlags {
@@ -63,6 +64,7 @@ impl WasmFlags {
         options.features.bulk_memory = self.bulk_memory.unwrap_or(options.features.bulk_memory);
         options.features.simd = self.simd.unwrap_or(options.features.simd);
         options.tail_calls = self.tail_calls.unwrap_or(options.tail_calls);
+        options.strict = self.strict.unwrap_or(options.strict);
         options
     }
 }
@@ -84,6 +86,8 @@ pub struct CompileOptions {
     pub allow_html: bool,
     /// Permite `mem_load_*` y `mem_store_*`.
     pub allow_memory: bool,
+    /// Los avisos son errores (`[check] strict`).
+    pub strict: bool,
 }
 
 impl Default for CompileOptions {
@@ -99,6 +103,7 @@ impl Default for CompileOptions {
             max_memory: DEFAULT_MAX_MEMORY,
             allow_html: false,
             allow_memory: false,
+            strict: false,
         }
     }
 }

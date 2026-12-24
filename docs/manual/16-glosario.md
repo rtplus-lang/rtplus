@@ -7,7 +7,7 @@ Las palabras que usa este manual, explicadas sin dar por sabido ninguna otra.
 | Palabra | Qué es |
 |---|---|
 | **Alias** | El nombre corto que das a un archivo importado: en `import "./precios.rt" as precios`, `precios` |
-| **Aviso** | Un mensaje del compilador que no impide compilar. Señala algo que probablemente dará problemas |
+| **Aviso** | Un mensaje del compilador que no impide compilar, salvo con el [modo estricto](05-comandos.md#modo-estricto). Señala algo que probablemente dará problemas |
 | **Brazo** | Cada línea de un `match`: un patrón, `=>` y lo que da |
 | **Clausura** | Una función anónima que recuerda variables de fuera. RT+ guarda una copia de su valor en ese momento |
 | **Compilar** | Comprobar el código y convertirlo en algo que se puede ejecutar. Ocurre en tu equipo, antes de publicar |

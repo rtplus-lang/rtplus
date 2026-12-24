@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostic::{Diagnostic, Diagnostics, Severity};
 use crate::loader;
-use crate::project::collect_rt_files;
+use crate::project::{ProjectConfig, collect_rt_files, project_root_from};
 use crate::sema;
 
 /// Revisa un archivo o todos los de una carpeta. Solo escribe si `write`; los errores de
@@ -67,5 +67,19 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
     }
     let state = if write { "arreglados" } else { "se arreglan con --write" };
     let _ = writeln!(out, "Resumen: {} {}, {} a mano", fixed, state, pending);
+    if pending == 0 && (write || fixed == 0) && could_be_strict(path) {
+        out.push_str("No queda ningún aviso. Puedes poner `strict = true` en [check] de rt.toml, para que un aviso nuevo sea un error\n");
+    }
     Ok(out)
+}
+
+/// ¿Es `path` la carpeta con el programa de un proyecto que aún no usa el modo estricto?
+fn could_be_strict(path: &Path) -> bool {
+    let Some(root) = path.is_dir().then(|| project_root_from(path)).flatten() else { return false };
+    let Ok(Some((config, _))) = ProjectConfig::load(&root) else { return false };
+    let whole = match (fs::canonicalize(root.join(&config.entry)), fs::canonicalize(path)) {
+        (Ok(entry), Ok(path)) => entry.starts_with(path),
+        _ => false,
+    };
+    whole && !config.strict
 }
