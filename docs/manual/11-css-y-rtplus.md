@@ -170,6 +170,80 @@ Añade lo mismo a la cabecera de tu servidor. Si aún no puedes aplicarla, enví
 
 `rtplus prerender` escribe las variables en un atributo `style`. Con esta política, esos valores no se ven hasta que la aplicación arranca.
 
+## Tailwind, otras librerías y Sass
+
+Lo normal en RT+ es usar el kit y CSS propio, sin instalar nada. Antes de añadir una herramienta, mira si te basta con eso.
+
+### Anidar reglas sin Sass
+
+CSS ya permite escribir unas reglas dentro de otras. Junto con las variables, cubre lo que más se usa de Sass:
+
+```css
+.gastos-lista {
+    border: 1px solid var(--rt-line);
+
+    & li { padding: .5rem; }
+    & li:hover { background: var(--rt-pick); }
+    @media (max-width: 40rem) { border: 0; }
+}
+```
+
+Si ya tienes archivos `.scss`, compílalos con Sass a un `.css` y enlaza el resultado. RT+ no lee `.scss`.
+
+### Tailwind
+
+Tailwind crea el CSS a partir de las clases que encuentra en tu código. Lee los `.rt` como texto, así que funciona sin cambiar RT+. Pide Chrome 111, Safari 16.4 o Firefox 128, o versiones más nuevas.
+
+1. Descarga el [ejecutable de Tailwind](https://github.com/tailwindlabs/tailwindcss/releases/latest) para tu sistema. No necesita Node.js.
+2. Crea `entrada.css` junto a `rt.toml`:
+
+```css
+@layer theme, base, rt, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./src/**/*.rt";
+```
+
+3. Enlaza en `index.html` el archivo que va a generar: `<link rel="stylesheet" href="/app.css" />`.
+4. Déjalo funcionando en una terminal y `rtplus dev` en otra. La página se recarga con cada cambio:
+
+```bash
+tailwindcss -i entrada.css -o app.css --watch
+```
+
+5. Para publicar, genera el archivo reducido y súbelo junto a `index.html`:
+
+```bash
+tailwindcss -i entrada.css -o app.css --minify
+```
+
+La primera línea de `entrada.css` pone las clases de Tailwind por encima del kit, que está en la capa `rt`. **Sin ella gana el kit**, y clases como `max-w-sm` no hacen nada en un `main`. La receta tampoco carga los estilos base de Tailwind, porque quitan la negrita a los títulos y el subrayado a los enlaces.
+
+Escribe cada clase completa. Las que se forman uniendo textos no se generan, y nadie avisa:
+
+```rust
+// Mal: Tailwind no ve ninguna clase completa.
+ui_leaf("p", "text-${color}-700", texto)
+
+// Bien: las dos están escritas.
+ui_leaf("p", if grave { "text-red-700" } else { "text-green-700" }, texto)
+```
+
+Para usar los colores del kit, escribe la variable entre paréntesis: `text-(--rt-soft)`, `border-(--rt-line)`. Así siguen el tema claro y oscuro.
+
+### Librerías de CSS
+
+Una librería de componentes, como Bootstrap, da estilo a los mismos elementos que el kit. Enlazada sin más, gana al kit y lo descoloca. Si la necesitas, guarda su archivo en tu proyecto y cárgala en una capa anterior, al principio de tu CSS:
+
+```css
+@layer lib, rt;
+@import url("/bootstrap.min.css") layer(lib);
+```
+
+Aun así puede cambiar algunos tamaños y márgenes. Usa la librería o el kit, mejor que los dos.
+
+Las que solo definen variables, como Open Props, no chocan con el kit.
+
 ## Pasar una app a las clases con prefijo
 
 Las clases del kit no llevaban prefijo. Para actualizar una app:
