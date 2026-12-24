@@ -140,7 +140,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 - tu función de arranque es `export fn init()`, sin parámetros;
 - el selector que recibe `app_run`, como `"#app"`, existe en la página. Si no, no se pinta nada, sin avisar.
 
-**«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](04-referencia-std.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo. En la versión publicada solo dice un código, como `rt+: código 4F2-A91C3F:E`: [`rtplus error`](05-comandos.md#rtplus-error) te da la línea, pero no el `id`.
+**«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](18-uso-avanzado.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo. En la versión publicada solo dice un código, como `rt+: código 4F2-A91C3F:E`: [`rtplus error`](05-comandos.md#rtplus-error) te da la línea, pero no el `id`.
 
 **La pantalla no cambia.** El dato no está en el modelo, o `update` cambia una lista en vez de devolver otra. Si usas `ui_render` sin `std/app`, falta llamarlo después de cambiar el estado.
 
@@ -258,7 +258,7 @@ Es el modo más reciente. Con la versión actual del código, los ejemplos del r
 
 - `int` va de -2 147 483 648 a 2 147 483 647. Fuera de ese rango, `str_to_int` devuelve `None`. `json_parse` lee esos enteros como `Json::Big`, con `json_as_i64`; `json_as_int` devuelve `None`. Más allá de unos 9,2 × 10¹⁸, da `Err` para todo el documento: envía esos números como texto.
 - Si `+`, `-`, `*` o el cambio de signo se salen del rango de `int` o de `i64`, el programa se detiene. Lo mismo ocurre con `n as int` si `n` es un `i64` que no cabe. Para sumas grandes usa `i64`; para mezclar bits, calcula en `i64` y recorta con `%` o `&`. En una constante, es un error de compilación.
-- Al convertir un decimal en texto con `float_to_str` o `"${x}"` se conservan cuatro decimales. A partir de unos 9,2 × 10¹⁸ se escribe con exponente, como `1.5e+20`.
+- Al convertir un decimal en texto con `"${x}"` se conservan cuatro decimales. A partir de unos 9,2 × 10¹⁸ se escribe con exponente, como `1.5e+20`.
 - Un decimal que no es un número se escribe `NaN`, y uno infinito, `Infinity`. En JSON los dos se escriben `null`.
 - `json_stringify` escribe todas las cifras del decimal y `json_parse` las recupera iguales. Un decimal sin parte fraccionaria, como `3.0`, se escribe `3` y se lee como entero; `json_as_float` acepta los dos.
 - `json_parse` lee `1e5` como decimal. Los números que JSON no admite, como `007` o `1.`, dan `Err`.

@@ -7,12 +7,12 @@ import rt.fmt_date(ms: float, date_style: str, time_style: str, locale: str, zon
 import rt.fmt_relative(n: float, unit: str, locale: str) -> str
 
 // `locale` es un idioma como `es-MX`; con "" se usa el del navegador.
-fn format_number(x: float, decimals: int, locale: str) -> str {
+pub fn format_number(x: float, decimals: int, locale: str) -> str {
     fmt_number(x, decimals, locale)
 }
 
 // `minor` va en la unidad más pequeña de la moneda: céntimos en EUR o MXN, yenes en JPY.
-fn format_money(minor: i64, currency: str, locale: str) -> str {
+pub fn format_money(minor: i64, currency: str, locale: str) -> str {
     // Un decimal guarda los céntimos exactos hasta esta cantidad.
     if minor > -1000000000000000i64 and minor < 1000000000000000i64 {
         fmt_money(minor as float, currency, locale)
@@ -23,11 +23,11 @@ fn format_money(minor: i64, currency: str, locale: str) -> str {
 
 // `style` es `short`, `medium`, `long` o `full`. `zone` es una zona como `America/Mexico_City`,
 // `UTC`, o "" para la del navegador.
-fn format_date(ms: float, style: str, locale: str, zone: str) -> str {
+pub fn format_date(ms: float, style: str, locale: str, zone: str) -> str {
     fmt_date(ms, style, "", locale, zone)
 }
 
-fn format_date_time(ms: float, style: str, locale: str, zone: str) -> str {
+pub fn format_date_time(ms: float, style: str, locale: str, zone: str) -> str {
     fmt_date(ms, style, "short", locale, zone)
 }
 
@@ -59,7 +59,7 @@ fn format_month_days(y: int, m: int) -> int {
 }
 
 // Fecha `2026-12-23`, como la da un campo `date`, en milisegundos UTC. `None` si no existe.
-fn parse_date(s: str) -> Option<float> {
+pub fn parse_date(s: str) -> Option<float> {
     if str_len(s) != 10 or str_byte(s, 4) != 45 or str_byte(s, 7) != 45 {
         return None
     }
@@ -77,13 +77,13 @@ fn parse_date(s: str) -> Option<float> {
 }
 
 // Inversa de `parse_date`, para poner el valor de un campo `date`.
-fn date_input(ms: float) -> str {
+pub fn date_input(ms: float) -> str {
     str_slice(time_format_iso(ms), 0, 10)
 }
 
 // Importe escrito por una persona, en la unidad más pequeña: "1.250,50" y "1,250.50" dan
 // 125050 con `decimals` 2. El último separador es el decimal, salvo que le sigan tres cifras.
-fn parse_money(text: str, decimals: int) -> Option<i64> {
+pub fn parse_money(text: str, decimals: int) -> Option<i64> {
     let s = str_trim(text)
     let neg = str_starts_with(s, "-")
     let n = str_len(s)
@@ -157,7 +157,7 @@ fn parse_money(text: str, decimals: int) -> Option<i64> {
 }
 
 // Lo contrario, sin separador de miles, para rellenar un campo: 125050 da "1250.50".
-fn money_input(minor: i64, decimals: int) -> str {
+pub fn money_input(minor: i64, decimals: int) -> str {
     let neg = minor < 0
     let abs: i64 = if neg { 0 - minor } else { minor }
     let mut s = "${abs}"
@@ -170,7 +170,7 @@ fn money_input(minor: i64, decimals: int) -> str {
 }
 
 // Tiempo desde o hasta `ms`, como "hace 2 horas" o "mañana".
-fn format_relative(ms: float, now: float, locale: str) -> str {
+pub fn format_relative(ms: float, now: float, locale: str) -> str {
     let secs = (ms - now) / 1000.0
     let size = if secs < 0.0 { 0.0 - secs } else { secs }
     if size < 60.0 {
@@ -185,7 +185,7 @@ fn format_relative(ms: float, now: float, locale: str) -> str {
 }
 
 // Tamaño de un archivo: "1.5 MB".
-fn format_size(bytes: float, locale: str) -> str {
+pub fn format_size(bytes: float, locale: str) -> str {
     if bytes < 1000.0 {
         fmt_number(bytes, 0, locale) + " B"
     } else if bytes < 1000000.0 {

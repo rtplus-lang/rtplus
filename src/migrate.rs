@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostic::{Diagnostic, Diagnostics, Severity};
 use crate::loader;
+use crate::lsp::import_edit;
 use crate::project::{ProjectConfig, collect_rt_files, project_root_from};
 use crate::sema;
 
@@ -37,11 +38,15 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
             diags.items().iter().filter(|d| d.severity == Severity::Warning && d.span.file_id == 0).collect();
         own.sort_by_key(|d| d.span.start);
         let mut src = fs::read_to_string(&file).map_err(|e| format!("error: no se pudo leer '{}': {}\n", file.display(), e))?;
-        let inserts: Vec<(usize, &str)> = own.iter().filter_map(|d| d.insert).collect();
+        let mut edits = Vec::new();
+        let mut imports: Vec<&str> = Vec::new();
         for d in &own {
             let place = format!("{}:{}", file.display(), d.span.line);
-            if d.insert.is_some() {
-                let _ = writeln!(out, "{}: {}", place, if write { "añadido 'mut'" } else { "falta 'mut'" });
+            if let Some(fix) = &d.fix {
+                let _ = writeln!(out, "{}: {}", place, if write { &fix.done } else { &fix.pending });
+                edits.extend(fix.edits.iter().cloned());
+                imports.extend(fix.import);
+                fixed += 1;
             } else {
                 let _ = writeln!(out, "{}: a mano: {}", place, d.message);
                 if let Some(hint) = &d.hint {
@@ -50,14 +55,18 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
                 pending += 1;
             }
         }
+        if edits.is_empty() {
+            continue;
+        }
+        imports.sort_unstable();
+        imports.dedup();
+        edits.extend(import_edit(&src, &imports));
         // De atrás adelante, para que cada posición siga valiendo.
-        fixed += inserts.len();
-        for (at, text) in inserts.iter().rev() {
-            src.insert_str(*at, text);
+        edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+        for (start, end, text) in edits {
+            src.replace_range(start..end, &text);
         }
-        if !inserts.is_empty() {
-            changes.push((file, src));
-        }
+        changes.push((file, src));
     }
 
     if write {

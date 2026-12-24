@@ -6,7 +6,7 @@ import "std/ref"
 import rt.page_warn(on: bool)
 import rt.text_url_encode(s: str) -> str
 
-struct FormField {
+pub struct FormField {
     name: str,
     value: str,
     initial: str,
@@ -36,7 +36,7 @@ struct FormCall {
 }
 
 // `id` distingue los campos de dos formularios en la misma página.
-struct Form {
+pub struct Form {
     id: str,
     fields: [FormField],
     sending: bool,
@@ -52,7 +52,7 @@ struct Form {
 }
 
 // `field` admite `*` en un tramo: `dir.*.calle`. `ok` recibe el valor y el formulario entero.
-struct FormRule {
+pub struct FormRule {
     field: str,
     msg: str,
     ok: fn(str, Form) -> bool,
@@ -64,18 +64,18 @@ struct FormRemote {
     ok: fn(Json) -> bool,
 }
 
-enum FormMsg {
+pub enum FormMsg {
     Set(str, str),
     Leave(str),
     // Terminó una comprobación: su dirección y el motivo, o "" si el valor vale.
     Checked(str, str),
 }
 
-fn form_field(name: str, value: str) -> FormField {
+pub fn form_field(name: str, value: str) -> FormField {
     FormField { name: name, value: value, initial: value, touched: false, error: "", server: "", locked: false, remote: false, checking: false }
 }
 
-fn form_new(id: str, fields: [FormField]) -> Form {
+pub fn form_new(id: str, fields: [FormField]) -> Form {
     let none: [FormCall] = []
     Form { id: id, fields: fields, sending: false, reshaped: false, waiting: false, checks: [], calls: ref_new<[FormCall]>(none), checking_label: "Comprobando…" }
 }
@@ -88,7 +88,7 @@ fn form_each(f: Form, change: fn(FormField) -> FormField) -> Form {
     Form { ..f, fields: out }
 }
 
-fn form_value(f: Form, name: str) -> str {
+pub fn form_value(f: Form, name: str) -> str {
     for x in f.fields {
         if x.name == name {
             return x.value
@@ -98,12 +98,12 @@ fn form_value(f: Form, name: str) -> str {
 }
 
 // Un cambio anula el envío que esperaba: se pidió con otros datos.
-fn form_set(f: Form, name: str, value: str) -> Form {
+pub fn form_set(f: Form, name: str, value: str) -> Form {
     let next = form_each(f, |x: FormField| if x.name == name { FormField { ..x, value: value, server: "", checking: false } } else { x })
     Form { ..next, waiting: false }
 }
 
-fn form_update(f: Form, rules: [FormRule], msg: FormMsg) -> Form {
+pub fn form_update(f: Form, rules: [FormRule], msg: FormMsg) -> Form {
     match msg {
         FormMsg::Set(name, value) => form_check(if form_locked(f, name) { f } else { form_set(f, name, value) }, rules),
         FormMsg::Leave(name) => {
@@ -121,7 +121,7 @@ fn form_update(f: Form, rules: [FormRule], msg: FormMsg) -> Form {
 }
 
 // Deja esos campos solo para leer, por ejemplo a quien no tiene permiso. `form_set` sí los cambia.
-fn form_lock(f: Form, names: [str]) -> Form {
+pub fn form_lock(f: Form, names: [str]) -> Form {
     form_each(f, |x: FormField| {
         let mut on = x.locked
         for n in names {
@@ -133,7 +133,7 @@ fn form_lock(f: Form, names: [str]) -> Form {
     })
 }
 
-fn form_locked(f: Form, name: str) -> bool {
+pub fn form_locked(f: Form, name: str) -> bool {
     for x in f.fields {
         if x.name == name {
             return x.locked
@@ -165,7 +165,7 @@ fn form_rule_applies(pattern: str, name: str) -> bool {
 }
 
 // Vuelve a calcular los errores. Cada campo muestra el de su primera regla incumplida.
-fn form_check(f: Form, rules: [FormRule]) -> Form {
+pub fn form_check(f: Form, rules: [FormRule]) -> Form {
     // Lo que se comprobó de un valor que ya no está sobra.
     let checks: [FormCheck] = []
     for c in f.checks {
@@ -252,7 +252,7 @@ fn form_ask(f: Form, rules: [FormRule], name: str) -> Form {
 
 // Al enviar: muestra todos los errores y, si no hay ninguno, queda enviándose. Si falta alguna
 // respuesta de `rule_api`, queda esperando y `form_effect` repite el envío cuando llegue.
-fn form_submit(f: Form, rules: [FormRule]) -> Form {
+pub fn form_submit(f: Form, rules: [FormRule]) -> Form {
     let clean = form_each(f, |x: FormField| FormField { ..x, touched: true, server: "" })
     let checked = form_ask(form_check(clean, rules), rules, "")
     let ok = form_valid(checked)
@@ -270,7 +270,7 @@ fn form_pending(f: Form) -> bool {
 }
 
 // ¿Espera este campo la respuesta del servidor?
-fn form_checking(f: Form, name: str) -> bool {
+pub fn form_checking(f: Form, name: str) -> bool {
     for x in f.fields {
         if x.name == name {
             return x.checking
@@ -280,13 +280,13 @@ fn form_checking(f: Form, name: str) -> bool {
 }
 
 // Se está enviando, o espera comprobaciones para hacerlo.
-fn form_busy(f: Form) -> bool {
+pub fn form_busy(f: Form) -> bool {
     f.sending or f.waiting
 }
 
 // Pide al servidor lo que falta de las `rule_api` y cancela lo que ya no sirve. Llámala al final
 // de `effect`, con las mismas reglas que en `update`. `submit` repite el mensaje de enviar.
-fn form_effect(f: Form, rules: [FormRule], api: Api, send: fn(FormMsg), submit: fn()) {
+pub fn form_effect(f: Form, rules: [FormRule], api: Api, send: fn(FormMsg), submit: fn()) {
     let calls: [FormCall] = []
     for c in ref_get<[FormCall]>(f.calls) {
         let mut alive = false
@@ -346,7 +346,7 @@ fn form_answer(name: str, r: FormRule, res: Result<Json, ApiError>) -> str {
     }
 }
 
-fn form_valid(f: Form) -> bool {
+pub fn form_valid(f: Form) -> bool {
     for x in f.fields {
         if x.error != "" or x.server != "" {
             return false
@@ -356,7 +356,7 @@ fn form_valid(f: Form) -> bool {
 }
 
 // El envío falló. Reparte los errores del servidor entre sus campos.
-fn form_failed(f: Form, errors: [FieldError]) -> Form {
+pub fn form_failed(f: Form, errors: [FieldError]) -> Form {
     let next = form_each(f, |x: FormField| {
         let mut server = ""
         for e in errors {
@@ -370,7 +370,7 @@ fn form_failed(f: Form, errors: [FieldError]) -> Form {
 }
 
 // Errores del servidor que no son de ningún campo: muéstralos aparte.
-fn form_other_errors(f: Form, errors: [FieldError]) -> [str] {
+pub fn form_other_errors(f: Form, errors: [FieldError]) -> [str] {
     let out: [str] = []
     for e in errors {
         let mut known = false
@@ -387,12 +387,12 @@ fn form_other_errors(f: Form, errors: [FieldError]) -> [str] {
 }
 
 // Lo escrito pasa a ser lo guardado.
-fn form_saved(f: Form) -> Form {
+pub fn form_saved(f: Form) -> Form {
     let next = form_each(f, |x: FormField| FormField { ..x, initial: x.value, touched: false, server: "", checking: false })
     Form { ..next, sending: false, reshaped: false, waiting: false, checks: [] }
 }
 
-fn form_dirty(f: Form) -> bool {
+pub fn form_dirty(f: Form) -> bool {
     if f.reshaped {
         return true
     }
@@ -404,7 +404,7 @@ fn form_dirty(f: Form) -> bool {
     false
 }
 
-fn form_error(f: Form, name: str) -> str {
+pub fn form_error(f: Form, name: str) -> str {
     for x in f.fields {
         if x.name == name {
             return if x.server != "" { x.server } else if x.touched { x.error } else { "" }
@@ -413,12 +413,12 @@ fn form_error(f: Form, name: str) -> str {
     ""
 }
 
-fn form_id(f: Form, name: str) -> str {
+pub fn form_id(f: Form, name: str) -> str {
     f.id + "-" + str_replace(name, ".", "-")
 }
 
 // `id` del primer campo con error, para `dom_focus`.
-fn form_first_error(f: Form) -> Option<str> {
+pub fn form_first_error(f: Form) -> Option<str> {
     for x in f.fields {
         if form_error(f, x.name) != "" {
             return Some(form_id(f, x.name))
@@ -446,7 +446,7 @@ fn form_row_of(name: str, group: str) -> int {
     }
 }
 
-fn form_rows(f: Form, group: str) -> int {
+pub fn form_rows(f: Form, group: str) -> int {
     let mut n = 0
     for x in f.fields {
         let i = form_row_of(x.name, group)
@@ -457,7 +457,7 @@ fn form_rows(f: Form, group: str) -> int {
     n
 }
 
-fn form_add_row(f: Form, group: str, names: [str]) -> Form {
+pub fn form_add_row(f: Form, group: str, names: [str]) -> Form {
     let i = form_rows(f, group)
     let out = form_each(f, |x: FormField| x)
     for name in names {
@@ -467,7 +467,7 @@ fn form_add_row(f: Form, group: str, names: [str]) -> Form {
 }
 
 // Quita una fila. Las siguientes bajan una posición.
-fn form_remove_row(f: Form, group: str, row: int) -> Form {
+pub fn form_remove_row(f: Form, group: str, row: int) -> Form {
     let out: [FormField] = []
     for x in f.fields {
         let i = form_row_of(x.name, group)
@@ -483,26 +483,26 @@ fn form_remove_row(f: Form, group: str, row: int) -> Form {
 
 // --- Reglas ---
 
-fn rule(field: str, msg: str, ok: fn(str) -> bool) -> FormRule {
+pub fn rule(field: str, msg: str, ok: fn(str) -> bool) -> FormRule {
     FormRule { field: field, msg: msg, ok: |v: str, _f: Form| ok(v), remote: None }
 }
 
-fn rule_with_form(field: str, msg: str, ok: fn(str, Form) -> bool) -> FormRule {
+pub fn rule_with_form(field: str, msg: str, ok: fn(str, Form) -> bool) -> FormRule {
     FormRule { field: field, msg: msg, ok: ok, remote: None }
 }
 
 // Regla que comprueba el servidor al salir del campo, y al enviar si aún no se hizo. Lee
 // `path` + el valor codificado, y `ok` dice si la respuesta permite usarlo. Necesita `form_effect`.
-fn rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule {
+pub fn rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule {
     FormRule { field: field, msg: msg, ok: |_v: str, _f: Form| true, remote: Some(FormRemote { path: path, ok: ok }) }
 }
 
-fn rule_required(field: str, msg: str) -> FormRule {
+pub fn rule_required(field: str, msg: str) -> FormRule {
     rule(field, msg, |v: str| str_trim(v) != "")
 }
 
 // Las reglas de formato aceptan un campo vacío: que sea obligatorio lo dice `rule_required`.
-fn rule_length(field: str, min: int, max: int, msg: str) -> FormRule {
+pub fn rule_length(field: str, min: int, max: int, msg: str) -> FormRule {
     rule(field, msg, |v: str| {
         // Los bytes 10xxxxxx continúan un carácter.
         let mut n = 0
@@ -517,7 +517,7 @@ fn rule_length(field: str, min: int, max: int, msg: str) -> FormRule {
     })
 }
 
-fn rule_int(field: str, min: int, max: int, msg: str) -> FormRule {
+pub fn rule_int(field: str, min: int, max: int, msg: str) -> FormRule {
     rule(field, msg, |v: str| {
         let t = str_trim(v)
         match str_to_int(t) {
@@ -528,7 +528,7 @@ fn rule_int(field: str, min: int, max: int, msg: str) -> FormRule {
 }
 
 // Comprobación básica: algo, una arroba y un dominio con punto. Solo un mensaje lo confirma.
-fn rule_email(field: str, msg: str) -> FormRule {
+pub fn rule_email(field: str, msg: str) -> FormRule {
     rule(field, msg, |v: str| {
         let t = str_trim(v)
         let at = str_index_of(t, "@")
@@ -594,26 +594,26 @@ fn form_labeled(f: Form, name: str, label: str, control: VNode) -> VNode {
 
 // Formulario sin los avisos del navegador: los errores los muestra cada campo. Mientras se
 // envía, o espera para hacerlo, no admite otro envío.
-fn form_view(f: Form, cls: str, on_submit: fn(), children: [VNode]) -> VNode {
+pub fn form_view(f: Form, cls: str, on_submit: fn(), children: [VNode]) -> VNode {
     let submit = || { if not form_busy(f) { on_submit() } }
     VNode { ..ui_form(cls, submit, children), attrs: [ui_attr("novalidate", "")] }
 }
 
 // `attrs` añade `type`, `autocomplete`, `inputmode`...
-fn form_input(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
+pub fn form_input(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
     form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("input", "rt-field-input", form_attrs(f, name, attrs, "readonly"), []), send))
 }
 
-fn form_area(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
+pub fn form_area(f: Form, name: str, label: str, attrs: [Attr], send: fn(FormMsg)) -> VNode {
     form_labeled(f, name, label, form_wire(f, name, ui_el_attrs("textarea", "rt-field-input", form_attrs(f, name, attrs, "readonly"), []), send))
 }
 
-struct FormOption {
+pub struct FormOption {
     value: str,
     label: str,
 }
 
-fn form_select(f: Form, name: str, label: str, options: [FormOption], send: fn(FormMsg)) -> VNode {
+pub fn form_select(f: Form, name: str, label: str, options: [FormOption], send: fn(FormMsg)) -> VNode {
     let items: [VNode] = []
     for o in options {
         push(items, VNode { ..ui_leaf("option", "", o.label), attrs: [ui_attr("value", o.value)] })
@@ -622,7 +622,7 @@ fn form_select(f: Form, name: str, label: str, options: [FormOption], send: fn(F
 }
 
 // Casilla. Su valor es "true" o "".
-fn form_checkbox(f: Form, name: str, label: str, send: fn(FormMsg)) -> VNode {
+pub fn form_checkbox(f: Form, name: str, label: str, send: fn(FormMsg)) -> VNode {
     let id = form_id(f, name)
     let on = form_value(f, name) == "true"
     let box = ui_checkbox("", on, |b: bool| send(FormMsg::Set(name, if b { "true" } else { "" })))
@@ -637,6 +637,6 @@ fn form_checkbox(f: Form, name: str, label: str, send: fn(FormMsg)) -> VNode {
 }
 
 // Avisa al cerrar o recargar la página si hay cambios sin guardar.
-fn form_warn_unsaved(on: bool) {
+pub fn form_warn_unsaved(on: bool) {
     page_warn(on)
 }

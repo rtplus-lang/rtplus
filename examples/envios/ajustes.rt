@@ -1,7 +1,7 @@
 import "./comun.rt"
 import "./textos.rt"
 import "std/format"
-import "std/http"
+import "std/storage"
 import "std/i18n"
 import "std/kit"
 import "std/time"

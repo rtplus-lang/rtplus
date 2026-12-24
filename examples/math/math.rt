@@ -1,5 +1,7 @@
 module math
 
+import "std/math"
+
 export fn fib(n: int) -> int {
     if n <= 1 {
         n
@@ -37,7 +39,7 @@ export fn newton_sqrt(x: float) -> float {
     let mut iter = 0
     while iter < 40 {
         let next = 0.5 * (guess + x / guess)
-        if abs_f64(next - guess) < 1.0e-12 {
+        if math_abs(next - guess) < 1.0e-12 {
             guess = next
             break
         }

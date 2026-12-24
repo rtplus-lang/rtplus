@@ -1,7 +1,7 @@
 module shop
 
+import "std/api"
 import "std/app"
-import "std/http"
 import "std/json"
 import "std/list"
 import "std/router"
@@ -28,8 +28,7 @@ enum Msg {
     Add(Product),
     Remove(int),
     Order,
-    Ordered(str),
-    Failed(int),
+    Ordered(Result<Json, ApiError>),
 }
 
 fn cart_total(cart: [Product]) -> float {
@@ -43,21 +42,22 @@ fn update(m: Model, msg: Msg) -> Model {
         Msg::Add(p) => Model { ..m, cart: list_add(m.cart, p) },
         Msg::Remove(i) => Model { ..m, cart: list_remove(m.cart, i) },
         Msg::Order => Model { ..m, status: if len(m.cart) == 0 { "El carrito está vacío" } else { "Enviando..." } },
-        Msg::Ordered(resp) => Model { ..m, status: "Pedido confirmado: ${resp}", cart: [] },
-        Msg::Failed(code) => Model { ..m, status: "Error HTTP ${code}" },
+        Msg::Ordered(Ok(resp)) => Model { ..m, status: "Pedido confirmado: ${json_str(resp, "pedido")}", cart: [] },
+        Msg::Ordered(Err(ApiError::Status(code, _))) => Model { ..m, status: "Error HTTP ${code}" },
+        Msg::Ordered(Err(_)) => Model { ..m, status: "No se pudo enviar el pedido" },
     }
 }
 
-fn order_json(cart: [Product]) -> str {
+fn order_json(cart: [Product]) -> Json {
     let items = list_map(cart, |p: Product| Json::Obj([
         JsonEntry { key: "id", val: Json::Num(p.id) },
         JsonEntry { key: "name", val: Json::Str(p.name) },
         JsonEntry { key: "price", val: Json::Float(p.price) },
     ]))
-    json_stringify(Json::Obj([
+    Json::Obj([
         JsonEntry { key: "total", val: Json::Float(cart_total(cart)) },
         JsonEntry { key: "items", val: Json::Arr(items) },
-    ]))
+    ])
 }
 
 // La red y la dirección se tocan aquí, después de pintar.
@@ -65,19 +65,15 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Go(path) => router_push(path),
         Msg::Order => if len(m.cart) > 0 {
-            http_post_json(
-                "/api/orders",
-                order_json(m.cart),
-                |resp: str| send(Msg::Ordered(resp)),
-                |code: int| send(Msg::Failed(code)),
-            )
+            let _call = api_send(api_new("/api"), "POST", "/orders", order_json(m.cart),
+                |r: Result<Json, ApiError>| send(Msg::Ordered(r)))
         },
         _ => {},
     }
 }
 
 fn cart_view(m: Model, send: fn(Msg)) -> VNode {
-    let promo = match router_query_param(m.path, "promo") {
+    let promo = match router_query(m.path, "promo") {
         Some(code) => "Promo activa: ${code}",
         None => "Sin cupón",
     }
@@ -146,7 +142,7 @@ export fn init() {
 }
 
 test "compra" {
-    test_http("POST", "/api/orders", 200, "OK-777")
+    test_http("POST", "/api/orders", 200, "{\"pedido\":\"OK-777\"}")
     init()
     test_type("input", "Monitor")
     assert(test_count(".card") == 1, "busca")

@@ -136,7 +136,8 @@ The [examples](examples/) directory contains complete applications. The most ext
 | Business applications | `std/api`, `std/auth`, `std/form`, `std/table`, `std/report` |
 | Formats and languages | `std/format`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
 | Data | `std/list`, `std/text`, `std/map`, `std/math`, `std/ref` |
-| Browser | `std/dom`, `std/http`, `std/ws`, `std/canvas`, `std/time` |
+| Browser | `std/storage`, `std/time`, `std/canvas`, `std/ws` |
+| Advanced | `std/dom`, `std/http` |
 | Background work and tests | `std/task`, `std/test` |
 
 See the [standard library reference](docs/manual/04-referencia-std.md) and the chapter on [business applications](docs/manual/07-aplicaciones-de-gestion.md). `rtplus guide <module>` prints the functions of a module.
@@ -154,7 +155,7 @@ In a project with an `rt.toml` file, the source file is optional for `check`, `b
 | `rtplus build [file.rt] [options]` | Generates the files to publish |
 | `rtplus prerender [file.rt] [options]` | Generates static HTML |
 | `rtplus fmt <file.rt> [--write]` | Formats source code |
-| `rtplus migrate <path> [--write]` | Lists warnings and adds missing `mut` declarations |
+| `rtplus migrate <path> [--write]` | Lists warnings, adds missing `mut` declarations and updates old names |
 | `rtplus guide [module]` | Summarizes the language or a standard library module |
 | `rtplus error <code> [--dir folder]` | Explains an error code from a published build |
 | `rtplus stats [file.rt]` | Shows output size and removed functions |

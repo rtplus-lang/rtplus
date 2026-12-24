@@ -7,6 +7,7 @@ use crate::diagnostic::{Diagnostic, Diagnostics, Severity};
 use crate::dev_server::percent_decode;
 use crate::fmt;
 use crate::guide;
+use crate::hints;
 use crate::lexer::{self, TokenKind};
 use crate::loader;
 use crate::parser;
@@ -199,16 +200,17 @@ fn import_of(uri: &str, src: &str, target: &str) -> Option<Span> {
     let target = std::fs::canonicalize(target).ok()?;
     file_imports(src)
         .into_iter()
-        .find(|(path, _)| std::fs::canonicalize(dir.join(path)).is_ok_and(|p| p == target))
-        .map(|(_, span)| span)
+        .find(|(path, _, _)| std::fs::canonicalize(dir.join(path)).is_ok_and(|p| p == target))
+        .map(|(_, _, span)| span)
 }
 
-fn file_imports(src: &str) -> Vec<(String, Span)> {
+/// Ruta, si lleva alias y sitio de cada `import` de un módulo.
+fn file_imports(src: &str) -> Vec<(String, bool, Span)> {
     let mut diags = Diagnostics::new();
     let toks = lexer::tokenize(src, &mut diags);
     let prog = parser::parse(&toks, &mut diags);
     let imports = prog.items.into_iter().filter_map(|item| match item {
-        TopLevel::ModImport { path, span, .. } => Some((path, span)),
+        TopLevel::ModImport { path, alias, span } => Some((path, alias.is_some(), span)),
         _ => None,
     });
     imports.collect()
@@ -245,29 +247,45 @@ fn diagnostic_json(src: &str, span: Span, d: &Diagnostic, prefix: &str) -> Strin
     )
 }
 
-/// Cambio que arregla un diagnóstico: título, bytes que sustituye y texto nuevo.
-fn quick_fix(src: &str, d: &Diagnostic) -> Option<(String, usize, usize, String)> {
-    if let Some((at, text)) = d.insert {
-        return Some((format!("Añadir `{}`", text.trim()), at, at, text.to_string()));
+/// Cambio que añade los `import` que falten de `modules`.
+pub fn import_edit(src: &str, modules: &[&str]) -> Option<(usize, usize, String)> {
+    let present = file_imports(src);
+    let lines: Vec<String> = modules
+        .iter()
+        .filter(|m| !present.iter().any(|(path, has_alias, _)| path == *m && !has_alias))
+        .map(|m| format!("import \"{}\"", m))
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let text = lines.join("\n");
+    let (at, text) = match present.last() {
+        Some((_, _, span)) => (line_end(src, span.start), format!("\n{}", text)),
+        None => match lexer::tokenize(src, &mut Diagnostics::new()).first() {
+            Some(t) if t.kind == TokenKind::KwModule => (line_end(src, t.span.start), format!("\n\n{}", text)),
+            _ => (0, format!("{}\n\n", text)),
+        },
+    };
+    Some((at, at, text))
+}
+
+/// Cambio que arregla un diagnóstico: título, y bytes que sustituye por su texto nuevo.
+fn quick_fix(src: &str, d: &Diagnostic) -> Option<(String, Vec<(usize, usize, String)>)> {
+    if let Some(fix) = &d.fix {
+        let import = fix.import.and_then(|m| import_edit(src, &[m]));
+        return Some((fix.title.clone(), fix.edits.iter().cloned().chain(import).collect()));
     }
     let hint = d.hint.as_deref()?;
     // Las dos ayudas de `hints` que dicen exactamente qué escribir.
     if let Some((_, rest)) = hint.split_once("añade `import \"") {
-        let import = format!("import \"{}\"", rest.split_once("\"`")?.0);
-        let (at, text) = match file_imports(src).last() {
-            Some((_, span)) => (line_end(src, span.start), format!("\n{}", import)),
-            None => match lexer::tokenize(src, &mut Diagnostics::new()).first() {
-                Some(t) if t.kind == TokenKind::KwModule => (line_end(src, t.span.start), format!("\n\n{}", import)),
-                _ => (0, format!("{}\n\n", import)),
-            },
-        };
-        return Some((format!("Añadir `{}`", import), at, at, text));
+        let module = rest.split_once("\"`")?.0;
+        return Some((format!("Añadir `import \"{}\"`", module), vec![import_edit(src, &[module])?]));
     }
     let name = hint.strip_prefix("¿querías decir `")?.strip_suffix("`?")?;
     let wrong = src.get(d.span.start..d.span.end)?;
     // El subrayado puede abarcar más que el nombre equivocado.
     let exact = wrong.chars().all(lexer::is_ident_continue) && d.message.contains(&format!("'{}'", wrong));
-    exact.then(|| (format!("Cambiar por `{}`", name), d.span.start, d.span.end, name.to_string()))
+    exact.then(|| (format!("Cambiar por `{}`", name), vec![(d.span.start, d.span.end, name.to_string())]))
 }
 
 /// Byte donde acaba la línea que contiene `at`, sin su salto.
@@ -293,14 +311,17 @@ fn handle_code_action(msg: &str, docs: &HashMap<String, String>) -> String {
         .filter(|d| d.span.file_id == 0)
         .filter(|d| position_at(src, d.span.start) <= to && from <= position_at(src, d.span.end))
         .filter_map(|d| {
-            let (title, start, end, text) = quick_fix(src, d)?;
+            let (title, edits) = quick_fix(src, d)?;
+            let edits: Vec<String> = edits
+                .iter()
+                .map(|(start, end, text)| format!("{{\"range\":{},\"newText\":{}}}", range_json(src, *start, *end), json_str(text)))
+                .collect();
             Some(format!(
-                "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"diagnostics\":[{}],\"edit\":{{\"changes\":{{{}:[{{\"range\":{},\"newText\":{}}}]}}}}}}",
+                "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"diagnostics\":[{}],\"edit\":{{\"changes\":{{{}:[{}]}}}}}}",
                 json_str(&title),
                 diagnostic_json(src, d.span, d, ""),
                 json_str(&uri),
-                range_json(src, start, end),
-                json_str(&text)
+                edits.join(",")
             ))
         })
         .collect();
@@ -690,8 +711,10 @@ fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
     let (prog, sources, _) = analyze_doc(&uri, src);
     let index = build_symbol_index(&prog);
     let locals = find_enclosing_locals(&prog, line + 1);
-    // Lo que el manual no explica de `std` es interno.
-    let offered = |sym: &SymbolInfo| !is_std(&sources, sym.span) || guide::is_documented(&sym.display_name);
+    let offered = |sym: &SymbolInfo| {
+        !is_std(&sources, sym.span)
+            || hints::std_items().iter().any(|i| i.name == sym.display_name && hints::is_offered(i))
+    };
 
     let line_str = src.lines().nth(line as usize).unwrap_or("");
     let prefix_text: String = line_str.chars().take(char_index(line_str, ch)).collect();

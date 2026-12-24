@@ -6,7 +6,7 @@ import "std/router"
 // Con `size` 0 no hay páginas. Con `scroll`, la tabla se desplaza dentro de su recuadro y solo
 // se dibujan `drawn` filas a partir de `first`; `row_height` se mide en el navegador, en
 // milésimas de píxel.
-struct TableState {
+pub struct TableState {
     sort: str,
     desc: bool,
     page: int,
@@ -19,7 +19,7 @@ struct TableState {
     row_height: int,
 }
 
-enum TableMsg {
+pub enum TableMsg {
     Sort(str),
     Page(int),
     Query(str),
@@ -30,7 +30,7 @@ enum TableMsg {
 }
 
 // `less` ordena en el navegador. Si el orden lo hace el servidor, usa `table_col_remote`.
-struct TableColumn<T> {
+pub struct TableColumn<T> {
     key: str,
     title: str,
     cls: str,
@@ -39,7 +39,7 @@ struct TableColumn<T> {
     less: Option<fn(T, T) -> bool>,
 }
 
-struct TableLabels {
+pub struct TableLabels {
     previous: str,
     next: str,
     empty: str,
@@ -48,7 +48,7 @@ struct TableLabels {
     range: fn(int, int, int) -> str,
 }
 
-struct Table<T> {
+pub struct Table<T> {
     id: str,
     caption: str,
     columns: [TableColumn<T>],
@@ -60,18 +60,18 @@ struct Table<T> {
 }
 
 // Filas de una página y total de filas que cumplen el filtro.
-struct TablePage<T> {
+pub struct TablePage<T> {
     rows: [T],
     total: int,
     page: int,
 }
 
-fn table_state(sort: str, desc: bool, size: int) -> TableState {
+pub fn table_state(sort: str, desc: bool, size: int) -> TableState {
     TableState { sort: sort, desc: desc, page: 1, size: size, query: "", selected: [], scroll: false, first: 0, drawn: 60, row_height: 0 }
 }
 
 // Todas las filas en una sola página, dibujando solo las que se ven.
-fn table_state_scroll(sort: str, desc: bool) -> TableState {
+pub fn table_state_scroll(sort: str, desc: bool) -> TableState {
     TableState { ..table_state(sort, desc, 0), scroll: true }
 }
 
@@ -104,7 +104,7 @@ fn table_has(keys: [str]) -> fn(str) -> bool {
     }
 }
 
-fn table_update(s: TableState, msg: TableMsg) -> TableState {
+pub fn table_update(s: TableState, msg: TableMsg) -> TableState {
     match msg {
         // La primera vez ascendente, la segunda descendente.
         TableMsg::Sort(key) => TableState { ..s, sort: key, desc: s.sort == key and not s.desc, page: 1 },
@@ -124,19 +124,19 @@ fn table_update(s: TableState, msg: TableMsg) -> TableState {
     }
 }
 
-fn table_col<T>(key: str, title: str, cell: fn(T) -> VNode, less: fn(T, T) -> bool) -> TableColumn<T> {
+pub fn table_col<T>(key: str, title: str, cell: fn(T) -> VNode, less: fn(T, T) -> bool) -> TableColumn<T> {
     TableColumn<T> { key: key, title: title, cls: "", sortable: true, cell: cell, less: Some(less) }
 }
 
-fn table_col_remote<T>(key: str, title: str, cell: fn(T) -> VNode) -> TableColumn<T> {
+pub fn table_col_remote<T>(key: str, title: str, cell: fn(T) -> VNode) -> TableColumn<T> {
     TableColumn<T> { key: key, title: title, cls: "", sortable: true, cell: cell, less: None }
 }
 
-fn table_col_plain<T>(key: str, title: str, cell: fn(T) -> VNode) -> TableColumn<T> {
+pub fn table_col_plain<T>(key: str, title: str, cell: fn(T) -> VNode) -> TableColumn<T> {
     TableColumn<T> { key: key, title: title, cls: "", sortable: false, cell: cell, less: None }
 }
 
-fn table_labels_es() -> TableLabels {
+pub fn table_labels_es() -> TableLabels {
     TableLabels {
         previous: "Anterior",
         next: "Siguiente",
@@ -147,7 +147,7 @@ fn table_labels_es() -> TableLabels {
     }
 }
 
-fn table_labels_en() -> TableLabels {
+pub fn table_labels_en() -> TableLabels {
     TableLabels {
         previous: "Previous",
         next: "Next",
@@ -159,7 +159,7 @@ fn table_labels_en() -> TableLabels {
 }
 
 // Filtra, ordena y corta en el navegador. `matches` recibe la fila y el texto buscado.
-fn table_local<T>(t: Table<T>, s: TableState, rows: [T], matches: fn(T, str) -> bool) -> TablePage<T> {
+pub fn table_local<T>(t: Table<T>, s: TableState, rows: [T], matches: fn(T, str) -> bool) -> TablePage<T> {
     let mut found = if s.query == "" { rows } else { list_filter<T>(rows, |r: T| matches(r, s.query)) }
     for c in t.columns {
         if c.key == s.sort {
@@ -194,14 +194,14 @@ fn table_pages(total: int, size: int) -> int {
 }
 
 // Estado como parámetros de la dirección: `q=ana&sort=fecha&dir=desc&page=2`.
-fn table_to_query(s: TableState) -> str {
+pub fn table_to_query(s: TableState) -> str {
     let dir = if s.desc { "desc" } else { "asc" }
     let q = if s.query == "" { "" } else { "q=" + url_encode(s.query) + "&" }
     "${q}sort=${url_encode(s.sort)}&dir=${dir}&page=${s.page}"
 }
 
 // Lo contrario. Lo que falte se toma de `base`.
-fn table_from_query(path: str, base: TableState) -> TableState {
+pub fn table_from_query(path: str, base: TableState) -> TableState {
     let page = match router_query(path, "page") {
         Some(p) => match str_to_int(p) {
             Some(n) if n >= 1 => n,
@@ -280,7 +280,7 @@ fn table_gap(key: str, rows: int, s: TableState, cols: int) -> VNode {
     ui_keyed(key, ui_var(tr, "--rt-table-gap", "${height}px"))
 }
 
-fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)) -> VNode {
+pub fn table_view<T>(t: Table<T>, s: TableState, p: TablePage<T>, send: fn(TableMsg)) -> VNode {
     let row_key = t.row_key
     let row_name = t.row_name
     let keys = list_map<T, str>(p.rows, row_key)

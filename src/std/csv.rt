@@ -23,7 +23,7 @@ fn csv_cell(s: str, sep: str) -> str {
     if quote { "\"" + str_replace(t, "\"", "\"\"") + "\"" } else { t }
 }
 
-fn csv_text(rows: [[str]], sep: str) -> str {
+pub fn csv_text(rows: [[str]], sep: str) -> str {
     let lines: [str] = []
     for row in rows {
         let cells: [str] = []
@@ -36,12 +36,12 @@ fn csv_text(rows: [[str]], sep: str) -> str {
 }
 
 // Descarga el archivo. La marca del principio hace que Excel lea bien las tildes.
-fn csv_save(name: str, rows: [[str]], sep: str) {
+pub fn csv_save(name: str, rows: [[str]], sep: str) {
     file_save(name, "text/csv;charset=utf-8", "\u{feff}" + csv_text(rows, sep))
 }
 
 // Filas y celdas de un CSV. Respeta las comillas y se salta las líneas vacías.
-fn csv_parse(text: str, sep: str) -> [[str]] {
+pub fn csv_parse(text: str, sep: str) -> [[str]] {
     let s = if str_starts_with(text, "\u{feff}") { str_slice(text, 3, str_len(text)) } else { text }
     let mark = str_byte(sep, 0)
     let rows: [[str]] = []

@@ -2,7 +2,7 @@ module studio
 
 import "std/app"
 import "std/canvas"
-import "std/http"
+import "std/storage"
 import "std/json"
 import "std/list"
 import "std/router"
