@@ -7041,3 +7041,112 @@ fn e2e_examples_and_manual_give_no_warnings() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Abre `text` en `rtplus lsp` como `uri`, envía `requests` y devuelve todo lo que responde.
+fn lsp_session(uri: &str, text: &str, requests: &[String]) -> String {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\u{1}', "\\u0001");
+    let open = format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"rtplus","version":1,"text":"{}"}}}}}}"#,
+        uri, escaped
+    );
+    let exit = r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string();
+    for msg in [&open].into_iter().chain(requests).chain([&exit]) {
+        write!(input, "Content-Length: {}\r\n\r\n{}", msg.len(), msg).unwrap();
+    }
+    drop(input);
+    String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+#[test]
+fn e2e_lsp_reports_positions_as_editors_count_them() {
+    let dir = temp_dir("lsp_posiciones");
+    let uri = format!("file://{}/m.rt", dir.display());
+    let range = |a: (u32, u32), b: (u32, u32)| {
+        format!(
+            r#""range":{{"start":{{"line":{},"character":{}}},"end":{{"line":{},"character":{}}}}}"#,
+            a.0, a.1, b.0, b.1
+        )
+    };
+    // El emoji ocupa dos columnas para el editor, y cada `ñ`, una.
+    let out = lsp_session(&uri, "module m\nfn f() -> str { \"🎉\" + añoño }\n", &[]);
+    assert!(out.contains(&range((1, 23), (1, 28))), "{}", out);
+    // Un error de varias líneas se subraya entero.
+    let out = lsp_session(&uri, "module m\nfn f() -> int {\n    if true {\n        \"a\"\n    } else {\n        1\n    }\n}\n", &[]);
+    assert!(out.contains(&range((2, 4), (6, 5))), "{}", out);
+    // Un carácter de control en el mensaje no rompe el JSON.
+    let out = lsp_session(&uri, "module m\nfn f() -> int { \u{1} }\n", &[]);
+    assert!(out.contains("carácter inesperado '\\u0001'") && !out.contains('\u{1}'), "{}", out);
+
+    // Lo de un archivo importado: el error va en su `import`; el aviso, solo al abrirlo.
+    fs::write(dir.join("roto.rt"), "module roto\npub fn x() -> int { nada }\n").unwrap();
+    fs::write(dir.join("aviso.rt"), "module aviso\npub fn y(xs: [int]) { push(xs, 1) }\n").unwrap();
+    let out = lsp_session(&uri, "module m\n\nimport \"./roto.rt\"\nfn f() -> int { x() }\n", &[]);
+    assert!(out.contains(&range((2, 0), (2, 18))) && out.contains("\"roto.rt:2: identificador"), "{}", out);
+    let out = lsp_session(&uri, "module m\nimport \"./aviso.rt\"\nfn f() { y([1]) }\n", &[]);
+    assert!(out.contains("\"diagnostics\":[]"), "{}", out);
+
+    // El `rt.toml` cuenta igual que en `rtplus check`.
+    fs::write(dir.join("rt.toml"), "[build]\nwasm_gc = true\n").unwrap();
+    fs::write(dir.join("m.rt"), "").unwrap();
+    let out = lsp_session(&uri, "module m\nimport \"std/task\"\nfn f() -> int { 1 }\n", &[]);
+    assert!(out.contains("std/task no funciona"), "{}", out);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_lsp_offers_fixes_and_current_names() {
+    let uri = "file:///no-existe/m.rt";
+    let fixes = |text: &str, line: u32, character: u32| {
+        let at = format!(r#"{{"line":{},"character":{}}}"#, line, character);
+        let ask = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"textDocument/codeAction","params":{{"textDocument":{{"uri":"{}"}},"range":{{"start":{},"end":{}}},"context":{{"diagnostics":[]}}}}}}"#,
+            uri, at, at
+        );
+        let out = lsp_session(uri, text, &[ask]);
+        out.split_once("\"id\":7,\"result\":").unwrap().1.to_string()
+    };
+    let edit = |line: u32, from: u32, to: u32, text: &str| {
+        format!(
+            r#"[{{"range":{{"start":{{"line":{},"character":{}}},"end":{{"line":{},"character":{}}}}},"newText":"{}"}}]"#,
+            line, from, line, to, text
+        )
+    };
+    for (text, at, want) in [
+        ("module m\nfn f() {\n    let xs = [1]\n    push(xs, 2)\n}\n", (2, 5), edit(2, 7, 7, " mut")),
+        ("module m\nfn suma() -> int { 1 }\nfn f() -> int { sumo() }\n", (2, 17), edit(2, 16, 20, "suma")),
+        ("module m\nimport \"std/ui\"\nfn f() -> [int] { list_add([1], 2) }\n", (2, 20), edit(1, 15, 15, "\\nimport \\\"std/list\\\"")),
+        ("module m\nfn f() -> [int] { list_add([1], 2) }\n", (1, 20), edit(0, 8, 8, "\\n\\nimport \\\"std/list\\\"")),
+        ("fn f() -> [int] { list_add([1], 2) }\n", (0, 20), edit(0, 0, 0, "import \\\"std/list\\\"\\n\\n")),
+    ] {
+        let out = fixes(text, at.0, at.1);
+        assert!(out.contains(&want), "{}\n{}", want, out);
+    }
+    // Lejos del error no hay nada que ofrecer.
+    assert!(fixes("module m\nfn suma() -> int { 1 }\nfn f() -> int { sumo() }\n", 0, 0).starts_with("[]"));
+
+    let ask = |id: u32, method: &str, line: u32, character: u32| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{},"method":"textDocument/{}","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":{},"character":{}}}}}}}"#,
+            id, method, uri, line, character
+        )
+    };
+    let text = "module m\nimport \"std/list\"\nimport \"std/app\" as app\nfn f() -> int {\n    let xs = list_add([1], 2)\n    \n    len(xs)\n}\n";
+    let out = lsp_session(uri, text, &[ask(1, "completion", 5, 4), ask(2, "hover", 4, 15), ask(3, "hover", 4, 9), ask(4, "definition", 4, 15)]);
+    for name in ["panic", "and", "Some", "str_trim", "set_at", "list_add", "app"] {
+        assert!(out.contains(&format!("{{\"label\":\"{}\"", name)), "falta {}", name);
+    }
+    // Ni funciones internas de `std` ni nombres que aquí se escriben con alias.
+    for name in ["app_redraw", "app_run", "ui_key_hash"] {
+        assert!(!out.contains(&format!("{{\"label\":\"{}\"", name)), "sobra {}", name);
+    }
+    assert!(out.contains("Copia con `v` al final"), "{}", out);
+    assert!(out.contains("```rt\\nlet xs\\n```"), "{}", out);
+    assert!(out.contains("\"id\":4,\"result\":null"), "{}", out);
+}

@@ -3,16 +3,24 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use crate::ast::{Block, ExprKind, FuncDecl, Program, Stmt, TopLevel, TypeName};
-use crate::diagnostic::{Diagnostics, Severity};
+use crate::diagnostic::{Diagnostic, Diagnostics, Severity};
 use crate::dev_server::percent_decode;
 use crate::fmt;
-use crate::lexer;
+use crate::guide;
+use crate::lexer::{self, TokenKind};
 use crate::loader;
 use crate::parser;
 use crate::project;
 use crate::security;
-use crate::sema;
-use crate::span::{SourceFile, Span};
+use crate::sema::{self, Intrinsic};
+use crate::span::{display_names, SourceFile, Span};
+
+/// Palabras y tipos del lenguaje, para el autocompletado.
+const WORDS: &[&str] = &[
+    "module", "import", "export", "pub", "fn", "struct", "enum", "json", "const", "let", "mut", "test", "if", "else",
+    "match", "while", "for", "in", "break", "continue", "return", "and", "or", "not", "as", "assert", "panic", "true",
+    "false", "Some", "None", "Ok", "Err", "int", "i64", "f32", "float", "bool", "str", "Option", "Result",
+];
 
 struct SymbolInfo {
     display_name: String,
@@ -23,7 +31,7 @@ struct SymbolInfo {
 }
 
 /// Servidor LSP completo (JSON-RPC 2.0 sobre stdin/stdout) sin dependencias externas:
-/// `publishDiagnostics`, `hover`, `definition`, `completion` y `formatting`.
+/// `publishDiagnostics`, `hover`, `definition`, `completion`, `codeAction` y `formatting`.
 pub fn run_stdio_lsp() {
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -39,7 +47,7 @@ pub fn run_stdio_lsp() {
             "initialize" => {
                 if let Some(req_id) = id {
                     let resp = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}}}}}}",
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\"]}},\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}}}}}}",
                         req_id
                     );
                     write_lsp_message(&mut writer, &resp);
@@ -83,6 +91,13 @@ pub fn run_stdio_lsp() {
             "textDocument/completion" => {
                 if let Some(req_id) = id {
                     let result = handle_completion(&msg, &docs);
+                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
+                    write_lsp_message(&mut writer, &resp);
+                }
+            }
+            "textDocument/codeAction" => {
+                if let Some(req_id) = id {
+                    let result = handle_code_action(&msg, &docs);
                     let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
                     write_lsp_message(&mut writer, &resp);
                 }
@@ -139,44 +154,150 @@ fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) 
         // Un `rt.toml` con errores ya lo explican los comandos.
         let options = path_opt.as_deref().and_then(|p| project::options_for(p).ok()).unwrap_or_default();
         security::check_permissions(&tmod, &options, &mut diags);
+        crate::check_target(&tmod, options.target, &mut diags);
     }
     (prog, sources, diags)
 }
 
+/// Línea y columna de un byte de `src`, desde 0. LSP cuenta las columnas en unidades UTF-16.
+fn position_at(src: &str, offset: usize) -> (u32, u32) {
+    let before = src.get(..offset).unwrap_or(src);
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    (before.matches('\n').count() as u32, before[line_start..].encode_utf16().count() as u32)
+}
+
+/// Caracteres que hay antes de la columna UTF-16 `utf16` de una línea.
+fn char_index(line: &str, utf16: u32) -> usize {
+    let mut units = 0;
+    line.chars()
+        .take_while(|c| {
+            units += c.len_utf16() as u32;
+            units <= utf16
+        })
+        .count()
+}
+
+fn range_json(src: &str, start: usize, end: usize) -> String {
+    let (line, col) = position_at(src, start);
+    let (end_line, end_col) = position_at(src, end.max(start));
+    format!(
+        "{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}",
+        line, col, end_line, end_col
+    )
+}
+
+/// `import` del documento que trae directamente el archivo `target`.
+fn import_of(uri: &str, src: &str, target: &str) -> Option<Span> {
+    let dir = uri_to_path(uri)?.parent()?.to_path_buf();
+    let target = std::fs::canonicalize(target).ok()?;
+    file_imports(src)
+        .into_iter()
+        .find(|(path, _)| std::fs::canonicalize(dir.join(path)).is_ok_and(|p| p == target))
+        .map(|(_, span)| span)
+}
+
+fn file_imports(src: &str) -> Vec<(String, Span)> {
+    let mut diags = Diagnostics::new();
+    let toks = lexer::tokenize(src, &mut diags);
+    let prog = parser::parse(&toks, &mut diags);
+    let imports = prog.items.into_iter().filter_map(|item| match item {
+        TopLevel::ModImport { path, span, .. } => Some((path, span)),
+        _ => None,
+    });
+    imports.collect()
+}
+
 fn compute_diagnostics_json(uri: &str, src: &str) -> String {
     let (_, sources, diags) = analyze_doc(uri, src);
+    let names = display_names(&sources);
     diags
         .items()
         .iter()
+        // Los avisos de un archivo importado salen al abrirlo; aquí no hay nada que cambiar.
+        .filter(|d| d.span.file_id == 0 || d.severity == Severity::Error)
         .map(|d| {
-            let (line, col, end_col, msg) = if d.span.file_id == 0 {
-                let l = d.span.line.saturating_sub(1);
-                let c = d.span.col.saturating_sub(1);
-                let ec = c + d.span.end.saturating_sub(d.span.start).max(1) as u32;
-                let msg = match &d.hint {
-                    Some(hint) => format!("{}\nnota: {}", d.message, hint),
-                    None => d.message.clone(),
-                };
-                (l, c, ec, msg)
-            } else {
-                let fname = sources
-                    .get(d.span.file_id as usize)
-                    .map(|s| s.name.as_str())
-                    .unwrap_or("<import>");
-                (0, 0, 1, format!("{}:{}: {}", fname, d.span.line, d.message))
-            };
-            format!(
-                "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":{},\"source\":\"rtplus\",\"message\":{}}}",
-                line,
-                col,
-                line,
-                end_col,
-                if d.severity == Severity::Error { 1 } else { 2 },
-                json_str(&msg)
-            )
+            let file = d.span.file_id as usize;
+            if file == 0 {
+                return diagnostic_json(src, d.span, d, "");
+            }
+            let at = sources.get(file).and_then(|s| import_of(uri, src, &s.name)).unwrap_or_default();
+            let name = names.get(file).map_or("<import>", String::as_str);
+            diagnostic_json(src, at, d, &format!("{}:{}: ", name, d.span.line))
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn diagnostic_json(src: &str, span: Span, d: &Diagnostic, prefix: &str) -> String {
+    let hint = d.hint.as_ref().map(|h| format!("\nnota: {}", h)).unwrap_or_default();
+    format!(
+        "{{\"range\":{},\"severity\":{},\"source\":\"rtplus\",\"message\":{}}}",
+        range_json(src, span.start, span.end),
+        if d.severity == Severity::Error { 1 } else { 2 },
+        json_str(&format!("{}{}{}", prefix, d.message, hint))
+    )
+}
+
+/// Cambio que arregla un diagnóstico: título, bytes que sustituye y texto nuevo.
+fn quick_fix(src: &str, d: &Diagnostic) -> Option<(String, usize, usize, String)> {
+    if let Some((at, text)) = d.insert {
+        return Some((format!("Añadir `{}`", text.trim()), at, at, text.to_string()));
+    }
+    let hint = d.hint.as_deref()?;
+    // Las dos ayudas de `hints` que dicen exactamente qué escribir.
+    if let Some((_, rest)) = hint.split_once("añade `import \"") {
+        let import = format!("import \"{}\"", rest.split_once("\"`")?.0);
+        let (at, text) = match file_imports(src).last() {
+            Some((_, span)) => (line_end(src, span.start), format!("\n{}", import)),
+            None => match lexer::tokenize(src, &mut Diagnostics::new()).first() {
+                Some(t) if t.kind == TokenKind::KwModule => (line_end(src, t.span.start), format!("\n\n{}", import)),
+                _ => (0, format!("{}\n\n", import)),
+            },
+        };
+        return Some((format!("Añadir `{}`", import), at, at, text));
+    }
+    let name = hint.strip_prefix("¿querías decir `")?.strip_suffix("`?")?;
+    let wrong = src.get(d.span.start..d.span.end)?;
+    // El subrayado puede abarcar más que el nombre equivocado.
+    let exact = wrong.chars().all(lexer::is_ident_continue) && d.message.contains(&format!("'{}'", wrong));
+    exact.then(|| (format!("Cambiar por `{}`", name), d.span.start, d.span.end, name.to_string()))
+}
+
+/// Byte donde acaba la línea que contiene `at`, sin su salto.
+fn line_end(src: &str, at: usize) -> usize {
+    let end = src[at..].find('\n').map_or(src.len(), |i| at + i);
+    if src[..end].ends_with('\r') { end - 1 } else { end }
+}
+
+fn handle_code_action(msg: &str, docs: &HashMap<String, String>) -> String {
+    let asked = || {
+        let uri = extract_json_string(msg, "uri")?;
+        let src = docs.get(&uri)?;
+        let range = &msg[msg.find("\"range\"")?..];
+        Some((uri, src, extract_position(range, "start")?, extract_position(range, "end")?))
+    };
+    let Some((uri, src, from, to)) = asked() else {
+        return "[]".to_string();
+    };
+    let (_, _, diags) = analyze_doc(&uri, src);
+    let actions: Vec<String> = diags
+        .items()
+        .iter()
+        .filter(|d| d.span.file_id == 0)
+        .filter(|d| position_at(src, d.span.start) <= to && from <= position_at(src, d.span.end))
+        .filter_map(|d| {
+            let (title, start, end, text) = quick_fix(src, d)?;
+            Some(format!(
+                "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"diagnostics\":[{}],\"edit\":{{\"changes\":{{{}:[{{\"range\":{},\"newText\":{}}}]}}}}}}",
+                json_str(&title),
+                diagnostic_json(src, d.span, d, ""),
+                json_str(&uri),
+                range_json(src, start, end),
+                json_str(&text)
+            ))
+        })
+        .collect();
+    format!("[{}]", actions.join(","))
 }
 
 fn format_type(ty: &TypeName) -> String {
@@ -357,19 +478,17 @@ fn collect_block_locals(block: &Block, out: &mut HashMap<String, SymbolInfo>) {
                 span,
                 ..
             } => {
-                let tstr = ty
-                    .as_ref()
-                    .map(format_type)
-                    .unwrap_or_else(|| "infer".to_string());
+                let tstr = ty.as_ref().map(format_type);
                 let kw = if *mutable { "let mut" } else { "let" };
+                let shown = tstr.as_ref().map(|t| format!(": {}", t)).unwrap_or_default();
                 out.insert(
                     name.clone(),
                     SymbolInfo {
                         display_name: name.clone(),
                         kind: 6,
-                        signature: format!("{} {}: {}", kw, name, tstr),
+                        signature: format!("{} {}{}", kw, name, shown),
                         span: *span,
-                        fields: vec![("__type".to_string(), tstr)],
+                        fields: tstr.map(|t| ("__type".to_string(), t)).into_iter().collect(),
                     },
                 );
             }
@@ -416,7 +535,7 @@ fn word_at_position(src: &str, line_0: u32, char_0: u32) -> Option<(Option<Strin
     if chars.is_empty() {
         return None;
     }
-    let mut idx = (char_0 as usize).min(chars.len().saturating_sub(1));
+    let mut idx = char_index(line_str, char_0).min(chars.len().saturating_sub(1));
     let is_ident = |c: char| lexer::is_ident_continue(c);
     if !is_ident(chars[idx]) && idx > 0 && is_ident(chars[idx - 1]) {
         idx -= 1;
@@ -479,6 +598,10 @@ fn resolve_symbol<'a>(
     index.get(word)
 }
 
+fn is_std(sources: &[SourceFile], span: Span) -> bool {
+    sources.get(span.file_id as usize).is_some_and(|s| s.name.starts_with("std/"))
+}
+
 fn handle_hover(msg: &str, docs: &HashMap<String, String>) -> String {
     let Some(uri) = extract_json_string(msg, "uri") else {
         return "null".to_string();
@@ -486,19 +609,27 @@ fn handle_hover(msg: &str, docs: &HashMap<String, String>) -> String {
     let Some(src) = docs.get(&uri) else {
         return "null".to_string();
     };
-    let Some((line, ch)) = extract_position(msg) else {
+    let Some((line, ch)) = extract_position(msg, "position") else {
         return "null".to_string();
     };
     let Some((prefix, word)) = word_at_position(src, line, ch) else {
         return "null".to_string();
     };
-    let (prog, _, _) = analyze_doc(&uri, src);
+    let (prog, sources, _) = analyze_doc(&uri, src);
     let index = build_symbol_index(&prog);
     let locals = find_enclosing_locals(&prog, line + 1);
-    let Some(sym) = resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) else {
-        return "null".to_string();
+    let (code, about) = match resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) {
+        Some(sym) => (sym.signature.as_str(), is_std(&sources, sym.span).then(|| guide::about(&word)).flatten()),
+        None if prefix.is_none() && Intrinsic::NAMES.contains(&word.as_str()) => match guide::about(&word) {
+            Some(about) => (word.as_str(), Some(about)),
+            None => return "null".to_string(),
+        },
+        None => return "null".to_string(),
     };
-    let md = format!("```rt\n{}\n```", sym.signature);
+    let mut md = format!("```rt\n{}\n```", code);
+    if let Some(about) = about {
+        md.push_str(&format!("\n{}", about));
+    }
     format!(
         "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}}}}",
         json_str(&md)
@@ -512,7 +643,7 @@ fn handle_definition(msg: &str, docs: &HashMap<String, String>) -> String {
     let Some(src) = docs.get(&uri) else {
         return "null".to_string();
     };
-    let Some((line, ch)) = extract_position(msg) else {
+    let Some((line, ch)) = extract_position(msg, "position") else {
         return "null".to_string();
     };
     let Some((prefix, word)) = word_at_position(src, line, ch) else {
@@ -524,26 +655,18 @@ fn handle_definition(msg: &str, docs: &HashMap<String, String>) -> String {
     let Some(sym) = resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) else {
         return "null".to_string();
     };
-    if sym.span.line == 0 {
+    // Los módulos `std/*` van dentro del compilador: no hay archivo que abrir.
+    if sym.span.line == 0 || is_std(&sources, sym.span) {
         return "null".to_string();
     }
-    let target_uri = if sym.span.file_id == 0 {
-        uri.clone()
-    } else if let Some(sf) = sources.get(sym.span.file_id as usize) {
-        path_to_uri(Path::new(&sf.name))
-    } else {
-        uri.clone()
+    let (target_uri, text) = match sources.get(sym.span.file_id as usize) {
+        Some(sf) if sym.span.file_id != 0 => (path_to_uri(Path::new(&sf.name)), &sf.src),
+        _ => (uri.clone(), src),
     };
-    let l = sym.span.line.saturating_sub(1);
-    let c = sym.span.col.saturating_sub(1);
-    let ec = c + sym.span.end.saturating_sub(sym.span.start).max(1) as u32;
     format!(
-        "{{\"uri\":{},\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}}}",
+        "{{\"uri\":{},\"range\":{}}}",
         json_str(&target_uri),
-        l,
-        c,
-        l,
-        ec
+        range_json(text, sym.span.start, sym.span.end)
     )
 }
 
@@ -554,15 +677,17 @@ fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
     let Some(src) = docs.get(&uri) else {
         return "[]".to_string();
     };
-    let Some((line, ch)) = extract_position(msg) else {
+    let Some((line, ch)) = extract_position(msg, "position") else {
         return "[]".to_string();
     };
-    let (prog, _, _) = analyze_doc(&uri, src);
+    let (prog, sources, _) = analyze_doc(&uri, src);
     let index = build_symbol_index(&prog);
     let locals = find_enclosing_locals(&prog, line + 1);
+    // Lo que el manual no explica de `std` es interno.
+    let offered = |sym: &SymbolInfo| !is_std(&sources, sym.span) || guide::is_documented(&sym.display_name);
 
     let line_str = src.lines().nth(line as usize).unwrap_or("");
-    let prefix_text: String = line_str.chars().take(ch as usize).collect();
+    let prefix_text: String = line_str.chars().take(char_index(line_str, ch)).collect();
 
     let mut items: Vec<String> = Vec::new();
 
@@ -583,7 +708,7 @@ fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
                 .collect();
             names.sort_by(|a, b| a.0.cmp(b.0));
             for (orig, (_, mangled)) in names {
-                if let Some(sym) = index.get(mangled) {
+                if let Some(sym) = index.get(mangled).filter(|s| offered(s)) {
                     items.push(format!(
                         "{{\"label\":{},\"kind\":{},\"detail\":{}}}",
                         json_str(orig),
@@ -611,18 +736,21 @@ fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
         }
     }
 
-    for kw in [
-        "json", "fn", "let", "mut", "const", "struct", "enum", "match", "if", "else", "while", "for",
-        "in", "break", "continue", "return", "pub", "export", "import", "test", "len", "push",
-        "pop", "int_to_str", "float_to_str", "str_concat", "assert",
-    ] {
-        items.push(format!("{{\"label\":{},\"kind\":14}}", json_str(kw)));
+    for word in WORDS {
+        items.push(format!("{{\"label\":{},\"kind\":14}}", json_str(word)));
     }
-    for sym in index.values() {
-        if !sym.display_name.contains("__") {
+    for name in Intrinsic::NAMES.iter().filter(|n| !index.contains_key(**n)) {
+        items.push(format!("{{\"label\":{},\"kind\":3}}", json_str(name)));
+    }
+    for alias in doc_aliases(&prog).into_iter().flat_map(|m| m.keys()) {
+        items.push(format!("{{\"label\":{},\"kind\":9}}", json_str(alias)));
+    }
+    for (name, sym) in &index {
+        // Un nombre cambiado es de un módulo que solo se importa con alias: se escribe `alias.nombre`.
+        if *name == sym.display_name && !name.contains("__") && offered(sym) {
             items.push(format!(
                 "{{\"label\":{},\"kind\":{},\"detail\":{}}}",
-                json_str(&sym.display_name),
+                json_str(name),
                 sym.kind,
                 json_str(&sym.signature)
             ));
@@ -664,8 +792,8 @@ fn handle_formatting(msg: &str, docs: &HashMap<String, String>) -> String {
     )
 }
 
-fn extract_position(json: &str) -> Option<(u32, u32)> {
-    let idx = json.find("\"position\"")?;
+fn extract_position(json: &str, key: &str) -> Option<(u32, u32)> {
+    let idx = json.find(&format!("\"{}\"", key))?;
     let sub = &json[idx..];
     let line = extract_json_field(sub, "line")?.parse::<u32>().ok()?;
     let ch = extract_json_field(sub, "character")?.parse::<u32>().ok()?;
@@ -712,6 +840,7 @@ fn json_str(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
             c => out.push(c),
         }
     }

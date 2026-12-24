@@ -59,6 +59,11 @@ pub fn is_documented(name: &str) -> bool {
     documented().contains_key(name)
 }
 
+/// Lo que dice el manual de una función, si su fila lo explica.
+pub fn about(name: &str) -> Option<String> {
+    documented().get(name).filter(|a| !a.is_empty()).map(|a| without_links(a))
+}
+
 /// La guía corta, o la de un módulo de `std`: `table` y `std/table` valen lo mismo.
 pub fn text(module: Option<&str>) -> Result<String, String> {
     let Some(module) = module else {

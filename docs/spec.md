@@ -215,7 +215,7 @@ Junto con el target (`wasm_gc`), se eligen en `[build]` de `rt.toml` y con `--[n
 
 ## Extensiones v0.7 (Ola 4)
 
-- **LSP Completo (`rtplus lsp`)**: `publishDiagnostics` multi-archivo, `hover`, `definition` (navegando entre módulos importados vía `Span.file_id`), `completion` (contexto `alias.` solo símbolos `pub`, campos de `struct`, locales y keywords) y `formatting`.
+- **LSP Completo (`rtplus lsp`)**: `publishDiagnostics` multi-archivo, `hover`, `definition` (navegando entre módulos importados vía `Span.file_id`), `completion` (contexto `alias.` solo símbolos `pub`, campos de `struct`, locales y keywords), `codeAction` (añadir `mut` o un `import` de `std`, corregir una errata) y `formatting`.
 - **Generador TypeScript `.d.mts` (`--dts`)**: `rtplus build ... --dts` emite `<modulo>.d.mts`, que es el que TypeScript busca para `<modulo>.mjs`, con `RtExports`, `RtEnvOptions`, `RtModule`, `loadRtModule`, `createRtImports` y `readStr` para integración directa en Astro, React, Angular, Next.js o Vite.
 - **Editores (`editors/`)**: extensión VS Code (`editors/vscode/`, colores y cliente de `rtplus lsp`) y modo mayor Emacs (`editors/emacs/rt-mode.el` con `eglot`).
 - **Pre-renderizado SSR (`rtplus prerender`)**: ejecuta una app `rt+` en Node.js sobre un DOM virtual serializable a HTML estático (`--entry`, `--root`, `--route`, `--template`, `-o`).

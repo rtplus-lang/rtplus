@@ -3,7 +3,7 @@
   "publisher": "jorgehc1",
   "displayName": "rt+ (Rufus y Tito Mejorado)",
   "description": "Colores, errores, autocompletado, definiciones y formato para el lenguaje rt+ (.rt)",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "engines": {
     "vscode": "^1.91.0"
