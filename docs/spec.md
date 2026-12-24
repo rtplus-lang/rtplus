@@ -161,6 +161,10 @@ El nombre de una función genérica vale como valor donde el contexto fija sus t
 
 Una función del programa llamada como una integrada (`len`, `str_trim`...) la sustituye solo en los archivos que la ven: el suyo y los que lo importan sin alias. La biblioteca estándar sigue usando la integrada.
 
+## `rt.toml`
+
+Se lee la parte de TOML con secciones, textos de una línea, números, `true` y `false`, listas y tablas en línea; listas y tablas pueden ocupar varias líneas. Una sección o clave desconocida, una clave repetida y un texto sin comillas son errores. `entry` no puede salir de la carpeta del proyecto, tampoco por un enlace simbólico.
+
 ## Proxy de desarrollo
 
 `rtplus dev` reenvía a otro servidor las rutas de `rt.toml`: `[dev] proxy = { "/ruta" = "http://host:puerto" }`, o una tabla `[dev.proxy]` con una ruta por línea. El prefijo cubre segmentos completos (`/api` no cubre `/apis`) y gana el más largo. Se conservan método, ruta, cabeceras (también `Host`), cuerpo y respuesta; una ruta en el destino se antepone. Admite WebSocket y respuestas progresivas, no `https`.

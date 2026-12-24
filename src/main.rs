@@ -380,7 +380,7 @@ fn run() {
             return None;
         }
         let cfg = ProjectConfig::load(Path::new("")).unwrap_or_else(|e| fail(e));
-        cfg.map(|(c, _)| c.entry)
+        cfg.map(|(c, _)| c.entry_path(Path::new("")).unwrap_or_else(|e| fail(e)).to_string_lossy().into_owned())
     });
     let Some(ref input_path_str) = owned_input else {
         fail("falta el archivo de entrada .rt\nUsa 'rtplus --help' para más información.");
@@ -394,6 +394,9 @@ fn run() {
     };
     let config = project.as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
     let compile_options = wasm_flags(rest).apply(config.compile_options());
+    if let Some(why) = config.ignored_by(compile_options.target) {
+        eprintln!("Aviso: {}", why);
+    }
     let project_out_dir = project.as_ref().map(|(c, root)| root.join(&c.out_dir));
 
     match cmd {
