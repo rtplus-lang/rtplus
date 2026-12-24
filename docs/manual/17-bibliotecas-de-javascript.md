@@ -158,6 +158,33 @@ Hay dos formatos:
 - **Módulo de JavaScript** (`.esm.js`, `.mjs`): `import { Grafico } from "./vendor/biblioteca.esm.js"`. Si dentro importa otros paquetes por su nombre, como `from "otra-cosa"`, el navegador no los encuentra: usa el otro formato o únelos antes con un empaquetador, como esbuild.
 - **Archivo para `<script>`** (`.umd.js`, `.min.js`): `import "./vendor/biblioteca.umd.js"` y después `globalThis.Biblioteca`. Funciona con las que guardan su nombre en `globalThis` o `window`.
 
+### Incluirla en index.html
+
+También puedes poner la biblioteca en `index.html`, con una etiqueta `<script>` **antes** de la de `.start.js`. Usa su archivo para `<script>`:
+
+```html
+<script src="/js/vendor/chart.umd.js"></script>
+<script type="module" src="/dist/app.start.js"></script>
+```
+
+La etiqueta solo carga la biblioteca. Tu programa la usa igual que antes: con `import`, la sección `[js]` y tu archivo, que ahora no necesita importarla.
+
+```js
+let grafico = null;
+
+export function pintar(id, json) {
+  grafico?.destroy();
+  grafico = new Chart(document.getElementById(id), {
+    type: "bar",
+    data: JSON.parse(json),
+  });
+}
+```
+
+- No le pongas `async`: podría cargarse después que tu programa.
+- Chart.js dibuja en un `<canvas>`: en `view`, crea la caja con `ui_el_attrs("canvas", ...)`.
+- Si la etiqueta apunta a una CDN, como `https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js`, escribe siempre la versión. Con `csp = "strict"` el navegador la bloquea hasta que permitas ese sitio con `csp_add`.
+
 El CSS de la biblioteca se enlaza en `index.html`, como [cualquier otro](11-css-y-rtplus.md#librerías-de-css).
 
 ### Con la política de seguridad
@@ -168,11 +195,13 @@ Con `csp = "strict"`, la página solo carga archivos de tu sitio. Según la bibl
 |---|---|
 | Pide imágenes a otro sitio, como las de un mapa | `csp_add = "img-src https://sitio"` |
 | Pide datos a otro sitio | `csp_add = "connect-src https://sitio"` |
-| Se carga desde otro sitio | `csp_add = "script-src https://sitio"`. Es mejor copiarla |
-| Escribe HTML con `innerHTML` | `allow = ["html"]` quita la protección que lo impide. Permite también `dom_set_html` en tu código: úsalo solo si confías en la biblioteca |
+| Se carga desde otro sitio | `csp_add = "script-src https://sitio"`, y también `style-src` si su CSS viene de allí. Es mejor copiarla |
+| Escribe HTML con `innerHTML`, como Leaflet | `allow = ["html"]` quita la protección que lo impide. Permite también `dom_set_html` en tu código: úsalo solo si confías en la biblioteca |
 | Usa `eval`, o bloques `<style>` | Busca otra versión o biblioteca |
 
-La consola del navegador dice qué regla ha bloqueado cada cosa.
+Escribe todo lo de `csp_add` en un solo texto, separado por `;`. La consola del navegador dice qué regla ha bloqueado cada cosa.
+
+Con la política estricta, en Chrome: Chart.js 4.4.9 funciona sin permisos si está en tu proyecto, y Leaflet 1.9.4 necesita `allow = ["html"]`.
 
 ## Pruebas
 
