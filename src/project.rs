@@ -72,6 +72,8 @@ pub struct ProjectConfig {
     /// `wasm-gc` en lugar de `wasm`.
     pub wasm_gc: bool,
     pub security: SecurityConfig,
+    /// Clases de las que no se avisa aunque no tengan CSS. Un `*` al final vale por el resto.
+    pub css_ignore: Vec<String>,
 }
 
 impl Default for ProjectConfig {
@@ -89,6 +91,7 @@ impl Default for ProjectConfig {
             features: Features::default(),
             wasm_gc: false,
             security: SecurityConfig::default(),
+            css_ignore: Vec::new(),
         }
     }
 }
@@ -209,6 +212,14 @@ impl ProjectConfig {
                         .filter(|mb| (16..=4095).contains(mb))
                         .ok_or_else(|| at_line(format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", val)))?;
                 }
+                ("css", "ignore") => {
+                    let list = val.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
+                    let names = list.map(|l| split_pairs(l).into_iter().map(|n| n.strip_prefix('"').and_then(unescape)));
+                    cfg.css_ignore = names
+                        .and_then(|n| n.collect::<Option<Vec<_>>>())
+                        .ok_or_else(|| at_line("ignore debe ser una lista de clases, como [\"mi-clase\"]".to_string()))?;
+                }
+                ("css", _) => return Err(at_line(format!("clave desconocida '{}' en [css]", key))),
                 ("security", _) => cfg.security.set(key, unquoted).map_err(at_line)?,
                 ("build", "bulk_memory" | "simd" | "wasm_gc" | "release") => {
                     let on = match unquoted {

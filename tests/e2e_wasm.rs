@@ -5424,6 +5424,69 @@ fn e2e_kit_classes_have_a_prefix_and_old_names_warn() {
     assert_eq!(own.warnings, "");
 }
 
+/// Una clase que no está en el CSS del proyecto suele ser una errata, así que se avisa.
+#[test]
+fn e2e_classes_without_css_warn() {
+    let dir = std::env::temp_dir().join(format!("rtplus_css_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("estilos")).unwrap();
+    let app = dir.join("app.rt");
+    let body = |cls: &str| {
+        format!(
+            "module app\nimport \"std/ui\"\nimport \"std/dom\"\nimport \"std/test\"\n\
+             fn v(tipo: str) -> VNode {{ ui_el(\"div\", \"{cls}\", [ui_leaf(\"p\", \"rt-card fila-\" + tipo, \"x\"), ui_leaf(\"p\", \"app-${{tipo}}\", \"x\")]) }}\n\
+             export fn init() {{ ui_render(dom_query(\"#app\"), None, v(\"a\")) }}\n\
+             test \"t\" {{ init() assert(test_count(\".solo-prueba\") == 0, \"n\") }}\n"
+        )
+    };
+    let warnings = |cls: &str| {
+        fs::write(&app, body(cls)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("check").arg(&app).output().unwrap();
+        assert!(out.status.success(), "un aviso no impide compilar");
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout)
+    };
+    let count = |cls: &str| warnings(cls).matches("no está en ningún .css").count();
+
+    // Sin `rt.toml` o sin ningún `.css` no hay con qué comparar.
+    fs::write(dir.join("estilos/app.css"), "/* .app-nota */ .app-total { & .app-hija { } }").unwrap();
+    assert_eq!(count("app-totla"), 0);
+    fs::write(dir.join("rt.toml"), "[build]\nentry = \"app.rt\"\n").unwrap();
+
+    let text = warnings("app-totla app-hija");
+    assert!(text.contains("app.rt:5:41: aviso: la clase 'app-totla' no está en ningún .css del proyecto"), "{}", text);
+    assert!(text.contains("nota: ¿querías decir 'app-total'?"), "{}", text);
+    assert_eq!(text.matches("no está en ningún .css").count(), 1, "{}", text);
+    // Compartir el inicio no basta para parecerse, y lo que dice un comentario no es CSS.
+    let text = warnings("app-nota");
+    assert!(text.contains("'app-nota' no está") && text.contains("sección [css] de rt.toml"), "{}", text);
+    // Se avisa una vez por clase; las que buscan las pruebas y las del kit valen, pero no sus erratas.
+    assert_eq!(count("app-x app-x app-y"), 2);
+    assert_eq!(count("solo-prueba rt-loading rt-btn"), 0);
+    // También en las ramas de un `if` o un `match`, pero no los textos de su condición.
+    fs::write(&app, "module app\nimport \"std/ui\"\nfn f(t: str, n: int) -> VNode { ui_leaf(\"p\", if t == \"cond\" { \"rama-a\" } else { \"app-total\" }, \"x\") }\n\
+        fn g(n: int) -> VNode { ui_leaf(\"p\", match n { 0 => \"rama-b\", _ => \"rama-c\" }, \"x\") }\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("check").arg(&app).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && ["rama-a", "rama-b", "rama-c"].iter().all(|c| text.contains(&format!("'{c}' no está"))), "{}", text);
+    assert_eq!(text.matches("no está en ningún .css").count(), 3, "{}", text);
+    assert!(warnings("rt-buttns").contains("¿querías decir 'rt-buttons'"), "kit");
+
+    fs::write(dir.join("rt.toml"), "[css]\nignore = [\"js-*\", \"suelta\"]\n").unwrap();
+    assert_eq!(count("js-abrir suelta sueltas"), 1);
+    fs::write(dir.join("rt.toml"), "").unwrap();
+
+    // Tailwind: sin el CSS que genera no se puede saber; con él, las clases llevan escapes.
+    fs::write(dir.join("estilos/entrada.css"), "@import \"tailwindcss\";").unwrap();
+    assert_eq!(count("hover:w-1/2 p-1.5"), 0);
+    fs::write(dir.join("app.css"), "/*! tailwindcss v4.3.5 */ .hover\\:w-1\\/2:hover { } .p-1\\.5 { }").unwrap();
+    assert_eq!(count("group hover:w-1/2 p-1.5 p-2"), 1);
+
+    let bad = rtplus::project::ProjectConfig::parse("[css]\nignore = \"a\"").unwrap_err();
+    assert!(bad.contains("rt.toml:2: ignore debe ser una lista"), "{}", bad);
+    assert!(rtplus::project::ProjectConfig::parse("[css]\nignorar = []").is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn e2e_std_ref_shares_a_value_and_compares_by_identity() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -150,6 +150,8 @@ Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revis
 
 **«la clase 'card' ya no es del kit».** Es un aviso, no un error. Las clases de `std/kit` empiezan ahora por `rt-`. Mira [cómo actualizar una app](11-css-y-rtplus.md#pasar-una-app-a-las-clases-con-prefijo).
 
+**«la clase 'gastos-totla' no está en ningún .css del proyecto».** Es un aviso, no un error. Corrige el nombre, dale estilo o quita la clase. Si no necesita estilo, [ponla en `ignore`](11-css-y-rtplus.md#clases-sin-css).
+
 **Un elemento del kit, un formulario o una tabla perdió su estilo.** Tu CSS usa una clase antigua, como `.btn` o `.table`. Añádele `rt-`.
 
 **«atributo href no permitido».** Un enlace `javascript:`, un atributo que empieza por `on` o un `srcdoc` ejecutarían código, así que RT+ no los pone. Usa `ui_btn` o las funciones `ui_on_*`.

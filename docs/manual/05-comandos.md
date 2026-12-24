@@ -49,6 +49,15 @@ wasm_gc = false
 
 Mira [qué hace cada una y qué navegadores pide](10-webassembly.md#elegir-las-instrucciones).
 
+### Clases sin CSS
+
+`ignore`, en la sección `[css]`, es la lista de clases de las que no quieres [avisos por no tener CSS](11-css-y-rtplus.md#clases-sin-css):
+
+```toml
+[css]
+ignore = ["mapa", "js-*"]
+```
+
 ### Seguridad
 
 | Clave de `[security]` | Efecto |

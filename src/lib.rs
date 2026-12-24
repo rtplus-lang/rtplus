@@ -1,5 +1,6 @@
 pub mod ast;
 pub mod codegen;
+pub mod css;
 pub mod dev_server;
 pub mod diagnostic;
 pub mod fmt;

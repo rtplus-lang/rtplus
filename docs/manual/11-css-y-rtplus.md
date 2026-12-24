@@ -83,6 +83,27 @@ Si mañana la barra pasa a ser vertical, solo cambia el CSS.
 - El prefijo evita que un archivo afecte a otro. RT+ no cambia los nombres, así que en el navegador y en `test_text(".gastos-total")` ves lo que escribiste.
 - Pon el CSS de cada pantalla en un archivo con su nombre, al lado del `.rt`. En una app pequeña basta uno para todo, como [`envios.css`](../../examples/envios/envios.css).
 
+### Clases sin CSS
+
+Si el proyecto tiene `rt.toml` y algún `.css`, `rtplus` avisa de cada clase que no encuentra en ellos. Suele ser una errata:
+
+```text
+gastos.rt:12:30: aviso: la clase 'gastos-totla' no está en ningún .css del proyecto
+nota: ¿querías decir 'gastos-total'?
+```
+
+- Es un aviso: el programa compila igual.
+- Mira todos los `.css` de la carpeta del proyecto y los `<style>` de sus `.html`. No ve los de otro sitio.
+- Solo comprueba las clases escritas entre comillas en la llamada, como `ui_el("div", "gastos-total", ...)`, también en las ramas de un `if` o un `match`. No ve las que formas uniendo textos o guardas en una variable.
+- No avisa de las clases que buscan tus pruebas, como la de `test_text(".gastos-total")`.
+
+Si una clase no necesita estilo, ponla en `rt.toml`. Un `*` al final vale por cualquier final, y `["*"]` quita todos los avisos:
+
+```toml
+[css]
+ignore = ["mapa", "js-*"]
+```
+
 ## Usar las clases del kit
 
 Usa primero las funciones `kit_*`. Cuando necesites el aspecto en un elemento tuyo, estas clases son públicas:

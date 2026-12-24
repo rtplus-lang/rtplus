@@ -266,7 +266,7 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
     let user = match user_of(m) {
         Some(u) => u,
         None => {
-            return ui_el("div", "envios-app", [ui_keyed("fallo", crash), match m.session {
+            return ui_el("div", "", [ui_keyed("fallo", crash), match m.session {
                 Session::Checking => ui_el("main", "envios-login", [if m.boot_error == "" { kit_loading(t.loading) } else { kit_failed(m.boot_error, t.retry, || send(Msg::Start)) }]),
                 _ => ui_keyed("acceso", view_login(m, send)),
             }])
@@ -303,5 +303,5 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
             }, t.cancel_no, close)),
         Dialog::NewClient => push(parts, view_client_dialog(m, send)),
     }
-    ui_el("div", "envios-app", parts)
+    ui_el("div", "", parts)
 }
