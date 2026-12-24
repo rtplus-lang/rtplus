@@ -88,11 +88,13 @@ pub const UNKNOWN_TYPE: &str = "\u{FDD0}";
 #[derive(Debug, Clone, Default)]
 pub struct Diagnostics {
     items: Vec<Diagnostic>,
+    /// Hay avisos que cuentan como errores.
+    strict: bool,
 }
 
 impl Diagnostics {
     pub fn new() -> Self {
-        Self { items: Vec::new() }
+        Self::default()
     }
 
     /// Añade un diagnóstico, salvo que ya esté o sea consecuencia de otro anterior.
@@ -126,6 +128,14 @@ impl Diagnostics {
             .any(|d| d.severity == Severity::Error)
     }
 
+    /// Modo estricto: los avisos pasan a ser errores.
+    pub fn make_strict(&mut self) {
+        for d in self.items.iter_mut().filter(|d| d.severity == Severity::Warning) {
+            d.severity = Severity::Error;
+            self.strict = true;
+        }
+    }
+
     pub fn items(&self) -> &[Diagnostic] {
         &self.items
     }
@@ -155,6 +165,9 @@ impl Diagnostics {
                 .or_else(|| files.first())
                 .unwrap_or(&fallback);
             out.push_str(&d.render(f));
+        }
+        if self.strict {
+            out.push_str("nota: en modo estricto los avisos son errores; con `--no-strict` compila esta vez sin él\n");
         }
         out
     }

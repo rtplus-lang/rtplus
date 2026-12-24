@@ -12,7 +12,7 @@ nota: declárala como 'let mut x = ...' si necesita cambiar
 ```
 
 - **`app.rt:4:5`**: archivo, línea y columna.
-- **`error`**: impide compilar. Un **`aviso`** no lo impide, pero léelo.
+- **`error`**: impide compilar. Un **`aviso`** no lo impide, pero léelo. Con el [modo estricto](05-comandos.md#modo-estricto), que tienen los proyectos nuevos, también es un error.
 - **La línea marcada**: lo que el compilador no entiende o no acepta.
 - **`nota:`**: qué escribir en su lugar. No todos los errores la llevan.
 
@@ -175,7 +175,7 @@ test "el menos va al final" {
 }
 ```
 
-Una línea que empieza por `-` es otra expresión. Deja el operador al final de la línea. El programa compila igual, así que no pases por alto el aviso.
+Una línea que empieza por `-` es otra expresión. Deja el operador al final de la línea. Sin el modo estricto el programa compila igual, así que no pases por alto el aviso.
 
 ### Cambié una lista y cambió otra
 

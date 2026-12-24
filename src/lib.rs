@@ -195,6 +195,9 @@ fn compile_loaded(
     let mut tmod = sema::check(&prog, &mut diags);
     security::check_permissions(&tmod, options, &mut diags);
     check_target(&tmod, options.target, &mut diags);
+    if options.strict {
+        diags.make_strict();
+    }
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }

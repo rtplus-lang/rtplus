@@ -7,6 +7,10 @@ entry = "envios.rt"
 out_dir = "dist"
 js = true
 
+[check]
+# Los avisos del compilador son errores.
+strict = true
+
 [dev]
 port = 8080
 proxy = { "/api" = "http://127.0.0.1:8787" }

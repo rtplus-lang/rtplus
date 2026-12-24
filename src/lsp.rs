@@ -155,6 +155,9 @@ fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) 
             Ok(options) => {
                 security::check_permissions(&tmod, &options, &mut diags);
                 crate::check_target(&tmod, options.target, &mut diags);
+                if options.strict {
+                    diags.make_strict();
+                }
             }
             // Sin las opciones, los permisos que falten no serían errores del programa.
             Err(e) => diags.error(e, Span::default()),

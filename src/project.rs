@@ -80,6 +80,8 @@ pub struct ProjectConfig {
     pub dts: bool,
     /// `build` genera también el mapa con el código fuente.
     pub source_map: bool,
+    /// Los avisos son errores.
+    pub strict: bool,
     pub security: SecurityConfig,
 }
 
@@ -101,6 +103,7 @@ impl Default for ProjectConfig {
             js: false,
             dts: false,
             source_map: false,
+            strict: false,
             security: SecurityConfig::default(),
         }
     }
@@ -110,6 +113,7 @@ impl Default for ProjectConfig {
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "template", "entry"]),
     ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "dts", "source_map", "release"]),
+    ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
     ("security", &["allow", "csp", "csp_add"]),
@@ -165,7 +169,8 @@ impl ProjectConfig {
                     format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", value)
                 })?);
             }
-            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "dts" | "source_map" | "release") => {
+            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "dts" | "source_map" | "release")
+            | ("check", "strict") => {
                 let on = plain()?.parse().map_err(|_| format!("booleano inválido '{}'", value))?;
                 match key {
                     "bulk_memory" => self.features.bulk_memory = on,
@@ -175,6 +180,7 @@ impl ProjectConfig {
                     "js" => self.js = on,
                     "dts" => self.dts = on,
                     "source_map" => self.source_map = on,
+                    "strict" => self.strict = on,
                     _ => self.release = Some(on),
                 }
             }
@@ -221,6 +227,7 @@ impl ProjectConfig {
             max_memory: self.max_memory.unwrap_or(wasm_binary::DEFAULT_MAX_MEMORY),
             allow_html: self.security.allow_html,
             allow_memory: self.security.allow_memory,
+            strict: self.strict,
             ..CompileOptions::default()
         }
     }
@@ -312,7 +319,7 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
         "src/lib.rt"
     };
     let toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\n{}\n[dev]\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\n{}\n[check]\n# Los avisos del compilador son errores.\nstrict = true\n\n[dev]\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
         name.replace('\\', "\\\\").replace('"', "\\\""),
         template,
         entry,
@@ -651,6 +658,9 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     let compile_opts = opts.wasm.apply(options_for(file)?);
     security::check_permissions(&tmod, &compile_opts, &mut diags);
     crate::check_target(&tmod, compile_opts.target, &mut diags);
+    if compile_opts.strict {
+        diags.make_strict();
+    }
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));
     }

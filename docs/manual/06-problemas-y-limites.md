@@ -96,7 +96,7 @@ La creaste en esa función, pero después le diste otro nombre o la guardaste en
 
 Hay líneas detrás de un `return`, un `break` o un `continue`, o un caso de `match` detrás de otro que acepta cualquier valor, como `_`. Pon `_` el último.
 
-Los avisos no impiden compilar. `rtplus migrate` los reúne todos: mira [cómo pasar un programa antiguo](03-estado-y-render.md#pasar-un-programa-antiguo).
+Los avisos no impiden compilar, salvo con el [modo estricto](05-comandos.md#modo-estricto), que `rtplus new` activa. `rtplus migrate` los reúne todos: mira [cómo pasar un programa antiguo](03-estado-y-render.md#pasar-un-programa-antiguo).
 
 ### «el símbolo ... es privado» o «el módulo ... no contiene»
 

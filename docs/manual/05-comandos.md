@@ -50,6 +50,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
 | `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `false` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
 | `[build] max_memory` | `512` | [Memoria máxima](#memoria-máxima), en MB | |
+| `[check] strict` | `false`, pero `rtplus new` pone `true` | [Los avisos son errores](#modo-estricto) | `--strict`, `--no-strict` |
 | `[dev] port` | `8080` | Puerto de `rtplus dev` | `--port` |
 | `[dev] proxy` | Ninguno | [Conectar con tu API](#conectar-con-tu-api) | |
 | `[security] allow`, `csp`, `csp_add` | Sin permisos, `"report"`, nada | [Seguridad](#seguridad) | |
@@ -58,6 +59,25 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 Manda la línea de comandos, después `rt.toml` y después el valor por defecto. Si repites una opción en el comando, vale la última. `js`, `dts` y `source_map` solo cambian `build`; `rtplus dev` genera siempre lo que necesita la página.
 
 `port` también se admite en `[build]`, donde estaba antes, pero no en las dos secciones a la vez.
+
+### Modo estricto
+
+Un aviso no impide compilar, así que es fácil pasarlo por alto. Con el modo estricto es un error:
+
+```toml
+[check]
+strict = true
+```
+
+- Vale para `check`, `build`, `dev`, `test`, `stats`, `emit-wat`, `prerender` y el editor, y para todos los archivos del proyecto que se importan.
+- `rtplus new` lo activa. Sin la clave, o en un archivo suelto sin `rt.toml`, los avisos no detienen nada.
+- `--strict` y `--no-strict` lo cambian una vez, por ejemplo para probar algo a medias: `rtplus dev --no-strict`.
+- No se puede apagar en una sola línea. Cada aviso dice cómo escribirla: están en el [capítulo 6](06-problemas-y-limites.md#errores-al-compilar).
+- El `.wasm` es el mismo con y sin él.
+
+Lo que no da un aviso sigue permitido: una variable sin usar, dos variables con el mismo nombre, `_` en un `match`, dividir enteros o leer `xs[0]`.
+
+Para activarlo en un proyecto que ya tienes, ejecuta [`rtplus migrate`](#rtplus-migrate) hasta que no quede ninguno.
 
 ### Memoria máxima
 
@@ -292,6 +312,8 @@ rtplus migrate src --write    # y añade los 'mut' que faltan
 ```
 
 Solo escribe `let mut` donde una lista o un diccionario cambia y no lo lleva, que no altera el programa. Lo demás sale como «a mano»: el [capítulo 3](03-estado-y-render.md#pasar-un-programa-antiguo) explica cómo pasarlo a `std/app`. Si algún archivo tiene errores, no escribe nada.
+
+Funciona igual en un proyecto con [modo estricto](#modo-estricto): ahí también lista los avisos sin detenerse. Cuando no queda ninguno en el proyecto, te dice que ya puedes activarlo; no cambia `rt.toml`.
 
 ## `rtplus guide`
 

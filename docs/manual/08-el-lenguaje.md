@@ -47,7 +47,7 @@ test "funciones y variables" {
 ```
 
 - `let` crea un valor que no cambia. Para el paso siguiente, crea otro con su nombre, como `con_envio`. `let mut` permite reasignar: déjalo para los [bucles](#decidir-y-repetir).
-- Fuera de las funciones se usa `const`, con su tipo. También existe `mut`, que puede cambiar, pero el compilador avisa: el estado va en el [modelo](03-estado-y-render.md).
+- Fuera de las funciones se usa `const`, con su tipo. También existe `mut`, que puede cambiar, pero el compilador avisa, y con el [modo estricto](05-comandos.md#modo-estricto) es un error: el estado va en el [modelo](03-estado-y-render.md).
 - Una función devuelve su última expresión. `return valor` sale antes. Sin `->`, no devuelve nada.
 - Los parámetros siempre llevan tipo. En un `let` casi nunca hace falta.
 
