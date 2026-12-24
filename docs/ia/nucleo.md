@@ -1,6 +1,6 @@
 # RT+ en una página
 
-RT+ compila a WebAssembly y hace interfaces web. Es un lenguaje funcional con tipos: los datos no cambian, se crean otros. Para ver las funciones de un módulo ejecuta `rtplus guide table` (o `ui`, `list`, `form`, `http`...).
+RT+ compila a WebAssembly y hace interfaces web. Es un lenguaje funcional con tipos: los datos no cambian, se crean otros. Para ver las funciones de un módulo ejecuta `rtplus guide table` (o `ui`, `list`, `form`, `api`...).
 
 ## Seis reglas
 
@@ -70,9 +70,12 @@ export fn init() {
 `std/app` incluye `std/ui`. Para pedir datos usa `app_run_fx`, que añade `effect(modelo, msg, send)` y lo llama después de pintar:
 
 ```rust
-fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
+// En Msg: Llego(Result<Datos, ApiError>), con `json struct Datos` e `import "std/api"`.
+fn effect(_m: Modelo, msg: Msg, send: fn(Msg)) {
     match msg {
-        Msg::Cargar => http_get("/api/x", |cuerpo: str| send(Msg::Llego(cuerpo)), |codigo: int| send(Msg::Fallo(codigo))),
+        Msg::Cargar => {
+            let _p = api_get(api_new("/api"), "/x", |r: Result<Json, ApiError>| send(Msg::Llego(api_decode(r, datos_from_json))))
+        },
         _ => {},
     }
 }

@@ -90,7 +90,7 @@ test "csv grande" {
     assert(len(csv_parse(t, ",")) == 20000, "filas")
 }
 test "permisos" {
-    assert(can(["envios.*"], "envios.editar") and not can(["envios.*"], "enviosx.editar") and not can(["envios.ver"], "envios.editar") and can(["*"], "x") and not can([], "x") and not can([".*"], "a.b"), "can")
+    assert(auth_can(["envios.*"], "envios.editar") and not auth_can(["envios.*"], "enviosx.editar") and not auth_can(["envios.ver"], "envios.editar") and auth_can(["*"], "x") and not auth_can([], "x") and not auth_can([".*"], "a.b"), "can")
     let rs = [route_need("/usuarios", "usuarios.ver"), route_need("/admin/*", "admin")]
     assert(not route_allowed(rs, [], "/usuarios?x=1") and route_allowed(rs, ["usuarios.ver"], "/usuarios") and route_allowed(rs, [], "/otra") and not route_allowed(rs, [], "/admin/a/b"), "rutas")
 }

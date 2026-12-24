@@ -3,7 +3,8 @@
 
 use crate::ast::{TopLevel, TypeName};
 use crate::diagnostic::Diagnostics;
-use crate::lexer::{self, Token};
+use crate::lexer::{self, Token, TokenKind};
+use crate::loader::STD_PREFIX;
 use crate::span::Span;
 
 /// `ClienteNuevo` -> `cliente_nuevo`.
@@ -94,6 +95,12 @@ impl Out {
         toks.pop(); // Eof
         for t in &mut toks {
             t.span = at;
+            // Piezas internas de `std/json`: el programa no las ve, y puede tener otra igual.
+            if let TokenKind::Ident(n) = &mut t.kind {
+                if n == "json_field" || n.starts_with("json_read_") || n.starts_with("json_write_") {
+                    n.insert_str(0, STD_PREFIX);
+                }
+            }
         }
         if let Some(t) = toks.first_mut() {
             t.preceded_by_newline = true;

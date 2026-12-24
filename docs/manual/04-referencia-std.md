@@ -6,8 +6,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 |---|---|
 | [`std/ui`](#stdui) | Interfaces que se actualizan solas a partir del estado |
 | [`std/app`](#stdapp) | Aplicaciones sin variables globales: modelo, mensajes y vista |
-| [`std/dom`](#stddom) | Acceso directo a la página, para lo que `std/ui` no cubre |
-| [`std/http`](#stdhttp) | Peticiones de red y almacenamiento del navegador |
+| [`std/storage`](#stdstorage) | Guardar datos en el navegador |
 | [`std/json`](#stdjson) | Leer y escribir JSON |
 | [`std/router`](#stdrouter) | Rutas y navegación |
 | [`std/list`](#stdlist) | Transformar, buscar y ordenar listas |
@@ -31,13 +30,14 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/report`](07-aplicaciones-de-gestion.md#stdreport) | Enviar los fallos a tu servidor |
 | [`std/format`](07-aplicaciones-de-gestion.md#stdformat) | Fechas, números y moneda |
 | [`std/test`](#stdtest) | Simular la página, la red y el reloj en las pruebas |
+| [`std/dom` y `std/http`](18-uso-avanzado.md) | Uso avanzado: acceso directo a la página y a la red |
 | [Funciones integradas](#funciones-integradas) | Texto y listas, sin importar nada |
 
 `Option<T>` significa que el resultado puede faltar: `Some(valor)` o `None`. `Result<T, E>` es `Ok(valor)` o `Err(error)`. Ambos se leen con `match`.
 
 ## std/ui
 
-Incluye `std/dom`, así que no hace falta importar los dos.
+Para poner el título de la pestaña o dar el foco a un campo desde `effect` tienes `page_title(title: str)` y `dom_focus(id: str)`.
 
 ### Crear elementos
 
@@ -143,10 +143,8 @@ export fn init() {
 | Función | Resultado |
 |---|---|
 | `ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode` | Pinta la vista o la actualiza. `std/app` la llama por ti |
-| `ui_mount(parent: int, node: VNode) -> MountedNode` | Añade un elemento nuevo |
-| `ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode` | Actualiza un elemento ya montado |
 
-`ui_mount` y `ui_patch` deben ir entre `cmd_begin()` y `cmd_flush()`. `ui_render` ya lo hace.
+`ui_mount` y `ui_patch`, que cambian un solo elemento, están en [Uso avanzado](18-uso-avanzado.md#stddom).
 
 ### Ejemplo
 
@@ -223,7 +221,7 @@ Organiza la aplicación en tres piezas e incluye `std/ui`:
 module demo_app
 
 import "std/app"
-import "std/http"
+import "std/storage"
 
 struct Modelo {
     cuenta: int,
@@ -251,7 +249,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
 
 fn guardar(m: Modelo, msg: Msg, _send: fn(Msg)) {
     match msg {
-        Msg::Sumar(_) | Msg::Reiniciar => storage_set("cuenta", int_to_str(m.cuenta)),
+        Msg::Sumar(_) | Msg::Reiniciar => storage_set("cuenta", "${m.cuenta}"),
         Msg::Nombre(_) => {},
     }
 }
@@ -289,224 +287,12 @@ Cuando falla `update` o `view`, ese mensaje se descarta: la pantalla y el modelo
 
 Hay una aplicación completa en [`examples/notes`](../../examples/notes/notes.rt).
 
-## std/dom
-
-Cambia la página paso a paso. Para la pantalla de una aplicación usa [`std/app`](#stdapp), que calcula esos cambios por ti. `std/dom` queda para lo que está fuera de ella, como una página que ya existe o una biblioteca de JavaScript. No cambies con `std/dom` lo que dibuja tu `view`: el siguiente dibujo no lo tendría en cuenta. La excepción es `dom_focus`, que va en `effect`.
-
-Hay dos formas de señalar un elemento. Algunas funciones reciben su **`id`**, sin `#`. Otras reciben un **identificador numérico** que devuelven `dom_query` o `dom_create`; `0` significa que no se encontró.
-
-| Con el `id` del elemento | Efecto |
-|---|---|
-| `dom_set_text(id: str, text: str)` | Cambia el texto |
-| `dom_set_int(id: str, val: int)` | Muestra un entero |
-| `dom_set_float(id: str, val: float)` | Muestra un decimal |
-| `dom_set_html(id: str, html: str)` | Cambia el HTML sin filtrarlo. No lo uses con texto del usuario. [Necesita permiso](05-comandos.md#seguridad) |
-| `dom_add_class(id: str, cls: str)` | Añade una clase |
-| `dom_remove_class(id: str, cls: str)` | Quita una clase |
-| `dom_on_click(id: str, handler: str)` | Al hacer clic, llama a la función exportada con ese nombre |
-| `dom_on_input(id: str, handler: str)` | Igual, al escribir |
-
-| Con identificador numérico | Efecto |
-|---|---|
-| `dom_query(selector: str) -> int` | Busca con un selector CSS |
-| `dom_create(tag: str) -> int` | Crea un elemento. `script` y `base` no se crean: en su lugar queda un `template` vacío a la vista |
-| `dom_create_in(parent: int, tag: str) -> int` | Igual, para añadirlo dentro de `parent`. Necesario para dibujar SVG |
-| `dom_append(parent: int, child: int)` | Lo añade al final |
-| `dom_insert_before(parent: int, child: int, ref_child: int)` | Lo inserta antes de otro |
-| `dom_remove(handle: int)` | Lo elimina |
-| `dom_get_value(handle: int) -> str` | Lee el valor de un campo |
-| `dom_set_value(handle: int, val: str)` | Cambia el valor de un campo |
-| `dom_on_click_fn(handle: int, cb: fn())` | Añade una función al clic |
-| `dom_set_click_fn(handle: int, cb: fn())` | Fija la función del clic y reemplaza la anterior |
-| `dom_set_input_fn(handle: int, cb: fn(str))` | Al escribir |
-| `dom_set_keydown_fn(handle: int, cb: fn(str))` | Al pulsar una tecla |
-| `dom_set_submit_fn(handle: int, cb: fn())` | Al enviar un formulario |
-| `dom_set_event_fn(handle: int, slot: int, spec: str, flags: int, cb: fn(str))` | La usa `std/ui` para sus eventos. Fija el evento de la casilla `slot`: `0`, `1`... |
-| `dom_clear_events(handle: int, from: int)` | Quita los eventos desde esa casilla |
-| `dom_clear_fn(handle: int, kind: int)` | Quita la función fijada con `dom_set_*_fn`: `0` clic, `1` escribir, `2` tecla, `3` enviar |
-
-### Cambios en bloque
-
-Las funciones `cmd_*` agrupan varios cambios y los aplican juntos. No necesitan `import`, pero sí un identificador de `std/dom`. Empieza con `cmd_begin()` y termina con `cmd_flush()`.
+## std/storage
 
 | Función | Efecto |
 |---|---|
-| `cmd_set_text(h, texto)`, `cmd_set_int(h, n)`, `cmd_set_html(h, html)` | Cambian el contenido. `cmd_set_html` no filtra el HTML y [necesita permiso](05-comandos.md#seguridad) |
-| `cmd_add_class(h, clase)`, `cmd_remove_class(h, clase)` | Cambian las clases |
-| `cmd_set_attr(h, nombre, valor)`, `cmd_remove_attr(h, nombre)` | Cambian los atributos. No pone los que ejecutan código, como `onclick` o un enlace `javascript:` |
-| `cmd_set_prop_value(h, valor)` | Cambia el valor de un campo |
-| `cmd_set_style(h, propiedad, valor)` | Cambia un estilo, o una variable CSS si `propiedad` empieza por `--` |
-| `cmd_clear(h)` | Vacía el elemento |
-| `cmd_create_append_text(padre, etiqueta, texto, clase)` | Crea un hijo con texto |
-
-```rust
-module demo_dom
-
-import "std/dom"
-
-export fn init() {
-    let lista = dom_query("#app")
-    let campo = dom_create("input")
-    dom_append(lista, campo)
-    dom_set_value(campo, "hola")
-
-    cmd_begin()
-    cmd_set_attr(campo, "placeholder", "Escribe algo")
-    cmd_create_append_text(lista, "p", "Primera línea", "linea")
-    cmd_create_append_text(lista, "p", "Segunda línea", "linea")
-    cmd_set_style(lista, "color", "teal")
-    cmd_flush()
-
-    dom_set_keydown_fn(campo, |tecla: str| {
-        if tecla == "Enter" {
-            cmd_begin()
-            cmd_create_append_text(lista, "p", dom_get_value(campo), "linea")
-            cmd_flush()
-        }
-    })
-}
-```
-
-## std/http
-
-| Función | Efecto |
-|---|---|
-| `http_get(url: str, on_ok: fn(str), on_err: fn(int))` | Petición GET |
-| `http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int))` | POST con cuerpo JSON |
-| `http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int))` | Igual, con cabecera `Authorization: Bearer` |
-| `http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))` | Cualquier método; las cabeceras son un objeto JSON en texto |
-| `http_send(method: str, url: str, headers_json: str, body: str, on_done: fn(HttpResponse))` | Cualquier método, con la respuesta completa |
-| `http_ok(r: HttpResponse) -> bool` | ¿El código está entre 200 y 299? |
-| `http_header(r: HttpResponse, name: str) -> Option<str>` | Lee una cabecera. Escribe el nombre en minúsculas |
 | `storage_get(key: str) -> str` | Lee de `localStorage`; `""` si no existe |
 | `storage_set(key: str, val: str)` | Guarda en `localStorage`. Si está lleno o bloqueado, avisa en la consola y el programa sigue |
-| `timer_timeout(ms: int, cb: fn())` | Ejecuta una vez tras una espera |
-| `raf_request(cb: fn())` | Ejecuta antes del siguiente repintado |
-
-`on_ok` recibe el cuerpo de la respuesta. `on_err` recibe el código HTTP, o `0` si no hubo conexión. Un fallo dentro de `on_ok` aparece en la consola y no llama a `on_err`.
-
-`http_send` llama siempre a `on_done`, también si hay un error. `HttpResponse` tiene `status` (`0` si no hubo respuesta), `headers` y `body`. Úsala para saber por qué falló una petición:
-
-```rust
-module demo_http_send
-
-import "std/app"
-import "std/http"
-import "std/test"
-
-enum Msg { Guardar, Respuesta(HttpResponse) }
-
-fn update(_antes: str, msg: Msg) -> str {
-    match msg {
-        Msg::Guardar => "Guardando...",
-        Msg::Respuesta(r) if http_ok(r) => "Guardado",
-        Msg::Respuesta(r) if r.status == 422 => "Revisa los datos: " + r.body,
-        Msg::Respuesta(r) => "Error ${r.status}",
-    }
-}
-
-fn view(aviso: str, send: fn(Msg)) -> VNode {
-    ui_el("main", "", [
-        ui_btn("", "Guardar", || send(Msg::Guardar)),
-        ui_leaf("p", "aviso", aviso),
-    ])
-}
-
-fn effect(_aviso: str, msg: Msg, send: fn(Msg)) {
-    match msg {
-        Msg::Guardar => http_send("PUT", "/api/clientes/7", "{\"Content-Type\":\"application/json\"}", "{\"rfc\":\"X\"}",
-            |r: HttpResponse| send(Msg::Respuesta(r))),
-        _ => {},
-    }
-}
-
-export fn init() {
-    app_run_fx("#app", "", update, view, effect)
-}
-
-test "explica por qué no se guardó" {
-    test_http("PUT", "/api/clientes/7", 422, "falta el RFC")
-    init()
-    test_click("Guardar")
-    test_wait(0)
-    assert(test_text(".aviso") == "Revisa los datos: falta el RFC", "motivo")
-}
-```
-
-Si la API está en otro dominio, el navegador solo muestra las cabeceras que ese servidor permita.
-
-```rust
-module demo_http
-
-import "std/app"
-import "std/http"
-import "std/test"
-
-json struct Usuario { nombre: str }
-
-json struct Respuesta { usuarios: [Usuario] }
-
-enum Msg { Leer, Crear, Leidos(str), Creado, Fallo(int) }
-
-fn primer_nombre(cuerpo: str) -> Result<str, str> {
-    match json_parse(cuerpo) {
-        Ok(j) => match respuesta_from_json(j) {
-            Ok(r) if len(r.usuarios) > 0 => Ok(r.usuarios[0].nombre),
-            Ok(_) => Err("no hay usuarios"),
-            Err(motivo) => Err(motivo),
-        },
-        Err(motivo) => Err("JSON inválido: ${motivo}"),
-    }
-}
-
-fn update(_antes: str, msg: Msg) -> str {
-    match msg {
-        Msg::Leer | Msg::Crear => "Un momento...",
-        Msg::Leidos(cuerpo) => match primer_nombre(cuerpo) {
-            Ok(nombre) => nombre,
-            Err(motivo) => motivo,
-        },
-        Msg::Creado => "Creado",
-        Msg::Fallo(codigo) => "Error ${codigo}",
-    }
-}
-
-fn view(aviso: str, send: fn(Msg)) -> VNode {
-    ui_el("main", "", [
-        ui_btn("", "Leer", || send(Msg::Leer)),
-        ui_btn("", "Crear", || send(Msg::Crear)),
-        ui_leaf("p", "aviso", aviso),
-    ])
-}
-
-fn effect(_aviso: str, msg: Msg, send: fn(Msg)) {
-    let fallo = |codigo: int| send(Msg::Fallo(codigo))
-    match msg {
-        Msg::Leer => http_get("/api/usuarios", |cuerpo: str| send(Msg::Leidos(cuerpo)), fallo),
-        Msg::Crear => http_post_json("/api/usuarios", json_stringify(usuario_to_json(Usuario { nombre: "Berta" })),
-            |_cuerpo: str| send(Msg::Creado), fallo),
-        _ => {},
-    }
-}
-
-export fn init() {
-    app_run_fx("#app", "", update, view, effect)
-}
-
-test "lee, crea y avisa del fallo" {
-    test_http("GET", "/api/usuarios", 200, "{\"usuarios\":[{\"nombre\":\"Ana\"}]}")
-    test_http("POST", "/api/usuarios", 500, "")
-    init()
-    test_click("Leer")
-    test_wait(0)
-    assert(test_text(".aviso") == "Ana", "el primero")
-    test_click("Crear")
-    test_wait(0)
-    assert(test_text(".aviso") == "Error 500", "el código")
-}
-```
-
-`rtplus dev` no incluye una API: las rutas bajo `/api/` responden 404 hasta que indiques en `rt.toml` [a qué servidor enviarlas](05-comandos.md#conectar-con-tu-api). También puedes usar la dirección completa de tu servidor, que debe permitir CORS si está en otro dominio.
 
 ## std/json
 
@@ -537,7 +323,7 @@ Hay un ejemplo en [Datos](#ejemplo-de-datos) y otro más completo en el [tutoria
 | `router_get_path() -> str` | Ruta actual con sus parámetros, como `/producto?id=7` |
 | `router_push(path: str)` | Cambia la ruta sin recargar |
 | `router_on_popstate(cb: fn(str))` | Avisa al usar atrás y adelante |
-| `router_query_param(path: str, key: str) -> Option<str>` | Lee un parámetro; no descodifica `%20` ni similares. `router_query` sí lo hace |
+| `router_query(path: str, key: str) -> Option<str>` | Lee un parámetro, ya descodificado: `+` y `%20` son espacios |
 | `router_get_hash() -> str` | Parte `#...` de la dirección |
 | `router_set_hash(hash: str)` | La cambia |
 | `router_on_change(cb: fn(str))` | Avisa cuando cambia |
@@ -562,7 +348,7 @@ fn update(_antes: str, msg: Msg) -> str {
 
 fn titulo(ruta: str) -> str {
     if str_starts_with(ruta, "/producto") {
-        match router_query_param(ruta, "id") {
+        match router_query(ruta, "id") {
             Some(id) => "Producto ${id}",
             None => "Falta el id",
         }
@@ -837,7 +623,7 @@ test "cadenas y listas integradas" {
 | Función | Resultado |
 |---|---|
 | `time_now_ms() -> float` | Milisegundos desde 1970 |
-| `perf_now() -> float` | Reloj preciso para medir duraciones |
+| `time_perf_ms() -> float` | Reloj preciso para medir duraciones |
 | `time_format_iso(ms: float) -> str` | Fecha en texto ISO, en UTC |
 | `time_set_timeout(ms: int, cb: fn()) -> int` | Ejecuta una vez |
 | `time_set_interval(ms: int, cb: fn()) -> int` | Repite |
@@ -999,7 +785,6 @@ Disponibles siempre, sin `import`. También puedes insertar valores en un texto 
 | `str_to_int(s)`, `str_to_float(s)` | `Option` con el número. `str_to_float` admite exponentes, como `1.5e-3` |
 | `char_to_str(n)` | El carácter Unicode número `n`: `233` da `é` |
 | `a < b`, `a >= b`... | Comparan por orden de los caracteres. Las mayúsculas van antes que las minúsculas, y `ñ` o `á` después de `z` |
-| `int_to_str(n)`, `float_to_str(x)` | Texto |
 
 | Listas | Resultado |
 |---|---|

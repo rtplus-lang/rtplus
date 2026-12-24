@@ -12,6 +12,68 @@ pub struct StdItem {
     /// `nombre(a: T) -> R` en una función; la declaración entera en un tipo.
     pub signature: String,
     pub is_type: bool,
+    /// Lleva `pub`: lo pueden usar los programas.
+    pub is_pub: bool,
+}
+
+/// Cómo se pasa de un nombre anterior al actual.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Change {
+    /// Basta con cambiar el nombre.
+    Name,
+    /// `int_to_str(n)` pasa a `"${n}"`.
+    Text,
+    /// No es exactamente lo mismo: lo que hay que revisar.
+    ByHand(&'static str),
+}
+
+/// Un nombre que sigue funcionando y tiene un sustituto.
+pub struct Renamed {
+    /// Módulo de `std`; vacío si es del lenguaje.
+    pub old_module: &'static str,
+    pub old: &'static str,
+    pub module: &'static str,
+    pub new: &'static str,
+    pub change: Change,
+}
+
+const fn renamed(old_module: &'static str, old: &'static str, module: &'static str, new: &'static str, change: Change) -> Renamed {
+    Renamed { old_module, old, module, new, change }
+}
+
+/// Para cada tarea hay una sola forma recomendada. Las demás compilan con un aviso.
+pub const RENAMED: &[Renamed] = &[
+    renamed("", "int_to_str", "", "\"${n}\"", Change::Text),
+    renamed("", "float_to_str", "", "\"${n}\"", Change::Text),
+    renamed("", "abs_f64", "std/math", "math_abs", Change::Name),
+    renamed("", "sqrt_f64", "std/math", "math_sqrt", Change::Name),
+    renamed("", "floor_f64", "std/math", "math_floor", Change::Name),
+    renamed("", "ceil_f64", "std/math", "math_ceil", Change::Name),
+    renamed("", "round_f64", "std/math", "math_round", Change::Name),
+    renamed("", "trunc_f64", "std/math", "math_trunc", Change::Name),
+    renamed("", "min_f64", "std/math", "math_min", Change::Name),
+    renamed("", "max_f64", "std/math", "math_max", Change::Name),
+    renamed("std/auth", "can", "std/auth", "auth_can", Change::Name),
+    renamed("std/time", "perf_now", "std/time", "time_perf_ms", Change::Name),
+    renamed(
+        "std/http",
+        "timer_timeout",
+        "std/time",
+        "time_set_timeout",
+        Change::ByHand("devuelve el número del temporizador: `let _id = time_set_timeout(ms, f)`"),
+    ),
+    renamed(
+        "std/router",
+        "router_query_param",
+        "std/router",
+        "router_query",
+        Change::ByHand("ya da el valor descodificado: si lo pasabas por `url_decode`, quítalo"),
+    ),
+];
+
+/// El sustituto de `name`, si es un nombre anterior de `module`.
+pub fn renamed_from(module: &str, name: &str) -> Option<&'static Renamed> {
+    RENAMED.iter().find(|r| r.old == name && r.old_module == module)
 }
 
 /// Todo lo que definen los módulos de `std`, en el orden de `STD_MODULES`.
@@ -27,6 +89,7 @@ fn items_of(module: &'static str) -> Vec<StdItem> {
     for line in src.split_inclusive('\n') {
         let rest = &src[offset..];
         offset += line.len();
+        let is_pub = rest.starts_with("pub ");
         let decl = rest.strip_prefix("pub ").unwrap_or(rest);
         let (signature, is_type) = if let Some(f) = decl.strip_prefix("fn ") {
             (f.split(" {").next().unwrap_or(f), false)
@@ -47,6 +110,7 @@ fn items_of(module: &'static str) -> Vec<StdItem> {
             name: head.trim().to_string(),
             signature: one_line(signature),
             is_type,
+            is_pub,
         });
     }
     out
@@ -59,14 +123,23 @@ fn one_line(text: &str) -> String {
     joined.replace("( ", "(").replace(", )", ")").replace(", }", " }")
 }
 
-/// La función de `std` con ese nombre. Las internas no cuentan.
-fn std_fn(name: &str) -> Option<&'static StdItem> {
-    std_items().iter().find(|i| !i.is_type && i.name == name && crate::guide::is_documented(name))
+/// Lo que `std/http` conserva para los programas anteriores y ahora está en otro módulo.
+const MOVED: &[&str] = &["storage_get", "storage_set", "raf_request"];
+
+/// Lo que `std` ofrece: ni lo interno ni los nombres anteriores.
+pub fn is_offered(item: &StdItem) -> bool {
+    let moved = item.module == "std/http" && MOVED.contains(&item.name.as_str());
+    item.is_pub && !moved && renamed_from(item.module, &item.name).is_none()
 }
 
-/// ¿Es una función de `std` que el manual no explica?
+/// La función de `std` con ese nombre, si la puede usar un programa.
+fn std_fn(name: &str) -> Option<&'static StdItem> {
+    std_items().iter().find(|i| !i.is_type && i.name == name && i.is_pub)
+}
+
+/// ¿Es una pieza de `std` que un programa no puede usar?
 pub fn is_internal(name: &str) -> bool {
-    !crate::guide::is_documented(name) && std_items().iter().any(|i| !i.is_type && i.name == name)
+    std_items().iter().any(|i| i.name == name) && !std_items().iter().any(|i| i.name == name && i.is_pub)
 }
 
 /// Cómo se llama una función de `std`, si tiene `params` parámetros.
@@ -162,11 +235,11 @@ fn other_languages(name: &str) -> Option<&'static str> {
             ("float", "usa `x as float`, o `str_to_float(texto)`, que da un `Option`"),
             ("parseInt", "usa `str_to_int(texto)`, que da un `Option`"),
             ("parseFloat", "usa `str_to_float(texto)`, que da un `Option`"),
-            ("fetch", "usa `http_get(url, al_llegar, al_fallar)`, de `std/http`"),
-            ("localStorage", "usa `storage_get(clave)` y `storage_set(clave, valor)`, de `std/http`"),
+            ("fetch", "usa `api_get(api_new(\"/api\"), ruta, al_acabar)`, de `std/api`"),
+            ("localStorage", "usa `storage_get(clave)` y `storage_set(clave, valor)`, de `std/storage`"),
             ("JSON", "usa `json_parse(texto)`, de `std/json`"),
             ("document", "usa `std/app` para dibujar la página, o `std/dom` para tocarla"),
-            ("window", "usa `std/router` para la dirección, `std/http` para el almacenamiento y `std/time` para el reloj"),
+            ("window", "usa `std/router` para la dirección, `std/storage` para el almacenamiento y `std/time` para el reloj"),
             ("elif", "se escribe `else if`"),
             ("panic", "usa `assert(condición, \"mensaje\")`, o devuelve `Err(...)`"),
             ("throw", "no hay excepciones: devuelve `Result<T, E>` con `Err(...)`"),
@@ -187,8 +260,8 @@ pub fn unknown_name<'n>(name: &str, visible: impl IntoIterator<Item = &'n str>) 
     if let Some(text) = other_languages(name) {
         return Some(text.to_string());
     }
-    let documented = || std_items().iter().filter(|i| !i.is_type && crate::guide::is_documented(&i.name));
-    let near = closest(name, documented().map(|i| i.name.as_str()))?;
+    let offered = std_items().iter().filter(|i| !i.is_type && is_offered(i));
+    let near = closest(name, offered.map(|i| i.name.as_str()))?;
     let item = std_fn(near)?;
     Some(format!("¿querías decir `{}`, de `{}`?", near, item.module))
 }

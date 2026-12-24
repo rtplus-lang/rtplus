@@ -6,7 +6,7 @@ import rt.http_start(method: str, url: str, headers_json: str, body: str, timeou
 import rt.http_abort(id: int)
 
 // Cliente de una API JSON. Créalo con `api_new` y cambia lo que haga falta con `..`.
-struct Api {
+pub struct Api {
     base: str,
     headers: [JsonEntry],
     timeout_ms: int,
@@ -16,7 +16,7 @@ struct Api {
     on_expired: fn(),
 }
 
-enum ApiError {
+pub enum ApiError {
     // Sin conexión, o respuesta cortada.
     Offline,
     Timeout,
@@ -32,57 +32,57 @@ enum ApiError {
     BadJson(str),
 }
 
-struct FieldError {
+pub struct FieldError {
     field: str,
     msg: str,
 }
 
 // Petición en marcha. Las listas de un elemento son celdas mutables.
-struct ApiCall {
+pub struct ApiCall {
     id: [int],
     dead: [bool],
 }
 
 // Guarda la última petición de un tipo, como la búsqueda de una tabla.
-struct ApiLatest {
+pub struct ApiLatest {
     calls: [ApiCall],
 }
 
-fn api_new(base: str) -> Api {
+pub fn api_new(base: str) -> Api {
     Api { base: base, headers: [], timeout_ms: 15000, retries: 2, on_expired: || {} }
 }
 
-fn api_cancel(call: ApiCall) {
+pub fn api_cancel(call: ApiCall) {
     set_at(call.dead, 0, true)
     http_abort(call.id[0])
 }
 
-fn api_latest() -> ApiLatest {
+pub fn api_latest() -> ApiLatest {
     ApiLatest { calls: [] }
 }
 
 // Cancela la anterior: una respuesta lenta y antigua no puede pisar a la nueva.
-fn api_replace(latest: ApiLatest, call: ApiCall) {
+pub fn api_replace(latest: ApiLatest, call: ApiCall) {
     api_stop(latest)
     push(latest.calls, call)
 }
 
 // Cancela la petición en curso, por ejemplo al salir de la página.
-fn api_stop(latest: ApiLatest) {
+pub fn api_stop(latest: ApiLatest) {
     for old in latest.calls {
         api_cancel(old)
     }
     clear_list(latest.calls)
 }
 
-fn api_get(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) -> ApiCall {
+pub fn api_get(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) -> ApiCall {
     let call = ApiCall { id: [0], dead: [false] }
     api_try(api, "GET", path, "", api.retries, 300, call, on_done)
     call
 }
 
 // POST, PUT, PATCH o DELETE. No se repite sola: podría hacer lo mismo dos veces.
-fn api_send(api: Api, method: str, path: str, body: Json, on_done: fn(Result<Json, ApiError>)) -> ApiCall {
+pub fn api_send(api: Api, method: str, path: str, body: Json, on_done: fn(Result<Json, ApiError>)) -> ApiCall {
     let call = ApiCall { id: [0], dead: [false] }
     let text = match body {
         Json::Null => "",
@@ -177,7 +177,7 @@ fn api_fields(body: str) -> [FieldError] {
 }
 
 // Convierte la respuesta con la función de un tipo `json`: `api_decode(r, envio_from_json)`.
-fn api_decode<T>(r: Result<Json, ApiError>, read: fn(Json) -> Result<T, str>) -> Result<T, ApiError> {
+pub fn api_decode<T>(r: Result<Json, ApiError>, read: fn(Json) -> Result<T, str>) -> Result<T, ApiError> {
     match r {
         Ok(j) => match read(j) {
             Ok(v) => Ok(v),

@@ -17,63 +17,64 @@ use crate::sema::Intrinsic;
 use crate::span::{SourceFile, Span};
 
 const STD_DOM_SRC: &str = r#"
-import rt.dom_query(selector: str) -> int
-import rt.dom_create(tag: str) -> int
-import rt.dom_create_in(parent: int, tag: str) -> int
-import rt.dom_append(parent: int, child: int)
-import rt.dom_insert_before(parent: int, child: int, ref_child: int)
-import rt.dom_remove(handle: int)
-import rt.dom_set_text(id: str, text: str)
-import rt.dom_set_int(id: str, val: int)
-import rt.dom_set_float(id: str, val: float)
-import rt.dom_set_html(id: str, html: str)
-import rt.dom_add_class(id: str, cls: str)
-import rt.dom_remove_class(id: str, cls: str)
-import rt.dom_on_click(id: str, handler: str)
-import rt.dom_on_click_fn(handle: int, cb: fn())
-import rt.dom_set_click_fn(handle: int, cb: fn())
-import rt.dom_set_input_fn(handle: int, cb: fn(str))
-import rt.dom_set_keydown_fn(handle: int, cb: fn(str))
-import rt.dom_set_submit_fn(handle: int, cb: fn())
-import rt.dom_clear_fn(handle: int, kind: int)
-import rt.dom_set_event_fn(handle: int, slot: int, spec: str, flags: int, cb: fn(str))
-import rt.dom_clear_events(handle: int, from: int)
-import rt.dom_get_value(handle: int) -> str
-import rt.dom_focus(id: str)
-import rt.page_title(title: str)
-import rt.dom_set_value(handle: int, val: str)
-import rt.dom_on_input(id: str, handler: str)
+pub import rt.dom_query(selector: str) -> int
+pub import rt.dom_create(tag: str) -> int
+pub import rt.dom_create_in(parent: int, tag: str) -> int
+pub import rt.dom_append(parent: int, child: int)
+pub import rt.dom_insert_before(parent: int, child: int, ref_child: int)
+pub import rt.dom_remove(handle: int)
+pub import rt.dom_set_text(id: str, text: str)
+pub import rt.dom_set_int(id: str, val: int)
+pub import rt.dom_set_float(id: str, val: float)
+pub import rt.dom_set_html(id: str, html: str)
+pub import rt.dom_add_class(id: str, cls: str)
+pub import rt.dom_remove_class(id: str, cls: str)
+pub import rt.dom_on_click(id: str, handler: str)
+pub import rt.dom_on_click_fn(handle: int, cb: fn())
+pub import rt.dom_set_click_fn(handle: int, cb: fn())
+pub import rt.dom_set_input_fn(handle: int, cb: fn(str))
+pub import rt.dom_set_keydown_fn(handle: int, cb: fn(str))
+pub import rt.dom_set_submit_fn(handle: int, cb: fn())
+pub import rt.dom_clear_fn(handle: int, kind: int)
+pub import rt.dom_set_event_fn(handle: int, slot: int, spec: str, flags: int, cb: fn(str))
+pub import rt.dom_clear_events(handle: int, from: int)
+pub import rt.dom_get_value(handle: int) -> str
+pub import rt.dom_focus(id: str)
+pub import rt.page_title(title: str)
+pub import rt.dom_set_value(handle: int, val: str)
+pub import rt.dom_on_input(id: str, handler: str)
 import rt.dom_flush(ptr: int, len: int)
 "#;
 
 const STD_HTTP_SRC: &str = r#"
-import rt.http_get(url: str, on_ok: fn(str), on_err: fn(int))
-import rt.http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))
+pub import rt.http_get(url: str, on_ok: fn(str), on_err: fn(int))
+pub import rt.http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))
 import rt.http_exchange(method: str, url: str, headers_json: str, body: str, on_done: fn(str))
-import rt.storage_get(key: str) -> str
-import rt.storage_set(key: str, val: str)
-import rt.timer_timeout(ms: int, cb: fn())
-import rt.raf_request(cb: fn())
+// Las tres están también en su módulo: `std/storage` y `std/time`.
+pub import rt.storage_get(key: str) -> str
+pub import rt.storage_set(key: str, val: str)
+pub import rt.raf_request(cb: fn())
+pub import rt.timer_timeout(ms: int, cb: fn())
 
-fn http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int)) {
+pub fn http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int)) {
     http_request("POST", url, "{\"Content-Type\":\"application/json\"}", body, on_ok, on_err)
 }
 
-fn http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int)) {
+pub fn http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int)) {
     let hdr = "{\"Content-Type\":\"application/json\",\"Authorization\":\"Bearer " + token + "\"}"
     http_request("POST", url, hdr, body, on_ok, on_err)
 }
 
 // `status` es 0 si no hubo respuesta. `headers` lleva una cabecera por línea, `nombre: valor`,
 // con el nombre en minúsculas.
-struct HttpResponse {
+pub struct HttpResponse {
     status: int,
     headers: str,
     body: str,
 }
 
 // Llama siempre a `on_done`, también con un código de error.
-fn http_send(method: str, url: str, headers_json: str, body: str, on_done: fn(HttpResponse)) {
+pub fn http_send(method: str, url: str, headers_json: str, body: str, on_done: fn(HttpResponse)) {
     http_exchange(method, url, headers_json, body, |raw: str| on_done(http_parse_response(raw)))
 }
 
@@ -93,12 +94,12 @@ fn http_parse_response(raw: str) -> HttpResponse {
     }
 }
 
-fn http_ok(r: HttpResponse) -> bool {
+pub fn http_ok(r: HttpResponse) -> bool {
     r.status >= 200 and r.status < 300
 }
 
 // `name` va en minúsculas, como `content-type`.
-fn http_header(r: HttpResponse, name: str) -> Option<str> {
+pub fn http_header(r: HttpResponse, name: str) -> Option<str> {
     let all = "\n" + r.headers
     let needle = "\n" + name + ": "
     let at = str_index_of(all, needle)
@@ -110,34 +111,39 @@ fn http_header(r: HttpResponse, name: str) -> Option<str> {
 }
 "#;
 
+const STD_STORAGE_SRC: &str = r#"
+pub import rt.storage_get(key: str) -> str
+pub import rt.storage_set(key: str, val: str)
+"#;
+
 const STD_CANVAS_SRC: &str = r#"
-import rt.canvas_get(selector: str) -> int
-import rt.canvas_clear(ctx: int, w: int, h: int)
-import rt.canvas_fill_style(ctx: int, color: str)
-import rt.canvas_fill_rect(ctx: int, x: int, y: int, w: int, h: int)
-import rt.canvas_fill_circle(ctx: int, x: int, y: int, r: int)
-import rt.canvas_stroke_line(ctx: int, x1: int, y1: int, x2: int, y2: int, w: int)
-import rt.canvas_fill_text(ctx: int, text: str, x: int, y: int)
+pub import rt.canvas_get(selector: str) -> int
+pub import rt.canvas_clear(ctx: int, w: int, h: int)
+pub import rt.canvas_fill_style(ctx: int, color: str)
+pub import rt.canvas_fill_rect(ctx: int, x: int, y: int, w: int, h: int)
+pub import rt.canvas_fill_circle(ctx: int, x: int, y: int, r: int)
+pub import rt.canvas_stroke_line(ctx: int, x1: int, y1: int, x2: int, y2: int, w: int)
+pub import rt.canvas_fill_text(ctx: int, text: str, x: int, y: int)
 "#;
 
 const STD_ROUTER_SRC: &str = include_str!("std/router.rt");
 
 const STD_MAP_SRC: &str = r#"
-struct MapEntry {
+pub struct MapEntry {
     key: str,
     val: str,
 }
 
-struct StrMap {
+pub struct StrMap {
     entries: [MapEntry],
 }
 
-fn map_new() -> StrMap {
+pub fn map_new() -> StrMap {
     let empty: [MapEntry] = []
     StrMap { entries: empty }
 }
 
-fn map_set(m: StrMap, key: str, val: str) {
+pub fn map_set(m: StrMap, key: str, val: str) {
     let mut i = 0
     while i < len(m.entries) {
         if m.entries[i].key == key {
@@ -149,7 +155,7 @@ fn map_set(m: StrMap, key: str, val: str) {
     push(m.entries, MapEntry { key: key, val: val })
 }
 
-fn map_get(m: StrMap, key: str) -> Option<str> {
+pub fn map_get(m: StrMap, key: str) -> Option<str> {
     for e in m.entries {
         if e.key == key {
             return Some(e.val)
@@ -158,7 +164,7 @@ fn map_get(m: StrMap, key: str) -> Option<str> {
     None
 }
 
-fn map_has(m: StrMap, key: str) -> bool {
+pub fn map_has(m: StrMap, key: str) -> bool {
     for e in m.entries {
         if e.key == key {
             return true
@@ -167,7 +173,7 @@ fn map_has(m: StrMap, key: str) -> bool {
     false
 }
 
-fn map_remove(m: StrMap, key: str) {
+pub fn map_remove(m: StrMap, key: str) {
     let mut i = 0
     while i < len(m.entries) {
         if m.entries[i].key == key {
@@ -178,7 +184,7 @@ fn map_remove(m: StrMap, key: str) {
     }
 }
 
-fn map_with(m: StrMap, key: str, val: str) -> StrMap {
+pub fn map_with(m: StrMap, key: str, val: str) -> StrMap {
     let mut entries: [MapEntry] = []
     let mut found = false
     for e in m.entries {
@@ -195,7 +201,7 @@ fn map_with(m: StrMap, key: str, val: str) -> StrMap {
     StrMap { entries: entries }
 }
 
-fn map_without(m: StrMap, key: str) -> StrMap {
+pub fn map_without(m: StrMap, key: str) -> StrMap {
     let mut entries: [MapEntry] = []
     for e in m.entries {
         if e.key != key {
@@ -205,7 +211,7 @@ fn map_without(m: StrMap, key: str) -> StrMap {
     StrMap { entries: entries }
 }
 
-fn map_len(m: StrMap) -> int {
+pub fn map_len(m: StrMap) -> int {
     len(m.entries)
 }
 "#;
@@ -213,7 +219,7 @@ fn map_len(m: StrMap) -> int {
 const STD_UI_SRC: &str = r#"
 import "std/dom"
 
-struct Attr {
+pub struct Attr {
     name: str,
     val: str,
 }
@@ -221,13 +227,13 @@ struct Attr {
 // `spec` es el nombre del evento y, si solo interesan unas teclas, cada una detrás de un
 // salto de línea. `flags` suma 1 (cancela la acción del navegador), 2 (no sigue hacia los
 // elementos de fuera), 4 (navegación de `ui_link`), 8 (casilla de `ui_checkbox`), 16 (abre el diálogo modal) y 32 (filas visibles de `table_view`).
-struct UiEvent {
+pub struct UiEvent {
     spec: str,
     flags: int,
     cb: fn(str),
 }
 
-struct VNode {
+pub struct VNode {
     tag: str,
     key: str,
     cls: str,
@@ -242,7 +248,7 @@ struct VNode {
     events: Option<[UiEvent]>,
 }
 
-struct MountedNode {
+pub struct MountedNode {
     handle: int,
     tag: str,
     key: str,
@@ -258,12 +264,12 @@ struct MountedNode {
     events: int,
 }
 
-fn ui_attr(name: str, val: str) -> Attr {
+pub fn ui_attr(name: str, val: str) -> Attr {
     Attr { name: name, val: val }
 }
 
 // Entrega un valor al CSS en una variable: `ui_var(nodo, "--gastos-avance", "40%")`.
-fn ui_var(node: VNode, name: str, val: str) -> VNode {
+pub fn ui_var(node: VNode, name: str, val: str) -> VNode {
     if not str_starts_with(name, "--") {
         panic("el nombre de ui_var debe empezar por --")
     }
@@ -277,7 +283,7 @@ fn ui_var(node: VNode, name: str, val: str) -> VNode {
     VNode { ..node, attrs: attrs }
 }
 
-fn ui_el(tag: str, cls: str, children: [VNode]) -> VNode {
+pub fn ui_el(tag: str, cls: str, children: [VNode]) -> VNode {
     let ea: [Attr] = []
     VNode {
         tag: tag, key: "", cls: cls, text: "", value: "",
@@ -286,7 +292,7 @@ fn ui_el(tag: str, cls: str, children: [VNode]) -> VNode {
     }
 }
 
-fn ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode {
+pub fn ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode {
     VNode {
         tag: tag, key: "", cls: cls, text: "", value: "",
         attrs: attrs, children: children,
@@ -294,7 +300,7 @@ fn ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode {
     }
 }
 
-fn ui_leaf(tag: str, cls: str, text: str) -> VNode {
+pub fn ui_leaf(tag: str, cls: str, text: str) -> VNode {
     let ea: [Attr] = []
     let ec: [VNode] = []
     VNode {
@@ -304,7 +310,7 @@ fn ui_leaf(tag: str, cls: str, text: str) -> VNode {
     }
 }
 
-fn ui_btn(cls: str, text: str, cb: fn()) -> VNode {
+pub fn ui_btn(cls: str, text: str, cb: fn()) -> VNode {
     let ea: [Attr] = []
     let ec: [VNode] = []
     VNode {
@@ -314,7 +320,7 @@ fn ui_btn(cls: str, text: str, cb: fn()) -> VNode {
     }
 }
 
-fn ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydown: fn(str)) -> VNode {
+pub fn ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydown: fn(str)) -> VNode {
     let attrs = [
         Attr { name: "type", val: "text" },
         Attr { name: "placeholder", val: placeholder },
@@ -327,7 +333,7 @@ fn ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydow
     }
 }
 
-fn ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode {
+pub fn ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode {
     let ea: [Attr] = []
     VNode {
         tag: "form", key: "", cls: cls, text: "", value: "",
@@ -337,12 +343,12 @@ fn ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode {
 }
 
 // En un clic normal a otra página del mismo sitio llama a `on_click` en vez de recargar.
-fn ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode {
+pub fn ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode {
     ui_event(VNode { ..ui_leaf("a", cls, text), attrs: [ui_attr("href", href)] }, "click", 4, |_v: str| on_click())
 }
 
 // La casilla muestra siempre `checked`, aunque el modelo no acepte el clic.
-fn ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode {
+pub fn ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode {
     let attrs = [ui_attr("type", "checkbox")]
     if checked {
         push(attrs, ui_attr("checked", ""))
@@ -364,27 +370,27 @@ fn ui_event(node: VNode, spec: str, flags: int, cb: fn(str)) -> VNode {
     VNode { ..node, events: Some(events) }
 }
 
-fn ui_on(node: VNode, event: str, cb: fn(str)) -> VNode {
+pub fn ui_on(node: VNode, event: str, cb: fn(str)) -> VNode {
     ui_event(node, event, 0, cb)
 }
 
-fn ui_on_change(node: VNode, cb: fn(str)) -> VNode {
+pub fn ui_on_change(node: VNode, cb: fn(str)) -> VNode {
     ui_event(node, "change", 0, cb)
 }
 
-fn ui_on_check(node: VNode, cb: fn(bool)) -> VNode {
+pub fn ui_on_check(node: VNode, cb: fn(bool)) -> VNode {
     ui_event(node, "change", 0, |v: str| cb(v == "true"))
 }
 
-fn ui_on_focus(node: VNode, cb: fn()) -> VNode {
+pub fn ui_on_focus(node: VNode, cb: fn()) -> VNode {
     ui_event(node, "focus", 0, |_v: str| cb())
 }
 
-fn ui_on_blur(node: VNode, cb: fn()) -> VNode {
+pub fn ui_on_blur(node: VNode, cb: fn()) -> VNode {
     ui_event(node, "blur", 0, |_v: str| cb())
 }
 
-fn ui_on_scroll(node: VNode, cb: fn(int)) -> VNode {
+pub fn ui_on_scroll(node: VNode, cb: fn(int)) -> VNode {
     ui_event(node, "scroll", 0, |v: str| {
         match str_to_int(v) {
             Some(top) => cb(top),
@@ -394,7 +400,7 @@ fn ui_on_scroll(node: VNode, cb: fn(int)) -> VNode {
 }
 
 // Atiende solo esas teclas y evita lo que haría con ellas el navegador.
-fn ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode {
+pub fn ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode {
     let mut spec = "keydown"
     for k in keys {
         spec = spec + "\n" + k
@@ -403,13 +409,13 @@ fn ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode {
 }
 
 // Los clics de `node` no llegan a los elementos que lo contienen.
-fn ui_stop(node: VNode) -> VNode {
+pub fn ui_stop(node: VNode) -> VNode {
     ui_event(node, "click", 2, |_v: str| {})
 }
 
 // Diálogo modal nativo: el navegador retiene el foco dentro y, al cerrarlo, lo devuelve a
 // donde estaba. Está abierto mientras forme parte de la vista. `on_close` se llama con Escape.
-fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
+pub fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
     let head = VNode { ..ui_leaf("h2", "rt-dialog-title", title), attrs: [ui_attr("id", id + "-title")] }
     let body = [head]
     for c in children {
@@ -421,7 +427,7 @@ fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
     ui_keyed(id, ui_event(node, "close", 0, |_v: str| on_close()))
 }
 
-fn ui_keyed(key: str, node: VNode) -> VNode {
+pub fn ui_keyed(key: str, node: VNode) -> VNode {
     VNode { ..node, key: key }
 }
 
@@ -557,7 +563,7 @@ fn ui_mount_before(parent: int, node: VNode, ref_handle: int) -> MountedNode {
     ui_mounted(h, node, mounted_children, None)
 }
 
-fn ui_mount(parent: int, node: VNode) -> MountedNode {
+pub fn ui_mount(parent: int, node: VNode) -> MountedNode {
     ui_mount_before(parent, node, 0)
 }
 
@@ -762,7 +768,7 @@ fn ui_patch_same(old: MountedNode, next: VNode) -> MountedNode {
     ui_mounted(h, next, patched, Some(old))
 }
 
-fn ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode {
+pub fn ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode {
     if old.tag != next.tag or old.key != next.key {
         // El nuevo ocupa el sitio del anterior.
         let m = ui_mount_before(parent, next, old.handle)
@@ -772,7 +778,7 @@ fn ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode {
     ui_patch_same(old, next)
 }
 
-fn ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode {
+pub fn ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode {
     cmd_begin()
     let mounted = match prev {
         Some(old) => ui_patch(root_handle, old, next),
@@ -893,12 +899,12 @@ const STD_JSON_SRC: &str = r#"
 import rt.text_float(x: float) -> str
 import rt.text_to_float(s: str) -> float
 
-struct JsonEntry {
+pub struct JsonEntry {
     key: str,
     val: Json,
 }
 
-enum Json {
+pub enum Json {
     Null,
     Bool(bool),
     Num(int),
@@ -970,7 +976,7 @@ fn json_write_str(s: str, out: [str]) {
     push(out, "\"")
 }
 
-fn json_stringify(j: Json) -> str {
+pub fn json_stringify(j: Json) -> str {
     let out: [str] = []
     json_write(j, out)
     str_concat(out)
@@ -1251,7 +1257,7 @@ fn json_parse_obj(s: str, pos0: int) -> JsonRes {
     json_err(pos0, "objeto JSON sin cerrar")
 }
 
-fn json_parse(src: str) -> Result<Json, str> {
+pub fn json_parse(src: str) -> Result<Json, str> {
     let r = json_parse_val(src, 0)
     if not r.ok {
         return Err(r.err)
@@ -1263,7 +1269,7 @@ fn json_parse(src: str) -> Result<Json, str> {
     Ok(r.val)
 }
 
-fn json_get(obj: Json, key: str) -> Option<Json> {
+pub fn json_get(obj: Json, key: str) -> Option<Json> {
     match obj {
         Json::Obj(entries) => {
             for e in entries {
@@ -1362,21 +1368,21 @@ fn json_write_option<T>(x: Option<T>, write: fn(T) -> Json) -> Json {
 }
 
 // Lectura corta de un campo, con un valor vacío si falta o es de otro tipo.
-fn json_str(obj: Json, key: str) -> str {
+pub fn json_str(obj: Json, key: str) -> str {
     match json_get(obj, key) {
         Some(Json::Str(s)) => s,
         _ => "",
     }
 }
 
-fn json_int(obj: Json, key: str) -> int {
+pub fn json_int(obj: Json, key: str) -> int {
     match json_get(obj, key) {
         Some(Json::Num(n)) => n,
         _ => 0,
     }
 }
 
-fn json_float(obj: Json, key: str) -> float {
+pub fn json_float(obj: Json, key: str) -> float {
     match json_get(obj, key) {
         Some(v) => match json_as_float(v) {
             Some(x) => x,
@@ -1386,32 +1392,32 @@ fn json_float(obj: Json, key: str) -> float {
     }
 }
 
-fn json_bool(obj: Json, key: str) -> bool {
+pub fn json_bool(obj: Json, key: str) -> bool {
     match json_get(obj, key) {
         Some(Json::Bool(b)) => b,
         _ => false,
     }
 }
 
-fn json_list(obj: Json, key: str) -> [Json] {
+pub fn json_list(obj: Json, key: str) -> [Json] {
     match json_get(obj, key) {
         Some(Json::Arr(xs)) => xs,
         _ => [],
     }
 }
 
-fn json_entry(key: str, val: Json) -> JsonEntry {
+pub fn json_entry(key: str, val: Json) -> JsonEntry {
     JsonEntry { key: key, val: val }
 }
 
-fn json_as_str(j: Json) -> Option<str> {
+pub fn json_as_str(j: Json) -> Option<str> {
     match j {
         Json::Str(s) => Some(s),
         _ => None,
     }
 }
 
-fn json_as_int(j: Json) -> Option<int> {
+pub fn json_as_int(j: Json) -> Option<int> {
     match j {
         Json::Num(n) => Some(n),
         _ => None,
@@ -1419,7 +1425,7 @@ fn json_as_int(j: Json) -> Option<int> {
 }
 
 // Acepta cualquier entero, también los que caben en `int`.
-fn json_as_i64(j: Json) -> Option<i64> {
+pub fn json_as_i64(j: Json) -> Option<i64> {
     match j {
         Json::Num(n) => Some(n as i64),
         Json::Big(n) => Some(n),
@@ -1427,7 +1433,7 @@ fn json_as_i64(j: Json) -> Option<i64> {
     }
 }
 
-fn json_as_float(j: Json) -> Option<float> {
+pub fn json_as_float(j: Json) -> Option<float> {
     match j {
         Json::Float(x) => Some(x),
         Json::Num(n) => Some(n as float),
@@ -1436,7 +1442,7 @@ fn json_as_float(j: Json) -> Option<float> {
     }
 }
 
-fn json_as_bool(j: Json) -> Option<bool> {
+pub fn json_as_bool(j: Json) -> Option<bool> {
     match j {
         Json::Bool(b) => Some(b),
         _ => None,
@@ -1449,14 +1455,14 @@ pub const PI: float = 3.141592653589793
 pub const TAU: float = 6.283185307179586
 pub const E: float = 2.718281828459045
 
-import rt.math_sin(x: float) -> float
-import rt.math_cos(x: float) -> float
-import rt.math_tan(x: float) -> float
-import rt.math_atan2(y: float, x: float) -> float
-import rt.math_pow(a: float, b: float) -> float
-import rt.math_log(x: float) -> float
-import rt.math_exp(x: float) -> float
-import rt.math_random() -> float
+pub import rt.math_sin(x: float) -> float
+pub import rt.math_cos(x: float) -> float
+pub import rt.math_tan(x: float) -> float
+pub import rt.math_atan2(y: float, x: float) -> float
+pub import rt.math_pow(a: float, b: float) -> float
+pub import rt.math_log(x: float) -> float
+pub import rt.math_exp(x: float) -> float
+pub import rt.math_random() -> float
 
 pub fn math_abs(x: float) -> float { abs_f64(x) }
 pub fn math_sqrt(x: float) -> float { sqrt_f64(x) }
@@ -1472,20 +1478,23 @@ pub fn math_clamp(x: float, lo: float, hi: float) -> float {
 "#;
 
 const STD_TIME_SRC: &str = r#"
-import rt.time_now_ms() -> float
-import rt.perf_now() -> float
-import rt.time_format_iso(ms: float) -> str
-import rt.time_set_timeout(ms: int, cb: fn()) -> int
-import rt.time_set_interval(ms: int, cb: fn()) -> int
-import rt.time_clear_timer(id: int)
-import rt.raf_request(cb: fn())
+pub import rt.time_now_ms() -> float
+pub import rt.perf_now() -> float
+pub import rt.time_format_iso(ms: float) -> str
+pub import rt.time_set_timeout(ms: int, cb: fn()) -> int
+pub import rt.time_set_interval(ms: int, cb: fn()) -> int
+pub import rt.time_clear_timer(id: int)
+pub import rt.raf_request(cb: fn())
+
+// `perf_now` es su nombre anterior.
+pub fn time_perf_ms() -> float { perf_now() }
 "#;
 
 const STD_WS_SRC: &str = r#"
-import rt.ws_connect(url: str, on_open: fn(), on_msg: fn(str), on_close: fn(int)) -> int
-import rt.ws_send(handle: int, msg: str) -> bool
-import rt.ws_close(handle: int)
-import rt.ws_ready_state(handle: int) -> int
+pub import rt.ws_connect(url: str, on_open: fn(), on_msg: fn(str), on_close: fn(int)) -> int
+pub import rt.ws_send(handle: int, msg: str) -> bool
+pub import rt.ws_close(handle: int)
+pub import rt.ws_ready_state(handle: int) -> int
 "#;
 
 const STD_LIST_SRC: &str = r#"
@@ -1694,7 +1703,8 @@ pub const STD_MODULES: &[&str] = &[
     "std/list",
     "std/text",
     "std/json",
-    "std/http",
+    "std/api",
+    "std/storage",
     "std/router",
     "std/form",
     "std/table",
@@ -1704,7 +1714,6 @@ pub const STD_MODULES: &[&str] = &[
     "std/time",
     "std/ref",
     "std/map",
-    "std/api",
     "std/auth",
     "std/decimal",
     "std/i18n",
@@ -1713,6 +1722,7 @@ pub const STD_MODULES: &[&str] = &[
     "std/task",
     "std/ws",
     "std/canvas",
+    "std/http",
     "std/dom",
     "std/report",
     "std/test",
@@ -1724,6 +1734,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
     Some(match path {
         "std/dom" => STD_DOM_SRC,
         "std/http" => STD_HTTP_SRC,
+        "std/storage" => STD_STORAGE_SRC,
         "std/canvas" => STD_CANVAS_SRC,
         "std/router" => STD_ROUTER_SRC,
         "std/map" => STD_MAP_SRC,
@@ -1887,6 +1898,12 @@ struct Module {
     prog: Program,
     /// Un elemento por cada `ModImport` del archivo, en orden.
     imports: Vec<ModuleImport>,
+}
+
+impl Module {
+    fn is_std(&self) -> bool {
+        self.label.starts_with("std/")
+    }
 }
 
 struct ModuleImport {
@@ -2106,7 +2123,7 @@ impl<'a> Loader<'a> {
             .iter()
             .zip(&names)
             .map(|(m, names)| {
-                module_defs(&m.prog)
+                module_defs(m)
                     .into_iter()
                     .filter(|d| d.host.is_none())
                     .map(|d| (d.name.to_string(), (d.is_pub, names[&(d.kind, d.name.to_string())].clone())))
@@ -2176,9 +2193,11 @@ struct Def<'a> {
     host: Option<(&'a str, &'a str)>,
 }
 
-fn module_defs(prog: &Program) -> Vec<Def<'_>> {
+fn module_defs(module: &Module) -> Vec<Def<'_>> {
     let def = |kind, name, is_pub| Def { kind, name, is_pub, exported: false, host: None };
-    prog.items
+    module
+        .prog
+        .items
         .iter()
         .filter_map(|item| match item {
             TopLevel::Struct(s) => Some(def(DefKind::Type, &s.name, s.is_pub)),
@@ -2190,7 +2209,7 @@ fn module_defs(prog: &Program) -> Vec<Def<'_>> {
             }),
             TopLevel::Import(i) => Some(Def {
                 host: Some((&i.module, &i.field)),
-                ..def(DefKind::Func, &i.local_name, true)
+                ..def(DefKind::Func, &i.local_name, i.is_pub || !module.is_std())
             }),
             _ => None,
         })
@@ -2204,7 +2223,7 @@ type Names = HashMap<(DefKind, String), String>;
 /// con otro archivo: el nombre original se lo queda la función exportada, si la hay, o si
 /// no el archivo de entrada, luego el que lo marca `pub` y luego el primero cargado.
 fn final_names(modules: &[Module], plain: &HashSet<usize>) -> Vec<Names> {
-    let defs: Vec<Vec<Def>> = modules.iter().map(|m| module_defs(&m.prog)).collect();
+    let defs: Vec<Vec<Def>> = modules.iter().map(|m| module_defs(m)).collect();
     let mut host_owner: HashMap<(&str, &str, &str), usize> = HashMap::new();
     // Quién define cada nombre original: (preferencia, dueño).
     let mut claims: HashMap<(DefKind, &str), Vec<(u8, usize)>> = HashMap::new();
@@ -2254,6 +2273,18 @@ fn final_names(modules: &[Module], plain: &HashSet<usize>) -> Vec<Names> {
 /// impide que coincida con un nombre del programa.
 pub const INTRINSIC_PREFIX: &str = "rt ";
 
+/// Marca de una pieza interna de `std` que un programa intenta usar: detrás van el módulo y el
+/// nombre. `sema.rs` la convierte en un error.
+const INTERNAL_PREFIX: &str = "interna ";
+
+/// Marca de una pieza interna de `std` en el código que escribe el compilador, que sí la ve.
+pub const STD_PREFIX: &str = "std ";
+
+/// Módulo y nombre de una pieza interna de `std`, si `name` lleva su marca.
+pub fn internal_item(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix(INTERNAL_PREFIX)?.split_once(' ')
+}
+
 /// El módulo `id` como lo miran los avisos: qué función es cada nombre que se puede llamar.
 fn lint_source(modules: &[Module], id: usize) -> lint::Source<'_> {
     let mut visible = HashMap::new();
@@ -2263,7 +2294,8 @@ fn lint_source(modules: &[Module], id: usize) -> lint::Source<'_> {
     while !level.is_empty() {
         let mut next = Vec::new();
         for &m in &level {
-            for d in module_defs(&modules[m].prog).iter().filter(|d| d.kind == DefKind::Func) {
+            let hidden = !modules[id].is_std() && modules[m].is_std();
+            for d in module_defs(&modules[m]).iter().filter(|d| d.kind == DefKind::Func && (d.is_pub || !hidden)) {
                 visible.entry(d.name).or_insert(m);
             }
             let plain = modules[m].imports.iter().filter(|i| i.alias.is_none());
@@ -2280,7 +2312,7 @@ fn sees(modules: &[Module], id: usize, name: &str) -> bool {
     let mut seen = HashSet::from([id]);
     let mut todo = vec![id];
     while let Some(m) = todo.pop() {
-        if module_defs(&modules[m].prog).iter().any(|d| d.kind == DefKind::Func && d.name == name) {
+        if module_defs(&modules[m]).iter().any(|d| d.kind == DefKind::Func && d.name == name) {
             return true;
         }
         let plain = modules[m].imports.iter().filter(|i| i.alias.is_none());
@@ -2292,6 +2324,8 @@ fn sees(modules: &[Module], id: usize, name: &str) -> bool {
 fn module_renames(modules: &[Module], names: &[Names], id: usize) -> HashMap<String, String> {
     let own = &names[id];
     let mut found: HashMap<(DefKind, String), Vec<(usize, usize, String)>> = HashMap::new();
+    // Lo interno de `std`: nombre, módulo y nombre final.
+    let mut internal: Vec<(String, String, String)> = Vec::new();
     let mut seen = HashSet::from([id]);
     let mut level = vec![id];
     let mut depth = 0;
@@ -2303,12 +2337,15 @@ fn module_renames(modules: &[Module], names: &[Names], id: usize) -> HashMap<Str
             }
         }
         for &m in &next {
-            for d in module_defs(&modules[m].prog) {
+            for d in module_defs(&modules[m]) {
                 let key = (d.kind, d.name.to_string());
-                if !own.contains_key(&key) {
+                let from_std = modules[m].is_std();
+                if from_std && !d.is_pub && !modules[id].is_std() {
+                    internal.push((d.name.to_string(), modules[m].label.clone(), names[m][&key].clone()));
+                } else if !own.contains_key(&key) {
                     let final_name = names[m][&key].clone();
-                    // Gana lo público y, a igualdad, el import más directo.
-                    let rank = if d.is_pub { depth } else { depth + modules.len() };
+                    // Gana lo público del programa y, a igualdad, el import más directo.
+                    let rank = if d.is_pub && !from_std { depth } else { depth + modules.len() };
                     found.entry(key).or_default().push((rank, m, final_name));
                 }
             }
@@ -2318,6 +2355,13 @@ fn module_renames(modules: &[Module], names: &[Names], id: usize) -> HashMap<Str
     }
 
     let mut out: HashMap<String, String> = HashMap::new();
+    let visible: HashSet<&String> = found.keys().chain(own.keys()).map(|(_, name)| name).collect();
+    for (name, label, final_name) in internal {
+        if !visible.contains(&name) {
+            out.insert(name.clone(), format!("{}{} {}", INTERNAL_PREFIX, label, name));
+        }
+        out.insert(format!("{}{}", STD_PREFIX, name), final_name);
+    }
     for ((_, name), candidates) in found {
         let best = candidates.iter().map(|c| c.0).min();
         let mut top: Vec<&(usize, usize, String)> =

@@ -182,7 +182,7 @@ Si hay un error de compilación, aparece en la terminal y el navegador sigue con
 proxy = { "/api" = "http://127.0.0.1:3000" }
 ```
 
-Con ese ejemplo, `http_get("/api/usuarios", ...)` llega a `http://127.0.0.1:3000/api/usuarios`. La ruta completa se conserva.
+Con ese ejemplo, una petición a `/api/usuarios` llega a `http://127.0.0.1:3000/api/usuarios`. La ruta completa se conserva.
 
 Si tienes varios servidores, escribe uno por línea. Gana la ruta más larga:
 
@@ -316,14 +316,14 @@ No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ pued
 
 ## `rtplus migrate`
 
-Revisa un archivo, o todos los de una carpeta, y reúne sus avisos: variables globales `mut`, listas y diccionarios ajenos que cambian, resultados que se pierden y código que no se ejecuta. Son los mismos que dan `check`, `build` y `dev`.
+Revisa un archivo, o todos los de una carpeta, y reúne sus avisos: variables globales `mut`, listas y diccionarios ajenos que cambian, nombres anteriores, resultados que se pierden y código que no se ejecuta. Son los mismos que dan `check`, `build` y `dev`.
 
 ```bash
 rtplus migrate src            # solo lo muestra
-rtplus migrate src --write    # y añade los 'mut' que faltan
+rtplus migrate src --write    # y arregla lo que puede
 ```
 
-Solo escribe `let mut` donde una lista o un diccionario cambia y no lo lleva, que no altera el programa. Lo demás sale como «a mano»: el [capítulo 3](03-estado-y-render.md#pasar-un-programa-antiguo) explica cómo pasarlo a `std/app`. Si algún archivo tiene errores, no escribe nada.
+Escribe `let mut` donde una lista o un diccionario cambia y no lo lleva, y pone el nombre actual a las funciones que tienen [uno anterior](18-uso-avanzado.md#nombres-anteriores), con el `import` que falte. Nada de eso altera lo que hace el programa. Lo demás sale como «a mano»: el [capítulo 3](03-estado-y-render.md#pasar-un-programa-antiguo) explica cómo pasarlo a `std/app`. Si algún archivo tiene errores, no escribe nada.
 
 Funciona igual en un proyecto con [modo estricto](#modo-estricto): ahí también lista los avisos sin detenerse. Cuando no queda ninguno en el proyecto, te dice que ya puedes activarlo; no cambia `rt.toml`.
 

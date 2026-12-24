@@ -368,6 +368,14 @@ impl<'a> Parser<'a> {
                             self.synchronize_top();
                         }
                     }
+                    // Un módulo no se comparte: quien lo necesita lo importa.
+                    TokenKind::KwImport if !matches!(self.peek_next().kind, TokenKind::Str(_)) => {
+                        if let Some(TopLevel::Import(i)) = self.parse_import_item() {
+                            items.push(TopLevel::Import(ImportDecl { is_pub: true, ..i }));
+                        } else {
+                            self.synchronize_top();
+                        }
+                    }
                     _ => {
                         self.diags.error(
                             "se esperaba struct, enum, const, mut o fn después de 'pub'",
@@ -581,6 +589,7 @@ impl<'a> Parser<'a> {
             module,
             field,
             local_name,
+            is_pub: false,
             params,
             ret,
             span: start.merge(fspan),

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -7954,5 +7955,87 @@ test "a" { f() assert(1 == 1, "ok") }
     let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(&file).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!Path::new(&made).exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Lo que un programa puede usar de `std` es lo que lleva `pub`, y eso es lo que explica el manual.
+#[test]
+fn e2e_std_shows_only_what_the_manual_explains() {
+    use rtplus::hints::{RENAMED, is_offered, std_items};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/manual");
+    let mut words = HashSet::new();
+    let chapters = ["04-referencia-std.md", "07-aplicaciones-de-gestion.md", "18-uso-avanzado.md"];
+    for chapter in chapters {
+        let text = fs::read_to_string(root.join(chapter)).unwrap();
+        words.extend(text.split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_string));
+    }
+    let ident = |c: char| !c.is_alphanumeric() && c != '_';
+    for item in std_items() {
+        if item.is_pub && !item.is_type {
+            assert!(words.contains(&item.name), "{} es `pub` y no está en el manual", item.name);
+        }
+        // Un tipo que pide o devuelve una función pública se tiene que poder escribir.
+        for word in item.signature.split(ident).filter(|_| item.is_pub && !item.is_type) {
+            let private = std_items().iter().any(|t| t.module == item.module && t.is_type && t.name == word && !t.is_pub);
+            assert!(!private, "'{}' usa el tipo interno {}", item.signature, word);
+        }
+    }
+    for r in RENAMED.iter().filter(|r| !r.module.is_empty()) {
+        assert!(std_items().iter().any(|i| i.module == r.module && i.name == r.new && is_offered(i)), "{}", r.new);
+    }
+    let http = rtplus::guide::text(Some("http")).unwrap();
+    assert!(http.contains("http_send(") && !http.contains("timer_timeout") && !http.contains("storage_get"), "{}", http);
+}
+
+#[test]
+fn e2e_programs_do_not_see_std_internals() {
+    let check = |src: &str| {
+        let mut diags = rtplus::diagnostic::Diagnostics::new();
+        let (program, sources) = rtplus::loader::load_program_from_str("m.rt", src, None, &mut diags);
+        rtplus::sema::check(&program, &mut diags);
+        diags.render_all_files(&sources)
+    };
+    let out = check("module m\nimport \"std/json\"\nfn f() -> str { json_hex_digit(1) }\n");
+    assert!(out.contains("'json_hex_digit' es una pieza interna de `std/json`") && out.contains("rtplus guide json"), "{}", out);
+    let out = check("module m\nimport \"std/app\"\nfn f(_x: AppRt<int, int>) {}\n");
+    assert!(out.contains("'AppRt' es una pieza interna de `std/app`"), "{}", out);
+    let out = check("module m\nimport \"std/json\" as j\nfn f() -> str { j.json_hex_digit(1) }\n");
+    assert!(out.contains("es privado") && out.contains("rtplus guide"), "{}", out);
+    // Con alias se llega a todo lo público, y un nombre propio puede coincidir con uno interno.
+    for src in [
+        "module m\nimport \"std/map\" as d\nfn f() -> int { d.map_len(d.map_new()) }\n",
+        "module m\nimport \"std/json\"\njson struct P { x: int }\nfn json_field(n: int) -> int { n }\nfn f() -> Json { p_to_json(P { x: json_field(1) }) }\n",
+        "module m\nimport \"std/json\"\nfn f(json_ok: int) -> int { json_ok }\n",
+    ] {
+        assert_eq!(check(src), "", "{}", src);
+    }
+}
+
+#[test]
+fn e2e_old_names_warn_and_migrate_changes_them() {
+    let dir = temp_dir("nombres");
+    let app = "module app\nimport \"std/auth\"\nimport \"std/http\"\nimport \"std/router\"\n\
+        export fn f(n: int, x: float) -> str {\n    let _a = can([\"a\"], \"a\")\n    timer_timeout(1, || {})\n\
+        \x20   let _q = router_query_param(\"/\", \"q\")\n    \"${int_to_str(n)} \" + float_to_str(sqrt_f64(x)) + int_to_str(n) + int_to_str(n + 1)\n}\n";
+    fs::write(dir.join("app.rt"), app).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text.into_owned())
+    };
+    let (ok, text) = run(&["check", "app.rt"]);
+    assert!(ok && text.contains("'can' es el nombre anterior de `auth_can`"), "{}", text);
+    let (ok, text) = run(&["migrate", "app.rt", "--write"]);
+    assert!(ok && text.ends_with("Resumen: 4 arreglados, 4 a mano\n"), "{}", text);
+    let want = app
+        .replace("import \"std/router\"\n", "import \"std/router\"\nimport \"std/math\"\n")
+        .replace("can(", "auth_can(")
+        .replace("${int_to_str(n)}", "${n}")
+        .replace("sqrt_f64", "math_sqrt")
+        .replace("+ int_to_str(n) +", "+ \"${n}\" +");
+    assert_eq!(fs::read_to_string(dir.join("app.rt")).unwrap(), want);
+    assert!(run(&["check", "app.rt"]).0);
+    // Una función propia con ese nombre no es la de antes.
+    assert_eq!(warnings("module m\nfn int_to_str(n: int) -> str { \"${n}\" }\nfn f() -> str { int_to_str(1) }\n"), "");
     let _ = fs::remove_dir_all(&dir);
 }

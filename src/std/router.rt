@@ -1,15 +1,15 @@
-import rt.router_get_hash() -> str
-import rt.router_set_hash(hash: str)
-import rt.router_on_change(cb: fn(str))
-import rt.router_get_path() -> str
-import rt.router_push(path: str)
-import rt.router_replace(path: str)
+pub import rt.router_get_hash() -> str
+pub import rt.router_set_hash(hash: str)
+pub import rt.router_on_change(cb: fn(str))
+pub import rt.router_get_path() -> str
+pub import rt.router_push(path: str)
+pub import rt.router_replace(path: str)
 import rt.text_url_encode(s: str) -> str
 import rt.text_url_decode(s: str) -> str
 import rt.text_query_decode(s: str) -> str
-import rt.router_on_popstate(cb: fn(str))
+pub import rt.router_on_popstate(cb: fn(str))
 
-fn router_query_param(path: str, key: str) -> Option<str> {
+pub fn router_query_param(path: str, key: str) -> Option<str> {
     let q = str_index_of(path, "?")
     if q < 0 {
         return None
@@ -35,7 +35,7 @@ fn router_query_param(path: str, key: str) -> Option<str> {
     None
 }
 
-struct RouteParam {
+pub struct RouteParam {
     name: str,
     val: str,
 }
@@ -56,7 +56,7 @@ fn router_path_only(path: str) -> str {
 }
 
 // Compara tramo a tramo. `:nombre` acepta un tramo no vacío y `*`, al final, el resto.
-fn route_match(pattern: str, path: str) -> Option<[RouteParam]> {
+pub fn route_match(pattern: str, path: str) -> Option<[RouteParam]> {
     let out: [RouteParam] = []
     let mut want = pattern + "/"
     let mut have = router_path_only(path) + "/"
@@ -84,14 +84,14 @@ fn route_match(pattern: str, path: str) -> Option<[RouteParam]> {
 }
 
 // Con `/` como patrón y como ruta queda un tramo vacío a cada lado, así que coinciden.
-fn route_is(pattern: str, path: str) -> bool {
+pub fn route_is(pattern: str, path: str) -> bool {
     match route_match(pattern, path) {
         Some(_) => true,
         None => false,
     }
 }
 
-fn route_param(params: [RouteParam], name: str) -> str {
+pub fn route_param(params: [RouteParam], name: str) -> str {
     for p in params {
         if p.name == name {
             return p.val
@@ -100,11 +100,11 @@ fn route_param(params: [RouteParam], name: str) -> str {
     ""
 }
 
-fn url_encode(s: str) -> str { text_url_encode(s) }
-fn url_decode(s: str) -> str { text_url_decode(s) }
+pub fn url_encode(s: str) -> str { text_url_encode(s) }
+pub fn url_decode(s: str) -> str { text_url_decode(s) }
 
 // Como `router_query_param`, pero ya decodificado: `+` y `%20` son espacios.
-fn router_query(path: str, key: str) -> Option<str> {
+pub fn router_query(path: str, key: str) -> Option<str> {
     match router_query_param(path, key) {
         Some(v) => Some(text_query_decode(v)),
         None => None,
@@ -113,7 +113,7 @@ fn router_query(path: str, key: str) -> Option<str> {
 
 // A dónde ir de verdad: la ruta pedida, o la de acceso si falta la sesión. La de acceso
 // recuerda en `volver` la ruta pedida.
-fn route_guard(path: str, signed_in: bool, open: [str], login: str) -> str {
+pub fn route_guard(path: str, signed_in: bool, open: [str], login: str) -> str {
     if signed_in or route_is(login, path) {
         return path
     }
@@ -126,7 +126,7 @@ fn route_guard(path: str, signed_in: bool, open: [str], login: str) -> str {
 }
 
 // Ruta guardada por `route_guard`. Solo acepta rutas de este sitio: `//otro.com` llevaría fuera.
-fn route_back(path: str, home: str) -> str {
+pub fn route_back(path: str, home: str) -> str {
     match router_query(path, "volver") {
         Some(to) => {
             // El navegador descarta tabuladores y saltos, y lee `\` como `/`.

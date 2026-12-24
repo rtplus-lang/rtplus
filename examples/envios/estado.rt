@@ -197,7 +197,7 @@ fn user_of(m: Model) -> Option<User> {
 
 fn may(m: Model, wanted: str) -> bool {
     match user_of(m) {
-        Some(u) => can(u.grants, wanted),
+        Some(u) => auth_can(u.grants, wanted),
         None => false,
     }
 }

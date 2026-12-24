@@ -4,7 +4,7 @@ import "std/app"
 import "std/ui"
 import "std/list"
 import "std/json"
-import "std/http"
+import "std/storage"
 
 struct Note {
     id: int,
@@ -59,7 +59,7 @@ fn update(m: Model, msg: Msg) -> Model {
 
 fn view_note(n: Note, send: fn(Msg)) -> VNode {
     let cls = if n.done { "note done" } else { "note" }
-    ui_keyed("note-" + int_to_str(n.id), ui_el("li", cls, [
+    ui_keyed("note-${n.id}", ui_el("li", cls, [
         ui_btn("toggle", n.text, || send(Msg::Toggle(n.id))),
         ui_btn("remove", "Quitar", || send(Msg::Remove(n.id))),
     ]))

@@ -11,14 +11,14 @@ import rt.file_save(name: str, mime: str, text: str)
 // Archivo elegido por la persona. El contenido se queda en el navegador: aquí solo llega su
 // ficha. `size` va en bytes. El tipo y el nombre los dice el navegador: el servidor debe
 // comprobar el contenido.
-struct FileRef {
+pub struct FileRef {
     id: int,
     name: str,
     size: float,
     mime: str,
 }
 
-enum FileIssue {
+pub enum FileIssue {
     WrongType,
     TooBig,
 }
@@ -41,7 +41,7 @@ fn file_list(raw: str) -> [FileRef] {
 }
 
 // Campo para elegir archivos o soltarlos encima. `accept` es como en HTML: `.pdf,image/*`.
-fn file_input(id: str, label: str, accept: str, multiple: bool, on_files: fn([FileRef])) -> VNode {
+pub fn file_input(id: str, label: str, accept: str, multiple: bool, on_files: fn([FileRef])) -> VNode {
     let attrs = [ui_attr("id", id), ui_attr("type", "file"), ui_attr("accept", accept)]
     if multiple {
         push(attrs, ui_attr("multiple", ""))
@@ -60,7 +60,7 @@ fn file_input(id: str, label: str, accept: str, multiple: bool, on_files: fn([Fi
 }
 
 // `accept` admite extensiones y tipos. Al soltar un archivo el navegador no lo comprueba.
-fn file_check(f: FileRef, accept: str, max_bytes: float) -> Option<FileIssue> {
+pub fn file_check(f: FileRef, accept: str, max_bytes: float) -> Option<FileIssue> {
     let mut ok = accept == ""
     for raw in str_split(accept, ",") {
         let a = str_lower(str_trim(raw))
@@ -77,7 +77,7 @@ fn file_check(f: FileRef, accept: str, max_bytes: float) -> Option<FileIssue> {
 
 // Lo envía con POST como `multipart/form-data`, en el campo `field`. `on_progress` recibe de
 // 0 a 100. Se cancela con `api_cancel`. `timeout_ms` no se aplica: depende de la conexión.
-fn file_send(api: Api, path: str, f: FileRef, field: str, extra: [JsonEntry], on_progress: fn(int), on_done: fn(Result<Json, ApiError>)) -> ApiCall {
+pub fn file_send(api: Api, path: str, f: FileRef, field: str, extra: [JsonEntry], on_progress: fn(int), on_done: fn(Result<Json, ApiError>)) -> ApiCall {
     let headers = [JsonEntry { key: "Accept", val: Json::Str("application/json") }]
     for h in api.headers {
         push(headers, h)
@@ -94,16 +94,16 @@ fn file_send(api: Api, path: str, f: FileRef, field: str, extra: [JsonEntry], on
 }
 
 // Lee un archivo de texto, como un CSV.
-fn file_read(f: FileRef, on_done: fn(str)) {
+pub fn file_read(f: FileRef, on_done: fn(str)) {
     file_text(f.id, on_done)
 }
 
 // Dirección para una vista previa, como el `src` de una imagen. Vale hasta `file_forget`.
-fn file_preview(f: FileRef) -> str {
+pub fn file_preview(f: FileRef) -> str {
     file_url(f.id)
 }
 
 // Suelta el archivo. Hazlo cuando ya no lo necesites: hasta entonces ocupa memoria.
-fn file_forget(f: FileRef) {
+pub fn file_forget(f: FileRef) {
     file_release(f.id)
 }

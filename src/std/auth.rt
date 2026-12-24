@@ -2,13 +2,13 @@ import "std/api"
 import "std/router"
 
 // `U` es tu tipo de usuario. `Checking` dura hasta saber si ya había sesión.
-enum Session<U> {
+pub enum Session<U> {
     Checking,
     Guest,
     Active(U),
 }
 
-fn session_user<U>(s: Session<U>) -> Option<U> {
+pub fn session_user<U>(s: Session<U>) -> Option<U> {
     match s {
         Session::Active(u) => Some(u),
         _ => None,
@@ -27,7 +27,7 @@ fn session_result<U>(r: Result<Json, ApiError>, decode: fn(Json) -> Option<U>) -
 
 // Pregunta con GET si la cookie sigue valiendo. Un 401 es la respuesta normal sin sesión, así
 // que no llama a `on_expired`. Cualquier otro fallo llega como error.
-fn session_load<U>(api: Api, path: str, decode: fn(Json) -> Option<U>, on_done: fn(Result<Session<U>, ApiError>)) {
+pub fn session_load<U>(api: Api, path: str, decode: fn(Json) -> Option<U>, on_done: fn(Result<Session<U>, ApiError>)) {
     let quiet = Api { ..api, on_expired: || {} }
     let _c = api_get(quiet, path, |r: Result<Json, ApiError>| {
         on_done(match session_result<U>(r, decode) {
@@ -39,13 +39,13 @@ fn session_load<U>(api: Api, path: str, decode: fn(Json) -> Option<U>, on_done: 
 }
 
 // Entra con POST. Un 401 significa que los datos no son correctos.
-fn session_open<U>(api: Api, path: str, body: Json, decode: fn(Json) -> Option<U>, on_done: fn(Result<U, ApiError>)) {
+pub fn session_open<U>(api: Api, path: str, body: Json, decode: fn(Json) -> Option<U>, on_done: fn(Result<U, ApiError>)) {
     let quiet = Api { ..api, on_expired: || {} }
     let _c = api_send(quiet, "POST", path, body, |r: Result<Json, ApiError>| on_done(session_result<U>(r, decode)))
 }
 
 // Sale con DELETE.
-fn session_close(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) {
+pub fn session_close(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) {
     let quiet = Api { ..api, on_expired: || {} }
     let _c = api_send(quiet, "DELETE", path, Json::Null, on_done)
 }
@@ -54,7 +54,7 @@ fn session_close(api: Api, path: str, on_done: fn(Result<Json, ApiError>)) {
 // servidor quien los comprueba siempre; aquí solo se decide qué mostrar. ---
 
 // `envios.*` da todos los de envíos y `*` los da todos.
-fn can(grants: [str], wanted: str) -> bool {
+pub fn auth_can(grants: [str], wanted: str) -> bool {
     for g in grants {
         if g == wanted or g == "*" {
             return true
@@ -66,21 +66,24 @@ fn can(grants: [str], wanted: str) -> bool {
     false
 }
 
+// Nombre anterior de `auth_can`.
+pub fn can(grants: [str], wanted: str) -> bool { auth_can(grants, wanted) }
+
 // Permiso que pide una ruta. Vale la primera regla que coincide.
-struct RouteNeed {
+pub struct RouteNeed {
     pattern: str,
     needs: str,
 }
 
-fn route_need(pattern: str, needs: str) -> RouteNeed {
+pub fn route_need(pattern: str, needs: str) -> RouteNeed {
     RouteNeed { pattern: pattern, needs: needs }
 }
 
 // Una ruta sin regla está permitida.
-fn route_allowed(rules: [RouteNeed], grants: [str], path: str) -> bool {
+pub fn route_allowed(rules: [RouteNeed], grants: [str], path: str) -> bool {
     for r in rules {
         if route_is(r.pattern, path) {
-            return can(grants, r.needs)
+            return auth_can(grants, r.needs)
         }
     }
     true

@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use crate::hints::std_items;
+use crate::hints::{is_offered, std_items};
 use crate::loader::STD_MODULES;
 
 const CORE: &str = include_str!("../docs/ia/nucleo.md");
 const REFERENCES: &[&str] = &[
     include_str!("../docs/manual/04-referencia-std.md"),
     include_str!("../docs/manual/07-aplicaciones-de-gestion.md"),
+    include_str!("../docs/manual/18-uso-avanzado.md"),
 ];
 
 /// Nombres que el manual escribe como código, con la explicación de su fila si está en una tabla.
@@ -54,11 +55,6 @@ fn without_links(text: &str) -> String {
     out + rest
 }
 
-/// ¿Aparece en la referencia del manual? Lo que no aparece es interno.
-pub fn is_documented(name: &str) -> bool {
-    documented().contains_key(name)
-}
-
 /// Lo que dice el manual de una función, si su fila lo explica.
 pub fn about(name: &str) -> Option<String> {
     documented().get(name).filter(|a| !a.is_empty()).map(|a| without_links(a))
@@ -75,7 +71,8 @@ pub fn text(module: Option<&str>) -> Result<String, String> {
         return Err(format!("no existe el módulo '{}'. Hay: {}", full, names.collect::<Vec<_>>().join(", ")));
     }
     let mut out = format!("import \"{}\"\n", full);
-    for item in std_items().iter().filter(|i| i.module == full) {
+    for item in std_items().iter().filter(|i| i.module == full && is_offered(i)) {
+        // Un tipo que el manual no nombra solo aparece dentro de otros.
         let Some(about) = documented().get(item.name.as_str()) else { continue };
         out.push('\n');
         out.push_str(&item.signature);

@@ -3,11 +3,11 @@ import "std/text"
 
 import rt.task_start(key: str, work: fn(str), input: str, on_progress: fn(int), on_ok: fn(str), on_fail: fn(str))
 import rt.task_start_file(key: str, work: fn(str), file: int, on_progress: fn(int), on_ok: fn(str), on_fail: fn(str))
-import rt.task_cancel(key: str)
-import rt.task_progress(percent: int)
+pub import rt.task_cancel(key: str)
+pub import rt.task_progress(percent: int)
 import rt.task_result(text: str)
 
-enum TaskError {
+pub enum TaskError {
     // La función falló: causa, línea y columna. Son 0 si el navegador no dice dónde fue.
     Failed(str, int, int),
     // Llegó a `max_memory`, o el resultado no cabe en la memoria de la página.
@@ -39,21 +39,21 @@ fn task_failure(raw: str) -> TaskError {
 // Ejecuta `work(input)` en segundo plano y entrega el resultado en `on_done`. `work` debe ser
 // una función con nombre, o una lambda que no use variables de fuera: en la tarea solo existe
 // `input`. Si ya hay una tarea con la misma `key`, la cancela.
-fn task_run(key: str, work: fn(str) -> str, input: str, on_done: fn(Result<str, TaskError>)) {
+pub fn task_run(key: str, work: fn(str) -> str, input: str, on_done: fn(Result<str, TaskError>)) {
     task_start(key, task_job(work), input, |_p: int| {}, |text: str| on_done(Ok(text)), |raw: str| on_done(Err(task_failure(raw))))
 }
 
 // Como `task_run`. `on_progress` recibe lo que `work` anuncie con `task_progress`.
-fn task_run_progress(key: str, work: fn(str) -> str, input: str, on_progress: fn(int), on_done: fn(Result<str, TaskError>)) {
+pub fn task_run_progress(key: str, work: fn(str) -> str, input: str, on_progress: fn(int), on_done: fn(Result<str, TaskError>)) {
     task_start(key, task_job(work), input, on_progress, |text: str| on_done(Ok(text)), |raw: str| on_done(Err(task_failure(raw))))
 }
 
 // Como `task_run_progress`, con el texto de un archivo. Se lee en la tarea: la página no lo carga.
-fn task_run_file(key: str, work: fn(str) -> str, f: FileRef, on_progress: fn(int), on_done: fn(Result<str, TaskError>)) {
+pub fn task_run_file(key: str, work: fn(str) -> str, f: FileRef, on_progress: fn(int), on_done: fn(Result<str, TaskError>)) {
     task_start_file(key, task_job(work), f.id, on_progress, |text: str| on_done(Ok(text)), |raw: str| on_done(Err(task_failure(raw))))
 }
 
-fn task_error_text(e: TaskError) -> str {
+pub fn task_error_text(e: TaskError) -> str {
     match e {
         TaskError::Failed(cause, line, _) => if line > 0 { "${cause} (línea ${line})" } else { cause },
         TaskError::OutOfMemory => "la tarea se quedó sin memoria",

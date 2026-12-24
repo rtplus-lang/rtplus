@@ -39,8 +39,11 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
   - `import "std/json"`: parser y serializador JSON puro en WASM (`Json`, `Json::Float`, `JsonEntry`, `json_parse`, `json_stringify`, `json_get`, `json_as_str`, `json_as_int`, `json_as_float`, `json_as_bool`).
   - `import "std/map"`: diccionario `StrMap` (`map_new`, `map_set`, `map_get`, `map_has`, `map_remove`, `map_with`, `map_without`, `map_len`).
   - `import "std/canvas"`: Canvas 2D (`canvas_get`, `canvas_clear`, `canvas_fill_style`, `canvas_fill_rect`, `canvas_fill_circle`, `canvas_stroke_line`, `canvas_fill_text`).
-  - `import "std/router"`: enrutado SPA por hash y History API (`router_get_hash`, `router_set_hash`, `router_on_change`, `router_get_path`, `router_push`, `router_on_popstate`, `router_query_param`).
-  - `import "std/http"`: `http_get`, `http_request`, `http_post_json`, `http_post_auth`, `storage_get`, `storage_set`, `timer_timeout`, `raf_request`.
+  - `import "std/router"`: enrutado SPA por hash y History API (`router_get_hash`, `router_set_hash`, `router_on_change`, `router_get_path`, `router_push`, `router_on_popstate`, `router_query`).
+  - `import "std/storage"`: `storage_get`, `storage_set`.
+  - `import "std/http"`: `http_get`, `http_request`, `http_send`, `http_post_json`, `http_post_auth`. Conserva `storage_get`, `storage_set`, `raf_request` y `timer_timeout` para programas anteriores.
+- **Lo público de `std`** lleva `pub`, también en `pub import rt.x(...)`. Usar lo demás desde un programa es un error. En un programa, `pub` delante de `import rt.x` se admite y no cambia nada: esas funciones siempre se comparten.
+- **Nombres anteriores**: `int_to_str`, `float_to_str`, `abs_f64` y las otras siete `*_f64`, `can`, `perf_now`, `timer_timeout` y `router_query_param` funcionan con un aviso que dice cuál usar.
 
 ---
 
@@ -55,7 +58,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
   - `dom_remove(h)` suelta los eventos de ese elemento, que dejan de dispararse.
 - **Máximo de memoria (target `wasm`)**: el módulo lo declara, 512 MB o `[build] max_memory`. Con recolector, el montón usa hasta 3/4 y el resto queda para limpiar. Si una reserva no cabe, se avisa con `rt.__rt_trap(-2, 0, 0)`, y el puente busca la línea en la pila de llamadas, o `unreachable` si el módulo no importa nada de `rt`. `wasm-gc` no declara máximo.
 - **`rt.app_try(draw, undo, again)`**: si `draw` falla llama a `undo` y relanza el error. Si `undo` también falla por memoria, limpia en una microtarea y llama a `again`.
-- **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `int_to_str`, `float_to_str`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`, `str_concat([str])`.
+- **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `"${n}"`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`, `str_concat([str])`.
 - **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`. `push`, `pop`, `remove_at`, `clear_list` y `set_at` cambian la lista, que se comparte por referencia. El compilador avisa, sin dar error, si la lista no se creó en la misma función, si también está en otra variable o en otro dato, si es una variable local declarada sin `mut` y si se declara una global `mut`. `map_set` y `map_remove` siguen las mismas reglas.
 - **Otros avisos**: un `Result` que no se lee, un valor que se calcula y no se usa (salvo el que devuelve una función del programa), una línea detrás de `return`, `break` o `continue`, y un caso de `match` detrás de otro que acepta cualquier valor.
 - **Modo estricto**: con `[check] strict = true` en `rt.toml` o `--strict`, los avisos son errores en todos los comandos y en el editor. `--no-strict` lo desactiva una vez. No cambia el `.wasm`.
@@ -217,7 +220,7 @@ Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen
 - **Reconciliación *keyed* real en `std/ui`**: `dom_insert_before(parent, child, ref_child)` en `std/dom` y el puente `.mjs`; `ui_patch` detecta hijos con `key != ""` y reutiliza/mueve nodos DOM existentes conservando su identidad y estado interno. Los nodos que ya están en orden no se mueven, y si se mueve el que tiene el foco, el puente se lo devuelve. Cada hijo nuevo toma el primer nodo libre con su misma clave y etiqueta; si no es el primero libre, se busca en un índice por *hash*, así que el coste crece en proporción al número de hijos.
 - **Nuevos módulos estándar web**:
   - `import "std/math"`: constantes `PI`, `TAU`, `E`, instrucciones WASM nativas (`math_abs`, `math_sqrt`, `math_floor`, `math_ceil`, `math_round`, `math_trunc`, `math_min`, `math_max`, `math_clamp`) y trigonometría/potencias (`math_sin`, `math_cos`, `math_tan`, `math_atan2`, `math_pow`, `math_log`, `math_exp`, `math_random`).
-  - `import "std/time"`: `time_now_ms`, `perf_now`, `time_format_iso`, `time_set_timeout`, `time_set_interval`, `time_clear_timer`, `raf_request`.
+  - `import "std/time"`: `time_now_ms`, `time_perf_ms`, `time_format_iso`, `time_set_timeout`, `time_set_interval`, `time_clear_timer`, `raf_request`.
   - `import "std/ws"`: `ws_connect`, `ws_send`, `ws_close`, `ws_ready_state`.
 
 ## Extensiones v0.7 (Ola 4)
@@ -254,7 +257,7 @@ Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen
   - `campo: T as "otro"` y `Variante as "texto"` fijan el nombre en JSON. Sin `as` se usa el del código.
   - Tipos admitidos: `int`, `i64`, `float`, `bool`, `str`, `Json`, listas, `Option` y otros tipos `json`. No admite genéricos, tuplas, funciones ni variantes con datos.
   - Al leer, un `Option` ausente o `null` es `None`, lo que sobra se ignora y lo que falta es un error con su ruta: `clientes[2].id: falta`. Al escribir, `None` es `null`.
-- **Módulos nuevos**: `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file` y `std/report`. `std/auth` añade `can`, `route_need` y `route_allowed`; `std/form`, `form_lock` y `form_locked`; `std/api`, `api_decode` y `api_stop`; `std/table`, `table_labels_en`; `std/format`, `format_relative` y `format_size`.
+- **Módulos nuevos**: `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file` y `std/report`. `std/auth` añade `auth_can`, `route_need` y `route_allowed`; `std/form`, `form_lock` y `form_locked`; `std/api`, `api_decode` y `api_stop`; `std/table`, `table_labels_en`; `std/format`, `format_relative` y `format_size`.
 - **`FormField`** tiene un campo más, `locked: bool`.
 - **`std/form`** añade `rule_api`, `form_effect`, `form_checking` y `form_busy`. `FormMsg` tiene una variante más, `Checked(str, str)`; `FormField`, los campos `remote` y `checking`; `Form`, `waiting`, `checks`, `calls` y `checking_label`; `FormRule`, `remote`. Un `match` sobre `FormMsg` sin `_` debe añadir la variante, y estos tipos se crean con `form_new`, `form_field` y las funciones `rule*`.
 - **Imports `rt` nuevos**: `file_upload`, `file_text`, `file_url`, `file_release`, `file_save`, `page_style`, `page_theme`, `page_print`, `page_langs`, `page_set_lang`, `page_report`, `page_report_note`, `fmt_decimal`, `fmt_plural` y `fmt_relative`. Los que no se usan no llegan al `.wasm`.

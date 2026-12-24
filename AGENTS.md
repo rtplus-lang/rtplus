@@ -19,7 +19,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 
 ```text
 archivo.rt (y sus imports)
-  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 26 std/*)
+  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 28 std/*)
         └─► lexer.rs   (tokens + Span.file_id + "${...}" + preceded_by_newline)
               └─► parser.rs  (recursivo descendente + Pratt + desazucarado |>)
                     └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
@@ -40,7 +40,7 @@ archivo.rt (y sus imports)
 | `README.md`, `README.es.md` | Presentación del proyecto, en inglés y en español. Dicen lo mismo: si cambia uno, cambia el otro |
 | `docs/spec.md` | Especificación formal del lenguaje, tipos, ABI y puente `"rt"` |
 | `docs/ia/nucleo.md` | Guía corta que muestra `rtplus guide`. Va dentro del compilador; `cargo test` compila sus ejemplos. Que no pase de 7 000 caracteres |
-| `docs/manual/` | Manual de usuario, en 17 capítulos: del 12 al 16 y el 8 son para quien no conoce RT+. `cargo test` compila sus programas completos y ejecuta sus pruebas. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
+| `docs/manual/` | Manual de usuario, en 18 capítulos: del 12 al 16 y el 8 son para quien no conoce RT+, y el 18 reúne lo que una app normal no necesita. `cargo test` compila sus programas completos y ejecuta sus pruebas. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
 | `CONTRIBUTING.md` | Guía para colaborar: entorno, pruebas, reglas y pull requests |
 | `.github/workflows/pruebas.yml` | Integración continua: compila sin advertencias y pasa `cargo test` y `rtplus test examples/` en `master` y en cada pull request |
 | `src/span.rs` | `Span { start, end, line, col, file_id }`, `SourceFile` y `display_names`, los nombres de archivo que se pueden publicar |
@@ -51,7 +51,7 @@ archivo.rt (y sus imports)
 | `src/json_derive.rs` | Conversiones de `json struct` y `json enum`: escribe código RT+ y lo devuelve como tokens con el `Span` del campo |
 | `src/std/kit.css` | Estilos de `std/kit`, en `@layer rt`. `loader.rs` los pone en lugar de `KIT_CSS` |
 | `src/css.rs` | Clases de los `.css` del proyecto, para avisar de las que no tienen estilo. Ante la duda da la clase por buena |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/storage`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task` |
 | `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
 | `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, teclado, diálogos y selectores sencillos |
 | `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
@@ -75,7 +75,7 @@ archivo.rt (y sus imports)
 | `src/fmt.rs` | Formateador idempotente sobre los tokens originales: solo cambia espacios y verifica que los tokens no cambien |
 | `src/dev_server.rs` | Servidor HTTP local con `std::net::TcpListener` y recarga SSE (`/__rt_reload`) al cambiar `.rt`/`.html`/`.css`, fallback a `index.html` en rutas de cliente y proxy HTTP/WebSocket (`[dev] proxy`) |
 | `src/hints.rs`, `src/guide.rs` | Sugerencias de los errores y `rtplus guide` |
-| `src/lint.rs`, `src/migrate.rs` | Avisos sobre estado que cambia desde fuera, valores que se pierden y código que no se ejecuta, y `rtplus migrate`, que aplica los que llevan `Diagnostic.insert` |
+| `src/lint.rs`, `src/migrate.rs` | Avisos sobre estado que cambia desde fuera, valores que se pierden y código que no se ejecuta, y `rtplus migrate`, que aplica los que llevan `Diagnostic.fix` |
 | `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |
 | `src/prerender.rs` | Pre-renderizado SSR (`rtplus prerender`) sobre DOM virtual serializable en Node.js |
 | `src/manifest.rs` | Lectura de `rt.toml` línea a línea y errores de secciones y claves desconocidas |
@@ -98,7 +98,7 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (130 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (133 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
 
 ---
@@ -209,7 +209,7 @@ archivo.rt (y sus imports)
 46. **Política de seguridad**: `BASE_POLICY` (`security.rs`) y la cabecera del capítulo 11 del manual deben decir lo mismo: la gente la copia en su servidor. El puente no puede usar `eval`, scripts en línea ni el atributo `style`; `ui_var` funciona porque escribe con `setProperty`.
 47. **Importes grandes**: `format_money` no pasa por un decimal desde 10^15 (`fmt_money_big`). No conviertas un `i64` a `float` para mostrarlo: pierde céntimos.
 48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`), igual que `--no-tail-calls` (`tail_calls`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
-49. **Ayuda en los errores**: `src/hints.rs` conoce los nombres de otros lenguajes y los de `std`, y `Diagnostic.hint` sale como `nota:`. `rtplus guide módulo` saca las firmas del código de `std` y las explicaciones de las tablas de los capítulos 4 y 7 del manual. Una función de `std` que no aparece en ellos se considera interna: ni se sugiere ni sale en la guía. Documéntala allí si es para quien usa RT+.
+49. **Ayuda en los errores**: `src/hints.rs` conoce los nombres de otros lenguajes y los de `std`, y `Diagnostic.hint` sale como `nota:`. `rtplus guide módulo` saca las firmas del código de `std` y las explicaciones de las tablas de los capítulos 4, 7 y 18 del manual. En `std`, lo que puede usar un programa lleva `pub`, también en `pub import rt.x`, y tiene que estar en uno de esos capítulos (`e2e_std_shows_only_what_the_manual_explains`). Lo demás da un error desde un programa: el código que escribe el compilador, como el de `json_derive.rs`, llega a ello con `STD_PREFIX`. Para cambiar un nombre, deja el anterior funcionando y añádelo a `RENAMED`: el aviso y `rtplus migrate` salen de ahí.
 50. **Avisos**: `src/lint.rs` recorre el AST sin conocer los tipos. Antes de avisar calcula qué funciones, también las de `std`, devuelven algo que ya tenía otro (`Returned`). No sigue lo que guarda la función a la que se pasa una lista, así que hay casos que no ve; prefiere callar a avisar de más. No revisa `std`. Un `push` dentro de `std` o del código que genera `json struct` debe ir igualmente sobre una lista propia. Un módulo nuevo de `std` cuyas funciones solo calculan va en `PURE_MODULES`; una función que cambia lo que recibe, en `MUTATORS`. Los avisos que necesitan los tipos (`Result` sin leer, caso de `match` inútil) están en `sema.rs`. Con el modo estricto (`CompileOptions.strict`) un aviso es un error: quien compruebe un programa llama a `Diagnostics::make_strict` al final, menos `migrate`. Un aviso nuevo detiene, por tanto, los proyectos estrictos: debe tener una forma clara de resolverse y no saltar en código correcto. Los ejemplos y los programas completos del manual no pueden dar avisos: `e2e_examples_and_manual_give_no_warnings` lo comprueba, salvo en los módulos `error_*`.
 51. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
 52. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
@@ -226,7 +226,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 21 unitarias + 130 E2E en Node.js / V8
+# Suite completa: 21 unitarias + 133 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

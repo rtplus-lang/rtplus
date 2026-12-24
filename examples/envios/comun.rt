@@ -26,7 +26,7 @@ fn error_text(t: Texts, e: ApiError) -> str {
         ApiError::Invalid(_) => t.invalid,
         ApiError::Status(404, _) => t.missing,
         ApiError::Status(409, _) => t.conflict,
-        ApiError::Status(code, _) => text_fill(t.status, [("code", int_to_str(code))]),
+        ApiError::Status(code, _) => text_fill(t.status, [("code", "${code}")]),
         ApiError::BadJson(_) => t.bad_json,
     }
 }

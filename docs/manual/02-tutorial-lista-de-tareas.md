@@ -268,11 +268,11 @@ Las pendientes no están en el modelo: se calculan a partir de las tareas, así 
 
 ## Paso 5. Guardar en el navegador
 
-Añade dos módulos. El almacenamiento del navegador está en `std/http`:
+Añade dos módulos. El almacenamiento del navegador está en `std/storage`:
 
 ```rust
 import "std/json"
-import "std/http"
+import "std/storage"
 ```
 
 `json` delante de un `struct` crea las funciones que lo convierten a JSON y de vuelta. Sustituye `Tarea` y añade `Guardado`:
@@ -399,7 +399,7 @@ module tareas
 import "std/app"
 import "std/list"
 import "std/json"
-import "std/http"
+import "std/storage"
 import "std/test"
 
 json struct Tarea {

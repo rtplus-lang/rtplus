@@ -462,9 +462,8 @@ test "falla y se reintenta" {
 ```rust
 module clientes
 
+import "std/api"
 import "std/app"
-import "std/http"
-import "std/json"
 import "std/list"
 import "std/test"
 
@@ -474,33 +473,23 @@ json struct Respuesta { clientes: [Cliente] }
 
 enum Carga { Cargando, Fallo, Lista([Cliente]) }
 
-enum Msg { Pedir, Llego(str), NoLlego }
-
-fn leer(cuerpo: str) -> Carga {
-    match json_parse(cuerpo) {
-        Ok(j) => match respuesta_from_json(j) {
-            Ok(r) => Carga::Lista(r.clientes),
-            Err(_) => Carga::Fallo,
-        },
-        Err(_) => Carga::Fallo,
-    }
-}
+enum Msg { Pedir, Llego(Result<Respuesta, ApiError>) }
 
 fn update(_antes: Carga, msg: Msg) -> Carga {
     match msg {
         Msg::Pedir => Carga::Cargando,
-        Msg::Llego(cuerpo) => leer(cuerpo),
-        Msg::NoLlego => Carga::Fallo,
+        Msg::Llego(Ok(r)) => Carga::Lista(r.clientes),
+        Msg::Llego(Err(_)) => Carga::Fallo,
     }
 }
 
 fn effect(_c: Carga, msg: Msg, send: fn(Msg)) {
     match msg {
-        Msg::Pedir => http_get(
-            "/api/clientes",
-            |cuerpo: str| send(Msg::Llego(cuerpo)),
-            |_codigo: int| send(Msg::NoLlego),
-        ),
+        Msg::Pedir => {
+            let _peticion = api_get(api_new("/api"), "/clientes", |r: Result<Json, ApiError>| {
+                send(Msg::Llego(api_decode(r, respuesta_from_json)))
+            })
+        },
         _ => {},
     }
 }
@@ -536,12 +525,12 @@ test "falla y se reintenta" {
 
 El recorrido es siempre el mismo: `Pedir` cambia el modelo a `Cargando`, `effect` hace la petición y la respuesta vuelve como otro mensaje. `update` nunca espera a nada.
 
-`json struct` crea `respuesta_from_json`, que comprueba que el JSON tiene la forma esperada. Con un servidor de verdad te conviene [`std/api`](07-aplicaciones-de-gestion.md#stdapi), que además reintenta, cancela y distingue los errores.
+`json struct` crea `respuesta_from_json`, que comprueba que el JSON tiene la forma esperada. [`std/api`](07-aplicaciones-de-gestion.md#stdapi) además reintenta, cancela y distingue los errores.
 
 </details>
 
 ## Y ahora
 
 - Añade a la lista de la compra el guardado en el navegador, como en el [paso 5 del tutorial](02-tutorial-lista-de-tareas.md#paso-5-guardar-en-el-navegador).
-- Divide el ejercicio 9 en dos archivos: los datos y `leer` en uno, la aplicación en otro.
+- Divide el ejercicio 9 en dos archivos: los datos y `update` en uno, la aplicación en otro.
 - Sigue con la [app de gastos](09-tutorial-gastos.md), que usa formularios, tablas y rutas.

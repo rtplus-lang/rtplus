@@ -6,27 +6,27 @@ import rt.page_print()
 
 // Estilos de los componentes, de `std/form`, `std/table` y `std/file`. Van en una capa
 // (`@layer rt`), así que cualquier regla de tu CSS les gana.
-fn kit_start() {
+pub fn kit_start() {
     page_style(KIT_CSS)
 }
 
 // `light`, `dark`, o `auto` para seguir al sistema.
-fn kit_theme(theme: str) {
+pub fn kit_theme(theme: str) {
     page_theme(theme)
 }
 
 // Imprime la página, o la guarda en PDF. Los estilos quitan botones y navegación.
-fn kit_print() {
+pub fn kit_print() {
     page_print()
 }
 
-enum Kind {
+pub enum Kind {
     Plain,
     Primary,
     Danger,
 }
 
-enum Tone {
+pub enum Tone {
     Info,
     Good,
     Warn,
@@ -42,7 +42,7 @@ fn kit_tone(t: Tone) -> str {
     }
 }
 
-fn kit_button(kind: Kind, text: str, on_click: fn()) -> VNode {
+pub fn kit_button(kind: Kind, text: str, on_click: fn()) -> VNode {
     let cls = match kind {
         Kind::Plain => "rt-btn",
         Kind::Primary => "rt-btn rt-primary",
@@ -52,7 +52,7 @@ fn kit_button(kind: Kind, text: str, on_click: fn()) -> VNode {
 }
 
 // Botón de enviar un formulario. Conserva el foco mientras se envía.
-fn kit_submit(text: str, sending: bool) -> VNode {
+pub fn kit_submit(text: str, sending: bool) -> VNode {
     let attrs = [ui_attr("type", "submit")]
     if sending {
         push(attrs, ui_attr("aria-disabled", "true"))
@@ -61,11 +61,11 @@ fn kit_submit(text: str, sending: bool) -> VNode {
 }
 
 // Título de la página. Recibe el foco al cambiar de ruta con `dom_focus("titulo")`.
-fn kit_title(text: str) -> VNode {
+pub fn kit_title(text: str) -> VNode {
     VNode { ..ui_leaf("h1", "rt-title", text), attrs: [ui_attr("id", "titulo"), ui_attr("tabindex", "-1")] }
 }
 
-fn kit_card(title: str, children: [VNode]) -> VNode {
+pub fn kit_card(title: str, children: [VNode]) -> VNode {
     let body: [VNode] = []
     if title != "" {
         push(body, ui_keyed("title", ui_leaf("h2", "rt-card-title", title)))
@@ -76,13 +76,13 @@ fn kit_card(title: str, children: [VNode]) -> VNode {
     ui_el("section", "rt-card", body)
 }
 
-fn kit_badge(tone: Tone, text: str) -> VNode {
+pub fn kit_badge(tone: Tone, text: str) -> VNode {
     ui_leaf("span", "rt-badge " + kit_tone(tone), text)
 }
 
 // Aviso que se anuncia al cambiar. Déjalo siempre en la vista, con "" cuando no haya nada:
 // un lector de pantalla no anuncia un aviso que aparece ya escrito.
-fn kit_notice(tone: Tone, text: str) -> VNode {
+pub fn kit_notice(tone: Tone, text: str) -> VNode {
     let role = match tone {
         Tone::Bad => "alert",
         _ => "status",
@@ -90,37 +90,37 @@ fn kit_notice(tone: Tone, text: str) -> VNode {
     VNode { ..ui_leaf("p", "rt-notice " + kit_tone(tone), text), attrs: [ui_attr("role", role)] }
 }
 
-fn kit_loading(text: str) -> VNode {
+pub fn kit_loading(text: str) -> VNode {
     VNode { ..ui_leaf("p", "rt-loading", text), attrs: [ui_attr("role", "status")] }
 }
 
-fn kit_empty(title: str, text: str, actions: [VNode]) -> VNode {
+pub fn kit_empty(title: str, text: str, actions: [VNode]) -> VNode {
     ui_el("div", "rt-empty", [ui_leaf("p", "rt-empty-title", title), ui_leaf("p", "", text), ui_el("div", "rt-buttons", actions)])
 }
 
-fn kit_failed(text: str, retry: str, on_retry: fn()) -> VNode {
+pub fn kit_failed(text: str, retry: str, on_retry: fn()) -> VNode {
     ui_el_attrs("div", "rt-failed", [ui_attr("role", "alert")], [ui_leaf("p", "", text), kit_button(Kind::Plain, retry, on_retry)])
 }
 
 // De 0 a 100.
-fn kit_progress(label: str, percent: int) -> VNode {
+pub fn kit_progress(label: str, percent: int) -> VNode {
     ui_el_attrs("progress", "rt-progress", [ui_attr("max", "100"), ui_attr("value", int_to_str(percent)), ui_attr("aria-label", label)], [])
 }
 
 // Pregunta antes de algo que no se puede deshacer. El foco empieza en `no`.
-fn kit_confirm(id: str, title: str, text: str, yes: str, on_yes: fn(), no: str, on_no: fn()) -> VNode {
+pub fn kit_confirm(id: str, title: str, text: str, yes: str, on_yes: fn(), no: str, on_no: fn()) -> VNode {
     let keep = kit_button(Kind::Plain, no, on_no)
     push(keep.attrs, ui_attr("autofocus", ""))
     ui_dialog(id, title, [ui_leaf("p", "", text), ui_el("div", "rt-buttons", [kit_button(Kind::Danger, yes, on_yes), keep])], on_no)
 }
 
-struct Tab {
+pub struct Tab {
     key: str,
     label: str,
 }
 
 // Pestañas: flechas, Inicio y Fin cambian de una a otra.
-fn kit_tabs(id: str, label: str, tabs: [Tab], current: str, on_select: fn(str), panel: VNode) -> VNode {
+pub fn kit_tabs(id: str, label: str, tabs: [Tab], current: str, on_select: fn(str), panel: VNode) -> VNode {
     let mut at = 0
     let mut i = 0
     for t in tabs {

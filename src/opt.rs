@@ -350,7 +350,9 @@ fn eliminate_dead_code(module: &mut TypedModule, linear: bool) {
     let mut remap: HashMap<u32, u32> = HashMap::new();
     // La biblioteca estándar declara más imports `rt` de los que usa cada programa. Los demás los
     // escribió la persona, y su JavaScript cuenta con ellos.
-    module.wants_trap = module.imports.iter().any(|i| i.module == "rt");
+    // `std/math` declara funciones del navegador que un módulo de solo cuentas no usa: por ellas
+    // no debe dejar de cargarse sin puente.
+    module.wants_trap = module.imports.iter().any(|i| i.module == "rt" && !i.field.starts_with("math_"));
     let mut kept = Vec::new();
     for (i, imp) in std::mem::take(&mut module.imports).into_iter().enumerate() {
         let i = i as u32;

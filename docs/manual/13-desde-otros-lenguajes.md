@@ -137,8 +137,8 @@ Las funciones `list_*` están en `std/list` y siempre devuelven otra lista. La f
 | Cambiar un texto | `el.textContent = t` | Cambia el modelo; `view` lo dibuja |
 | Estado | `useState`, `useReducer` | El modelo y `update` |
 | Clic | `onClick={() => borrar(7)}` | `ui_btn("", "Borrar", \|\| send(Msg::Borrar(7)))` |
-| Pedir datos | `fetch(url)` | `http_get(url, bien, mal)` en `effect`, o [`std/api`](07-aplicaciones-de-gestion.md#stdapi) |
-| Guardar en el navegador | `localStorage.setItem` | `storage_set(clave, valor)`, de `std/http` |
+| Pedir datos | `fetch(url)` | `api_get(api, ruta, al_acabar)` en `effect`, de [`std/api`](07-aplicaciones-de-gestion.md#stdapi) |
+| Guardar en el navegador | `localStorage.setItem` | `storage_set(clave, valor)`, de `std/storage` |
 | Leer JSON | `JSON.parse(t)` | `json_parse(t)`, y [`json struct`](07-aplicaciones-de-gestion.md#json-desde-un-tipo) para pasarlo a tus tipos |
 | Temporizador | `setTimeout(f, 500)` | `time_set_timeout(500, f)`, de `std/time` |
 | Escribir en la consola | `console.log(t)` | Declara `import rt.console_log(texto: str)` y llama a `console_log(t)` |

@@ -8,7 +8,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Fix};
+use crate::hints::{self, Change};
 use crate::sema::Intrinsic;
 use crate::span::Span;
 
@@ -668,21 +669,42 @@ impl<'a> Lint<'a> {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) | ExprKind::Placeholder => {}
-            ExprKind::StrInterp(es) | ExprKind::TupleLit(es) | ExprKind::ListLit(es) | ExprKind::EnumLit { args: es, .. } => {
+            ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Placeholder => {}
+            ExprKind::Var(_) => self.old_name(e, None, false),
+            // `"${int_to_str(n)}"` se queda en `"${n}"`.
+            ExprKind::StrInterp(es) => {
+                for e in es {
+                    match &e.kind {
+                        ExprKind::Call { callee, args, .. } if args.len() == 1 && self.renamed(callee).is_some() => {
+                            self.old_name(callee, Some((e, &args[0])), true);
+                            self.expr(&args[0]);
+                        }
+                        _ => self.expr(e),
+                    }
+                    self.store(e);
+                }
+            }
+            ExprKind::TupleLit(es) | ExprKind::ListLit(es) | ExprKind::EnumLit { args: es, .. } => {
                 for e in es {
                     self.expr(e);
                     self.store(e);
                 }
             }
             ExprKind::Unary(_, e) | ExprKind::Cast(e, _) | ExprKind::Panic { msg: e } => self.expr(e),
-            ExprKind::FieldAccess { target, .. } | ExprKind::TupleIndex { target, .. } => self.expr(target),
+            ExprKind::FieldAccess { target, .. } => {
+                self.old_name(e, None, false);
+                self.expr(target);
+            }
+            ExprKind::TupleIndex { target, .. } => self.expr(target),
             ExprKind::Binary(_, a, b) | ExprKind::Index { target: a, index: b } | ExprKind::Assert { cond: a, msg: b } => {
                 self.expr(a);
                 self.expr(b);
             }
             ExprKind::Call { callee, args, .. } => {
-                self.expr(callee);
+                match &args[..] {
+                    [arg] if self.renamed(callee).is_some() => self.old_name(callee, Some((e, arg)), false),
+                    _ => self.expr(callee),
+                }
                 args.iter().for_each(|a| self.expr(a));
                 let mutator = match self.called(callee) {
                     Called::Other(name) => MUTATORS.iter().find(|m| m.name == name && m.module.is_empty()),
@@ -738,6 +760,62 @@ impl<'a> Lint<'a> {
         }
     }
 
+    /// El sustituto de la función `e`, si es un nombre anterior.
+    fn renamed(&self, e: &Expr) -> Option<&'static hints::Renamed> {
+        match self.called(e) {
+            Called::Other(name) => hints::renamed_from("", name),
+            Called::Known(file, name) => hints::renamed_from(self.sources[file].label, name),
+        }
+    }
+
+    /// Avisa si `e` es el nombre anterior de una función. `call` lleva la llamada y su único
+    /// argumento, si lo tiene; `in_text`, si está ella sola dentro de `"${...}"`.
+    fn old_name(&mut self, e: &Expr, call: Option<(&Expr, &Expr)>, in_text: bool) {
+        let Some(old) = self.renamed(e) else { return };
+        let source = &self.sources[self.file];
+        let import = (!old.module.is_empty()).then_some(old.module).filter(|m| *m != old.old_module);
+        // El nombre nuevo puede estar ocupado, o su módulo ya a la vista.
+        let taken = self.lookup(old.new).is_some();
+        let (taken, import) = match source.visible.get(old.new) {
+            Some(file) if self.sources[*file].label == old.module => (taken, None),
+            Some(_) => (true, import),
+            None => (taken, import),
+        };
+        let by_hand = match import {
+            Some(module) => format!("escribe `{}`, de `{}`", old.new, module),
+            None => format!("escribe `{}`", old.new),
+        };
+        let (edits, hint) = match (old.change, call) {
+            _ if taken => (Vec::new(), by_hand),
+            (Change::Name, _) => (vec![(e.span.end - old.old.len(), e.span.end, old.new.to_string())], by_hand),
+            (Change::Text, Some((call, arg))) if is_path(arg) && arg.span.start > e.span.end && arg.span.end < call.span.end => {
+                let (open, close) = if in_text { ("", "") } else { ("\"${", "}\"") };
+                let around = vec![
+                    (e.span.start, arg.span.start, open.to_string()),
+                    (arg.span.end, call.span.end, close.to_string()),
+                ];
+                (around, by_hand)
+            }
+            (Change::Text, _) => (Vec::new(), by_hand),
+            (Change::ByHand(why), _) => (Vec::new(), format!("{}; {}", by_hand, why)),
+        };
+        let mut warning = Diagnostic::warning(format!("'{}' es el nombre anterior de `{}`", old.old, old.new), e.span);
+        if old.change == Change::Text {
+            warning.message = format!("'{}' sobra: un número se pasa a texto con `{}`", old.old, old.new);
+        }
+        if edits.is_empty() {
+            self.out.push(warning.with_hint(hint));
+            return;
+        }
+        self.out.push(warning.with_hint(format!("{}; `rtplus migrate --write` lo hace por ti", hint)).with_fix(Fix {
+            title: format!("Cambiar por `{}`", old.new),
+            pending: format!("'{}' ahora es `{}`", old.old, old.new),
+            done: format!("'{}' cambiado por `{}`", old.old, old.new),
+            edits,
+            import,
+        }));
+    }
+
     /// Una llamada que cambia `list`.
     fn mutation(&mut self, mutator: &Mutator, list: &Expr, span: Span) {
         let Mutator { name: function, instead, what: (one, kind), .. } = mutator;
@@ -762,7 +840,13 @@ impl<'a> Lint<'a> {
                     let word = Span { end: at.start + "let".len(), ..at };
                     let text = format!("'{function}' cambia {the} {kind} '{name}', que no está declarad{ending} con 'mut'");
                     let hint = format!("escribe `let mut {}`; `rtplus migrate --write` lo hace por ti", name);
-                    self.out.push(Diagnostic::warning(text, word).with_hint(hint).with_insert(word.end, " mut"));
+                    self.out.push(Diagnostic::warning(text, word).with_hint(hint).with_fix(Fix {
+                        title: "Añadir `mut`".to_string(),
+                        pending: "falta 'mut'".to_string(),
+                        done: "añadido 'mut'".to_string(),
+                        edits: vec![(word.end, word.end, " mut".to_string())],
+                        import: None,
+                    }));
                 }
                 return;
             }
@@ -802,6 +886,15 @@ fn ends(e: &Expr) -> bool {
         ExprKind::Block(b) => block_ends(b),
         ExprKind::If { then_branch, else_branch: Some(e), .. } => block_ends(then_branch) && ends(e),
         ExprKind::Match { arms, .. } => arms.iter().all(|a| ends(&a.body)),
+        _ => false,
+    }
+}
+
+/// ¿Es un nombre, un campo o un número, que caben tal cual dentro de `"${...}"`?
+fn is_path(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Var(_) | ExprKind::Int(..) | ExprKind::Float(..) => true,
+        ExprKind::FieldAccess { target, .. } | ExprKind::TupleIndex { target, .. } => is_path(target),
         _ => false,
     }
 }

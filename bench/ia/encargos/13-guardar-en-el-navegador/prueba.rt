@@ -1,7 +1,7 @@
 module prueba
 
 import "./app.rt"
-import "std/http"
+import "std/storage"
 import "std/test"
 
 test "guarda" {

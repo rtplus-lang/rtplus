@@ -167,16 +167,19 @@ Las respuestas de red y los temporizadores son mensajes como los demás. `app_ru
 ```rust
 module tarde
 
+import "std/api"
 import "std/app"
-import "std/http"
 
-enum Msg { Pedir, Llego(str), Fallo(int) }
+json struct Respuesta { usuarios: [str] }
+
+enum Msg { Pedir, Llego(Result<Respuesta, ApiError>) }
 
 fn update(_antes: str, msg: Msg) -> str {
     match msg {
         Msg::Pedir => "Cargando...",
-        Msg::Llego(cuerpo) => "Recibido: ${str_len(cuerpo)} bytes",
-        Msg::Fallo(codigo) => "Error ${codigo}",
+        Msg::Llego(Ok(r)) => "Hay ${len(r.usuarios)} usuarios",
+        Msg::Llego(Err(ApiError::Offline)) => "No hay conexión",
+        Msg::Llego(Err(_)) => "No se pudo cargar",
     }
 }
 
@@ -186,11 +189,11 @@ fn view(mensaje: str, _send: fn(Msg)) -> VNode {
 
 fn effect(_mensaje: str, msg: Msg, send: fn(Msg)) {
     match msg {
-        Msg::Pedir => http_get(
-            "/api/usuarios",
-            |cuerpo: str| send(Msg::Llego(cuerpo)),
-            |codigo: int| send(Msg::Fallo(codigo)),
-        ),
+        Msg::Pedir => {
+            let _peticion = api_get(api_new("/api"), "/usuarios", |r: Result<Json, ApiError>| {
+                send(Msg::Llego(api_decode(r, respuesta_from_json)))
+            })
+        },
         _ => {},
     }
 }
@@ -201,9 +204,11 @@ export fn init() {
 }
 ```
 
+`api_get` devuelve la petición, por si hay que cancelarla. `api_decode` la convierte con la función que crea `json struct`.
+
 ## Pasar un programa antiguo
 
-`rtplus migrate app.rt` dice qué partes usan variables globales, cambian listas ajenas o tienen cualquier otro aviso. Con `--write` añade además los `let mut` que faltan. El resto se pasa a mano:
+`rtplus migrate app.rt` dice qué partes usan variables globales, cambian listas ajenas o tienen cualquier otro aviso. Con `--write` añade además los `let mut` que faltan y cambia los [nombres anteriores](18-uso-avanzado.md#nombres-anteriores). El resto se pasa a mano:
 
 1. Reúne las variables globales en un `struct Modelo`.
 2. Convierte cada función que las cambia en un mensaje y un caso de `update`.

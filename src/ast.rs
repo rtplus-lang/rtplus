@@ -78,6 +78,8 @@ pub struct ImportDecl {
     pub module: String,
     pub field: String,
     pub local_name: String,
+    /// Solo cuenta en `std`: en un programa, lo que se importa de JavaScript siempre se comparte.
+    pub is_pub: bool,
     pub params: Vec<Param>,
     pub ret: TypeName,
     pub span: Span,

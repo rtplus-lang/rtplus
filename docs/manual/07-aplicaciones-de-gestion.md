@@ -99,7 +99,7 @@ test "exige el nombre y muestra el error del servidor" {
 
 ## std/api
 
-Cliente para una API que habla JSON. Incluye `std/http`, `std/json` y `std/time`.
+Cliente para una API que habla JSON. Incluye `std/json` y `std/time`.
 
 | Función | Efecto |
 |---|---|
@@ -298,6 +298,9 @@ El `Form` va en tu modelo y tiene un campo de texto por dato. Incluye `std/ui`, 
 | `form_dirty(f) -> bool` | ¿Hay cambios sin guardar? |
 | `form_warn_unsaved(on: bool)` | El navegador pregunta antes de cerrar o recargar |
 | `form_first_error(f) -> Option<str>` | `id` del primer campo con error, para `dom_focus` |
+| `form_id(f, "correo") -> str` | `id` de un campo, para `dom_focus` |
+| `form_valid(f) -> bool`, `form_error(f, "correo") -> str` | ¿Ningún campo tiene error? El error de un campo, o `""` |
+| `form_check(f, rules) -> Form` | Vuelve a comprobar las reglas. Úsala si cambias el formulario sin pasar por `form_update` |
 
 El error de un campo aparece al salir de él o al enviar, no mientras se escribe por primera vez.
 
@@ -582,7 +585,7 @@ Importes, impuestos y cantidades sin errores de redondeo. Un `Decimal` guarda un
 El servidor envía con el usuario una lista como `["envios.editar", "clientes.*"]`.
 
 ```rust
-can(user.grants, "envios.editar")
+auth_can(user.grants, "envios.editar")
 
 route_allowed([route_need("/usuarios", "usuarios.ver")], user.grants, path)
 
@@ -591,7 +594,7 @@ form_lock(f, ["costo", "contactos.*.correo"])
 
 - `envios.*` da todos los de envíos y `*` los da todos.
 - `route_allowed` usa la primera regla que coincide. Una ruta sin regla está permitida.
-- `form_lock` deja campos solo para leer. `form_set` sí los cambia. Una `form_checkbox` o un `form_select` bloqueados quedan desactivados.
+- `form_lock` deja campos solo para leer, y `form_locked(f, "costo")` dice si uno lo está. `form_set` sí los cambia. Una `form_checkbox` o un `form_select` bloqueados quedan desactivados.
 - Esto solo decide qué se muestra. El servidor tiene que comprobar cada petición, porque cualquiera puede llamarlo sin pasar por la página.
 
 ## std/i18n
@@ -700,7 +703,7 @@ El campo admite elegir un archivo o soltarlo encima. Cada `FileRef` tiene `name`
 
 ## std/csv
 
-`csv_save("envios.csv", filas, ",")` descarga una lista de filas, y `csv_parse(texto, ",")` hace lo contrario.
+`csv_save("envios.csv", filas, ",")` descarga una lista de filas, y `csv_parse(texto, ",")` hace lo contrario. `csv_text(filas, ",")` da el texto sin descargarlo, por ejemplo para enviarlo.
 
 - Excel en español suele esperar `;` como separador.
 - Un texto que empieza por `=`, `+`, `-` o `@` recibe un apóstrofo delante, para que la hoja no lo ejecute como fórmula. Los números no cambian.

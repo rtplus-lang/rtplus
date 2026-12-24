@@ -1148,10 +1148,15 @@ impl<'a> Checker<'a> {
         match syms.get(member) {
             Some((true, mangled)) => Some(mangled.clone()),
             Some((false, _)) => {
+                let hint = if hints::is_internal(member) {
+                    "es una pieza interna de `std`: `rtplus guide` muestra lo que puedes usar".to_string()
+                } else {
+                    format!("añade 'pub' delante de la definición de '{}' para exportarlo", member)
+                };
                 self.diags.error_with_hint(
                     format!("el símbolo '{}' en el módulo '{}' es privado", member, alias),
                     span,
-                    format!("añade 'pub' delante de la definición de '{}' para exportarlo", member),
+                    hint,
                 );
                 None
             }
@@ -1504,7 +1509,7 @@ impl<'a> Checker<'a> {
                     Type::Enum(id)
                 } else {
                     let hint = hints::unknown_type(raw_name, self.type_names());
-                    self.error_maybe_hint(format!("tipo desconocido '{}'", raw_name), span, hint);
+                    self.error_unknown("tipo desconocido", raw_name, span, hint);
                     Type::Unknown
                 }
             }
@@ -1520,7 +1525,7 @@ impl<'a> Checker<'a> {
                     self.instantiate_enum(&qname, resolved_args, span).map_or(Type::Unknown, Type::Enum)
                 } else {
                     let hint = hints::unknown_type(name, self.type_names());
-                    self.error_maybe_hint(format!("tipo genérico desconocido '{}'", name), span, hint);
+                    self.error_unknown("tipo genérico desconocido", name, span, hint);
                     Type::Unknown
                 }
             }
@@ -2101,6 +2106,21 @@ impl Checker<'_> {
             .chain(self.generic_enums.keys())
             .map(|n| source_name(n))
             .filter(|n| !n.contains("__"))
+    }
+
+    /// `kind` dice qué se buscaba: `tipo desconocido`.
+    fn error_unknown(&mut self, kind: &str, name: &str, span: Span, hint: Option<String>) {
+        if let Some((module, name)) = loader::internal_item(name) {
+            let guide = module.trim_start_matches("std/");
+            self.diags.error_with_hint(
+                format!("'{}' es una pieza interna de `{}`", name, module),
+                span,
+                format!("`rtplus guide {}` muestra lo que puedes usar", guide),
+            );
+            return;
+        }
+        let name = name.strip_prefix(loader::STD_PREFIX).unwrap_or(name);
+        self.error_maybe_hint(format!("{} '{}'", kind, name), span, hint);
     }
 
     fn error_maybe_hint(&mut self, message: String, span: Span, hint: Option<String>) {
@@ -3272,13 +3292,13 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 } else if self.checker.generic_funcs.contains_key(name) {
                     self.generic_fn_value(name, expected, span)
                 } else {
-                    let text = format!("identificador no definido '{}'", name);
                     if name.ends_with("_to_json") || name.ends_with("_from_json") {
                         // Suele venir de un campo de un tipo `json` cuyo tipo no lo es.
-                        self.checker.diags.error_with_hint(text, span, "esa función la crea `json` delante de `struct` o `enum`");
+                        let hint = "esa función la crea `json` delante de `struct` o `enum`";
+                        self.checker.error_unknown("identificador no definido", name, span, Some(hint.into()));
                     } else {
                         let hint = hints::unknown_name(name, self.visible_names());
-                        self.checker.error_maybe_hint(text, span, hint);
+                        self.checker.error_unknown("identificador no definido", name, span, hint);
                     }
                     failed(span)
                 }
@@ -4477,9 +4497,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 None => return self.fail_with(inner(), span),
             }
         } else {
-            self.checker
-                .diags
-                .error(format!("struct desconocido '{}'", raw_name), span);
+            self.checker.error_unknown("struct desconocido", raw_name, span, None);
             return self.fail_with(inner(), span);
         };
 
@@ -4776,9 +4794,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 None => return self.fail_with(args, span),
             }
         } else {
-            self.checker
-                .diags
-                .error(format!("enum desconocido '{}'", raw_enum_name), span);
+            self.checker.error_unknown("enum desconocido", raw_enum_name, span, None);
             return self.fail_with(args, span);
         };
 

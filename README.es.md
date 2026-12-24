@@ -136,7 +136,8 @@ La carpeta [examples](examples/) contiene aplicaciones completas. La más amplia
 | Aplicaciones empresariales | `std/api`, `std/auth`, `std/form`, `std/table`, `std/report` |
 | Formatos e idiomas | `std/format`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
 | Datos | `std/list`, `std/text`, `std/map`, `std/math`, `std/ref` |
-| Navegador | `std/dom`, `std/http`, `std/ws`, `std/canvas`, `std/time` |
+| Navegador | `std/storage`, `std/time`, `std/canvas`, `std/ws` |
+| Uso avanzado | `std/dom`, `std/http` |
 | Segundo plano y pruebas | `std/task`, `std/test` |
 
 Consulta la [referencia de la biblioteca estándar](docs/manual/04-referencia-std.md) y el capítulo de [aplicaciones de gestión](docs/manual/07-aplicaciones-de-gestion.md). `rtplus guide <módulo>` muestra las funciones de un módulo.
@@ -154,7 +155,7 @@ En un proyecto con `rt.toml`, el archivo es opcional en `check`, `build`, `dev`,
 | `rtplus build [archivo.rt] [opciones]` | Genera los archivos para publicar |
 | `rtplus prerender [archivo.rt] [opciones]` | Genera HTML estático |
 | `rtplus fmt <archivo.rt> [--write]` | Da formato al código |
-| `rtplus migrate <ruta> [--write]` | Reúne los avisos y añade las declaraciones `mut` que faltan |
+| `rtplus migrate <ruta> [--write]` | Reúne los avisos, añade las declaraciones `mut` que faltan y cambia los nombres anteriores |
 | `rtplus guide [módulo]` | Resume el lenguaje o un módulo de la biblioteca estándar |
 | `rtplus error <código> [--dir carpeta]` | Explica un código de error de una versión publicada |
 | `rtplus stats [archivo.rt]` | Muestra tamaños y funciones eliminadas |

@@ -1,26 +1,18 @@
 module app
 
+import "std/api"
 import "std/app"
-import "std/http"
-import "std/json"
 import "std/list"
 
 enum Modelo { Cargando, Listo([str]), Fallo }
 
-enum Msg { Pedir, Llego(str), Error }
-
-fn leer(cuerpo: str) -> Modelo {
-    match json_parse(cuerpo) {
-        Ok(Json::Arr(items)) => Modelo::Listo(list_map(items, |j: Json| json_str(j, "nombre"))),
-        _ => Modelo::Fallo,
-    }
-}
+enum Msg { Pedir, Llego(Result<Json, ApiError>) }
 
 fn update(_m: Modelo, msg: Msg) -> Modelo {
     match msg {
         Msg::Pedir => Modelo::Cargando,
-        Msg::Llego(cuerpo) => leer(cuerpo),
-        Msg::Error => Modelo::Fallo,
+        Msg::Llego(Ok(Json::Arr(items))) => Modelo::Listo(list_map(items, |j: Json| json_str(j, "nombre"))),
+        Msg::Llego(_) => Modelo::Fallo,
     }
 }
 
@@ -39,7 +31,9 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
 
 fn effect(_m: Modelo, msg: Msg, send: fn(Msg)) {
     match msg {
-        Msg::Pedir => http_get("/api/clientes", |cuerpo: str| send(Msg::Llego(cuerpo)), |_codigo: int| send(Msg::Error)),
+        Msg::Pedir => {
+            let _p = api_get(api_new("/api"), "/clientes", |r: Result<Json, ApiError>| send(Msg::Llego(r)))
+        },
         _ => {},
     }
 }

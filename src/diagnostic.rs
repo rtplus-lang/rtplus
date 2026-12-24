@@ -12,8 +12,22 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub hint: Option<String>,
-    /// Texto que lo arregla y en qué byte va, para `rtplus migrate`.
-    pub insert: Option<(usize, &'static str)>,
+    /// Cómo lo arreglan `rtplus migrate` y el editor.
+    pub fix: Option<Fix>,
+}
+
+/// Cambio que arregla un aviso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fix {
+    /// Título en el editor.
+    pub title: String,
+    /// Lo que dice `rtplus migrate` antes y después de hacerlo.
+    pub pending: String,
+    pub done: String,
+    /// Bytes que se sustituyen, por su texto nuevo.
+    pub edits: Vec<(usize, usize, String)>,
+    /// Módulo que además hay que importar.
+    pub import: Option<&'static str>,
 }
 
 impl Diagnostic {
@@ -23,7 +37,7 @@ impl Diagnostic {
             message: message.into(),
             span,
             hint: None,
-            insert: None,
+            fix: None,
         }
     }
 
@@ -33,7 +47,7 @@ impl Diagnostic {
             message: message.into(),
             span,
             hint: None,
-            insert: None,
+            fix: None,
         }
     }
 
@@ -42,8 +56,8 @@ impl Diagnostic {
         self
     }
 
-    pub fn with_insert(mut self, at: usize, text: &'static str) -> Self {
-        self.insert = Some((at, text));
+    pub fn with_fix(mut self, fix: Fix) -> Self {
+        self.fix = Some(fix);
         self
     }
 

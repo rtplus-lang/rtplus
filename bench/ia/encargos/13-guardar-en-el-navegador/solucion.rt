@@ -1,7 +1,7 @@
 module app
 
 import "std/app"
-import "std/http"
+import "std/storage"
 
 struct Modelo { texto: str, aviso: str }
 
