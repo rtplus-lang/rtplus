@@ -76,6 +76,7 @@ archivo.rt (y sus imports)
 | `src/lint.rs`, `src/migrate.rs` | Avisos sobre estado que cambia desde fuera, y `rtplus migrate`, que aplica los que llevan `Diagnostic.insert` |
 | `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |
 | `src/prerender.rs` | Pre-renderizado SSR (`rtplus prerender`) sobre DOM virtual serializable en Node.js |
+| `src/manifest.rs` | Lectura de `rt.toml` línea a línea y errores de secciones y claves desconocidas |
 | `src/project.rs` | Manifiesto `rt.toml`, `rtplus new` (plantillas `app`/`lib`) y runner nativo `rtplus test` sobre Node.js/V8 |
 | `src/security.rs` | Sección `[security]` de `rt.toml`: permisos (`check_permissions`) y cabeceras de `rtplus dev` |
 | `src/lib.rs` | API pública (`CompileOptions`, `CompileOutput`, `compile_source*`, `compile_file_with_options`, `format_source`) |
@@ -92,7 +93,7 @@ archivo.rt (y sus imports)
 | `bench/ia/` | Banco de 20 encargos y 25 errores típicos para medir cuánto le cuesta a una IA escribir RT+ (`node bench/ia/medir.mjs`) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (114 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (115 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
 
 ---
@@ -207,7 +208,8 @@ archivo.rt (y sus imports)
 50. **Avisos de mutación**: `src/lint.rs` recorre el AST sin conocer los tipos y solo dentro de cada función. Lo que devuelve una llamada se da por nuevo, así que hay casos que no ve; prefiere callar a avisar de más. No revisa `std`. Un `push` dentro de `std` o del código que genera `json struct` debe ir igualmente sobre una lista propia. Los ejemplos y los programas completos del manual no pueden dar avisos: `e2e_examples_and_manual_give_no_warnings` lo comprueba, salvo en los módulos `error_*`.
 51. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
 52. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
-53. **Rutas de un proyecto ajeno**: compilar, probar o abrir en el editor un proyecto no debe leer ni ejecutar nada de fuera. Todo `import` pasa por `Loader::resolve_import`, que comprueba la ruta real, y todo archivo que sirve `dev`, por `can_serve`. Un texto del programa que acabe dentro de JavaScript se escribe con `{:?}`, nunca escapando las comillas a mano.
+53. **Rutas de un proyecto ajeno**: compilar, probar o abrir en el editor un proyecto no debe leer ni ejecutar nada de fuera. Todo `import` pasa por `Loader::resolve_import`, que comprueba la ruta real, y todo archivo que sirve `dev`, por `can_serve`. Un texto del programa que acabe dentro de JavaScript se escribe con `{:?}`, nunca escapando las comillas a mano. La entrada de `rt.toml` pasa por `ProjectConfig::entry_path`.
+54. **Claves de `rt.toml`**: una clave nueva va en `KNOWN_KEYS` y en `ProjectConfig::set` (`project.rs`), y en la tabla del capítulo 5 del manual. Lo que no se entiende es un error con su línea, nunca se ignora.
 
 ---
 
@@ -217,7 +219,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 16 unitarias + 109 E2E en Node.js / V8
+# Suite completa: 18 unitarias + 115 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

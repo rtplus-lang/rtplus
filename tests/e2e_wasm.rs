@@ -6772,6 +6772,61 @@ fn e2e_wasm_features_from_toml_and_flags() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Ningún error de `rt.toml` pasa en silencio, y cada uno dice su línea y cómo arreglarlo.
+#[test]
+fn e2e_toml_mistakes_are_errors() {
+    let base = temp_dir("toml_errores");
+    let dir = base.join("app");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("m.rt"), "module m\nexport fn f() -> int { 1 }\ntest \"f\" { assert(f() == 1, \"uno\") }\n").unwrap();
+    fs::write(base.join("fuera.rt"), "module fuera\nexport fn f() -> int { 1 }\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    for (toml, expected) in [
+        ("[build]\nsimdd = true\n", "rt.toml:2: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?"),
+        ("[build]\ncolor = 1\n", "en [build]: usa entry, out_dir"),
+        ("[biuld]\nsimd = true\n", "rt.toml:2: sección desconocida [biuld]: ¿querías decir [build]?"),
+        ("[dev]\nsimd = true\n", "en [dev]: va en [build]"),
+        ("simd = true\n", "rt.toml:1: clave desconocida 'simd' fuera de una sección: va en [build]"),
+        ("[build]\nsimd = true\n[security]\n[build]\nsimd = false\n", "rt.toml:5: 'simd' ya está en la línea 2"),
+        ("[package]\nentry = \"m.rt\"\n[build]\nentry = \"m.rt\"\n", "rt.toml:4: 'entry' ya está en la línea 2"),
+        ("[build]\nout_dir = dist\n", "rt.toml:2: falta poner entre comillas el texto: \"dist\""),
+        ("[build]\nout_dir = \"C:\\dist\"\n", "'\\d' no vale"),
+        ("[security]\ncsp = strict\n", "falta poner entre comillas"),
+        ("[dev]\nproxy = { \"/a\" = \"http://x\", \"/a\" = \"http://y\" }\n", "'/a' de proxy está repetida"),
+        ("[build]\nentry = \"no.rt\"\n", "la entrada 'no.rt' no existe"),
+        ("[build]\nentry = \"../fuera.rt\"\n", "la entrada '../fuera.rt' está fuera"),
+    ] {
+        fs::write(dir.join("rt.toml"), toml).unwrap();
+        for command in ["check", "test"] {
+            let (ok, text) = run(&[command]);
+            assert!(!ok && text.contains(expected), "{} {}\n{}", command, toml, text);
+        }
+    }
+
+    // Lo que es TOML correcto se lee bien.
+    fs::write(
+        dir.join("rt.toml"),
+        "\u{feff}[build]\r\nentry = 'm.rt'\r\nout_dir = 'sal'\r\n[security]\r\nallow = [\r\n  \"html\", # uno\r\n  'memory',\r\n]\r\n",
+    )
+    .unwrap();
+    let (ok, text) = run(&["build"]);
+    assert!(ok && dir.join("sal/m.wasm").is_file(), "{}", text);
+
+    fs::write(dir.join("rt.toml"), "[build]\nentry = \"m.rt\"\nmax_memory = 64\nwasm_gc = true\n").unwrap();
+    assert!(run(&["check"]).1.contains("Aviso: max_memory"));
+    assert!(!run(&["stats", "--no-wasm-gc"]).1.contains("Aviso"));
+
+    // El editor también lo dice.
+    fs::write(dir.join("rt.toml"), "[build]\nsimdd = true\n").unwrap();
+    let uri = format!("file://{}", fs::canonicalize(dir.join("m.rt")).unwrap().display());
+    let out = lsp_session(&uri, "module m\nexport fn f() -> int { 1 }\n", &[]);
+    assert!(out.contains("rt.toml:2: clave desconocida 'simdd'"), "{}", out);
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn e2e_ai_bank_solutions_pass_their_tests() {
     let tasks = Path::new(env!("CARGO_MANIFEST_DIR")).join("bench/ia/encargos");

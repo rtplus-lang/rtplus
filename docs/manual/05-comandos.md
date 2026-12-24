@@ -23,7 +23,17 @@ csp = "strict"
 
 Con él, los comandos que se ejecutan desde la carpeta del proyecto no necesitan que indiques el archivo `.rt`. Es opcional: sin `rt.toml`, pasa la ruta en cada comando.
 
-Si compilas un archivo del proyecto desde otra carpeta, `build` también usa su `rt.toml`, y `out_dir` cuenta desde la carpeta del proyecto. Un `rt.toml` con errores detiene el comando.
+Si compilas un archivo del proyecto desde otra carpeta, `build` también usa su `rt.toml`, y `out_dir` cuenta desde la carpeta del proyecto.
+
+Un `rt.toml` con errores detiene el comando y dice la línea. También lo muestra el editor al abrir un `.rt` del proyecto:
+
+```text
+error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
+```
+
+- Son errores una sección o una clave que no existe, una clave repetida y un texto sin comillas.
+- Los textos van entre comillas dobles o simples. En las dobles, una barra `\` se escribe `\\`.
+- `entry` debe ser un archivo de la carpeta del proyecto.
 
 ### Memoria máxima
 
