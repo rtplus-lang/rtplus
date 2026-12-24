@@ -7012,6 +7012,40 @@ fn e2e_expenses_tutorial_matches_the_example() {
     }
 }
 
+#[test]
+fn e2e_warns_about_a_subtraction_lost_in_a_new_line() {
+    let text = "esta línea no continúa la resta: empieza otra expresión";
+    for code in [
+        "let x = a\n - 3\n x",
+        "let x = a\n -b\n x",
+        "let x = a\n - b * 2 + 1\n x",
+        "let mut x = 0\n x = a\n - b\n - 2\n x",
+        "a\n - b",
+        "a\n -b",
+        "a * 2\n - b\n - 1",
+        "let x = a\n - b",
+        "return a\n -b",
+        "if a > 1 { let y = a\n - 1\n return y }\n b",
+    ] {
+        let out = warnings(&format!("module m\nfn f(a: int, b: int) -> int {{\n {}\n}}\n", code));
+        assert!(out.lines().count() == 1 && out.contains(text), "{}: {}", code, out);
+    }
+    // Un número negativo como resultado, o una resta bien partida.
+    for code in [
+        "let x = a -\n b\n x",
+        "let x = a\n -x",
+        "for x in [a] { if x > b { return x } }\n -1",
+        "for x in [a] { if x > b { return x } }\n - 1",
+        "g(a)\n -1",
+        "-a - b",
+        "- a",
+        "if a > b { -1 } else { - b }",
+    ] {
+        let out = warnings(&format!("module m\nfn g(_n: int) {{}}\nfn f(a: int, b: int) -> int {{\n {}\n}}\n", code));
+        assert_eq!(out, "", "{}", code);
+    }
+}
+
 /// Guarda en `dir` los programas completos del manual, en una carpeta por capítulo y con el nombre
 /// de su módulo, para que puedan importarse. Los `error_*` enseñan un error y no se guardan.
 fn write_manual_programs(dir: &Path) -> Vec<PathBuf> {
