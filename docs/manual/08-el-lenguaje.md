@@ -2,6 +2,20 @@
 
 Lo que necesitas para leer y escribir RT+. Cada ejemplo es un archivo completo: guárdalo y ejecútalo con `rtplus test archivo.rt`. Los detalles están en la [especificación](../spec.md).
 
+## Qué estilo usar
+
+RT+ permite varios estilos, pero no los trata igual. Empieza por el primero que sirva:
+
+| Estilo | Para qué | Con qué |
+|---|---|---|
+| Funcional | Calcular y transformar datos. Es lo normal | Funciones, `list_map`, `list_filter`, `list_fold`, `match`, `\|>` |
+| Declarativo | La pantalla y el estado de la aplicación | [`std/app`](04-referencia-std.md#stdapp) y [`std/ui`](04-referencia-std.md#stdui) |
+| Imperativo | Un cálculo que se lee mejor, o va más rápido, paso a paso | `let mut`, `while` y `push`, sin salir de la función |
+
+No hay clases ni herencia. Los datos se agrupan con `struct`, sus casos se separan con `enum` y las funciones van aparte.
+
+Una función puede usar un bucle por dentro y seguir siendo funcional por fuera: con los mismos datos da el mismo resultado y no cambia los que recibe.
+
 ## Un archivo
 
 Empieza con `module` y un nombre. Después van los `import` y el resto. No hace falta `;` al final de las líneas. `//` escribe un comentario.
@@ -17,13 +31,13 @@ fn con_iva(precio: int) -> int {
 
 test "funciones y variables" {
     let precio = 200
-    let mut total = con_iva(precio)
-    total = total + 10
-    assert(total == 242, "232 + 10")
+    let total = con_iva(precio)
+    let con_envio = total + 10
+    assert(con_envio == 242, "232 + 10")
 }
 ```
 
-- `let` crea un valor que no cambia. `let mut`, uno que puedes reasignar.
+- `let` crea un valor que no cambia. Para el paso siguiente, crea otro con su nombre, como `con_envio`. `let mut` permite reasignar: déjalo para los [bucles](#decidir-y-repetir).
 - Fuera de las funciones se usa `const`, con su tipo. También existe `mut`, que puede cambiar, pero el compilador avisa: el estado va en el [modelo](03-estado-y-render.md).
 - Una función devuelve su última expresión. `return valor` sale antes. Sin `->`, no devuelve nada.
 - Los parámetros siempre llevan tipo. En un `let` casi nunca hace falta.
@@ -109,6 +123,8 @@ test "if, for y while" {
 ```
 
 `break` termina el bucle y `continue` pasa a la vuelta siguiente. `for` solo recorre listas; para contar, usa `while`.
+
+`i` y `suma` cambian, pero solo dentro de su función: es el uso normal de `let mut`. Para transformar, filtrar o sumar una lista, prefiere las [funciones de lista](#listas-y-funciones-anónimas).
 
 ## Agrupar datos: `struct`
 
@@ -216,7 +232,7 @@ test "listas" {
 - `|n: int| n * 2` es una función anónima. Con varias líneas, usa llaves. Sin parámetros, `|| ...`.
 - `a |> f(_, b)` pone `a` en el lugar de `_`. Sirve para leer los pasos en orden.
 - Las funciones `list_*` devuelven otra lista. `push` y `set_at` cambian la que reciben: úsalas solo con una lista que creaste con `let mut` en la misma función.
-- Una función anónima no puede cambiar una variable de fuera. Para eso están las cajas de [`std/ref`](04-referencia-std.md#stdref).
+- Una función anónima no puede cambiar una variable de fuera. Casi siempre basta con devolver el valor nuevo o enviar un mensaje; si de verdad hace falta, están las cajas de [`std/ref`](04-referencia-std.md#stdref).
 - Una lista vacía necesita saber de qué es: `let xs: [str] = []`.
 
 ## Tuplas y tipos genéricos

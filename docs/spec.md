@@ -1,6 +1,8 @@
 # Especificación del Lenguaje `rt+` (Rufus y Tito Mejorado) — v0.2
 
-`rt+` es un lenguaje funcional tipado estáticamente, diseñado para ser tan claro y accesible como Python, con la disciplina funcional de Gleam/Elm y compilación directa a WebAssembly 1.0 (MVP) y WebAssembly GC sin dependencias externas.
+`rt+` es un lenguaje con tipos estáticos, diseñado para ser tan claro y accesible como Python, con la disciplina funcional de Gleam/Elm y compilación directa a WebAssembly 1.0 (MVP) y WebAssembly GC sin dependencias externas.
+
+Es multiparadigma, con preferencia por la programación funcional: datos que no cambian, funciones que devuelven otros datos e interfaces declarativas. El estilo imperativo (`let mut`, `while`, `push`) se reserva para cálculos dentro de una función. El lenguaje permite más de lo que recomienda: las variables globales `mut` y los cambios en listas ajenas compilan con un aviso.
 
 ---
 

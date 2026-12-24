@@ -11,6 +11,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 3. **Validación real en V8 / Node.js**: cualquier cambio en `src/codegen/` o `src/sema.rs` debe pasar `WebAssembly.validate` y ejecutarse en Node.js mediante `tests/e2e_wasm.rs`.
 4. **Principio *pay-as-you-go***: los módulos que no usan memoria dinámica, listas, Command Buffer o clausuras no deben recibir helpers internos `__rt_*` ni imports innecesarios en `.wasm` o `.mjs`.
 5. **Compatibilidad hacia atrás con v0.1**: `examples/math/math.rt` y `tests/fixtures/v0/counter.rt` deben seguir compilando y validando sin regresiones.
+6. **Multiparadigma, con preferencia funcional**: la biblioteca, los ejemplos y el manual enseñan primero la forma funcional (datos que no cambian, `list_*`, `match`) y la declarativa (`std/app`, `std/ui`). `let mut`, `while` y `push` solo aparecen sobre datos creados en la misma función. Una función nueva de `std` devuelve el valor nuevo en lugar de cambiar el que recibe. Los programas con globales `mut` o `std/dom` siguen compilando, pero no se ponen de ejemplo salvo para explicar esos módulos.
 
 ---
 
@@ -204,8 +205,8 @@ archivo.rt (y sus imports)
 48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
 49. **Ayuda en los errores**: `src/hints.rs` conoce los nombres de otros lenguajes y los de `std`, y `Diagnostic.hint` sale como `nota:`. `rtplus guide módulo` saca las firmas del código de `std` y las explicaciones de las tablas de los capítulos 4 y 7 del manual. Una función de `std` que no aparece en ellos se considera interna: ni se sugiere ni sale en la guía. Documéntala allí si es para quien usa RT+.
 50. **Avisos de mutación**: `src/lint.rs` recorre el AST sin conocer los tipos y solo dentro de cada función. Lo que devuelve una llamada se da por nuevo, así que hay casos que no ve; prefiere callar a avisar de más. No revisa `std`. Un `push` dentro de `std` o del código que genera `json struct` debe ir igualmente sobre una lista propia. Los ejemplos y los programas completos del manual no pueden dar avisos: `e2e_examples_and_manual_give_no_warnings` lo comprueba, salvo en los módulos `error_*`.
-49. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
-50. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
+51. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
+52. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
 
 ---
 
@@ -215,7 +216,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 16 unitarias + 101 E2E en Node.js / V8
+# Suite completa: 16 unitarias + 109 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+
