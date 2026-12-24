@@ -441,7 +441,7 @@ Con plantilla, el contenido se coloca en `<!--rt-ssr-->` o, si no está, dentro 
 | `rtplus check [archivo.rt]` | Busca errores sin generar archivos, también en los bloques `test` |
 | `rtplus stats [archivo.rt]` | Tamaños y funciones eliminadas |
 | `rtplus fmt <archivo.rt>` | Muestra el código formateado |
-| `rtplus lsp` | Servidor para editores: [extensión de VS Code](../../editors/vscode/README.md) y configuración para Emacs en [`editors/`](../../editors/) |
+| `rtplus lsp` | Servidor para editores: [extensión de VS Code](../../editors/vscode/README.md), [extensión de Zed](../../editors/zed/README.md) y configuración para Emacs en [`editors/`](../../editors/) |
 
 Una opción mal escrita es un error en todos los comandos.
 

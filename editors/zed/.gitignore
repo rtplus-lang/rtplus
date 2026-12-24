@@ -1,0 +1,4 @@
+# Lo crea Zed al instalar la extensión
+/target/
+/grammars/
+/extension.wasm
