@@ -98,8 +98,8 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (133 pruebas) ejecutada en Node.js / V8 |
-| `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
+| `tests/e2e_wasm.rs` | Suite E2E (134 pruebas) ejecutada en Node.js / V8 |
+| `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref` y `breve` (rangos y funciones anónimas sin tipos) |
 
 ---
 
@@ -217,6 +217,7 @@ archivo.rt (y sus imports)
 54. **Claves de `rt.toml`**: una clave nueva va en `KNOWN_KEYS` y en `ProjectConfig::set` (`project.rs`), y en la tabla del capítulo 5 del manual. Lo que no se entiende es un error con su línea, nunca se ignora.
 55. **Módulos de `[js]`**: quien compila copia los nombres de `CompileOptions.js_modules` a `TypedModule.js_modules` antes de `RuntimeNeeds::analyze`. Solo sus funciones pasan por `JS_BRIDGE` (`js_bridge.rs`), que convierte los valores; las de `extraImports` siguen recibiendo punteros, para no romper páginas anteriores. Un tipo nuevo va en `js_kind`, `KINDS` y `fromRt`, y en la tabla del capítulo 17. Las funciones del programa se sueltan con `FinalizationRegistry`. `check_target` rechaza los tipos que no pasan, y `ProjectConfig::js_for` los archivos de fuera del proyecto.
 56. **Comprobaciones de `std/form`**: `form_update` y `form_submit` solo apuntan en `Form.checks` lo que hay que preguntar; las peticiones las hace `form_effect`. Cada una se busca por su dirección, que lleva el valor, nunca por el nombre del campo: `form_remove_row` renumera los campos. Lo que cambie un dato del formulario debe poner `waiting` en `false`.
+57. **Tipos deducidos**: `TypeName::Infer` solo aparece en los parámetros de una función anónima y lo resuelve `check_lambda`, con lo que da quien la usa (`known`). Un sitio nuevo que espere una función debe pasar su tipo a `check_expr`; si no, `|x| ...` da error ahí. En una llamada genérica, el tipo esperado del resultado solo sirve para esos parámetros: usarlo para el retorno cambiaría lo que se deduce en programas que ya compilan. `for i in a..b` es un `Stmt::For` con `end` y se convierte en un `while` en `sema.rs`, así que los backends no lo ven.
 
 ---
 
@@ -226,7 +227,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 21 unitarias + 133 E2E en Node.js / V8
+# Suite completa: 21 unitarias + 134 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

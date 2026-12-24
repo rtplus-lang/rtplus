@@ -12,7 +12,7 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
         Msg::Preguntar(nombre) => Modelo { ..m, borrar: Some(nombre) },
         Msg::No => Modelo { ..m, borrar: None },
         Msg::Si => match m.borrar {
-            Some(nombre) => Modelo { clientes: list_filter(m.clientes, |c: str| c != nombre), borrar: None },
+            Some(nombre) => Modelo { clientes: list_filter(m.clientes, |c| c != nombre), borrar: None },
             None => m,
         },
     }
@@ -31,7 +31,7 @@ fn pregunta(m: Modelo, send: fn(Msg)) -> [VNode] {
 
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        ui_el("ul", "", list_map(m.clientes, |c: str| ui_keyed(c, ui_el("li", "", [
+        ui_el("ul", "", list_map(m.clientes, |c| ui_keyed(c, ui_el("li", "", [
             ui_leaf("span", "", c),
             ui_btn("", "Borrar", || send(Msg::Preguntar(c))),
         ])))),

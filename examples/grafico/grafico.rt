@@ -33,7 +33,7 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
         Msg::Elegir(nombre) => Modelo { ..m, elegida: nombre },
         Msg::Vender => Modelo {
             ..m,
-            ventas: list_map(m.ventas, |v: Venta| if v.nombre == m.elegida { Venta { ..v, total: v.total + 10 } } else { v }),
+            ventas: list_map(m.ventas, |v| if v.nombre == m.elegida { Venta { ..v, total: v.total + 10 } } else { v }),
         },
         Msg::Mostrar(visible) => Modelo { ..m, visible: visible },
     }
@@ -62,7 +62,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
 fn effect(m: Modelo, _msg: Msg, send: fn(Msg)) {
     if m.visible {
         let datos = json_stringify(ventas_to_json(Ventas { ventas: m.ventas }))
-        pintar("grafico-lienzo", datos, m.elegida, |nombre: str| send(Msg::Elegir(nombre)))
+        pintar("grafico-lienzo", datos, m.elegida, |nombre| send(Msg::Elegir(nombre)))
     } else {
         quitar()
     }

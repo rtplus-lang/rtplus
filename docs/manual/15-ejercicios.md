@@ -102,7 +102,7 @@ fn media(xs: [int]) -> Option<float> {
     if len(xs) == 0 {
         return None
     }
-    let suma = list_fold(xs, 0, |total: int, x: int| total + x)
+    let suma = list_fold(xs, 0, |total, x| total + x)
     Some(suma as float / len(xs) as float)
 }
 
@@ -146,7 +146,7 @@ fn restar(a: Articulo, cantidad: int) -> Articulo {
 }
 
 fn sacar(almacen: [Articulo], codigo: str, cantidad: int) -> [Articulo] {
-    list_map(almacen, |a: Articulo| if a.codigo == codigo { restar(a, cantidad) } else { a })
+    list_map(almacen, |a| if a.codigo == codigo { restar(a, cantidad) } else { a })
 }
 
 test "saca unidades" {
@@ -227,10 +227,10 @@ import "std/text"
 struct Total { categoria: str, suma: int }
 
 fn sumar(totales: [Total], categoria: str, importe: int) -> [Total] {
-    if not list_any(totales, |t: Total| t.categoria == categoria) {
+    if not list_any(totales, |t| t.categoria == categoria) {
         return list_add(totales, Total { categoria: categoria, suma: importe })
     }
-    list_map(totales, |t: Total| if t.categoria == categoria { Total { ..t, suma: t.suma + importe } } else { t })
+    list_map(totales, |t| if t.categoria == categoria { Total { ..t, suma: t.suma + importe } } else { t })
 }
 
 fn totales(texto: str) -> Result<[Total], str> {
@@ -380,8 +380,8 @@ fn mismo(a: str, b: str) -> bool {
 fn agregar(productos: [Producto], nombre: str) -> [Producto] {
     if nombre == "" {
         productos
-    } else if list_any(productos, |p: Producto| mismo(p.nombre, nombre)) {
-        list_map(productos, |p: Producto| if mismo(p.nombre, nombre) { Producto { ..p, cantidad: p.cantidad + 1 } } else { p })
+    } else if list_any(productos, |p| mismo(p.nombre, nombre)) {
+        list_map(productos, |p| if mismo(p.nombre, nombre) { Producto { ..p, cantidad: p.cantidad + 1 } } else { p })
     } else {
         list_add(productos, Producto { nombre: nombre, cantidad: 1 })
     }
@@ -391,7 +391,7 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
     match msg {
         Msg::Escribir(texto) => Modelo { ..m, borrador: texto },
         Msg::Agregar => Modelo { borrador: "", productos: agregar(m.productos, str_trim(m.borrador)) },
-        Msg::Quitar(nombre) => Modelo { ..m, productos: list_filter(m.productos, |p: Producto| p.nombre != nombre) },
+        Msg::Quitar(nombre) => Modelo { ..m, productos: list_filter(m.productos, |p| p.nombre != nombre) },
     }
 }
 
@@ -405,10 +405,10 @@ fn fila(p: Producto, send: fn(Msg)) -> VNode {
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_form("", || send(Msg::Agregar), [
-            ui_input("", "Producto", m.borrador, |s: str| send(Msg::Escribir(s)), |_tecla: str| {}),
+            ui_input("", "Producto", m.borrador, |s| send(Msg::Escribir(s)), |_tecla| {}),
             ui_btn("", "Añadir", || {}),
         ]),
-        ui_el("ul", "", list_map(m.productos, |p: Producto| fila(p, send))),
+        ui_el("ul", "", list_map(m.productos, |p| fila(p, send))),
     ])
 }
 
@@ -486,7 +486,7 @@ fn update(_antes: Carga, msg: Msg) -> Carga {
 fn effect(_c: Carga, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Pedir => {
-            let _peticion = api_get(api_new("/api"), "/clientes", |r: Result<Json, ApiError>| {
+            let _peticion = api_get(api_new("/api"), "/clientes", |r| {
                 send(Msg::Llego(api_decode(r, respuesta_from_json)))
             })
         },
@@ -501,7 +501,7 @@ fn view(c: Carga, send: fn(Msg)) -> VNode {
             ui_leaf("p", "", "No se pudo cargar"),
             ui_btn("", "Reintentar", || send(Msg::Pedir)),
         ]),
-        Carga::Lista(clientes) => ui_el("ul", "", list_map(clientes, |x: Cliente| ui_leaf("li", "", x.nombre))),
+        Carga::Lista(clientes) => ui_el("ul", "", list_map(clientes, |x| ui_leaf("li", "", x.nombre))),
     }
 }
 

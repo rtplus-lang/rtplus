@@ -15,7 +15,7 @@ Las palabras que usa este manual, explicadas sin dar por sabido ninguna otra.
 | **`enum`** | Un tipo que es una de varias posibilidades. Cada una puede llevar datos |
 | **Exhaustivo** | Un `match` que trata todos los casos posibles. RT+ lo exige |
 | **`export`** | Permite llamar a una función desde JavaScript. `init` lo necesita |
-| **Función anónima** | Una función sin nombre, escrita donde se usa: `\|n: int\| n * 2`. En otros lenguajes, *lambda* o *arrow function* |
+| **Función anónima** | Una función sin nombre, escrita donde se usa: `\|n\| n * 2`. En otros lenguajes, *lambda* o *arrow function* |
 | **Función pura** | Una función que, con los mismos datos, da siempre lo mismo y no cambia nada de fuera. `update` y `view` deben serlo |
 | **Genérico** | Un tipo o una función que sirve para cualquier tipo, escrito `<T>` |
 | **Inmutable** | Que no cambia después de crearse. En RT+, los `let` y los campos de un `struct` |

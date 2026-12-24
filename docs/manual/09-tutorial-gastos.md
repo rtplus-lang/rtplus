@@ -96,7 +96,7 @@ fn reglas() -> [FormRule] {
     [
         rule_required("concepto", "Escribe el concepto"),
         rule_required("categoria", "Elige una categoría"),
-        rule("importe", "Escribe un importe como 12.50", |v: str| parse_money(v, 2) != None),
+        rule("importe", "Escribe un importe como 12.50", |v| parse_money(v, 2) != None),
     ]
 }
 
@@ -105,7 +105,7 @@ fn form_vacio() -> Form {
 }
 
 fn siguiente_id(gastos: [Gasto]) -> int {
-    list_fold(gastos, 0, |mayor: int, g: Gasto| if g.id > mayor { g.id } else { mayor }) + 1
+    list_fold(gastos, 0, |mayor, g| if g.id > mayor { g.id } else { mayor }) + 1
 }
 
 fn guardar(m: Modelo) -> Modelo {
@@ -134,7 +134,7 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
         Msg::Conservar => Modelo { ..m, borrar: None },
         Msg::Borrar(id) => Modelo {
             ..m,
-            gastos: list_filter(m.gastos, |g: Gasto| g.id != id),
+            gastos: list_filter(m.gastos, |g| g.id != id),
             borrar: None,
             aviso: "Gasto borrado",
         },
@@ -158,13 +158,13 @@ fn tabla(send: fn(Msg)) -> Table<Gasto> {
         id: "gastos",
         caption: "Gastos",
         columns: [
-            table_col("concepto", "Concepto", |g: Gasto| ui_leaf("span", "", g.concepto), |a: Gasto, b: Gasto| str_lower(a.concepto) < str_lower(b.concepto)),
-            table_col("categoria", "Categoría", |g: Gasto| kit_badge(Tone::Info, g.categoria), |a: Gasto, b: Gasto| a.categoria < b.categoria),
-            table_col("importe", "Importe", |g: Gasto| ui_leaf("span", "", dinero(g.centavos)), |a: Gasto, b: Gasto| a.centavos < b.centavos),
-            table_col_plain("acciones", "Acciones", |g: Gasto| kit_button(Kind::Danger, "Borrar", || send(Msg::Preguntar(g)))),
+            table_col("concepto", "Concepto", |g| ui_leaf("span", "", g.concepto), |a, b| str_lower(a.concepto) < str_lower(b.concepto)),
+            table_col("categoria", "Categoría", |g| kit_badge(Tone::Info, g.categoria), |a, b| a.categoria < b.categoria),
+            table_col("importe", "Importe", |g| ui_leaf("span", "", dinero(g.centavos)), |a, b| a.centavos < b.centavos),
+            table_col_plain("acciones", "Acciones", |g| kit_button(Kind::Danger, "Borrar", || send(Msg::Preguntar(g)))),
         ],
-        row_key: |g: Gasto| "${g.id}",
-        row_name: |g: Gasto| g.concepto,
+        row_key: |g| "${g.id}",
+        row_name: |g| g.concepto,
         selectable: false,
         labels: table_labels_es(),
     }
@@ -183,15 +183,15 @@ Cada columna lleva una clave, un título, una función que dibuja la celda y otr
 fn pagina_lista(m: Modelo, send: fn(Msg)) -> VNode {
     let t = tabla(send)
     let pagina = table_local(t, m.tabla, m.gastos, coincide)
-    let total = list_fold(m.gastos, 0 as i64, |suma: i64, g: Gasto| suma + g.centavos)
-    let campo = ui_input("gastos-buscar", "Buscar por concepto", m.tabla.query, |q: str| send(Msg::Tabla(TableMsg::Query(q))), |_tecla: str| {})
+    let total = list_fold(m.gastos, 0 as i64, |suma, g| suma + g.centavos)
+    let campo = ui_input("gastos-buscar", "Buscar por concepto", m.tabla.query, |q| send(Msg::Tabla(TableMsg::Query(q))), |_tecla| {})
     let buscar = VNode { ..campo, attrs: list_add(campo.attrs, ui_attr("aria-label", "Buscar")) }
     ui_el("section", "", [
         kit_title("Mis gastos"),
         ui_leaf("p", "gastos-total", "Total: ${dinero(total)}"),
         ui_el("p", "", [ui_link("", "/nuevo", "Nuevo gasto", || send(Msg::Ir("/nuevo")))]),
         ui_el("p", "", [buscar]),
-        table_view(t, m.tabla, pagina, |x: TableMsg| send(Msg::Tabla(x))),
+        table_view(t, m.tabla, pagina, |x| send(Msg::Tabla(x))),
     ])
 }
 
@@ -285,7 +285,7 @@ export fn init() {
         borrar: None,
     }
     let send = app_run_fx("#app", inicio, update, view, effect)
-    router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))
+    router_on_popstate(|ruta| send(Msg::Ruta(ruta)))
 }
 ```
 

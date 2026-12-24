@@ -139,21 +139,21 @@ fn shipment_rules(t: Texts) -> [FormRule] {
     [
         rule_required("cliente_id", t.need_client),
         rule_required("ciudad", t.need_city),
-        rule("peso", t.bad_weight, |v: str| match str_to_float(str_trim(v)) {
+        rule("peso", t.bad_weight, |v| match str_to_float(str_trim(v)) {
             Some(n) => n >= 0.1 and n <= 1000.0,
             None => false,
         }),
-        rule("costo", t.bad_cost, |v: str| match parse_money(v, 2) {
+        rule("costo", t.bad_cost, |v| match parse_money(v, 2) {
             Some(n) => n > (0 as i64),
             None => false,
         }),
         rule_required("entrega", t.need_due),
-        rule("entrega", t.bad_due, |v: str| match parse_date(v) {
+        rule("entrega", t.bad_due, |v| match parse_date(v) {
             Some(_) => true,
             None => false,
         }),
         rule_length("notas", 0, 200, t.long_notes),
-        rule_with_form("notas", t.need_reason, |v: str, f: Form| {
+        rule_with_form("notas", t.need_reason, |v, f| {
             form_value(f, "estado") != "cancelado" or str_trim(v) != ""
         }),
     ]
@@ -181,7 +181,7 @@ fn client_form(t: Texts) -> Form {
 fn client_rules(t: Texts) -> [FormRule] {
     [
         rule_required("nombre", t.need_name),
-        rule_api("nombre", t.name_taken, "/clientes/libre?nombre=", |j: Json| json_bool(j, "libre")),
+        rule_api("nombre", t.name_taken, "/clientes/libre?nombre=", |j| json_bool(j, "libre")),
         rule_required("ciudad", t.need_city),
         rule_required("contactos.*.nombre", t.need_contact),
         rule_required("contactos.*.correo", t.need_email),
@@ -191,10 +191,8 @@ fn client_rules(t: Texts) -> [FormRule] {
 
 fn client_body(f: Form) -> Json {
     let mut contacts: [Contact] = []
-    let mut i = 0
-    while i < form_rows(f, "contactos") {
+    for i in 0..form_rows(f, "contactos") {
         push(contacts, Contact { name: str_trim(form_value(f, "contactos.${i}.nombre")), email: str_trim(form_value(f, "contactos.${i}.correo")) })
-        i = i + 1
     }
     client_to_json(Client { id: 0, name: str_trim(form_value(f, "nombre")), city: str_trim(form_value(f, "ciudad")), contacts: contacts })
 }

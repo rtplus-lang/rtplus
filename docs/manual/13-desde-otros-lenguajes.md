@@ -41,8 +41,8 @@ struct Pedido { cliente: str, importe: int, pagado: bool }
 
 fn total_pagado(pedidos: [Pedido]) -> int {
     pedidos
-        |> list_filter(_, |p: Pedido| p.pagado)
-        |> list_fold(_, 0, |suma: int, p: Pedido| suma + p.importe)
+        |> list_filter(_, |p| p.pagado)
+        |> list_fold(_, 0, |suma, p| suma + p.importe)
 }
 
 test "solo suma los pagados" {
@@ -67,7 +67,7 @@ Dos diferencias. RT+ necesita saber qué es un pedido, así que lo declaras una 
 | Variable que cambia | `let x = 1` | `$x = 1;` | `x = 1` | `let mut x = 1` |
 | Constante global | `const MAX = 10` | `const MAX = 10;` | `MAX = 10` | `const MAX: int = 10` |
 | Función | `function f(a) { }` | `function f($a) { }` | `def f(a):` | `fn f(a: int) -> int { }` |
-| Función anónima | `(x) => x * 2` | `fn($x) => $x * 2` | `lambda x: x * 2` | `\|x: int\| x * 2` |
+| Función anónima | `(x) => x * 2` | `fn($x) => $x * 2` | `lambda x: x * 2` | `\|x\| x * 2` |
 | Devolver | `return x` | `return $x;` | `return x` | `x` en la última línea, o `return x` |
 | Sumar a una variable | `x += 1` | `$x += 1;` | `x += 1` | `x = x + 1` |
 | Comentario | `//` | `//` o `#` | `#` | `//` |
@@ -82,7 +82,7 @@ Dos diferencias. RT+ necesita saber qué es un pedido, así que lo declaras una 
 | Si no, si | `else if` | `elseif` | `elif` | `else if` |
 | Varios casos | `switch` | `match` | `match` | `match`, sin `break` y con todos los casos |
 | Recorrer | `for (const x of xs)` | `foreach ($xs as $x)` | `for x in xs:` | `for x in xs { }` |
-| Contar | `for (let i = 0; ...)` | `for ($i = 0; ...)` | `for i in range(n):` | `while i < n { ... i = i + 1 }` |
+| Contar | `for (let i = 0; ...)` | `for ($i = 0; ...)` | `for i in range(n):` | `for i in 0..n { }` |
 
 ### Texto
 
@@ -112,7 +112,7 @@ Dos diferencias. RT+ necesita saber qué es un pedido, así que lo declaras una 
 | Filtrar | `xs.filter(f)` | `array_filter($xs, $f)` | `[x for x in xs if f(x)]` | `list_filter(xs, f)` |
 | Combinar | `xs.reduce(f, 0)` | `array_reduce($xs, $f, 0)` | `reduce(f, xs, 0)` | `list_fold(xs, 0, f)` |
 | Buscar | `xs.find(f)` | bucle | `next(...)` | `list_find(xs, f)`, que da un `Option` |
-| Ordenar | `xs.toSorted(f)` | `usort($xs, $f)` | `sorted(xs)` | `list_sort(xs, \|a: int, b: int\| a < b)` |
+| Ordenar | `xs.toSorted(f)` | `usort($xs, $f)` | `sorted(xs)` | `list_sort(xs, \|a, b\| a < b)` |
 
 Las funciones `list_*` están en `std/list` y siempre devuelven otra lista. La función de `list_sort` contesta con un `bool` si `a` va antes que `b`, no con un número.
 
@@ -183,6 +183,6 @@ Una combinación habitual: tu PHP sigue sirviendo los datos en JSON y RT+ hace l
 
 - **TypeScript**: `enum` es como una unión discriminada (`{ tipo: "ok", valor } | { tipo: "error" }`), y `match`, como un `switch` que comprueba que están todos los casos. Los tipos no se pueden saltar: no hay `any` ni `as` para forzarlos. `as` convierte de un tipo de número a otro.
 - **Rust**: la sintaxis te sonará, pero no hay préstamos, referencias `&` ni `trait`, y la memoria se libera sola. No hay `?`: usa `match` con `return Err(...)`. `match` no admite patrones de tuplas, `struct` ni rangos.
-- **Elm o Gleam**: `std/app` es la arquitectura de Elm, con los efectos en una función `effect` en lugar de comandos. Los tipos de los parámetros se escriben siempre. Hay `while` y `let mut` para usarlos dentro de una función.
+- **Elm o Gleam**: `std/app` es la arquitectura de Elm, con los efectos en una función `effect` en lugar de comandos. Los tipos de los parámetros de `fn` se escriben siempre. Hay `while` y `let mut` para usarlos dentro de una función.
 
 Siguiente: [Errores comunes al empezar](14-errores-comunes.md)

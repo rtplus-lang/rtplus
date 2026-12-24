@@ -32,7 +32,7 @@ enum Msg {
 }
 
 fn cart_total(cart: [Product]) -> float {
-    list_fold(cart, 0.0, |sum: float, p: Product| sum + p.price)
+    list_fold(cart, 0.0, |sum, p| sum + p.price)
 }
 
 fn update(m: Model, msg: Msg) -> Model {
@@ -49,7 +49,7 @@ fn update(m: Model, msg: Msg) -> Model {
 }
 
 fn order_json(cart: [Product]) -> Json {
-    let items = list_map(cart, |p: Product| Json::Obj([
+    let items = list_map(cart, |p| Json::Obj([
         JsonEntry { key: "id", val: Json::Num(p.id) },
         JsonEntry { key: "name", val: Json::Str(p.name) },
         JsonEntry { key: "price", val: Json::Float(p.price) },
@@ -66,7 +66,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
         Msg::Go(path) => router_push(path),
         Msg::Order => if len(m.cart) > 0 {
             let _call = api_send(api_new("/api"), "POST", "/orders", order_json(m.cart),
-                |r: Result<Json, ApiError>| send(Msg::Ordered(r)))
+                |r| send(Msg::Ordered(r)))
         },
         _ => {},
     }
@@ -97,16 +97,16 @@ fn cart_view(m: Model, send: fn(Msg)) -> VNode {
 }
 
 fn catalog_view(m: Model, send: fn(Msg)) -> VNode {
-    let found = list_filter(m.catalog, |p: Product| str_contains(p.name, m.query))
+    let found = list_filter(m.catalog, |p| str_contains(p.name, m.query))
     ui_el("section", "catalog", [
         ui_input(
             "search",
             "Buscar producto...",
             m.query,
-            |text: str| send(Msg::Search(text)),
-            |key: str| if key == "Escape" { send(Msg::Search("")) },
+            |text| send(Msg::Search(text)),
+            |key| if key == "Escape" { send(Msg::Search("")) },
         ),
-        ui_el("div", "grid", list_map(found, |p: Product| ui_keyed("${p.id}", ui_el("div", "card", [
+        ui_el("div", "grid", list_map(found, |p| ui_keyed("${p.id}", ui_el("div", "card", [
             ui_leaf("h3", "title", p.name),
             ui_leaf("span", "price", "$${p.price}"),
             ui_btn("primary", "Añadir", || send(Msg::Add(p))),
@@ -138,7 +138,7 @@ export fn init() {
         cart: [],
     }
     let send = app_run_fx("#shop-root", model, update, view, effect)
-    router_on_popstate(|path: str| send(Msg::Moved(path)))
+    router_on_popstate(|path| send(Msg::Moved(path)))
 }
 
 test "compra" {

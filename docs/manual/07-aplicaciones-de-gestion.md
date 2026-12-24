@@ -67,7 +67,7 @@ fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Enviar => if m.form.sending {
             let cuerpo = Json::Obj([json_entry("nombre", Json::Str(form_value(m.form, "nombre")))])
-            let _c = api_send(api_new("/api"), "POST", "/clientes", cuerpo, |r: Result<Json, ApiError>| send(Msg::Respuesta(r)))
+            let _c = api_send(api_new("/api"), "POST", "/clientes", cuerpo, |r| send(Msg::Respuesta(r)))
         } else {
             match form_first_error(m.form) {
                 Some(id) => dom_focus(id),
@@ -225,9 +225,9 @@ fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
                 json_entry("correo", Json::Str(form_value(m.form, "correo"))),
                 json_entry("clave", Json::Str(form_value(m.form, "clave"))),
             ])
-            session_open(api, "/sesion", datos, leer_usuario, |r: Result<Usuario, ApiError>| send(Msg::Entro(r)))
+            session_open(api, "/sesion", datos, leer_usuario, |r| send(Msg::Entro(r)))
         },
-        Msg::Salir => session_close(api, "/sesion", |r: Result<Json, ApiError>| send(Msg::Salio(r))),
+        Msg::Salir => session_close(api, "/sesion", |r| send(Msg::Salio(r))),
         _ => {},
     }
 }
@@ -235,7 +235,7 @@ fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
 export fn init() {
     let inicio = Modelo { sesion: Session<Usuario>::Checking, form: form_vacio(), aviso: "" }
     let send = app_run_fx("#app", inicio, update, view, effect)
-    session_load(api_new("/api"), "/sesion", leer_usuario, |r: Result<Session<Usuario>, ApiError>| send(Msg::Cargada(r)))
+    session_load(api_new("/api"), "/sesion", leer_usuario, |r| send(Msg::Cargada(r)))
 }
 
 test "entra y sale" {
@@ -304,7 +304,7 @@ El `Form` va en tu modelo y tiene un campo de texto por dato. Incluye `std/ui`, 
 
 El error de un campo aparece al salir de él o al enviar, no mientras se escribe por primera vez.
 
-**Reglas**: `rule_required`, `rule_length(campo, min, max, msg)`, `rule_int(campo, min, max, msg)`, `rule_email`, `rule(campo, msg, |v: str| ...)` y `rule_with_form(campo, msg, |v: str, f: Form| ...)`, que puede mirar otros campos. Todas menos `rule_required` y las tuyas aceptan un campo vacío.
+**Reglas**: `rule_required`, `rule_length(campo, min, max, msg)`, `rule_int(campo, min, max, msg)`, `rule_email`, `rule(campo, msg, |v| ...)` y `rule_with_form(campo, msg, |v, f| ...)`, que puede mirar otros campos. Todas menos `rule_required` y las tuyas aceptan un campo vacío.
 
 ### Comprobar un campo con el servidor
 
@@ -315,7 +315,7 @@ fn reglas() -> [FormRule] {
     [
         rule_required("correo", "Escribe el correo"),
         rule_email("correo", "Escribe un correo como ana@empresa.com"),
-        rule_api("correo", "Ese correo ya está en uso", "/correos/libre?correo=", |j: Json| json_bool(j, "libre")),
+        rule_api("correo", "Ese correo ya está en uso", "/correos/libre?correo=", |j| json_bool(j, "libre")),
     ]
 }
 ```
@@ -330,7 +330,7 @@ fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
         // ... lo de siempre: con `Msg::Enviar`, envía si `m.form.sending`
         _ => {},
     }
-    form_effect(m.form, reglas(), api_new("/api"), |x: FormMsg| send(Msg::Campo(x)), || send(Msg::Enviar))
+    form_effect(m.form, reglas(), api_new("/api"), |x| send(Msg::Campo(x)), || send(Msg::Enviar))
 }
 ```
 
@@ -422,11 +422,11 @@ fn tabla() -> Table<Producto> {
         id: "productos",
         caption: "Productos",
         columns: [
-            table_col("nombre", "Nombre", |p: Producto| ui_leaf("span", "", p.nombre), |a: Producto, b: Producto| a.nombre < b.nombre),
-            table_col("piezas", "Piezas", |p: Producto| ui_leaf("span", "", "${p.piezas}"), |a: Producto, b: Producto| a.piezas < b.piezas),
+            table_col("nombre", "Nombre", |p| ui_leaf("span", "", p.nombre), |a, b| a.nombre < b.nombre),
+            table_col("piezas", "Piezas", |p| ui_leaf("span", "", "${p.piezas}"), |a, b| a.piezas < b.piezas),
         ],
-        row_key: |p: Producto| "${p.id}",
-        row_name: |p: Producto| p.nombre,
+        row_key: |p| "${p.id}",
+        row_name: |p| p.nombre,
         selectable: true,
         labels: table_labels_es(),
     }
@@ -434,9 +434,9 @@ fn tabla() -> Table<Producto> {
 
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     let t = tabla()
-    let pagina = table_local(t, m.tabla, m.productos, |p: Producto, texto: str| str_contains(p.nombre, texto))
+    let pagina = table_local(t, m.tabla, m.productos, |p, texto| str_contains(p.nombre, texto))
     ui_el("main", "", [
-        table_view(t, m.tabla, pagina, |x: TableMsg| send(Msg::Tabla(x))),
+        table_view(t, m.tabla, pagina, |x| send(Msg::Tabla(x))),
         ui_leaf("p", "marcados", "Marcados: ${len(m.tabla.selected)}"),
     ])
 }
@@ -667,7 +667,7 @@ fn view(actual: str, send: fn(str)) -> VNode {
 
 export fn init() {
     kit_start()
-    app_run("#app", "datos", |_actual: str, nueva: str| -> str { nueva }, view)
+    app_run("#app", "datos", |_actual, nueva| nueva, view)
 }
 
 test "cambia de pestaña" {
@@ -684,7 +684,7 @@ test "cambia de pestaña" {
 ## std/file
 
 ```rust
-file_input("adjunto", "Añadir un PDF", ".pdf", false, |fs: [FileRef]| send(Msg::Elegido(fs[0])))
+file_input("adjunto", "Añadir un PDF", ".pdf", false, |fs| send(Msg::Elegido(fs[0])))
 ```
 
 El campo admite elegir un archivo o soltarlo encima. Cada `FileRef` tiene `name`, `size` en bytes y `mime`; el contenido se queda en el navegador.
@@ -734,14 +734,12 @@ enum Msg {
 fn sumar(texto: str) -> str {
     let filas = csv_parse(texto, ";")
     let mut total = 0.0
-    let mut i = 1
-    while i < len(filas) {
+    for i in 1..len(filas) {
         match str_to_float(filas[i][1]) {
             Some(x) => { total = total + x },
             None => {},
         }
         task_progress(i * 100 / len(filas))
-        i = i + 1
     }
     "${len(filas) - 1} filas, total ${total}"
 }
@@ -759,8 +757,8 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
 fn efecto(_m: Modelo, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Elegido(f) => task_run_file("importar", sumar, f,
-            |p: int| send(Msg::Avance(p)),
-            |r: Result<str, TaskError>| send(Msg::Listo(r))),
+            |p| send(Msg::Avance(p)),
+            |r| send(Msg::Listo(r))),
         Msg::Cancelar => task_cancel("importar"),
         _ => {},
     }
@@ -768,7 +766,7 @@ fn efecto(_m: Modelo, msg: Msg, send: fn(Msg)) {
 
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        file_input("csv", "Archivo CSV", ".csv", false, |fs: [FileRef]| send(Msg::Elegido(fs[0]))),
+        file_input("csv", "Archivo CSV", ".csv", false, |fs| send(Msg::Elegido(fs[0]))),
         ui_btn("", "Cancelar", || send(Msg::Cancelar)),
         ui_leaf("p", "estado", "${m.estado} (${m.avance} %)"),
     ])
@@ -827,7 +825,7 @@ En `rtplus test`, la tarea se ejecuta cuando avanza el reloj con `test_wait`.
 ## std/report
 
 ```rust
-report_start("/api/fallos", "1.4.0", |_texto: str| send(Msg::Fallo))
+report_start("/api/fallos", "1.4.0", |_texto| send(Msg::Fallo))
 ```
 
 Envía con POST los fallos que nadie atendió: `message`, `path` sin parámetros, `version`, `agent` y `time`. Como mucho 10 por carga de la página, y sin repetir. En la versión publicada, `message` lleva el código del fallo: tradúcelo con [`rtplus error`](05-comandos.md#rtplus-error). La función del final sirve para avisar a la persona: con `std/app` puede llamar a `send`, porque la aplicación [sigue funcionando después de un fallo](04-referencia-std.md#si-algo-falla). `report_note(texto)` envía un aviso propio; no pongas datos personales.
@@ -841,7 +839,7 @@ enum Msg { Ajustes(PrefsMsg), Factura(str, InvoiceMsg) }
 
 Msg::Ajustes(x) => Model { ..m, prefs: prefs_update(m.prefs, x) },
 
-prefs_view(m.prefs, t, |x: PrefsMsg| send(Msg::Ajustes(x)))
+prefs_view(m.prefs, t, |x| send(Msg::Ajustes(x)))
 ```
 
 - Mira [`ajustes.rt`](../../examples/envios/ajustes.rt), la más corta, y [`facturas.rt`](../../examples/envios/facturas.rt).

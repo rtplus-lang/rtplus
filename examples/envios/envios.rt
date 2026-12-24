@@ -32,12 +32,12 @@ fn load(m: Model, send: fn(Msg)) {
         Page::Clients => load_clients(m, send),
         Page::Detail(id) => {
             let path = m.path
-            let _c = api_get(api(m, send), "/envios/" + url_encode(id), |r: Result<Json, ApiError>| send(Msg::Loaded(path, api_decode<Shipment>(r, shipment_from_json))))
+            let _c = api_get(api(m, send), "/envios/" + url_encode(id), |r| send(Msg::Loaded(path, api_decode<Shipment>(r, shipment_from_json))))
             load_clients(m, send)
         },
         Page::Invoices => invoices_load(api(m, send), to_invoice(m, send)),
         Page::Invoice(id) => invoice_open(api(m, send), id, to_invoice(m, send)),
-        Page::Users => accounts_load(api(m, send), |x: AccountMsg| send(Msg::Account(x))),
+        Page::Users => accounts_load(api(m, send), |x| send(Msg::Account(x))),
         _ => {},
     }
 }
@@ -51,7 +51,7 @@ fn to_invoice(m: Model, send: fn(Msg)) -> fn(InvoiceMsg) {
 // Junta las páginas de la búsqueda actual, de 100 en 100.
 fn export_list(m: Model, page: int, rows: [Shipment], send: fn(Msg)) {
     let path = "/envios?" + table_to_query(TableState { ..m.list, page: page }) + "&size=100"
-    let _c = api_get(api(m, send), path, |r: Result<Json, ApiError>| match api_decode<ShipmentPage>(r, shipment_page_from_json) {
+    let _c = api_get(api(m, send), path, |r| match api_decode<ShipmentPage>(r, shipment_page_from_json) {
         Ok(p) => {
             let all = list_concat(rows, p.rows)
             if len(p.rows) > 0 and len(all) < p.total { export_list(m, page + 1, all, send) } else { send(Msg::Exported(Ok(all))) }
@@ -63,11 +63,11 @@ fn export_list(m: Model, page: int, rows: [Shipment], send: fn(Msg)) {
 fn load_list(m: Model, send: fn(Msg)) {
     let page = m.list.page
     let path = "/envios?" + table_to_query(m.list) + "&size=${m.list.size}"
-    api_replace(m.latest, api_get(api(m, send), path, |r: Result<Json, ApiError>| send(Msg::Listed(page, api_decode<ShipmentPage>(r, shipment_page_from_json)))))
+    api_replace(m.latest, api_get(api(m, send), path, |r| send(Msg::Listed(page, api_decode<ShipmentPage>(r, shipment_page_from_json)))))
 }
 
 fn load_clients(m: Model, send: fn(Msg)) {
-    let _c = api_get(api(m, send), "/clientes", |r: Result<Json, ApiError>| send(Msg::ClientsLoaded(api_decode<ClientList>(r, client_list_from_json))))
+    let _c = api_get(api(m, send), "/clientes", |r| send(Msg::ClientsLoaded(api_decode<ClientList>(r, client_list_from_json))))
 }
 
 // Muestra la página en la que ha quedado el modelo.
@@ -93,7 +93,7 @@ fn focus_error(f: Form) {
 
 fn effect(m: Model, msg: Msg, send: fn(Msg)) {
     match msg {
-        Msg::Start => session_load<User>(api(m, send), "/sesion", read_user, |r: Result<Session<User>, ApiError>| send(Msg::Started(r))),
+        Msg::Start => session_load<User>(api(m, send), "/sesion", read_user, |r| send(Msg::Started(r))),
         Msg::Go(_) => match m.dialog {
             Dialog::Leave(_) => {},
             _ => {
@@ -115,7 +115,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
             router_push(m.path)
             enter(m, send)
         },
-        Msg::Logout => session_close(api(m, send), "/sesion", |r: Result<Json, ApiError>| send(Msg::LoggedOut(r))),
+        Msg::Logout => session_close(api(m, send), "/sesion", |r| send(Msg::LoggedOut(r))),
         Msg::LoggedOut(Ok(_)) => {
             router_push(m.path)
             enter(m, send)
@@ -130,7 +130,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
         },
         Msg::Login => {
             if m.login.sending {
-                session_open<User>(api(m, send), "/sesion", login_body(m.login), read_user, |r: Result<User, ApiError>| send(Msg::LoggedIn(r)))
+                session_open<User>(api(m, send), "/sesion", login_body(m.login), read_user, |r| send(Msg::LoggedIn(r)))
             } else {
                 focus_error(m.login)
             }
@@ -149,8 +149,8 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
             },
         },
         Msg::Deliver => {
-            let ids = Json::Arr(list_map(m.list.selected, |id: str| Json::Str(id)))
-            let _c = api_send(api(m, send), "POST", "/envios/entregar", Json::Obj([json_entry("ids", ids)]), |r: Result<Json, ApiError>| send(Msg::Delivered(api_decode<Delivered>(r, delivered_from_json))))
+            let ids = Json::Arr(list_map(m.list.selected, |id| Json::Str(id)))
+            let _c = api_send(api(m, send), "POST", "/envios/entregar", Json::Obj([json_entry("ids", ids)]), |r| send(Msg::Delivered(api_decode<Delivered>(r, delivered_from_json))))
         },
         Msg::Delivered(Ok(_)) => {
             load_list(m, send)
@@ -164,7 +164,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
                 Remote::Ready(s) if s.id != "" => ("PUT", "/envios/" + url_encode(s.id), s),
                 _ => ("POST", "/envios", new_shipment()),
             }
-            let _c = api_send(api(m, send), method, to, shipment_body(m.form, base), |r: Result<Json, ApiError>| send(Msg::Saved(path, api_decode<Shipment>(r, shipment_from_json))))
+            let _c = api_send(api(m, send), method, to, shipment_body(m.form, base), |r| send(Msg::Saved(path, api_decode<Shipment>(r, shipment_from_json))))
         } else {
             focus_error(m.form)
         },
@@ -183,7 +183,7 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
             dom_focus(form_id(m.client_form, "contactos.${if i > last { last } else { i }}.nombre"))
         },
         Msg::SaveClient => if m.client_form.sending {
-            let _c = api_send(api(m, send), "POST", "/clientes", client_body(m.client_form), |r: Result<Json, ApiError>| send(Msg::ClientSaved(api_decode<Client>(r, client_from_json))))
+            let _c = api_send(api(m, send), "POST", "/clientes", client_body(m.client_form), |r| send(Msg::ClientSaved(api_decode<Client>(r, client_from_json))))
         } else {
             focus_error(m.client_form)
         },
@@ -197,12 +197,12 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
             page_title(page_name(m) + " · " + texts_of(m).app)
         },
         Msg::Invoice(path, x) => if path == m.path { invoices_effect(m.invoices, x, api(m, send), texts_of(m), to_invoice(m, send)) },
-        Msg::Account(x) => accounts_effect(x, api(m, send), |y: AccountMsg| send(Msg::Account(y))),
+        Msg::Account(x) => accounts_effect(x, api(m, send), |y| send(Msg::Account(y))),
         _ => {},
     }
     form_warn_unsaved(unsaved(m))
     // Al final, porque puede repetir `SaveClient`.
-    form_effect(m.client_form, client_rules(texts_of(m)), api(m, send), |x: FormMsg| send(Msg::ClientField(x)), || send(Msg::SaveClient))
+    form_effect(m.client_form, client_rules(texts_of(m)), api(m, send), |x| send(Msg::ClientField(x)), || send(Msg::SaveClient))
 }
 
 export fn init() {
@@ -210,8 +210,8 @@ export fn init() {
     kit_start()
     prefs_apply(prefs)
     let send = app_run_fx("#app", start_model(router_get_path(), prefs), update, view, effect)
-    report_start("/api/fallos", "0.2.0", |_msg: str| send(Msg::Crashed))
-    router_on_popstate(|path: str| send(Msg::Back(path)))
+    report_start("/api/fallos", "0.2.0", |_msg| send(Msg::Crashed))
+    router_on_popstate(|path| send(Msg::Back(path)))
     // La sesión va en una cookie que JavaScript no puede leer; aquí solo se pregunta por ella.
     send(Msg::Start)
     let _clock = time_set_interval(30000, || send(Msg::Prefs(PrefsMsg::Tick)))

@@ -427,7 +427,7 @@ import "std/ref"
 import "std/test"
 
 fn guardar(avisar: fn(str)) {
-    http_send("POST", "/api/clientes", "", "{}", |r: HttpResponse| {
+    http_send("POST", "/api/clientes", "", "{}", |r| {
         avisar(if http_ok(r) { "Guardado" } else { r.body })
     })
 }
@@ -435,7 +435,7 @@ fn guardar(avisar: fn(str)) {
 test "muestra el error del servidor" {
     test_http("POST", "/api/clientes", 422, "Falta el nombre")
     let aviso = ref_new("")
-    guardar(|texto: str| ref_set(aviso, texto))
+    guardar(|texto| ref_set(aviso, texto))
     test_wait(0)
     assert(ref_get(aviso) == "Falta el nombre", "mensaje")
 }

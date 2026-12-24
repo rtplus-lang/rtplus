@@ -16,7 +16,7 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
 
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        ui_input("", "Nota", m.texto, |s: str| send(Msg::Escribir(s)), |_t: str| {}),
+        ui_input("", "Nota", m.texto, |s| send(Msg::Escribir(s)), |_t| {}),
         ui_btn("", "Guardar", || send(Msg::Guardar)),
         ui_leaf("p", "", m.aviso),
     ])

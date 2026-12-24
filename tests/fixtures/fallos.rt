@@ -30,8 +30,8 @@ fn view(m: M, send: fn(Msg)) -> VNode {
     push(rows, ui_keyed("mal", ui_el_attrs("li", "", if m.bad == "" { [] } else { [ui_attr(m.bad, "1")] }, [])))
     ui_el("div", "", [
         ui_el_attrs("ul", "", [ui_attr("id", "lista")], rows),
-        VNode { ..ui_input("", "", m.text, |s: str| send(Msg::Text(s)), |_k: str| {}), attrs: [ui_attr("id", "texto")] },
-        ui_checkbox("", m.on, |on: bool| send(Msg::On(if on { "si" } else { "no" }))),
+        VNode { ..ui_input("", "", m.text, |s| send(Msg::Text(s)), |_k| {}), attrs: [ui_attr("id", "texto")] },
+        ui_checkbox("", m.on, |on| send(Msg::On(if on { "si" } else { "no" }))),
         btn("up", || send(Msg::Up)),
         btn("bad_update", || send(Msg::BadUpdate)),
         btn("bad_view", || send(Msg::BadView)),
@@ -50,6 +50,6 @@ fn effect(m: M, g: Msg, _send: fn(Msg)) {
 export fn init(report: int) {
     let send = app_run_fx("#app", M { n: 0, xs: [5], text: "", on: false, bad: "" }, update, view, effect)
     if report == 1 {
-        report_start("/fallos", "1", |_t: str| send(Msg::Notice))
+        report_start("/fallos", "1", |_t| send(Msg::Notice))
     }
 }

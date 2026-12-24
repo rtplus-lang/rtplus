@@ -84,7 +84,7 @@ export fn init() {
     cmd_set_style(lista, "color", "teal")
     cmd_flush()
 
-    dom_set_keydown_fn(campo, |tecla: str| {
+    dom_set_keydown_fn(campo, |tecla| {
         if tecla == "Enter" {
             cmd_begin()
             cmd_create_append_text(lista, "p", dom_get_value(campo), "linea")
@@ -140,7 +140,7 @@ fn view(aviso: str, send: fn(Msg)) -> VNode {
 fn effect(_aviso: str, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Guardar => http_send("PUT", "/api/clientes/7", "{\"Content-Type\":\"application/json\"}", "{\"rfc\":\"X\"}",
-            |r: HttpResponse| send(Msg::Respuesta(r))),
+            |r| send(Msg::Respuesta(r))),
         _ => {},
     }
 }
@@ -207,9 +207,9 @@ fn view(aviso: str, send: fn(Msg)) -> VNode {
 fn effect(_aviso: str, msg: Msg, send: fn(Msg)) {
     let fallo = |codigo: int| send(Msg::Fallo(codigo))
     match msg {
-        Msg::Leer => http_get("/api/usuarios", |cuerpo: str| send(Msg::Leidos(cuerpo)), fallo),
+        Msg::Leer => http_get("/api/usuarios", |cuerpo| send(Msg::Leidos(cuerpo)), fallo),
         Msg::Crear => http_post_json("/api/usuarios", json_stringify(usuario_to_json(Usuario { nombre: "Berta" })),
-            |_cuerpo: str| send(Msg::Creado), fallo),
+            |_cuerpo| send(Msg::Creado), fallo),
         _ => {},
     }
 }

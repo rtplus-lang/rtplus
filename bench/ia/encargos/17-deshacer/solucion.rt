@@ -29,7 +29,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_btn("", "Añadir", || send(Msg::Agregar)),
         ui_btn("", "Deshacer", || send(Msg::Deshacer)),
-        ui_leaf("p", "", str_join(list_map(m.actual, |n: int| "${n}"), ", ")),
+        ui_leaf("p", "", str_join(list_map(m.actual, |n| "${n}"), ", ")),
     ])
 }
 

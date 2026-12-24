@@ -87,7 +87,7 @@ fn show(r: Result<Json, ApiError>) -> str {
 }
 fn g(path: str) -> str {
     clear_list(got)
-    let _c = api_get(Api { ..api_new("/api"), on_expired: || push(got, "fuera") }, path, |r: Result<Json, ApiError>| push(got, show(r)))
+    let _c = api_get(Api { ..api_new("/api"), on_expired: || push(got, "fuera") }, path, |r| push(got, show(r)))
     test_wait(60000)
     let mut s = "" for x in got { s = s + x + ";" } s
 }
@@ -106,7 +106,7 @@ test "cliente" {
     test_http_after(20000, "GET", "/api/j", 200, "1") assert(g("/j") == "timeout;", "caso 61")
     clear_list(got)
     let k = test_sent_count()
-    let _c = api_send(api_new("/api"), "POST", "/z", Json::Obj([json_entry("a", Json::Num(1))]), |r: Result<Json, ApiError>| push(got, show(r)))
+    let _c = api_send(api_new("/api"), "POST", "/z", Json::Obj([json_entry("a", Json::Num(1))]), |r| push(got, show(r)))
     test_wait(9000)
     assert(test_sent_body() == "{\"a\":1}" and test_sent_count() == k + 1 and got[0] == "offline", "caso 62")
 }
@@ -115,11 +115,11 @@ test "la busqueda nueva cancela la anterior" {
     let l = api_latest()
     test_http_after(500, "GET", "/api/q1", 200, "1")
     test_http_after(100, "GET", "/api/q2", 200, "2")
-    api_replace(l, api_get(api_new("/api"), "/q1", |r: Result<Json, ApiError>| push(got, show(r))))
+    api_replace(l, api_get(api_new("/api"), "/q1", |r| push(got, show(r))))
     test_wait(50)
-    api_replace(l, api_get(api_new("/api"), "/q2", |r: Result<Json, ApiError>| push(got, show(r))))
+    api_replace(l, api_get(api_new("/api"), "/q2", |r| push(got, show(r))))
     // Cancelar durante la espera entre intentos.
-    let c = api_get(api_new("/api"), "/nada", |r: Result<Json, ApiError>| push(got, "mal"))
+    let c = api_get(api_new("/api"), "/nada", |r| push(got, "mal"))
     test_wait(100)
     api_cancel(c)
     test_wait(5000)
@@ -138,7 +138,7 @@ test "sesion" {
 }
 fn reglas() -> [FormRule] { [
     rule_required("n", "falta"), rule_length("n", 2, 4, "largo"), rule_email("c", "correo"), rule_int("e", 18, 99, "edad"), rule_required("d.*.calle", "calle"),
-    rule_with_form("c2", "distinto", |v: str, f: Form| v == form_value(f, "c"))
+    rule_with_form("c2", "distinto", |v, f| v == form_value(f, "c"))
 ] }
 test "formularios" {
     let mut f = form_new("p", [form_field("n", ""), form_field("c", ""), form_field("c2", ""), form_field("e", "")])
@@ -177,7 +177,7 @@ test "filas de dos cifras" {
     assert(form_rows(f, "d") == 11 and form_value(f, "d.9.c") == "10" and form_value(f, "d.10.c") == "11", "caso 78")
 }
 test "tablas" {
-    let t = Table<int> { id: "t", caption: "T", columns: [table_col<int>("n", "N", |x: int| ui_leaf("span", "", "${x}"), |a: int, b: int| a < b)], row_key: |x: int| "${x}", row_name: |x: int| "${x}", selectable: true, labels: table_labels_es() }
+    let t = Table<int> { id: "t", caption: "T", columns: [table_col<int>("n", "N", |x| ui_leaf("span", "", "${x}"), |a, b| a < b)], row_key: |x| "${x}", row_name: |x| "${x}", selectable: true, labels: table_labels_es() }
     let rows = [5, 3, 9, 1, 7]
     let mut s = table_state("n", false, 2)
     let all = |_x: int, _q: str| -> bool { true }
@@ -190,7 +190,7 @@ test "tablas" {
     assert(r.query == "1 &ñ" and r.desc and r.sort == "n" and r.page == 4, "caso 83")
     s = table_update(table_update(s, TableMsg::Select(["1", "2"], true)), TableMsg::Select(["2"], true)) assert(len(s.selected) == 2, "caso 84")
     s = table_update(s, TableMsg::Select(["1"], false)) assert(len(s.selected) == 1, "caso 85")
-    p = table_local<int>(t, s, rows, |_x: int, _q: str| false) assert(p.total == 0 and p.page == 1, "caso 86")
+    p = table_local<int>(t, s, rows, |_x, _q| false) assert(p.total == 0 and p.page == 1, "caso 86")
 }
 struct Mo { f: Form, t: TableState, open: bool, sent: int, on: bool }
 enum Ms { F(FormMsg), T(TableMsg), Open, Close, Send, On(bool) }
@@ -199,9 +199,9 @@ fn up(m: Mo, x: Ms) -> Mo { match x {
     Ms::Open => Mo { ..m, open: true }, Ms::Close => Mo { ..m, open: false }, Ms::On(b) => Mo { ..m, on: b },
     Ms::Send => { let f = form_submit(m.f, reglas()) Mo { ..m, f: f, sent: m.sent + (if f.sending { 1 } else { 0 }) } } } }
 fn vi(m: Mo, send: fn(Ms)) -> VNode {
-    let t = Table<int> { id: "t", caption: "Datos", columns: [table_col<int>("n", "N", |x: int| ui_leaf("span", "", "${x}"), |a: int, b: int| a < b)], row_key: |x: int| "${x}", row_name: |x: int| "${x}", selectable: true, labels: table_labels_es() }
-    let ks = [ui_keyed("b", ui_btn("", "Nuevo", || send(Ms::Open))), ui_keyed("t", table_view<int>(t, m.t, table_local<int>(t, m.t, [5, 3, 9, 1, 7], |_x: int, _q: str| true), |a: TableMsg| send(Ms::T(a))))]
-    if m.open { push(ks, ui_dialog("dlg", "Alta", [form_view(m.f, "f", || send(Ms::Send), [form_input(m.f, "n", "Nombre", [], |a: FormMsg| send(Ms::F(a))), form_input(m.f, "e", "Edad", [], |a: FormMsg| send(Ms::F(a))), ui_btn("", "Guardar", || {})])], || send(Ms::Close))) }
+    let t = Table<int> { id: "t", caption: "Datos", columns: [table_col<int>("n", "N", |x| ui_leaf("span", "", "${x}"), |a, b| a < b)], row_key: |x| "${x}", row_name: |x| "${x}", selectable: true, labels: table_labels_es() }
+    let ks = [ui_keyed("b", ui_btn("", "Nuevo", || send(Ms::Open))), ui_keyed("t", table_view<int>(t, m.t, table_local<int>(t, m.t, [5, 3, 9, 1, 7], |_x, _q| true), |a| send(Ms::T(a))))]
+    if m.open { push(ks, ui_dialog("dlg", "Alta", [form_view(m.f, "f", || send(Ms::Send), [form_input(m.f, "n", "Nombre", [], |a| send(Ms::F(a))), form_input(m.f, "e", "Edad", [], |a| send(Ms::F(a))), ui_btn("", "Guardar", || {})])], || send(Ms::Close))) }
     ui_el("main", "", ks)
 }
 test "pantalla" {

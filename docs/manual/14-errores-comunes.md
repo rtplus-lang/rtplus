@@ -31,9 +31,9 @@ Cuando salgan varios, **arregla el primero y vuelve a compilar**. Un error de es
 | `elif` | se esperaba una expresión | `else if` |
 | `var x = 1` | dentro de una función las variables empiezan por 'let' | `let x = 1` |
 | `function f()`, `def f():` | se esperaba una declaración de nivel superior | `fn f() { }` |
-| `fn f(a)` o `\|x\| x + 1` | se esperaba ':' | `fn f(a: int)`, `\|x: int\| x + 1` |
-| `for i in 0..10` | 'for' solo recorre listas, no rangos | `while i < 10 { ... i = i + 1 }` |
-| `for i, x in xs` | se esperaba 'in' | Recorre con `while` y `xs[i]` si necesitas la posición |
+| `fn f(a)` | se esperaba ':' | `fn f(a: int)` |
+| `for i in 0..=10` | no hay rangos con `..=` | `for i in 0..11` |
+| `for i, x in xs` | se esperaba 'in' | `for i in 0..len(xs)` y `xs[i]` si necesitas la posición |
 | `Some(n) => total = n,` en un `match` | patrón inválido en 'match' | `Some(n) => { total = n },` |
 | `[..xs, 2]` | se esperaba una expresión | `list_add(xs, 2)` |
 

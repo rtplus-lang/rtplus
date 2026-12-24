@@ -202,22 +202,28 @@ test "if, for y while" {
     assert(aviso == "cabe", "if con valor")
     assert(primero_mayor([3, 8, 12], 5) == 8, "sale al encontrarlo")
 
-    let mut i = 0
     let mut suma = 0
-    while i < 5 {
-        i = i + 1
+    for i in 1..6 {
         if i == 3 {
             continue
         }
         suma = suma + i
     }
     assert(suma == 12, "1 + 2 + 4 + 5")
+
+    let mut n = 100
+    while n > 10 {
+        n = n / 2
+    }
+    assert(n == 6, "100, 50, 25, 12, 6")
 }
 ```
 
-`break` termina el bucle y `continue` pasa a la vuelta siguiente. `for` solo recorre listas; para contar, usa `while`.
+`break` termina el bucle y `continue` pasa a la vuelta siguiente.
 
-`i` y `suma` cambian, pero solo dentro de su función: es el uso normal de `let mut`. Para transformar, filtrar o sumar una lista, prefiere las [funciones de lista](#listas-y-funciones-anónimas).
+`for` recorre una lista o cuenta: `for i in a..b` va de `a` a `b - 1`. Si `b` no es mayor que `a`, no da ninguna vuelta. Los dos extremos son `int` y se calculan una sola vez, antes de empezar. `a..b` solo se puede escribir ahí. Para lo demás está `while`.
+
+`suma` y `n` cambian, pero solo dentro de su función: es el uso normal de `let mut`. Para transformar, filtrar o sumar una lista, prefiere las [funciones de lista](#listas-y-funciones-anónimas).
 
 ## Agrupar datos: `struct`
 
@@ -349,7 +355,7 @@ enum Menu { Pagina(str), Grupo(str, [Menu]) }
 fn contar(m: Menu) -> int {
     match m {
         Menu::Pagina(_) => 1,
-        Menu::Grupo(_, hijos) => list_fold(hijos, 0, |total: int, h: Menu| total + contar(h)),
+        Menu::Grupo(_, hijos) => list_fold(hijos, 0, |total, h| total + contar(h)),
     }
 }
 
@@ -443,22 +449,23 @@ test "listas" {
     let xs = list_add([5, 2, 8], 1)
     assert(len(xs) == 4 and xs[0] == 5, "se cuenta desde 0")
 
-    let dobles = list_map(xs, |n: int| n * 2)
-    let grandes = list_filter(dobles, |n: int| n > 5)
-    let suma = list_fold(grandes, 0, |total: int, n: int| total + n)
+    let dobles = list_map(xs, |n| n * 2)
+    let grandes = list_filter(dobles, |n| n > 5)
+    let suma = list_fold(grandes, 0, |total, n| total + n)
     assert(suma == 26, "10 + 16")
 
-    let ordenada = list_sort(xs, |a: int, b: int| a < b)
+    let ordenada = list_sort(xs, |a, b| a < b)
     assert(ordenada[0] == 1 and xs[0] == 5, "la original no cambia")
 
     let otra_suma = xs
-        |> list_filter(_, |n: int| n > 1)
-        |> list_fold(_, 0, |total: int, n: int| total + n)
+        |> list_filter(_, |n| n > 1)
+        |> list_fold(_, 0, |total, n| total + n)
     assert(otra_suma == 15, "5 + 2 + 8")
 }
 ```
 
-- `|n: int| n * 2` es una función anónima. Con varias líneas, usa llaves. Sin parámetros, `|| ...`.
+- `|n| n * 2` es una función anónima. Con varias líneas, usa llaves. Sin parámetros, `|| ...`.
+- El tipo de `n` sale de donde se usa: `list_map` de una lista de `int` le pasa un `int`. Si no hay de dónde sacarlo, como en `let doble = |n: int| n * 2`, se escribe. También puedes escribirlo siempre que ayude a leer.
 - `a |> f(_, b)` pone `a` en el lugar de `_`. Sirve para leer los pasos en orden.
 - Las funciones `list_*` devuelven otra lista. `push` y `set_at` cambian la que reciben: úsalas solo con una lista que creaste con `let mut` en la misma función.
 - Una función anónima no puede cambiar una variable de fuera. Casi siempre basta con devolver el valor nuevo o enviar un mensaje; si de verdad hace falta, están las cajas de [`std/ref`](04-referencia-std.md#stdref).
@@ -491,7 +498,7 @@ import "std/list"
 import "std/text"
 
 fn con_descuento(porcentaje: int) -> fn(int) -> int {
-    |precio: int| precio - precio * porcentaje / 100
+    |precio| precio - precio * porcentaje / 100
 }
 
 fn aplicar(precios: [int], regla: fn(int) -> int) -> [int] {
@@ -543,8 +550,8 @@ Crear otro dato no copia todo lo de dentro. `Modelo { ..m, aviso: "" }` crea un 
 |---|---|
 | Cambiar un campo | `Modelo { ..m, campo: valor }` |
 | Añadir a una lista | `list_add(xs, valor)` |
-| Cambiar un elemento por su `id` | `list_map(xs, \|x: T\| if x.id == id { T { ..x, campo: valor } } else { x })` |
-| Quitar un elemento por su `id` | `list_filter(xs, \|x: T\| x.id != id)` |
+| Cambiar un elemento por su `id` | `list_map(xs, \|x\| if x.id == id { T { ..x, campo: valor } } else { x })` |
+| Quitar un elemento por su `id` | `list_filter(xs, \|x\| x.id != id)` |
 
 La memoria de los datos que ya no usas se libera sola. Los casos en que no, en [Memoria](06-problemas-y-limites.md#memoria).
 
@@ -590,12 +597,12 @@ fn mayor<T>(xs: [T], medida: fn(T) -> int) -> Option<T> {
     if len(xs) == 0 {
         return None
     }
-    Some(list_fold(xs, xs[0], |mejor: T, x: T| if medida(x) > medida(mejor) { x } else { mejor }))
+    Some(list_fold(xs, xs[0], |mejor, x| if medida(x) > medida(mejor) { x } else { mejor }))
 }
 
 test "el pedido más caro" {
     let pedidos = [Pedido { cliente: "Ana", total: 30 }, Pedido { cliente: "Luis", total: 80 }]
-    match mayor(pedidos, |p: Pedido| p.total) {
+    match mayor(pedidos, |p| p.total) {
         Some(p) => assert(p.cliente == "Luis", "80 es más que 30"),
         None => panic("la lista no estaba vacía"),
     }
@@ -637,7 +644,7 @@ import "./precios.rt" as precios
 import "std/list"
 
 fn cobrar(bases: [int]) -> int {
-    list_fold(bases, 0, |suma: int, b: int| suma + precios.total(precios.calcular(b)))
+    list_fold(bases, 0, |suma, b| suma + precios.total(precios.calcular(b)))
 }
 
 test "cobra con impuestos" {
@@ -676,6 +683,6 @@ test "muestra lo que recibe" {
 
 ## Qué no tiene RT+
 
-`null`, clases, herencia, métodos, excepciones, parámetros por defecto, `+=`, `++`, `? :`, rangos (`0..10`), `async`/`await` y conversiones automáticas. Para cada uno hay otra forma: está en [Si vienes de otro lenguaje](13-desde-otros-lenguajes.md).
+`null`, clases, herencia, métodos, excepciones, parámetros por defecto, `+=`, `++`, `? :`, `async`/`await` y conversiones automáticas. Para cada uno hay otra forma: está en [Si vienes de otro lenguaje](13-desde-otros-lenguajes.md).
 
 Siguiente: [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md), o practica antes con los [ejercicios](15-ejercicios.md)

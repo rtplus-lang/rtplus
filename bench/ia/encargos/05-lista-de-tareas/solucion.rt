@@ -21,7 +21,7 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
                 Modelo { borrador: "", siguiente: m.siguiente + 1, tareas: list_add(m.tareas, nueva) }
             }
         },
-        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t| t.id != id) },
     }
 }
 
@@ -35,10 +35,10 @@ fn fila(t: Tarea, send: fn(Msg)) -> VNode {
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_form("", || send(Msg::Agregar), [
-            ui_input("", "Nueva tarea", m.borrador, |s: str| send(Msg::Escribir(s)), |_t: str| {}),
+            ui_input("", "Nueva tarea", m.borrador, |s| send(Msg::Escribir(s)), |_t| {}),
             ui_btn("", "Añadir", || {}),
         ]),
-        ui_el("ul", "", list_map(m.tareas, |t: Tarea| fila(t, send))),
+        ui_el("ul", "", list_map(m.tareas, |t| fila(t, send))),
         ui_leaf("p", "", "Tareas: ${len(m.tareas)}"),
     ])
 }

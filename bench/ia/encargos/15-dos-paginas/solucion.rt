@@ -28,5 +28,5 @@ fn effect(_ruta: str, msg: Msg, _send: fn(Msg)) {
 
 export fn init() {
     let send = app_run_fx("#app", router_get_path(), update, view, effect)
-    router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))
+    router_on_popstate(|ruta| send(Msg::Ruta(ruta)))
 }

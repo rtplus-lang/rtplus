@@ -337,6 +337,7 @@ fn format_type(ty: &TypeName) -> String {
         TypeName::Bool => "bool".to_string(),
         TypeName::Str => "str".to_string(),
         TypeName::Void => "void".to_string(),
+        TypeName::Infer => "_".to_string(),
         TypeName::Named(n) => n.clone(),
         TypeName::Generic(n, args) => {
             let ps: Vec<String> = args.iter().map(format_type).collect();

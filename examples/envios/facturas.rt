@@ -84,7 +84,7 @@ fn number(text: str) -> Decimal {
 
 // Se redondea cada línea y después el impuesto, igual que en la factura impresa.
 fn invoice_totals(v: Invoice) -> Totals {
-    let amounts = list_map(v.lines, |l: InvoiceLine| dec_round(dec_mul(number(l.quantity), number(l.price)), 2))
+    let amounts = list_map(v.lines, |l| dec_round(dec_mul(number(l.quantity), number(l.price)), 2))
     let subtotal = dec_round(dec_sum(amounts), 2)
     let percent = dec_mul(number(v.rate), dec(1, 2))
     let tax = dec_round(dec_mul(subtotal, percent), 2)
@@ -131,7 +131,7 @@ fn invoices_effect(m: Invoices, msg: InvoiceMsg, api: Api, t: Texts, send: fn(In
             match m.open {
                 Remote::Ready(v) if m.problem == "" => {
                     let path = "/facturas/" + url_encode(v.id) + "/adjuntos"
-                    api_replace(m.sending, file_send(api, path, f, "archivo", [], |n: int| send(InvoiceMsg::Progress(n)), |r: Result<Json, ApiError>| {
+                    api_replace(m.sending, file_send(api, path, f, "archivo", [], |n| send(InvoiceMsg::Progress(n)), |r| {
                         send(InvoiceMsg::Uploaded(f.name, api_decode<Invoice>(r, invoice_from_json)))
                     }))
                 },
@@ -151,11 +151,11 @@ fn invoices_effect(m: Invoices, msg: InvoiceMsg, api: Api, t: Texts, send: fn(In
 }
 
 fn invoices_load(api: Api, send: fn(InvoiceMsg)) {
-    let _c = api_get(api, "/facturas", |r: Result<Json, ApiError>| send(InvoiceMsg::Listed(api_decode<InvoiceList>(r, invoice_list_from_json))))
+    let _c = api_get(api, "/facturas", |r| send(InvoiceMsg::Listed(api_decode<InvoiceList>(r, invoice_list_from_json))))
 }
 
 fn invoice_open(api: Api, id: str, send: fn(InvoiceMsg)) {
-    let _c = api_get(api, "/facturas/" + url_encode(id), |r: Result<Json, ApiError>| send(InvoiceMsg::Opened(api_decode<Invoice>(r, invoice_from_json))))
+    let _c = api_get(api, "/facturas/" + url_encode(id), |r| send(InvoiceMsg::Opened(api_decode<Invoice>(r, invoice_from_json))))
 }
 
 // En el CSV los números van sin símbolo ni miles, para que la hoja pueda sumarlos.
@@ -181,25 +181,25 @@ fn invoices_view(m: Invoices, t: Texts, send: fn(InvoiceMsg), go: fn(str)) -> VN
         id: "facturas",
         caption: t.invoices,
         columns: [
-            table_col<Invoice>("id", t.folio, |v: Invoice| ui_link("", "/facturas/" + v.id, v.id, || go("/facturas/" + v.id)), |a: Invoice, b: Invoice| a.id < b.id),
-            table_col<Invoice>("cliente", t.client, cell_text<Invoice>(|v: Invoice| v.client), |a: Invoice, b: Invoice| str_lower(a.client) < str_lower(b.client)),
-            table_col<Invoice>("fecha", t.date, cell_text<Invoice>(|v: Invoice| invoice_day(t, v.date)), |a: Invoice, b: Invoice| a.date < b.date),
-            TableColumn<Invoice> { ..table_col<Invoice>("total", t.total, cell_text<Invoice>(|v: Invoice| pesos(t, invoice_totals(v).total)), by_total), cls: "rt-number" },
+            table_col<Invoice>("id", t.folio, |v| ui_link("", "/facturas/" + v.id, v.id, || go("/facturas/" + v.id)), |a, b| a.id < b.id),
+            table_col<Invoice>("cliente", t.client, cell_text<Invoice>(|v| v.client), |a, b| str_lower(a.client) < str_lower(b.client)),
+            table_col<Invoice>("fecha", t.date, cell_text<Invoice>(|v| invoice_day(t, v.date)), |a, b| a.date < b.date),
+            TableColumn<Invoice> { ..table_col<Invoice>("total", t.total, cell_text<Invoice>(|v| pesos(t, invoice_totals(v).total)), by_total), cls: "rt-number" },
         ],
-        row_key: |v: Invoice| v.id,
-        row_name: |v: Invoice| v.id,
+        row_key: |v| v.id,
+        row_name: |v| v.id,
         selectable: false,
         labels: if t.lang == "en" { table_labels_en() } else { table_labels_es() },
     }
     ui_el("div", "", [
         kit_title(t.invoices),
         ui_el("div", "envios-tools", [
-            view_search(t.search_invoices, m.table.query, |q: str| send(InvoiceMsg::Table(TableMsg::Query(q)))),
+            view_search(t.search_invoices, m.table.query, |q| send(InvoiceMsg::Table(TableMsg::Query(q)))),
             kit_button(Kind::Plain, t.export_csv, || send(InvoiceMsg::Export)),
         ]),
-        view_remote<[Invoice]>(t, m.list, || go("/facturas"), |rows: [Invoice]| {
-            let page = table_local<Invoice>(table, m.table, rows, |v: Invoice, q: str| str_contains(str_lower(v.id + " " + v.client), str_lower(q)))
-            table_view<Invoice>(table, m.table, page, |x: TableMsg| send(InvoiceMsg::Table(x)))
+        view_remote<[Invoice]>(t, m.list, || go("/facturas"), |rows| {
+            let page = table_local<Invoice>(table, m.table, rows, |v, q| str_contains(str_lower(v.id + " " + v.client), str_lower(q)))
+            table_view<Invoice>(table, m.table, page, |x| send(InvoiceMsg::Table(x)))
         }),
     ])
 }
@@ -227,7 +227,7 @@ fn invoice_table(v: Invoice, t: Texts) -> VNode {
         ]))
         i = i + 1
     }
-    let head = list_map([(t.concept, ""), (t.quantity, "rt-number"), (t.price, "rt-number"), (t.amount, "rt-number")], |c: (str, str)| {
+    let head = list_map([(t.concept, ""), (t.quantity, "rt-number"), (t.price, "rt-number"), (t.amount, "rt-number")], |c| {
         let (title, cls) = c
         VNode { ..ui_leaf("th", cls, title), attrs: [ui_attr("scope", "col")] }
     })
@@ -247,7 +247,7 @@ fn invoice_view(m: Invoices, id: str, may_attach: bool, t: Texts, send: fn(Invoi
         kit_title(text_fill(t.invoice, [("id", id)])),
         kit_notice(Tone::Good, m.notice),
         kit_notice(Tone::Bad, m.problem),
-        view_remote<Invoice>(t, m.open, || go("/facturas/" + id), |v: Invoice| {
+        view_remote<Invoice>(t, m.open, || go("/facturas/" + id), |v| {
             let mut files: [VNode] = []
             for f in v.files {
                 push(files, ui_leaf("li", "", f.name + " · " + format_size(f.size, t.locale)))
@@ -261,7 +261,7 @@ fn invoice_view(m: Invoices, id: str, may_attach: bool, t: Texts, send: fn(Invoi
                         kit_button(Kind::Plain, t.cancel_upload, || send(InvoiceMsg::CancelUpload)),
                     ]))),
                     None => {
-                        push(attach, ui_keyed("elegir", file_input("adjunto", t.attach, FILE_TYPES, false, |fs: [FileRef]| send(InvoiceMsg::Picked(fs)))))
+                        push(attach, ui_keyed("elegir", file_input("adjunto", t.attach, FILE_TYPES, false, |fs| send(InvoiceMsg::Picked(fs)))))
                         push(attach, ui_keyed("ayuda", ui_leaf("p", "envios-hint rt-no-print", t.attach_hint)))
                     },
                 }
