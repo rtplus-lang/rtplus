@@ -121,6 +121,8 @@ const handle = (method, url, body, user, say, res) => {
     }
   }
   if (route === "GET /clientes") return send(200, { filas: clients });
+  // La usa el formulario mientras se rellena. Al guardar se comprueba otra vez.
+  if (route === "GET /clientes/libre") return send(200, { libre: !clients.some((c) => plain(c.nombre) === plain(url.searchParams.get("nombre") ?? "")) });
   if (route === "POST /clientes") {
     const errors = {};
     if (!body.nombre) errors.nombre = say("Escribe el nombre", "Enter the name");

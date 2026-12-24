@@ -182,7 +182,7 @@ fn start_model(path: str, prefs: Prefs) -> Model {
         login: login_form(), list: table_from_query(path, list_start()),
         shipments: Remote<TablePage<Shipment>>::Loading, latest: api_latest(),
         shipment: Remote<Shipment>::Loading, form: shipment_form(new_shipment(), false),
-        clients: Remote<[Client]>::Loading, client_table: table_state("nombre", false, 10), client_form: client_form(),
+        clients: Remote<[Client]>::Loading, client_table: table_state("nombre", false, 10), client_form: client_form(texts(prefs.lang)),
         prefs: prefs, invoices: invoices_new(), accounts: accounts_new(),
     }
 }
@@ -227,7 +227,7 @@ fn visit(m: Model, wanted: str) -> Model {
             _ => Remote<Shipment>::Loading,
         },
         form: shipment_form(new_shipment(), false),
-        clients: Remote<[Client]>::Loading, client_table: table_state("nombre", false, 10), client_form: client_form(),
+        clients: Remote<[Client]>::Loading, client_table: table_state("nombre", false, 10), client_form: client_form(texts_of(m)),
         // `sending` se conserva: hace falta para cancelar lo que siguiera subiendo.
         invoices: Invoices { ..invoices_new(), sending: m.invoices.sending }, accounts: accounts_new(),
     }
@@ -309,7 +309,7 @@ fn update(m: Model, msg: Msg) -> Model {
         Msg::ClientsLoaded(Ok(l)) => Model { ..m, clients: Remote<[Client]>::Ready(l.rows) },
         Msg::ClientsLoaded(Err(e)) => Model { ..m, clients: Remote<[Client]>::Failed(e) },
         Msg::ClientTable(x) => Model { ..m, client_table: table_update(m.client_table, x) },
-        Msg::NewClient => Model { ..m, dialog: Dialog::NewClient, client_form: client_form(), notice: "", problem: "" },
+        Msg::NewClient => Model { ..m, dialog: Dialog::NewClient, client_form: client_form(t), notice: "", problem: "" },
         Msg::ClientField(x) => Model { ..m, client_form: form_update(m.client_form, client_rules(t), x) },
         Msg::AddContact => Model { ..m, client_form: form_check(form_add_row(m.client_form, "contactos", ["nombre", "correo"]), client_rules(t)) },
         Msg::RemoveContact(i) => Model { ..m, client_form: form_remove_row(m.client_form, "contactos", i) },

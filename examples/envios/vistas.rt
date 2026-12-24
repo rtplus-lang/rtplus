@@ -219,7 +219,7 @@ fn view_client_dialog(m: Model, send: fn(Msg)) -> VNode {
     }
     push(parts, ui_keyed("mas", kit_button(Kind::Plain, t.add_contact, || send(Msg::AddContact))))
     push(parts, ui_keyed("botones", ui_el("div", "rt-buttons", [
-        kit_submit(if f.sending { t.saving } else { t.create_client }, f.sending),
+        kit_submit(if form_busy(f) { t.saving } else { t.create_client }, form_busy(f)),
         kit_button(Kind::Plain, t.close, || send(Msg::CloseDialog)),
     ])))
     ui_dialog("alta", t.new_client, [kit_notice(Tone::Bad, m.problem), form_view(f, "", || send(Msg::SaveClient), parts)], || send(Msg::CloseDialog))

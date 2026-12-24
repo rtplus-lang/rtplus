@@ -1,8 +1,10 @@
 import "std/ui"
 import "std/api"
 import "std/text"
+import "std/ref"
 
 import rt.page_warn(on: bool)
+import rt.text_url_encode(s: str) -> str
 
 struct FormField {
     name: str,
@@ -15,6 +17,22 @@ struct FormField {
     server: str,
     // Se ve pero no se puede cambiar.
     locked: bool,
+    // Tiene alguna `rule_api`, y espera su respuesta.
+    remote: bool,
+    checking: bool,
+}
+
+// Una comprobación con el servidor. Se busca por `path`, que contiene el valor: así una respuesta
+// antigua no vale para otro valor, y las filas se pueden renumerar.
+struct FormCheck {
+    path: str,
+    busy: bool,
+    error: str,
+}
+
+struct FormCall {
+    path: str,
+    call: ApiCall,
 }
 
 // `id` distingue los campos de dos formularios en la misma página.
@@ -24,6 +42,13 @@ struct Form {
     sending: bool,
     // Se añadieron o quitaron filas.
     reshaped: bool,
+    // Se quiso enviar, pero faltan respuestas de `rule_api`.
+    waiting: bool,
+    checks: [FormCheck],
+    // Peticiones en marcha. Solo las usa `form_effect`.
+    calls: Ref<[FormCall]>,
+    // Texto del campo mientras se comprueba.
+    checking_label: str,
 }
 
 // `field` admite `*` en un tramo: `dir.*.calle`. `ok` recibe el valor y el formulario entero.
@@ -31,19 +56,28 @@ struct FormRule {
     field: str,
     msg: str,
     ok: fn(str, Form) -> bool,
+    remote: Option<FormRemote>,
+}
+
+struct FormRemote {
+    path: str,
+    ok: fn(Json) -> bool,
 }
 
 enum FormMsg {
     Set(str, str),
     Leave(str),
+    // Terminó una comprobación: su dirección y el motivo, o "" si el valor vale.
+    Checked(str, str),
 }
 
 fn form_field(name: str, value: str) -> FormField {
-    FormField { name: name, value: value, initial: value, touched: false, error: "", server: "", locked: false }
+    FormField { name: name, value: value, initial: value, touched: false, error: "", server: "", locked: false, remote: false, checking: false }
 }
 
 fn form_new(id: str, fields: [FormField]) -> Form {
-    Form { id: id, fields: fields, sending: false, reshaped: false }
+    let none: [FormCall] = []
+    Form { id: id, fields: fields, sending: false, reshaped: false, waiting: false, checks: [], calls: ref_new<[FormCall]>(none), checking_label: "Comprobando…" }
 }
 
 fn form_each(f: Form, change: fn(FormField) -> FormField) -> Form {
@@ -63,16 +97,27 @@ fn form_value(f: Form, name: str) -> str {
     ""
 }
 
+// Un cambio anula el envío que esperaba: se pidió con otros datos.
 fn form_set(f: Form, name: str, value: str) -> Form {
-    form_each(f, |x: FormField| if x.name == name { FormField { ..x, value: value, server: "" } } else { x })
+    let next = form_each(f, |x: FormField| if x.name == name { FormField { ..x, value: value, server: "", checking: false } } else { x })
+    Form { ..next, waiting: false }
 }
 
 fn form_update(f: Form, rules: [FormRule], msg: FormMsg) -> Form {
-    let next = match msg {
-        FormMsg::Set(name, value) => if form_locked(f, name) { f } else { form_set(f, name, value) },
-        FormMsg::Leave(name) => form_each(f, |x: FormField| if x.name == name { FormField { ..x, touched: true } } else { x }),
+    match msg {
+        FormMsg::Set(name, value) => form_check(if form_locked(f, name) { f } else { form_set(f, name, value) }, rules),
+        FormMsg::Leave(name) => {
+            let left = form_each(f, |x: FormField| if x.name == name { FormField { ..x, touched: true } } else { x })
+            form_ask(form_check(left, rules), rules, name)
+        },
+        FormMsg::Checked(path, error) => {
+            let checks: [FormCheck] = []
+            for c in f.checks {
+                push(checks, if c.path == path { FormCheck { path: path, busy: false, error: error } } else { c })
+            }
+            form_check(Form { ..f, checks: checks }, rules)
+        },
     }
-    form_check(next, rules)
 }
 
 // Deja esos campos solo para leer, por ejemplo a quien no tiene permiso. `form_set` sí los cambia.
@@ -121,25 +166,184 @@ fn form_rule_applies(pattern: str, name: str) -> bool {
 
 // Vuelve a calcular los errores. Cada campo muestra el de su primera regla incumplida.
 fn form_check(f: Form, rules: [FormRule]) -> Form {
-    form_each(f, |x: FormField| {
+    // Lo que se comprobó de un valor que ya no está sobra.
+    let checks: [FormCheck] = []
+    for c in f.checks {
+        if form_wants(f, rules, c.path) {
+            push(checks, c)
+        }
+    }
+    let next = form_each(f, |x: FormField| {
         let mut error = ""
+        let mut answer = ""
+        let mut remote = false
+        let mut checking = false
         for r in rules {
-            if error == "" and form_rule_applies(r.field, x.name) {
+            if form_rule_applies(r.field, x.name) {
                 let ok = r.ok
-                if not ok(x.value, f) {
+                if error == "" and not ok(x.value, f) {
                     error = r.msg
+                }
+                match r.remote {
+                    Some(_) => {
+                        remote = true
+                        let path = form_query(x, r)
+                        for c in checks {
+                            if c.path == path {
+                                checking = checking or c.busy
+                                answer = if answer == "" { c.error } else { answer }
+                            }
+                        }
+                    },
+                    None => {},
                 }
             }
         }
-        FormField { ..x, error: error }
+        FormField { ..x, error: if error == "" { answer } else { error }, remote: remote, checking: checking }
     })
+    Form { ..next, checks: checks }
 }
 
-// Al enviar: muestra todos los errores y, si no hay ninguno, queda enviándose.
+// Dirección que comprueba el valor del campo, o "" si no hace falta: está vacío o es el guardado.
+fn form_query(x: FormField, r: FormRule) -> str {
+    let value = str_trim(x.value)
+    if value == "" or x.value == x.initial or not form_rule_applies(r.field, x.name) {
+        return ""
+    }
+    match r.remote {
+        Some(q) => q.path + text_url_encode(value),
+        None => "",
+    }
+}
+
+fn form_wants(f: Form, rules: [FormRule], path: str) -> bool {
+    for x in f.fields {
+        for r in rules {
+            if form_query(x, r) == path {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Apunta las comprobaciones que faltan de un campo, o de todos con "". Las pide `form_effect`.
+fn form_ask(f: Form, rules: [FormRule], name: str) -> Form {
+    let checks: [FormCheck] = []
+    for c in f.checks {
+        push(checks, c)
+    }
+    for x in f.fields {
+        if (name == "" or x.name == name) and x.error == "" {
+            for r in rules {
+                let path = form_query(x, r)
+                let mut known = path == ""
+                for c in checks {
+                    known = known or c.path == path
+                }
+                if not known {
+                    push(checks, FormCheck { path: path, busy: true, error: "" })
+                }
+            }
+        }
+    }
+    if len(checks) == len(f.checks) { f } else { form_check(Form { ..f, checks: checks }, rules) }
+}
+
+// Al enviar: muestra todos los errores y, si no hay ninguno, queda enviándose. Si falta alguna
+// respuesta de `rule_api`, queda esperando y `form_effect` repite el envío cuando llegue.
 fn form_submit(f: Form, rules: [FormRule]) -> Form {
     let clean = form_each(f, |x: FormField| FormField { ..x, touched: true, server: "" })
-    let checked = form_check(clean, rules)
-    Form { ..checked, sending: form_valid(checked) }
+    let checked = form_ask(form_check(clean, rules), rules, "")
+    let ok = form_valid(checked)
+    let pending = form_pending(checked)
+    Form { ..checked, sending: ok and not pending, waiting: ok and pending }
+}
+
+fn form_pending(f: Form) -> bool {
+    for x in f.fields {
+        if x.checking {
+            return true
+        }
+    }
+    false
+}
+
+// ¿Espera este campo la respuesta del servidor?
+fn form_checking(f: Form, name: str) -> bool {
+    for x in f.fields {
+        if x.name == name {
+            return x.checking
+        }
+    }
+    false
+}
+
+// Se está enviando, o espera comprobaciones para hacerlo.
+fn form_busy(f: Form) -> bool {
+    f.sending or f.waiting
+}
+
+// Pide al servidor lo que falta de las `rule_api` y cancela lo que ya no sirve. Llámala al final
+// de `effect`, con las mismas reglas que en `update`. `submit` repite el mensaje de enviar.
+fn form_effect(f: Form, rules: [FormRule], api: Api, send: fn(FormMsg), submit: fn()) {
+    let calls: [FormCall] = []
+    for c in ref_get<[FormCall]>(f.calls) {
+        let mut alive = false
+        for k in f.checks {
+            alive = alive or (k.busy and k.path == c.path)
+        }
+        if alive {
+            push(calls, c)
+        } else {
+            api_cancel(c.call)
+        }
+    }
+    // Un envío puede estar esperando: sin reintentos y con poco tiempo.
+    let limit = if api.timeout_ms <= 0 or api.timeout_ms > 5000 { 5000 } else { api.timeout_ms }
+    let quick = Api { ..api, retries: 0, timeout_ms: limit }
+    for x in f.fields {
+        for r in rules {
+            let path = form_query(x, r)
+            let mut start = false
+            for k in f.checks {
+                start = start or (k.busy and k.path == path)
+            }
+            for c in calls {
+                start = start and c.path != path
+            }
+            if start {
+                let call = api_get(quick, path, |res: Result<Json, ApiError>| send(FormMsg::Checked(path, form_answer(x.name, r, res))))
+                push(calls, FormCall { path: path, call: call })
+            }
+        }
+    }
+    ref_set<[FormCall]>(f.calls, calls)
+    if f.waiting and not (form_pending(f) and form_valid(f)) {
+        submit()
+    }
+}
+
+// Si no se pudo comprobar, el valor se acepta: el servidor lo comprueba otra vez al guardar.
+fn form_answer(name: str, r: FormRule, res: Result<Json, ApiError>) -> str {
+    match res {
+        Ok(j) => match r.remote {
+            Some(q) => {
+                let ok = q.ok
+                if ok(j) { "" } else { r.msg }
+            },
+            None => "",
+        },
+        Err(ApiError::Invalid(errors)) => {
+            for e in errors {
+                if e.field == name {
+                    return e.msg
+                }
+            }
+            r.msg
+        },
+        Err(_) => "",
+    }
 }
 
 fn form_valid(f: Form) -> bool {
@@ -162,7 +366,7 @@ fn form_failed(f: Form, errors: [FieldError]) -> Form {
         }
         FormField { ..x, touched: true, server: server }
     })
-    Form { ..next, sending: false }
+    Form { ..next, sending: false, waiting: false }
 }
 
 // Errores del servidor que no son de ningún campo: muéstralos aparte.
@@ -184,8 +388,8 @@ fn form_other_errors(f: Form, errors: [FieldError]) -> [str] {
 
 // Lo escrito pasa a ser lo guardado.
 fn form_saved(f: Form) -> Form {
-    let next = form_each(f, |x: FormField| FormField { ..x, initial: x.value, touched: false, server: "" })
-    Form { ..next, sending: false, reshaped: false }
+    let next = form_each(f, |x: FormField| FormField { ..x, initial: x.value, touched: false, server: "", checking: false })
+    Form { ..next, sending: false, reshaped: false, waiting: false, checks: [] }
 }
 
 fn form_dirty(f: Form) -> bool {
@@ -259,7 +463,7 @@ fn form_add_row(f: Form, group: str, names: [str]) -> Form {
     for name in names {
         push(out.fields, form_field("${group}.${i}.${name}", ""))
     }
-    Form { ..out, reshaped: true }
+    Form { ..out, reshaped: true, waiting: false }
 }
 
 // Quita una fila. Las siguientes bajan una posición.
@@ -274,17 +478,23 @@ fn form_remove_row(f: Form, group: str, row: int) -> Form {
             push(out, x)
         }
     }
-    Form { ..f, fields: out, reshaped: true }
+    Form { ..f, fields: out, reshaped: true, waiting: false }
 }
 
 // --- Reglas ---
 
 fn rule(field: str, msg: str, ok: fn(str) -> bool) -> FormRule {
-    FormRule { field: field, msg: msg, ok: |v: str, _f: Form| ok(v) }
+    FormRule { field: field, msg: msg, ok: |v: str, _f: Form| ok(v), remote: None }
 }
 
 fn rule_with_form(field: str, msg: str, ok: fn(str, Form) -> bool) -> FormRule {
-    FormRule { field: field, msg: msg, ok: ok }
+    FormRule { field: field, msg: msg, ok: ok, remote: None }
+}
+
+// Regla que comprueba el servidor al salir del campo, y al enviar si aún no se hizo. Lee
+// `path` + el valor codificado, y `ok` dice si la respuesta permite usarlo. Necesita `form_effect`.
+fn rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule {
+    FormRule { field: field, msg: msg, ok: |_v: str, _f: Form| true, remote: Some(FormRemote { path: path, ok: ok }) }
 }
 
 fn rule_required(field: str, msg: str) -> FormRule {
@@ -342,6 +552,9 @@ fn form_attrs(f: Form, name: str, extra: [Attr], lock: str) -> [Attr] {
     if form_error(f, name) != "" {
         push(out, ui_attr("aria-invalid", "true"))
         push(out, ui_attr("aria-describedby", id + "-error"))
+    } else if form_checking(f, name) {
+        push(out, ui_attr("aria-busy", "true"))
+        push(out, ui_attr("aria-describedby", id + "-error"))
     }
     out
 }
@@ -354,20 +567,35 @@ fn form_wire(f: Form, name: str, node: VNode, send: fn(FormMsg)) -> VNode {
         }, || send(FormMsg::Leave(name)))
 }
 
+// Error del campo o aviso de que se comprueba. Con `rule_api` puede cambiar cuando la persona ya
+// está en otro campo, así que los lectores de pantalla lo anuncian.
+fn form_note(f: Form, name: str) -> VNode {
+    let error = form_error(f, name)
+    let checking = error == "" and form_checking(f, name)
+    let attrs = [ui_attr("id", form_id(f, name) + "-error")]
+    for x in f.fields {
+        if x.name == name and x.remote {
+            push(attrs, ui_attr("role", "status"))
+        }
+    }
+    let cls = if checking { "rt-field-error rt-field-checking" } else { "rt-field-error" }
+    VNode { ..ui_leaf("p", cls, if checking { f.checking_label } else { error }), attrs: attrs }
+}
+
 // Etiqueta, control y error, unidos para los lectores de pantalla.
 fn form_labeled(f: Form, name: str, label: str, control: VNode) -> VNode {
     let id = form_id(f, name)
     ui_el("div", "rt-field", [
         ui_el_attrs("label", "rt-field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
         control,
-        VNode { ..ui_leaf("p", "rt-field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
+        form_note(f, name),
     ])
 }
 
 // Formulario sin los avisos del navegador: los errores los muestra cada campo. Mientras se
-// envía no admite otro envío.
+// envía, o espera para hacerlo, no admite otro envío.
 fn form_view(f: Form, cls: str, on_submit: fn(), children: [VNode]) -> VNode {
-    let submit = || { if not f.sending { on_submit() } }
+    let submit = || { if not form_busy(f) { on_submit() } }
     VNode { ..ui_form(cls, submit, children), attrs: [ui_attr("novalidate", "")] }
 }
 
@@ -404,7 +632,7 @@ fn form_checkbox(f: Form, name: str, label: str, send: fn(FormMsg)) -> VNode {
     ui_el("div", "rt-field rt-field-check", [
         box,
         ui_el_attrs("label", "rt-field-label", [ui_attr("for", id)], [ui_leaf("span", "", label)]),
-        VNode { ..ui_leaf("p", "rt-field-error", form_error(f, name)), attrs: [ui_attr("id", id + "-error")] },
+        form_note(f, name),
     ])
 }
 
