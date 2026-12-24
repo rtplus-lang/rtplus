@@ -37,6 +37,7 @@ archivo.rt (y sus imports)
 | Ruta | Responsabilidad |
 |---|---|
 | `Cargo.toml` | Manifiesto `rtplus` v0.1.0, `edition = "2024"`, cero dependencias |
+| `README.md`, `README.es.md` | Presentación del proyecto, en inglés y en español. Dicen lo mismo: si cambia uno, cambia el otro |
 | `docs/spec.md` | Especificación formal del lenguaje, tipos, ABI y puente `"rt"` |
 | `docs/ia/nucleo.md` | Guía corta que muestra `rtplus guide`. Va dentro del compilador; `cargo test` compila sus ejemplos. Que no pase de 7 000 caracteres |
 | `docs/manual/` | Manual de usuario, en 17 capítulos: del 12 al 16 y el 8 son para quien no conoce RT+. `cargo test` compila sus programas completos y ejecuta sus pruebas. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |

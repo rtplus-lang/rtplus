@@ -1,0 +1,228 @@
+# RT+
+
+[English](README.md) · **Español**
+
+RT+ es un lenguaje con tipos estáticos para desarrollar el frontend de aplicaciones empresariales. Compila a WebAssembly e incluye una biblioteca estándar con formularios, tablas, permisos y componentes.
+
+El compilador, `rtplus`, está escrito en Rust sin dependencias externas. Incluye también el servidor de desarrollo, el ejecutor de pruebas, el formateador y el servidor de lenguaje.
+
+```rust
+module contador
+
+import "std/app"
+
+enum Msg { Sumar }
+
+fn update(clics: int, msg: Msg) -> int {
+    match msg {
+        Msg::Sumar => clics + 1,
+    }
+}
+
+fn view(clics: int, send: fn(Msg)) -> VNode {
+    ui_btn("primary", "Clics: ${clics}", || send(Msg::Sumar))
+}
+
+export fn init() {
+    app_run("#app", 0, update, view)
+}
+
+test "sumar añade uno" {
+    assert(update(1, Msg::Sumar) == 2, "1 + 1")
+}
+```
+
+`update` recibe el modelo actual y un mensaje, y devuelve el modelo nuevo. `view` describe la interfaz a partir del modelo.
+
+## Contenido
+
+- [Estado del proyecto](#estado-del-proyecto)
+- [Características](#características)
+- [Instalación](#instalación)
+- [Primeros pasos](#primeros-pasos)
+- [Biblioteca estándar](#biblioteca-estándar)
+- [Línea de comandos](#línea-de-comandos)
+- [Tamaño de los archivos](#tamaño-de-los-archivos)
+- [Navegadores compatibles](#navegadores-compatibles)
+- [Documentación](#documentación)
+- [Contribuir](#contribuir)
+- [Licencia](#licencia)
+
+## Estado del proyecto
+
+RT+ está en la versión 0.1.0 y todavía no se ha publicado. El lenguaje y la biblioteca estándar pueden cambiar.
+
+- `wasm` es el modo de compilación oficial. `wasm-gc` es experimental y no recibe funciones nuevas.
+- El manual, la especificación y los mensajes del compilador están en español.
+- Los [límites conocidos](docs/manual/06-problemas-y-limites.md#límites-conocidos) están documentados en el manual.
+
+## Características
+
+### Lenguaje
+
+- **Preferencia funcional.** Los datos son inmutables por defecto y las interfaces, declarativas. `let mut`, `while` y `push` están disponibles para cálculos dentro de una función.
+- **Tipos estáticos.** `struct`, `enum` con datos, tuplas, genéricos, `Option<T>` y `Result<T, E>`. No existe `null`.
+- **`match` exhaustivo**, con patrones anidados, alternativas (`|`) y condiciones (`if`).
+- **Funciones de primera clase**, clausuras y el operador de encadenamiento `|>`.
+- **Módulos** con espacios de nombres y visibilidad explícita (`pub`).
+- **Llamadas de cola** que no consumen pila, incluida la recursión mutua.
+
+RT+ toma ideas de tres lenguajes: de Gleam, el estilo funcional, `|>` y el `match` exhaustivo; de Rust, la sintaxis de `fn`, `struct`, `enum` y `let mut`, y los genéricos; y de Python, la legibilidad, con `and`, `or`, `not` y `for x in xs`.
+
+### Compilador y ejecución
+
+- **Solo se incluye lo que se usa.** Las funciones y el código auxiliar sin usar quedan fuera del módulo `.wasm` y de su puente de JavaScript.
+- **Diagnósticos.** Los errores indican archivo, línea y causa, y proponen una corrección para los fallos habituales. El [modo estricto](docs/manual/05-comandos.md#modo-estricto) convierte los avisos en errores.
+- **Comprobaciones al ejecutar.** Un índice fuera de rango, una división entre cero, un desbordamiento de enteros o un `assert` fallido detienen el programa con un [error localizado](docs/manual/06-problemas-y-limites.md#problemas-al-ejecutar). Las versiones publicadas muestran solo un código, que `rtplus error` interpreta.
+- **Gestión automática de la memoria**, con un límite predeterminado de 512 MB que se cambia con `max_memory` en `rt.toml`.
+- **Seguridad por defecto.** Insertar HTML sin filtrar o acceder directamente a la memoria [requiere permiso en `rt.toml`](docs/manual/05-comandos.md#seguridad), y el servidor de desarrollo envía una política de seguridad de contenido (CSP).
+- **Interoperabilidad con JavaScript.** El compilador genera un módulo ES, definiciones de TypeScript y mapas de código fuente. Las bibliotecas de JavaScript se declaran en la [sección `[js]`](docs/manual/17-bibliotecas-de-javascript.md) de `rt.toml`.
+- **Editores.** Compatibilidad con [VS Code](editors/vscode/README.md), [Zed](editors/zed/README.md) y [Emacs](editors/emacs/rt-mode.el) mediante el servidor de lenguaje.
+
+## Instalación
+
+Requisitos:
+
+- Rust 1.85 o posterior, con Cargo.
+- Node.js 22 o posterior, para `rtplus test`, `rtplus prerender` y las pruebas del compilador.
+
+Desde la raíz del repositorio:
+
+```bash
+cargo install --path .
+```
+
+```bash
+rtplus --version
+```
+
+Para usar el compilador sin instalarlo, sustituye `rtplus <comando>` por `cargo run -- <comando>`.
+
+## Primeros pasos
+
+Crea un proyecto e inicia el servidor de desarrollo:
+
+```bash
+rtplus new mi_app
+```
+
+```bash
+cd mi_app
+```
+
+```bash
+rtplus dev
+```
+
+La aplicación queda disponible en `http://127.0.0.1:8080` y se recarga al cambiar un archivo de código.
+
+Ejecuta las pruebas del proyecto y genera los archivos para publicar:
+
+```bash
+rtplus test
+```
+
+```bash
+rtplus build --js --out-dir dist
+```
+
+La carpeta [examples](examples/) contiene aplicaciones completas. La más amplia es [`examples/envios`](examples/envios/), una herramienta de gestión con permisos, facturas, usuarios y dos idiomas.
+
+## Biblioteca estándar
+
+| Área | Módulos |
+|---|---|
+| Aplicación e interfaz | `std/app`, `std/ui`, `std/kit`, `std/router` |
+| Aplicaciones empresariales | `std/api`, `std/auth`, `std/form`, `std/table`, `std/report` |
+| Formatos e idiomas | `std/format`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
+| Datos | `std/list`, `std/text`, `std/map`, `std/math`, `std/ref` |
+| Navegador | `std/dom`, `std/http`, `std/ws`, `std/canvas`, `std/time` |
+| Segundo plano y pruebas | `std/task`, `std/test` |
+
+Consulta la [referencia de la biblioteca estándar](docs/manual/04-referencia-std.md) y el capítulo de [aplicaciones de gestión](docs/manual/07-aplicaciones-de-gestion.md). `rtplus guide <módulo>` muestra las funciones de un módulo.
+
+## Línea de comandos
+
+En un proyecto con `rt.toml`, el archivo es opcional en `check`, `build`, `dev`, `stats`, `emit-wat` y `prerender`.
+
+| Comando | Descripción |
+|---|---|
+| `rtplus new <nombre> [--template app\|lib]` | Crea un proyecto |
+| `rtplus dev [archivo.rt] [--port 8080]` | Inicia el servidor de desarrollo con recarga automática |
+| `rtplus check [archivo.rt]` | Comprueba sintaxis, módulos y tipos |
+| `rtplus test [ruta] [--timeout 30]` | Ejecuta los bloques `test` en Node.js |
+| `rtplus build [archivo.rt] [opciones]` | Genera los archivos para publicar |
+| `rtplus prerender [archivo.rt] [opciones]` | Genera HTML estático |
+| `rtplus fmt <archivo.rt> [--write]` | Da formato al código |
+| `rtplus migrate <ruta> [--write]` | Reúne los avisos y añade las declaraciones `mut` que faltan |
+| `rtplus guide [módulo]` | Resume el lenguaje o un módulo de la biblioteca estándar |
+| `rtplus error <código> [--dir carpeta]` | Explica un código de error de una versión publicada |
+| `rtplus stats [archivo.rt]` | Muestra tamaños y funciones eliminadas |
+| `rtplus emit-wat [archivo.rt] [-o out.wat]` | Genera el texto WebAssembly |
+| `rtplus lex <archivo.rt>`, `rtplus parse <archivo.rt>` | Muestran los tokens o el árbol sintáctico |
+| `rtplus lsp` | Inicia el servidor de lenguaje |
+
+Opciones principales de `build`:
+
+| Opción | Efecto |
+|---|---|
+| `--js` | Genera el puente `.mjs` y el cargador `.start.js`, necesarios en una página web |
+| `--out-dir <carpeta>`, `-o <ruta>` | Carpeta de salida, o ruta exacta del archivo `.wasm` |
+| `--dts` | Genera definiciones de TypeScript (`.d.mts`) |
+| `--source-map` | Genera un mapa de código fuente, que contiene el código |
+| `--wat` | Genera también el texto WebAssembly |
+| `--debug` | Incluye datos de depuración. No publiques el resultado |
+| `--no-tail-calls` | Admite [navegadores anteriores](#navegadores-compatibles) |
+
+`rtplus --help` muestra todas las opciones. El [capítulo de comandos](docs/manual/05-comandos.md) las explica junto con las claves de `rt.toml`.
+
+## Tamaño de los archivos
+
+Versiones para publicar, en bytes sin comprimir, medidas el 24 de diciembre de 2026 con `rtplus build --js`:
+
+| Ejemplo | `.wasm` | `.mjs` |
+|---|---:|---:|
+| [Contador sin biblioteca estándar](tests/fixtures/v0/counter.rt) | 536 | 4691 |
+| [Contador con `std/app`](examples/counter/counter.rt) | 11 113 | 11 528 |
+| [Lista de tareas](examples/tasks/tasks.rt) | 13 366 | 11 568 |
+| [Gastos, con formulario y tabla](examples/gastos/gastos.rt) | 62 604 | 15 126 |
+| [Herramienta de gestión completa](examples/envios/envios.rt) | 154 880 | 22 688 |
+
+## Navegadores compatibles
+
+| Compilación | Chrome y Edge | Firefox | Safari |
+|---|---:|---:|---:|
+| Predeterminada | 112 | 121 | 18.2 |
+| `--no-tail-calls` | 89 | 89 | 15.1 |
+
+Los mínimos de Firefox, Safari y Edge proceden de los datos de compatibilidad de MDN y no se han comprobado en esos navegadores. Algunos módulos de la biblioteca estándar elevan los mínimos de `--no-tail-calls`. Consulta [WebAssembly y navegadores](docs/manual/10-webassembly.md).
+
+## Documentación
+
+- [Manual de usuario](docs/manual/README.md): instalación, tutoriales, ejercicios y referencia.
+- [Por dónde empezar](docs/manual/12-aprender-rtplus.md): una ruta de aprendizaje por etapas.
+- [Si vienes de JavaScript, PHP o Python](docs/manual/13-desde-otros-lenguajes.md).
+- [Especificación del lenguaje](docs/spec.md): sintaxis, tipos y ABI.
+- [Guía técnica](AGENTS.md): arquitectura del compilador y contratos internos.
+
+## Contribuir
+
+El repositorio es privado y para contribuir se necesita acceso. [CONTRIBUTING.md](CONTRIBUTING.md) describe el entorno, las reglas del proyecto y el proceso de revisión. Antes de pedir una revisión, ejecuta:
+
+```bash
+cargo build --all-targets
+```
+
+```bash
+cargo test
+```
+
+```bash
+cargo run -- test examples/
+```
+
+La compilación debe terminar sin advertencias y todas las pruebas deben pasar.
+
+## Licencia
+
+Copyright (c) 2026 Jorge Hernandez. Todos los derechos reservados. La licencia actual es provisional y no permite usar, copiar, modificar ni distribuir el software sin autorización previa y por escrito. Consulta [LICENSE](LICENSE).
