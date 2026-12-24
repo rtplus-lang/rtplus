@@ -218,7 +218,7 @@ fn pagina_nuevo(m: Modelo, send: fn(Msg)) -> VNode {
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     let nuevo = route_is("/nuevo", m.ruta)
     let pagina = if nuevo { pagina_nuevo(m, send) } else { pagina_lista(m, send) }
-    let hijos = [
+    let mut hijos = [
         kit_notice(Tone::Good, m.aviso),
         ui_keyed(if nuevo { "nuevo" } else { "lista" }, pagina),
     ]
@@ -234,6 +234,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
 - `table_local` busca, ordena y separa en páginas. `table_view` dibuja el resultado.
 - Las opciones de `form_select` son `FormOption`, con el valor que se guarda y el texto que se ve.
 - `ui_keyed` da una clave a cada página, para que RT+ no aproveche los elementos de una en la otra.
+- `hijos` se crea y se completa en la misma función, así que puede usar `let mut` y `push`.
 - `kit_notice` está siempre en la vista, aunque el aviso esté vacío. Así lo anuncian los lectores de pantalla.
 
 ## 5. Guardar y arrancar

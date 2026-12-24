@@ -94,6 +94,7 @@ cargo test --test e2e_wasm e2e_business
 ### Reglas del proyecto
 
 - **Sin dependencias.** `[dependencies]` en `Cargo.toml` se queda vacío. Tampoco se añaden paquetes de npm.
+- **Funcional por defecto.** Los ejemplos, el manual y la biblioteca crean datos nuevos en lugar de cambiar los que reciben, y la pantalla se hace con `std/app`. `let mut` y `push`, solo dentro de la función que crea el dato. Lo resume [Qué estilo usar](docs/manual/08-el-lenguaje.md#qué-estilo-usar).
 - **Sin advertencias** al compilar.
 - **Quien no usa algo no lo paga.** Una función nueva no debe hacer crecer los programas que no la llaman.
 - **`wasm` es el modo oficial.** `wasm-gc` está congelado: no recibe mejoras, pero sus pruebas deben seguir pasando.

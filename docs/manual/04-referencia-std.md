@@ -6,7 +6,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 |---|---|
 | [`std/ui`](#stdui) | Interfaces que se actualizan solas a partir del estado |
 | [`std/app`](#stdapp) | Aplicaciones sin variables globales: modelo, mensajes y vista |
-| [`std/dom`](#stddom) | Acceso directo a la página |
+| [`std/dom`](#stddom) | Acceso directo a la página, para lo que `std/ui` no cubre |
 | [`std/http`](#stdhttp) | Peticiones de red y almacenamiento del navegador |
 | [`std/json`](#stdjson) | Leer y escribir JSON |
 | [`std/router`](#stdrouter) | Rutas y navegación |
@@ -291,6 +291,8 @@ Hay una aplicación completa en [`examples/notes`](../../examples/notes/notes.rt
 
 ## std/dom
 
+Cambia la página paso a paso. Para la pantalla de una aplicación usa [`std/app`](#stdapp), que calcula esos cambios por ti. `std/dom` queda para lo que está fuera de ella, como una página que ya existe o una biblioteca de JavaScript. No cambies con `std/dom` lo que dibuja tu `view`: el siguiente dibujo no lo tendría en cuenta. La excepción es `dom_focus`, que va en `effect`.
+
 Hay dos formas de señalar un elemento. Algunas funciones reciben su **`id`**, sin `#`. Otras reciben un **identificador numérico** que devuelven `dom_query` o `dom_create`; `0` significa que no se encontró.
 
 | Con el `id` del elemento | Efecto |
@@ -388,20 +390,46 @@ export fn init() {
 ```rust
 module demo_http_send
 
-import "std/dom"
+import "std/app"
 import "std/http"
+import "std/test"
 
-export fn guardar() {
-    http_send("PUT", "/api/clientes/7", "{\"Content-Type\":\"application/json\"}", "{\"rfc\":\"X\"}",
-        |r: HttpResponse| {
-            if http_ok(r) {
-                dom_set_text("app", "Guardado")
-            } else if r.status == 422 {
-                dom_set_text("app", "Revisa los datos: " + r.body)
-            } else {
-                dom_set_text("app", "Error ${r.status}")
-            }
-        })
+enum Msg { Guardar, Respuesta(HttpResponse) }
+
+fn update(_antes: str, msg: Msg) -> str {
+    match msg {
+        Msg::Guardar => "Guardando...",
+        Msg::Respuesta(r) if http_ok(r) => "Guardado",
+        Msg::Respuesta(r) if r.status == 422 => "Revisa los datos: " + r.body,
+        Msg::Respuesta(r) => "Error ${r.status}",
+    }
+}
+
+fn view(aviso: str, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_btn("", "Guardar", || send(Msg::Guardar)),
+        ui_leaf("p", "aviso", aviso),
+    ])
+}
+
+fn effect(_aviso: str, msg: Msg, send: fn(Msg)) {
+    match msg {
+        Msg::Guardar => http_send("PUT", "/api/clientes/7", "{\"Content-Type\":\"application/json\"}", "{\"rfc\":\"X\"}",
+            |r: HttpResponse| send(Msg::Respuesta(r))),
+        _ => {},
+    }
+}
+
+export fn init() {
+    app_run_fx("#app", "", update, view, effect)
+}
+
+test "explica por qué no se guardó" {
+    test_http("PUT", "/api/clientes/7", 422, "falta el RFC")
+    init()
+    test_click("Guardar")
+    test_wait(0)
+    assert(test_text(".aviso") == "Revisa los datos: falta el RFC", "motivo")
 }
 ```
 
@@ -410,64 +438,71 @@ Si la API está en otro dominio, el navegador solo muestra las cabeceras que ese
 ```rust
 module demo_http
 
-import "std/dom"
+import "std/app"
 import "std/http"
-import "std/json"
+import "std/test"
 
-fn mostrar(texto: str) {
-    dom_set_text("app", texto)
-}
+json struct Usuario { nombre: str }
 
-fn primer_nombre(respuesta: str) -> str {
-    match json_parse(respuesta) {
-        Ok(doc) => match doc {
-            Json::Arr(items) => {
-                if len(items) == 0 {
-                    return "lista vacía"
-                }
-                match json_get(items[0], "nombre") {
-                    Some(v) => match json_as_str(v) {
-                        Some(s) => s,
-                        None => "nombre no es texto",
-                    },
-                    None => "sin nombre",
-                }
-            },
-            _ => "se esperaba una lista",
+json struct Respuesta { usuarios: [Usuario] }
+
+enum Msg { Leer, Crear, Leidos(str), Creado, Fallo(int) }
+
+fn primer_nombre(cuerpo: str) -> Result<str, str> {
+    match json_parse(cuerpo) {
+        Ok(j) => match respuesta_from_json(j) {
+            Ok(r) if len(r.usuarios) > 0 => Ok(r.usuarios[0].nombre),
+            Ok(_) => Err("no hay usuarios"),
+            Err(motivo) => Err(motivo),
         },
-        Err(motivo) => "JSON inválido: ${motivo}",
+        Err(motivo) => Err("JSON inválido: ${motivo}"),
     }
 }
 
-export fn leer() {
-    http_get(
-        "/api/usuarios",
-        |cuerpo: str| mostrar(primer_nombre(cuerpo)),
-        |codigo: int| mostrar("Error ${codigo}"),
-    )
-}
-
-export fn crear() {
-    let datos = Json::Obj([JsonEntry { key: "nombre", val: Json::Str("Berta") }])
-    http_post_json(
-        "/api/usuarios",
-        json_stringify(datos),
-        |cuerpo: str| mostrar("Creado: ${cuerpo}"),
-        |codigo: int| mostrar("Error ${codigo}"),
-    )
-}
-
-export fn fallar() {
-    http_get("/api/error", |cuerpo: str| mostrar(cuerpo), |codigo: int| mostrar("Error ${codigo}"))
-}
-
-export fn visitas() -> int {
-    let antes = match str_to_int(storage_get("visitas")) {
-        Some(n) => n,
-        None => 0,
+fn update(_antes: str, msg: Msg) -> str {
+    match msg {
+        Msg::Leer | Msg::Crear => "Un momento...",
+        Msg::Leidos(cuerpo) => match primer_nombre(cuerpo) {
+            Ok(nombre) => nombre,
+            Err(motivo) => motivo,
+        },
+        Msg::Creado => "Creado",
+        Msg::Fallo(codigo) => "Error ${codigo}",
     }
-    storage_set("visitas", int_to_str(antes + 1))
-    antes + 1
+}
+
+fn view(aviso: str, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_btn("", "Leer", || send(Msg::Leer)),
+        ui_btn("", "Crear", || send(Msg::Crear)),
+        ui_leaf("p", "aviso", aviso),
+    ])
+}
+
+fn effect(_aviso: str, msg: Msg, send: fn(Msg)) {
+    let fallo = |codigo: int| send(Msg::Fallo(codigo))
+    match msg {
+        Msg::Leer => http_get("/api/usuarios", |cuerpo: str| send(Msg::Leidos(cuerpo)), fallo),
+        Msg::Crear => http_post_json("/api/usuarios", json_stringify(usuario_to_json(Usuario { nombre: "Berta" })),
+            |_cuerpo: str| send(Msg::Creado), fallo),
+        _ => {},
+    }
+}
+
+export fn init() {
+    app_run_fx("#app", "", update, view, effect)
+}
+
+test "lee, crea y avisa del fallo" {
+    test_http("GET", "/api/usuarios", 200, "{\"usuarios\":[{\"nombre\":\"Ana\"}]}")
+    test_http("POST", "/api/usuarios", 500, "")
+    init()
+    test_click("Leer")
+    test_wait(0)
+    assert(test_text(".aviso") == "Ana", "el primero")
+    test_click("Crear")
+    test_wait(0)
+    assert(test_text(".aviso") == "Error 500", "el código")
 }
 ```
 
@@ -679,6 +714,8 @@ Diccionario con claves y valores de tipo `str`. Busca recorriendo las entradas u
 | `map_remove(m: StrMap, key: str)` | Borra una clave |
 | `map_len(m: StrMap) -> int` | Número de claves |
 
+`map_set` y `map_remove` cambian el diccionario para todos los que lo tienen, y el compilador no avisa. Úsalo dentro de la función que lo crea, por ejemplo para agrupar datos. En el modelo de `std/app` guarda una lista de `struct`, y busca en ella con `list_find`.
+
 ## std/math
 
 Trabaja con `float`. Constantes: `PI`, `TAU` y `E`.
@@ -865,20 +902,58 @@ export fn fecha() -> str {
 ```rust
 module demo_ws
 
-import "std/dom"
+import "std/app"
 import "std/ws"
 
+struct Modelo { conexion: Option<int>, estado: str, ultimo: str }
+
+enum Msg { Conectar, Creada(int), Abierta, Llego(str), Cerrada(int), Saludar, Salir }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Conectar => Modelo { ..m, estado: "conectando" },
+        Msg::Creada(id) => Modelo { ..m, conexion: Some(id) },
+        Msg::Abierta => Modelo { ..m, estado: "conectado" },
+        Msg::Llego(texto) => Modelo { ..m, ultimo: texto },
+        Msg::Cerrada(codigo) => Modelo { ..m, conexion: None, estado: "cerrado (${codigo})" },
+        Msg::Saludar | Msg::Salir => m,
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_leaf("p", "estado", m.estado),
+        ui_leaf("p", "ultimo", m.ultimo),
+        ui_btn("", "Saludar", || send(Msg::Saludar)),
+        ui_btn("", "Salir", || send(Msg::Salir)),
+    ])
+}
+
+fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
+    match msg {
+        Msg::Conectar => send(Msg::Creada(ws_connect(
+            "wss://ejemplo.com/chat",
+            || send(Msg::Abierta),
+            |texto: str| send(Msg::Llego(texto)),
+            |codigo: int| send(Msg::Cerrada(codigo)),
+        ))),
+        Msg::Saludar => match m.conexion {
+            Some(id) => {
+                let _enviado = ws_send(id, "hola")
+            },
+            None => {},
+        },
+        Msg::Salir => match m.conexion {
+            Some(id) => ws_close(id),
+            None => {},
+        },
+        _ => {},
+    }
+}
+
 export fn init() {
-    let conexion = ws_connect(
-        "wss://ejemplo.com/chat",
-        || dom_set_text("estado", "conectado"),
-        |mensaje: str| dom_set_text("ultimo", mensaje),
-        |codigo: int| dom_set_text("estado", "cerrado (${codigo})"),
-    )
-    dom_on_click_fn(dom_query("#saludar"), || {
-        let _enviado = ws_send(conexion, "hola")
-    })
-    dom_on_click_fn(dom_query("#salir"), || ws_close(conexion))
+    let send = app_run_fx("#app", Modelo { conexion: None, estado: "", ultimo: "" }, update, view, effect)
+    send(Msg::Conectar)
 }
 ```
 

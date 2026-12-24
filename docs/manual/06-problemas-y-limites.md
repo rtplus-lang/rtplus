@@ -18,7 +18,9 @@ export fn sumar() -> int {
 }
 ```
 
-Declárala con `let mut total = 0`. Si el error aparece dentro de una función anónima, la variable es de fuera y ahí solo hay una copia. Guarda el valor en una caja con `ref_new`, de [`std/ref`](04-referencia-std.md#stdref).
+Guarda el resultado con otro nombre, como `let nuevo = total + 1`. Si es un contador o un acumulador de un bucle, declárala con `let mut total = 0`.
+
+Si el error aparece dentro de una función anónima, la variable es de fuera y ahí solo hay una copia. Para sumar o buscar en una lista, usa `list_fold` o `list_find`. En una aplicación, envía un mensaje. Si nada de eso sirve, guarda el valor en una caja de [`std/ref`](04-referencia-std.md#stdref).
 
 ### «operandos de tipos distintos»
 
@@ -74,7 +76,7 @@ export fn mover() -> int {
 }
 ```
 
-Los campos no se reasignan. Declara `let mut p` y crea una copia: `p = Punto { ..p, x: 2 }`.
+Los campos no se reasignan. Crea una copia con el cambio: `let movido = Punto { ..p, x: 2 }`.
 
 ### Aviso «cambia una lista que no se creó en esta función»
 
@@ -118,7 +120,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 - los nombres de `index.html` coinciden con los de `dist/`: `main.rt` produce `main.wasm`, `main.mjs` y `main.start.js`;
 - compilaste con `--js`, si usaste `build`;
 - tu función de arranque es `export fn init()`, sin parámetros;
-- el selector de `dom_query` existe. Si no, devuelve `0` y no se pinta nada, sin avisar.
+- el selector que recibe `app_run`, como `"#app"`, existe en la página. Si no, no se pinta nada, sin avisar.
 
 **«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](04-referencia-std.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo. En la versión publicada solo dice un código, como `rt+: código 4F2-A91C3F:E`: [`rtplus error`](05-comandos.md#rtplus-error) te da la línea, pero no el `id`.
 

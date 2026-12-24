@@ -6999,6 +6999,19 @@ fn e2e_migrate_adds_mut_and_lists_the_rest() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// El tutorial de gastos se escribe por partes, que deben ser las del ejemplo.
+#[test]
+fn e2e_expenses_tutorial_matches_the_example() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let chapter = fs::read_to_string(root.join("docs/manual/09-tutorial-gastos.md")).unwrap();
+    let example = fs::read_to_string(root.join("examples/gastos/gastos.rt")).unwrap();
+    let blocks: Vec<&str> = chapter.split("```rust\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
+    assert!(blocks.len() >= 7, "{}", blocks.len());
+    for block in blocks {
+        assert!(example.contains(block.trim()), "no está en examples/gastos/gastos.rt:\n{}", block);
+    }
+}
+
 /// Los ejemplos y los programas completos del manual siguen lo que recomiendan los avisos.
 #[test]
 fn e2e_examples_and_manual_give_no_warnings() {

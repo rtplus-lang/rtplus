@@ -1,6 +1,8 @@
 # `rt+` (Rufus y Tito Mejorado)
 
-**`rt+`** es un lenguaje funcional tipado estáticamente, diseñado para ser tan claro y fácil de aprender como Python, con la disciplina funcional de Gleam/Elm y un compilador autocontenido en **Rust 2024 sin dependencias externas** que genera **WebAssembly nativo** (`.wasm`, y `--target wasm-gc` como experimental), texto `.wat`, Source Maps v3, definiciones TypeScript `.d.mts`, SSR estático (`rtplus prerender`) y un micro-puente `.mjs` tree-shaken para la web.
+**`rt+`** es un lenguaje con tipos estáticos, diseñado para ser tan claro y fácil de aprender como Python, con la disciplina funcional de Gleam/Elm y un compilador autocontenido en **Rust 2024 sin dependencias externas** que genera **WebAssembly nativo** (`.wasm`, y `--target wasm-gc` como experimental), texto `.wat`, Source Maps v3, definiciones TypeScript `.d.mts`, SSR estático (`rtplus prerender`) y un micro-puente `.mjs` tree-shaken para la web.
+
+RT+ es multiparadigma, con preferencia por la programación funcional: datos que no cambian, funciones que devuelven otros datos e interfaces declarativas. El estilo imperativo (`let mut`, `while`, `push`) se reserva para cálculos dentro de una función.
 
 ---
 
@@ -18,7 +20,7 @@ RT+ toma ideas de tres lenguajes:
 
 - **Sintaxis limpia y funcional**: bloques `{ }`, sin `;` obligatorios, operadores legibles (`and`, `or`, `not`), bucles `for x in xs` con `break`/`continue`, interpolación `"hola ${nombre}"`, tuplas `(A, B)` con `.0` y `let (a, b) = ...`, inmutabilidad por defecto (`let` vs `let mut`) y pipelines `|>` multilínea con marcador `_`.
 - **Tipos algebraicos, genéricos y seguridad estática**: `int`/`i32`, `i64`, `f32`, `float`/`f64`, `bool`, `str`, `void`, `struct` con *spread* (`{ ..s, campo: val }`), `enum` con payloads, `Option<T>`, `Result<T, E>`, genéricos monomorfizados (`struct`, `enum`, `fn`) y `match` exhaustivo con patrones anidados, alternativas (`|`) y condiciones (`if`).
-- **Módulos con namespaces y visibilidad**: `import "./mod.rt" as mod` con `pub fn`/`pub struct`/`pub enum`/`pub const`/`pub mut`, aislamiento higiénico de símbolos privados, diagnósticos multi-archivo y Source Map v3 multi-archivo.
+- **Módulos con namespaces y visibilidad**: `import "./mod.rt" as mod` con `pub fn`/`pub struct`/`pub enum`/`pub const`, aislamiento higiénico de símbolos privados, diagnósticos multi-archivo y Source Map v3 multi-archivo.
 - **Funciones de primera clase y clausuras**: lambdas con captura (`|x: int| x + factor`) compiladas a tablas `funcref` + `call_indirect`.
 - **Módulos multi-archivo y biblioteca estándar standalone (`std`)**:
   - `import "std/list"`: Combinadores funcionales genéricos (`list_map`, `list_filter`, `list_fold`, `list_any`, `list_find`, `list_reverse`, `list_sort`) y copias con un cambio (`list_add`, `list_concat`, `list_set`, `list_remove`, `list_slice`).
