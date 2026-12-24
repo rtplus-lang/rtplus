@@ -57,7 +57,7 @@ Fuera de las funciones solo puede haber declaraciones: `import`, `const`, `struc
 
 No escribas `;` al final. En la última línea de una función cambia el resultado: `suma;` calcula el valor y lo descarta, y el compilador dice que la función devuelve `void`.
 
-Una expresión larga puede seguir en la línea siguiente. **Deja el `-` al final de la línea, nunca al principio**: un `-` al principio empieza otra expresión, y la cuenta se queda a medias sin ningún error.
+Una expresión larga puede seguir en la línea siguiente. **Deja el `-` al final de la línea, nunca al principio**: un `-` al principio empieza otra expresión, y la cuenta se queda a medias. El compilador avisa cuando lo detecta.
 
 ```rust
 module lineas

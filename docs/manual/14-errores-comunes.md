@@ -158,12 +158,12 @@ La ruta se cuenta desde el archivo que contiene el `import`, no desde la carpeta
 
 ## Compila, pero no hace lo que esperas
 
-Son los más difíciles, porque no hay mensaje.
+Son los más difíciles, porque no hay un error que te pare.
 
-### Una resta que no resta
+### Aviso «esta línea no continúa la resta»
 
 ```rust
-module resta
+module error_resta
 
 test "el menos va al final" {
     let mal = 10
@@ -175,7 +175,7 @@ test "el menos va al final" {
 }
 ```
 
-Una línea que empieza por `-` es otra expresión. Deja el operador al final de la línea.
+Una línea que empieza por `-` es otra expresión. Deja el operador al final de la línea. El programa compila igual, así que no pases por alto el aviso.
 
 ### Cambié una lista y cambió otra
 
