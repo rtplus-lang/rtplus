@@ -1496,6 +1496,8 @@ impl<'a> Checker<'a> {
             TypeName::Bool => Type::Bool,
             TypeName::Str => Type::Str,
             TypeName::Void => Type::Void,
+            // `check_lambda` lo sustituye por el tipo deducido.
+            TypeName::Infer => Type::Unknown,
             TypeName::Named(raw_name) => {
                 if let Some(bound) = self.type_env.get(raw_name) {
                     return bound.clone();
@@ -2874,134 +2876,100 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     span: *span,
                 }
             }
-            Stmt::For {
-                var,
-                iter,
-                body,
-                span,
-            } => {
-                let iter_t = self.check_expr(iter, None);
-                let elem_ty = match &iter_t.ty {
-                    Type::List(inner) => (**inner).clone(),
-                    other => {
-                        self.checker.diags.error(
-                            format!(
-                                "'for .. in' requiere una lista '[T]', se encontró '{}'",
-                                self.checker.type_label(&other)
-                            ),
-                            iter.span,
-                        );
-                        Type::Unknown
-                    }
+            Stmt::For { var, iter, end, body, span } => {
+                let local = |idx: u32, ty: &Type| TypedExpr {
+                    kind: TypedExprKind::LocalGet(idx),
+                    ty: ty.clone(),
+                    span: *span,
                 };
-                let list_loc = self.alloc_temp("__for_list", iter_t.ty.clone());
+                let int = |n: i32| TypedExpr { kind: TypedExprKind::I32Const(n), ty: Type::I32, span: *span };
+                let set = |idx: u32, value: TypedExpr| TypedStmt::LocalSet { idx, value, span: *span };
+
                 let idx_loc = self.alloc_temp("__for_idx", Type::I32);
+                // Los límites y la lista se calculan una vez, antes de la primera vuelta.
+                let (before, limit, elem) = if let Some(end) = end {
+                    let from = self.check_range_end(iter);
+                    let to = self.check_range_end(end);
+                    let end_loc = self.alloc_temp("__for_end", Type::I32);
+                    (vec![set(idx_loc, from), set(end_loc, to)], local(end_loc, &Type::I32), local(idx_loc, &Type::I32))
+                } else {
+                    let iter_t = self.check_expr(iter, None);
+                    let elem_ty = match &iter_t.ty {
+                        Type::List(inner) => (**inner).clone(),
+                        other => {
+                            let hint = (*other == Type::I32).then(|| "para contar escribe `for i in 0..n`".to_string());
+                            self.checker.error_maybe_hint(
+                                format!(
+                                    "'for .. in' requiere una lista '[T]', se encontró '{}'",
+                                    self.checker.type_label(other)
+                                ),
+                                iter.span,
+                                hint,
+                            );
+                            Type::Unknown
+                        }
+                    };
+                    let list_ty = iter_t.ty.clone();
+                    let list_loc = self.alloc_temp("__for_list", list_ty.clone());
+                    let limit = TypedExpr {
+                        kind: TypedExprKind::IntrinsicCall {
+                            intrinsic: Intrinsic::ListLen,
+                            args: vec![local(list_loc, &list_ty)],
+                        },
+                        ty: Type::I32,
+                        span: *span,
+                    };
+                    let elem = TypedExpr {
+                        kind: TypedExprKind::ListGet {
+                            target: Box::new(local(list_loc, &list_ty)),
+                            index: Box::new(local(idx_loc, &Type::I32)),
+                            elem_ty: elem_ty.clone(),
+                        },
+                        ty: elem_ty,
+                        span: *span,
+                    };
+                    (vec![set(list_loc, iter_t), set(idx_loc, int(0))], limit, elem)
+                };
 
                 self.push_scope();
-                let elem_loc = self.alloc_local(var.clone(), false, elem_ty.clone());
+                let elem_loc = self.alloc_local(var.clone(), false, elem.ty.clone());
                 self.loop_depth += 1;
                 let mut typed_body = self.check_block(body);
                 self.warn_lost_tail(&typed_body, body);
                 self.loop_depth -= 1;
                 self.pop_scope();
 
-                let mut loop_stmts = vec![
-                    TypedStmt::LocalSet {
-                        idx: elem_loc,
-                        value: TypedExpr {
-                            kind: TypedExprKind::ListGet {
-                                target: Box::new(TypedExpr {
-                                    kind: TypedExprKind::LocalGet(list_loc),
-                                    ty: iter_t.ty.clone(),
-                                    span: *span,
-                                }),
-                                index: Box::new(TypedExpr {
-                                    kind: TypedExprKind::LocalGet(idx_loc),
-                                    ty: Type::I32,
-                                    span: *span,
-                                }),
-                                elem_ty: elem_ty.clone(),
-                            },
-                            ty: elem_ty,
-                            span: *span,
-                        },
-                        span: *span,
+                // El contador avanza antes del cuerpo, para que `continue` no lo salte.
+                let next = TypedExpr {
+                    kind: TypedExprKind::Binary {
+                        op: BinaryOp::Add,
+                        lhs: Box::new(local(idx_loc, &Type::I32)),
+                        rhs: Box::new(int(1)),
+                        operand_ty: Type::I32,
                     },
-                    TypedStmt::LocalSet {
-                        idx: idx_loc,
-                        value: TypedExpr {
-                            kind: TypedExprKind::Binary {
-                                op: BinaryOp::Add,
-                                lhs: Box::new(TypedExpr {
-                                    kind: TypedExprKind::LocalGet(idx_loc),
-                                    ty: Type::I32,
-                                    span: *span,
-                                }),
-                                rhs: Box::new(TypedExpr {
-                                    kind: TypedExprKind::I32Const(1),
-                                    ty: Type::I32,
-                                    span: *span,
-                                }),
-                                operand_ty: Type::I32,
-                            },
-                            ty: Type::I32,
-                            span: *span,
-                        },
-                        span: *span,
-                    },
-                ];
+                    ty: Type::I32,
+                    span: *span,
+                };
+                let mut loop_stmts = vec![set(elem_loc, elem), set(idx_loc, next)];
                 loop_stmts.append(&mut typed_body.stmts);
                 typed_body.stmts = loop_stmts;
 
                 let while_cond = TypedExpr {
                     kind: TypedExprKind::Binary {
                         op: BinaryOp::Lt,
-                        lhs: Box::new(TypedExpr {
-                            kind: TypedExprKind::LocalGet(idx_loc),
-                            ty: Type::I32,
-                            span: *span,
-                        }),
-                        rhs: Box::new(TypedExpr {
-                            kind: TypedExprKind::IntrinsicCall {
-                                intrinsic: Intrinsic::ListLen,
-                                args: vec![TypedExpr {
-                                    kind: TypedExprKind::LocalGet(list_loc),
-                                    ty: iter_t.ty.clone(),
-                                    span: *span,
-                                }],
-                            },
-                            ty: Type::I32,
-                            span: *span,
-                        }),
+                        lhs: Box::new(local(idx_loc, &Type::I32)),
+                        rhs: Box::new(limit),
                         operand_ty: Type::I32,
                     },
                     ty: Type::Bool,
                     span: *span,
                 };
+                let mut stmts = before;
+                stmts.push(TypedStmt::While { cond: while_cond, body: typed_body, span: *span });
 
                 TypedStmt::Expr(TypedExpr {
                     kind: TypedExprKind::Block(TypedBlock {
-                        stmts: vec![
-                            TypedStmt::LocalSet {
-                                idx: list_loc,
-                                value: iter_t,
-                                span: *span,
-                            },
-                            TypedStmt::LocalSet {
-                                idx: idx_loc,
-                                value: TypedExpr {
-                                    kind: TypedExprKind::I32Const(0),
-                                    ty: Type::I32,
-                                    span: *span,
-                                },
-                                span: *span,
-                            },
-                            TypedStmt::While {
-                                cond: while_cond,
-                                body: typed_body,
-                                span: *span,
-                            },
-                        ],
+                        stmts,
                         tail: None,
                         ty: Type::Void,
                     }),
@@ -3391,13 +3359,13 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 callee,
                 type_args,
                 args,
-            } => self.check_call(callee, type_args, args, span),
+            } => self.check_call(callee, type_args, args, expected, span),
             ExprKind::StructLit {
                 name,
                 type_args,
                 spread,
                 fields,
-            } => self.check_struct_lit(name, type_args, spread.as_deref(), fields, span),
+            } => self.check_struct_lit(name, type_args, spread.as_deref(), fields, expected, span),
             ExprKind::FieldAccess { target, field } => {
                 // Soporte para `alias.global` / `alias.fn`
                 if let ExprKind::Var(alias) = &target.kind {
@@ -3619,7 +3587,14 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
             ExprKind::Match { scrutinee, arms } => self.check_match(scrutinee, arms, expected, span),
             ExprKind::Lambda { params, ret, body } => {
-                self.check_lambda(params, ret.as_ref(), body, expected, span)
+                let (known, known_ret) = match expected {
+                    Some(Type::Fn { params, ret }) => {
+                        (Some(params.iter().cloned().map(Some).collect::<Vec<_>>()), Some((**ret).clone()))
+                    }
+                    Some(Type::Unknown) => (Some(vec![Some(Type::Unknown); params.len()]), None),
+                    _ => (None, None),
+                };
+                self.check_lambda(params, ret.as_ref(), body, known.as_deref(), known_ret, span)
             }
             ExprKind::Assert { cond, msg } => {
                 let c = self.check_expr(cond, Some(&Type::Bool));
@@ -3818,6 +3793,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         callee: &Expr,
         type_args: &[TypeName],
         args: &[Expr],
+        expected: Option<&Type>,
         span: Span,
     ) -> TypedExpr {
         // Llamada cualificada `alias.fn(...)`
@@ -3873,14 +3849,14 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 }
                 let mut pre_args: Vec<Option<TypedExpr>> = vec![None; args.len()];
                 // Tipo de un parámetro con lo inferido hasta el momento.
-                let param_type = |checker: &mut Checker, p: &Param, bindings: &HashMap<String, Type>| {
+                let param_type = |checker: &mut Checker, ty: &TypeName, span: Span, bindings: &HashMap<String, Type>| {
                     let env = gdecl
                         .type_params
                         .iter()
                         .map(|tp| (tp.clone(), bindings.get(tp).cloned().unwrap_or(Type::I32)))
                         .collect();
                     let saved_env = std::mem::replace(&mut checker.type_env, env);
-                    let ty = checker.resolve_type(&p.ty, p.span);
+                    let ty = checker.resolve_type(ty, span);
                     checker.type_env = saved_env;
                     ty
                 };
@@ -3894,7 +3870,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             .params
                             .get(i)
                             .filter(|p| !mentions_unbound(&p.ty, &gdecl.type_params, &bindings))
-                            .map(|p| param_type(self.checker, p, &bindings));
+                            .map(|p| param_type(self.checker, &p.ty, p.span, &bindings));
                         let te = self.check_expr(arg, exp.as_ref());
                         if let Some(param) = gdecl.params.get(i) {
                             self.checker.unify_type_pattern(&param.ty, &te.ty, param.span, &gdecl.type_params, &mut bindings);
@@ -3910,15 +3886,28 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         continue;
                     }
                     let param = gdecl.params.get(i);
-                    // Si el retorno depende de un tipo aún sin deducir, lo decide la lambda.
-                    let ret_known = param.is_none_or(|p| match &p.ty {
-                        TypeName::Fn { ret, .. } => !mentions_unbound(ret, &gdecl.type_params, &bindings),
-                        _ => true,
-                    });
-                    let exp = param
-                        .filter(|_| ret_known || generic_fns[i])
-                        .map(|p| param_type(self.checker, p, &bindings));
-                    let te = self.check_expr(arg, exp.as_ref());
+                    let te = match (&arg.kind, param.map(|p| &p.ty)) {
+                        // La lambda recibe lo que ya se sabe; lo que falte lo decide ella.
+                        (ExprKind::Lambda { params, ret, body }, Some(TypeName::Fn { params: want, ret: want_ret })) => {
+                            // Lo que los argumentos no dicen puede decirlo el sitio donde va el
+                            // resultado: `[TableColumn<T>]` da el `T` de cada columna.
+                            let mut from_use = bindings.clone();
+                            if let Some(expected) = expected {
+                                self.checker.unify_type_pattern(&gdecl.ret, expected, span, &gdecl.type_params, &mut from_use);
+                            }
+                            let mut known = |ty: &TypeName, bindings: &HashMap<String, Type>| {
+                                (!mentions_unbound(ty, &gdecl.type_params, bindings))
+                                    .then(|| param_type(self.checker, ty, arg.span, bindings))
+                            };
+                            let known_params: Vec<_> = want.iter().map(|ty| known(ty, &from_use)).collect();
+                            let known_ret = known(want_ret, &bindings);
+                            self.check_lambda(params, ret.as_ref(), body, Some(&known_params), known_ret, arg.span)
+                        }
+                        _ => {
+                            let exp = param.map(|p| param_type(self.checker, &p.ty, p.span, &bindings));
+                            self.check_expr(arg, exp.as_ref())
+                        }
+                    };
                     if let Some(param) = param {
                         self.checker.unify_type_pattern(&param.ty, &te.ty, param.span, &gdecl.type_params, &mut bindings);
                     }
@@ -4022,6 +4011,16 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 self.fail_with(args, span)
             }
         }
+    }
+
+    /// Un extremo de `for i in a..b`.
+    fn check_range_end(&mut self, e: &Expr) -> TypedExpr {
+        let te = self.check_expr(e, Some(&Type::I32));
+        if !types_compatible(&Type::I32, &te.ty) {
+            let ty = self.checker.type_label(&te.ty);
+            self.checker.diags.error(format!("un rango va de 'int' a 'int', se encontró '{}'", ty), e.span);
+        }
+        te
     }
 
     /// Para algo que ya dio un error: lo que lleva dentro puede tener otros propios.
@@ -4455,6 +4454,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         type_args: &[TypeName],
         spread: Option<&Expr>,
         fields: &[(String, Expr)],
+        expected: Option<&Type>,
         span: Span,
     ) -> TypedExpr {
         let inner = || fields.iter().map(|(_, e)| e).chain(spread);
@@ -4471,6 +4471,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     .iter()
                     .map(|t| self.checker.resolve_type(t, span))
                     .collect()
+            } else if let Some(args) = expected.and_then(|ty| self.checker.generic_args(&name, ty, span)) {
+                args
             } else {
                 let mut bindings = HashMap::new();
                 for (fname, fexpr) in fields {
@@ -4481,6 +4483,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     }
                     if self.checker.diags.items().len() > errors_before {
                         // Con el tipo ya conocido puede ser correcto; si no, vuelve a salir.
+                        bindings.retain(|_, ty| *ty != Type::Unknown);
                         self.checker.diags.truncate(errors_before);
                     } else {
                         checked.insert(fname, te);
@@ -5233,27 +5236,50 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         }
     }
 
+    /// `known` son los tipos de los parámetros que da el sitio donde se usa la función anónima,
+    /// y `known_ret` el de lo que devuelve. `None` es uno que ahí todavía no se sabe.
     fn check_lambda(
         &mut self,
         params: &[Param],
         ret: Option<&TypeName>,
         body: &Expr,
-        expected: Option<&Type>,
+        known: Option<&[Option<Type>]>,
+        known_ret: Option<Type>,
         span: Span,
     ) -> TypedExpr {
         let mut param_tys = Vec::with_capacity(params.len());
         let mut param_names = Vec::with_capacity(params.len());
-        for p in params {
-            param_tys.push(self.checker.resolve_type(&p.ty, p.span));
+        let fits = known.is_some();
+        let known = known.unwrap_or_default();
+        for (i, p) in params.iter().enumerate() {
+            let ty = match (&p.ty, known.get(i)) {
+                (TypeName::Infer, Some(Some(ty))) => ty.clone(),
+                (TypeName::Infer, None) if fits => {
+                    self.checker.diags.error(
+                        format!(
+                            "sobra el parámetro '{}': aquí la función anónima recibe {} parámetro(s)",
+                            p.name,
+                            known.len()
+                        ),
+                        p.span,
+                    );
+                    Type::Unknown
+                }
+                (TypeName::Infer, _) => {
+                    self.checker.diags.error_with_hint(
+                        format!("aquí no se puede saber el tipo de '{}'", p.name),
+                        p.span,
+                        format!("escríbelo: `|{}: int|`, con el tipo que corresponda", p.name),
+                    );
+                    Type::Unknown
+                }
+                (ty, _) => self.checker.resolve_type(ty, p.span),
+            };
+            param_tys.push(ty);
             param_names.push(p.name.clone());
         }
 
-        let expected_ret = ret
-            .map(|r| self.checker.resolve_type(r, span))
-            .or_else(|| match expected {
-                Some(Type::Fn { ret, .. }) => Some((**ret).clone()),
-                _ => None,
-            });
+        let expected_ret = ret.map(|r| self.checker.resolve_type(r, span)).or(known_ret);
 
         let param_set: HashSet<String> = param_names.iter().cloned().collect();
         let mut free_names = Vec::new();
@@ -5886,8 +5912,11 @@ fn collect_free_vars_block(
                 collect_free_vars(cond, &inner, out);
                 collect_free_vars_block(body, &inner, out);
             }
-            Stmt::For { var, iter, body, .. } => {
+            Stmt::For { var, iter, end, body, .. } => {
                 collect_free_vars(iter, &inner, out);
+                if let Some(end) = end {
+                    collect_free_vars(end, &inner, out);
+                }
                 let mut f_inner = inner.clone();
                 f_inner.insert(var.clone());
                 collect_free_vars_block(body, &f_inner, out);

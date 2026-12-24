@@ -44,13 +44,13 @@ fn update(m: Model, msg: Msg) -> Model {
         },
         Msg::Toggle(id) => Model {
             ..m,
-            notes: list_map(m.notes, |n: Note| -> Note {
+            notes: list_map(m.notes, |n| {
                 if n.id == id { Note { ..n, done: not n.done } } else { n }
             }),
         },
         Msg::Remove(id) => Model {
             ..m,
-            notes: list_filter(m.notes, |n: Note| -> bool { n.id != id }),
+            notes: list_filter(m.notes, |n| n.id != id),
         },
     }
 }
@@ -66,14 +66,14 @@ fn view_note(n: Note, send: fn(Msg)) -> VNode {
 }
 
 fn view(m: Model, send: fn(Msg)) -> VNode {
-    let pending = len(list_filter(m.notes, |n: Note| -> bool { not n.done }))
+    let pending = len(list_filter(m.notes, |n| not n.done))
     ui_el("div", "notes", [
         ui_leaf("h1", "title", "Notas"),
         ui_form("add-form", || send(Msg::Add), [
-            ui_input("draft", "Nueva nota...", m.draft, |s: str| send(Msg::Draft(s)), |_k: str| {}),
+            ui_input("draft", "Nueva nota...", m.draft, |s| send(Msg::Draft(s)), |_k| {}),
             ui_btn("add", "Añadir", || {}),
         ]),
-        ui_el("ul", "list", list_map(m.notes, |n: Note| -> VNode { view_note(n, send) })),
+        ui_el("ul", "list", list_map(m.notes, |n| view_note(n, send))),
         ui_leaf("p", "status", "Pendientes: ${pending}"),
     ])
 }
@@ -90,7 +90,7 @@ fn note_to_json(n: Note) -> Json {
 fn save(m: Model, msg: Msg, _send: fn(Msg)) {
     match msg {
         Msg::Draft(_) => {},
-        _ => storage_set("rt-notes", json_stringify(Json::Arr(list_map(m.notes, |n: Note| -> Json { note_to_json(n) })))),
+        _ => storage_set("rt-notes", json_stringify(Json::Arr(list_map(m.notes, |n| note_to_json(n))))),
     }
 }
 

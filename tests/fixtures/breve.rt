@@ -1,0 +1,65 @@
+// Rangos en `for` y funciones anónimas sin tipos.
+module breve
+
+import "std/list"
+import "std/ref"
+import "std/test"
+
+struct P { n: int, s: str }
+fn hasta(n: int) -> [int] {
+    let mut out: [int] = []
+    for i in 0..n { push(out, i) }
+    out
+}
+fn aplica(f: fn(int, str) -> str) -> str { f(2, "a") }
+fn compone<A, B, C>(x: A, f: fn(A) -> B, g: fn(B) -> C) -> C { g(f(x)) }
+fn doble(n: int) -> fn(int) -> int { |x| x * n }
+fn apunta(xs: Ref<[int]>, n: int) -> int {
+    ref_set(xs, list_add(ref_get(xs), n))
+    n
+}
+
+test "rangos" {
+    assert(hasta(4) == [0, 1, 2, 3], "0..4")
+    assert(len(hasta(0)) == 0, "vacío")
+    assert(len(hasta(-3)) == 0, "negativo")
+    let mut s = 0
+    for i in 1 + 1..2 * 3 {
+        if i == 3 { continue }
+        if i == 5 { break }
+        s = s + i
+    }
+    assert(s == 6, "continue y break")
+    let calls: Ref<[int]> = ref_new([])
+    for i in apunta(calls, 1)..apunta(calls, 4) { s = s + i }
+    assert(ref_get(calls) == [1, 4], "se calculan una vez y en orden")
+    let mut v = 0
+    for i in 2147483645..2147483647 { v = i }
+    assert(v == 2147483646, "sin desbordar")
+    for i in 0..3 { for j in i..3 { v = v - (j - j) } }
+    for _i in 0..2 { v = 1 }
+    let n = 3
+    let f = |k: int| -> int { let mut t = 0 for i in 0..k { t = t + i * n } t }
+    assert(f(3) == 9, "captura")
+}
+
+test "funciones sin tipos" {
+    let xs = hasta(4)
+    assert(list_map(xs, |x| x + 1) == [1, 2, 3, 4], "map")
+    assert(list_map(xs, |x| "n${x}") == ["n0", "n1", "n2", "n3"], "map a str")
+    assert((xs |> list_filter(|x| x > 1) |> list_map(|x| x * 10)) == [20, 30], "pipe")
+    assert(list_fold(xs, 0, |a, x| a + x) == 6, "fold")
+    assert(list_sort([P { n: 2, s: "b" }, P { n: 1, s: "a" }], |a, b| a.n < b.n)[0].s == "a", "sort")
+    assert(aplica(|n, s| "${s}${n}") == "a2", "propia")
+    assert(compone(3, |a| "${a}", |b| str_len(b)) == 1, "encadenada")
+    assert(compone(3, |a: int| a as float, |b| b > 2.0), "mixta")
+    let g: fn(int) -> int = |x| x - 1
+    assert(g(1) == 0, "let")
+    assert(doble(4)(2) == 8, "devuelta")
+    assert(list_map(xs, |x| list_map(xs, |y| x * y))[2][3] == 6, "anidada")
+    assert(list_map(xs, |x| { if x == 0 { return "cero" } "${x}" })[0] == "cero", "return")
+}
+struct Col<T> { cell: fn(T) -> str, n: int }
+fn col<T>(n: int, cell: fn(T) -> str) -> Col<T> { Col<T> { cell: cell, n: n } }
+fn cols() -> [Col<P>] { [col(1, |p| p.s), col(2, |p| "${p.n}")] }
+test "por el resultado" { let c = cols()[1].cell assert(c(P { n: 7, s: "" }) == "7", "col") }

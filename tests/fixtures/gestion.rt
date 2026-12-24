@@ -99,16 +99,16 @@ enum G { T(str), F(FormMsg), Files([FileRef]), P(int), L(str) }
 fn change(m: M, g: G) -> M { match g { G::T(t) => M { ..m, tab: t }, G::F(x) => M { ..m, f: form_update(m.f, [], x) }, G::Files(fs) => M { ..m, files: fs }, G::P(n) => M { ..m, p: n }, G::L(s) => M { ..m, log: m.log + s + ";" } } }
 fn screen(m: M, send: fn(G)) -> VNode {
     ui_el("main", "", [
-        kit_tabs("t", "Partes", [Tab { key: "a", label: "Uno" }, Tab { key: "b", label: "Dos" }, Tab { key: "c", label: "Tres" }], m.tab, |k: str| send(G::T(k)), ui_leaf("p", "panel", "panel " + m.tab)),
-        form_input(m.f, "x", "Equis", [], |x: FormMsg| send(G::F(x))),
-        form_checkbox(m.f, "c", "Casilla", |x: FormMsg| send(G::F(x))),
-        file_input("fi", "Adjunto", ".pdf,image/*", false, |fs: [FileRef]| send(G::Files(fs))),
+        kit_tabs("t", "Partes", [Tab { key: "a", label: "Uno" }, Tab { key: "b", label: "Dos" }, Tab { key: "c", label: "Tres" }], m.tab, |k| send(G::T(k)), ui_leaf("p", "panel", "panel " + m.tab)),
+        form_input(m.f, "x", "Equis", [], |x| send(G::F(x))),
+        form_checkbox(m.f, "c", "Casilla", |x| send(G::F(x))),
+        file_input("fi", "Adjunto", ".pdf,image/*", false, |fs| send(G::Files(fs))),
         kit_progress("Subida", m.p),
         kit_empty("Nada", "Aún", [kit_button(Kind::Primary, "Crear", || {})]), kit_notice(Tone::Bad, m.log),
     ])
 }
 test "componentes y archivos" {
-    kit_start() kit_theme("dark") lang_use("ar") report_start("/api/fallos", "1", |_s: str| {})
+    kit_start() kit_theme("dark") lang_use("ar") report_start("/api/fallos", "1", |_s| {})
     let f = form_lock(form_new("f", [form_field("x", "1"), form_field("c", "")]), ["x", "c"])
     let send = app_run("#app", M { tab: "a", f: f, files: [], p: 0, log: "" }, change, screen)
     test_click("Dos") assert(test_text(".panel") == "panel b" and test_attr("Dos", "aria-selected") == "true", "pestaña")
@@ -120,11 +120,11 @@ test "componentes y archivos" {
     test_http("POST", "/api/subir", 200, "{\"ok\":true}")
     let r = FileRef { id: 1, name: "Foto Ñ.PDF", size: 4.0, mime: "application/pdf" }
     assert(file_check(r, ".pdf,image/*", 10.0) == None and file_check(r, ".png", 10.0) == Some(FileIssue::WrongType) and file_check(r, "", 3.0) == Some(FileIssue::TooBig), "comprobar")
-    file_read(r, |s: str| send(G::L(s)))
-    let _c = file_send(api, "/subir", r, "archivo", [json_entry("de", Json::Str("A1"))], |p: int| send(G::P(p)), |x: Result<Json, ApiError>| send(G::L(match x { Ok(_) => "subido", Err(_) => "mal" })))
+    file_read(r, |s| send(G::L(s)))
+    let _c = file_send(api, "/subir", r, "archivo", [json_entry("de", Json::Str("A1"))], |p| send(G::P(p)), |x| send(G::L(match x { Ok(_) => "subido", Err(_) => "mal" })))
     test_wait(1)
     assert(test_text(".rt-bad") == "hola;subido;" and test_attr(".rt-progress", "value") == "100" and test_sent_body() == "{\"de\":\"A1\"}", "subida")
-    let c = file_send(api, "/subir", r, "archivo", [], |p: int| send(G::P(p)), |_x: Result<Json, ApiError>| send(G::L("no")))
+    let c = file_send(api, "/subir", r, "archivo", [], |p| send(G::P(p)), |_x| send(G::L("no")))
     api_cancel(c) test_wait(1) assert(test_text(".rt-bad") == "hola;subido;", "cancelada")
 }
 // `rule_api`: comprobaciones con el servidor.
@@ -134,8 +134,8 @@ fn alta_rules() -> [FormRule] {
     [
         rule_required("n", "falta"),
         rule_email("c", "formato"),
-        rule_api("c", "en uso", "/libre?c=", |j: Json| json_bool(j, "ok")),
-        rule_api("d.*.x", "repetido", "/x/", |j: Json| json_bool(j, "ok")),
+        rule_api("c", "en uso", "/libre?c=", |j| json_bool(j, "ok")),
+        rule_api("d.*.x", "repetido", "/x/", |j| json_bool(j, "ok")),
     ]
 }
 fn alta_up(m: Alta, g: Al) -> Alta {
@@ -163,7 +163,7 @@ fn alta_effect(m: Alta, g: Al, send: fn(Al)) {
         Al::Send => match form_first_error(m.f) { Some(id) => dom_focus(id), None => {} },
         _ => {},
     }
-    form_effect(m.f, alta_rules(), api_new("/api"), |x: FormMsg| send(Al::F(x)), || send(Al::Send))
+    form_effect(m.f, alta_rules(), api_new("/api"), |x| send(Al::F(x)), || send(Al::Send))
 }
 fn alta() -> fn(Al) {
     let f = form_new("a", [form_field("n", "Ana"), form_field("c", "yo@a.mx"), form_field("d.0.x", "")])

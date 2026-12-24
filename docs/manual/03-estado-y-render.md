@@ -190,7 +190,7 @@ fn view(mensaje: str, _send: fn(Msg)) -> VNode {
 fn effect(_mensaje: str, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Pedir => {
-            let _peticion = api_get(api_new("/api"), "/usuarios", |r: Result<Json, ApiError>| {
+            let _peticion = api_get(api_new("/api"), "/usuarios", |r| {
                 send(Msg::Llego(api_decode(r, respuesta_from_json)))
             })
         },

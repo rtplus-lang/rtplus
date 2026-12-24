@@ -43,14 +43,14 @@ pub fn update(m: Model, msg: Msg) -> Model {
         },
         Msg::Toggle(id) => Model {
             ..m,
-            tasks: list_map(m.tasks, |t: Task| if t.id == id { Task { ..t, done: not t.done } } else { t }),
+            tasks: list_map(m.tasks, |t| if t.id == id { Task { ..t, done: not t.done } } else { t }),
         },
         Msg::Show(filter) => Model { ..m, filter: filter },
     }
 }
 
 pub fn visible(m: Model) -> [Task] {
-    list_filter(m.tasks, |t: Task| match m.filter {
+    list_filter(m.tasks, |t| match m.filter {
         Filter::All => true,
         Filter::Pending => not t.done,
         Filter::Done => t.done,

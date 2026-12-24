@@ -15,7 +15,7 @@ import avisos.mostrar(texto: str)
 import avisos.preguntar(texto: str, al_responder: fn(bool))
 
 export fn init() {
-    preguntar("¿Continuar?", |si: bool| mostrar(if si { "Seguimos" } else { "Hasta luego" }))
+    preguntar("¿Continuar?", |si| mostrar(if si { "Seguimos" } else { "Hasta luego" }))
 }
 ```
 
@@ -101,7 +101,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
 
 fn effect(m: Modelo, _msg: Msg, send: fn(Msg)) {
     if m.visible {
-        pintar("ventas-grafico", m.total, |nombre: str| send(Msg::Elegir(nombre)))
+        pintar("ventas-grafico", m.total, |nombre| send(Msg::Elegir(nombre)))
     } else {
         quitar()
     }

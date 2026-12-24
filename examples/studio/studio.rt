@@ -84,10 +84,10 @@ fn effect(m: Model, msg: Msg, _send: fn(Msg)) {
 fn notes_view(m: Model, send: fn(Msg)) -> VNode {
     ui_el("section", "panel", [
         ui_form("", || send(Msg::Add), [
-            ui_input("", "Escribe una nota...", m.draft, |text: str| send(Msg::Draft(text)), |_key: str| {}),
+            ui_input("", "Escribe una nota...", m.draft, |text| send(Msg::Draft(text)), |_key| {}),
             ui_btn("primary", "Agregar nota", || {}),
         ]),
-        ui_el("ul", "note-list", list_map(m.notes, |n: str| ui_leaf("li", "note-item", n))),
+        ui_el("ul", "note-list", list_map(m.notes, |n| ui_leaf("li", "note-item", n))),
     ])
 }
 
@@ -116,7 +116,7 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
 export fn init() {
     let hash = router_get_hash()
     let send = app_run_fx("#app-root", Model { route: "#/notes", draft: "", notes: load_notes() }, update, view, effect)
-    router_on_change(|route: str| send(Msg::Moved(route)))
+    router_on_change(|route| send(Msg::Moved(route)))
     send(Msg::Moved(hash))
 }
 

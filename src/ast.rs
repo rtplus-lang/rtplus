@@ -133,6 +133,8 @@ pub enum TypeName {
         params: Vec<TypeName>,
         ret: Box<TypeName>,
     },
+    /// Parámetro de una función anónima sin tipo escrito: lo da el sitio donde se usa.
+    Infer,
 }
 
 impl TypeName {
@@ -181,9 +183,11 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    /// `for x in iter` o, con `end`, `for i in iter..end`.
     For {
         var: String,
         iter: Expr,
+        end: Option<Expr>,
         body: Block,
         span: Span,
     },

@@ -65,17 +65,17 @@ fn prefs_view(p: Prefs, t: Texts, send: fn(PrefsMsg)) -> VNode {
         kit_title(t.settings),
         kit_card(t.region, [
             // Cada idioma se escribe en su propio idioma.
-            view_choice("idioma", t.language, [Choice { value: "es", label: "Español" }, Choice { value: "en", label: "English" }], p.lang, |x: str| send(PrefsMsg::Lang(x))),
+            view_choice("idioma", t.language, [Choice { value: "es", label: "Español" }, Choice { value: "en", label: "English" }], p.lang, |x| send(PrefsMsg::Lang(x))),
             view_choice("zona", t.zone, [
                 Choice { value: "", label: t.zone_browser }, Choice { value: "America/Mexico_City", label: "Ciudad de México" },
                 Choice { value: "America/Tijuana", label: "Tijuana" }, Choice { value: "America/Cancun", label: "Cancún" }, Choice { value: "UTC", label: "UTC" },
-                ], p.zone, |x: str| send(PrefsMsg::Zone(x))),
+                ], p.zone, |x| send(PrefsMsg::Zone(x))),
             ui_leaf("p", "", text_fill(t.now, [("time", now)])),
         ]),
         kit_card(t.appearance, [
             view_choice("tema", t.theme, [
                 Choice { value: "auto", label: t.theme_auto }, Choice { value: "light", label: t.theme_light }, Choice { value: "dark", label: t.theme_dark },
-                ], p.theme, |x: str| send(PrefsMsg::Theme(x))),
+                ], p.theme, |x| send(PrefsMsg::Theme(x))),
         ]),
     ])
 }

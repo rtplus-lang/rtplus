@@ -616,8 +616,11 @@ impl<'a> Lint<'a> {
                 self.repeated(|l| l.block(body));
                 self.discard_tail(body);
             }
-            Stmt::For { var, iter, body, .. } => {
+            Stmt::For { var, iter, end, body, .. } => {
                 self.expr(iter);
+                if let Some(end) = end {
+                    self.expr(end);
+                }
                 self.repeated(|l| {
                     l.scoped(|l| {
                         l.declare(var, Origin::Shared, None);

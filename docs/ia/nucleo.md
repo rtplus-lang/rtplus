@@ -36,15 +36,15 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
         },
         Msg::Marcar(id) => Modelo {
             ..m,
-            tareas: list_map(m.tareas, |t: Tarea| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t }),
+            tareas: list_map(m.tareas, |t| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t }),
         },
-        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t| t.id != id) },
     }
 }
 
 fn fila(t: Tarea, send: fn(Msg)) -> VNode {
     ui_keyed("${t.id}", ui_el("li", if t.hecha { "hecha" } else { "" }, [
-        ui_checkbox("", t.hecha, |_x: bool| send(Msg::Marcar(t.id))),
+        ui_checkbox("", t.hecha, |_x| send(Msg::Marcar(t.id))),
         ui_leaf("span", "", t.texto),
         ui_btn("", "Borrar", || send(Msg::Borrar(t.id))),
     ]))
@@ -54,10 +54,10 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_leaf("h1", "", "Tareas: ${len(m.tareas)}"),
         ui_form("", || send(Msg::Agregar), [
-            ui_input("", "Nueva tarea", m.borrador, |s: str| send(Msg::Escribir(s)), |_tecla: str| {}),
+            ui_input("", "Nueva tarea", m.borrador, |s| send(Msg::Escribir(s)), |_tecla| {}),
             ui_btn("", "Añadir", || {}),
         ]),
-        ui_el("ul", "", list_map(m.tareas, |t: Tarea| fila(t, send))),
+        ui_el("ul", "", list_map(m.tareas, |t| fila(t, send))),
     ])
 }
 
@@ -74,7 +74,7 @@ export fn init() {
 fn effect(_m: Modelo, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Cargar => {
-            let _p = api_get(api_new("/api"), "/x", |r: Result<Json, ApiError>| send(Msg::Llego(api_decode(r, datos_from_json))))
+            let _p = api_get(api_new("/api"), "/x", |r| send(Msg::Llego(api_decode(r, datos_from_json))))
         },
         _ => {},
     }
@@ -99,10 +99,8 @@ fn area(f: Forma) -> float {            // la última expresión es el resultado
 
 fn primeros(n: int) -> [int] {
     let mut out: [int] = []
-    let mut i = 0
-    while i < n {
+    for i in 0..n {
         push(out, i)
-        i = i + 1
     }
     out
 }
@@ -113,8 +111,8 @@ fn primeros(n: int) -> [int] {
 - Texto: `"Hola ${nombre}"` admite cualquier número o `bool`. `str_len` y `str_slice` cuentan bytes.
 - `if` y `match` dan un valor. `match` cubre todos los casos, con `_` para el resto y `A | B` para varios.
 - Una lista vacía necesita tipo: `let xs: [int] = []`.
-- Las funciones anónimas llevan tipos: `|x: int| x + 1`, `|| hacer()`. Con `{ ... }` admiten varias líneas.
-- Recorrer: `for x in lista`, `while`, `break`, `continue`.
+- Funciones anónimas: `|x| x + 1`, `|| hacer()`. El tipo sale de donde se usan; en `let f = |x: int| x + 1` hay que escribirlo. Con `{ ... }` admiten varias líneas.
+- Recorrer: `for x in lista`, `for i in 0..n` (sin llegar a `n`), `while`, `break`, `continue`.
 - `xs[i]` detiene el programa si `i` no existe. `list_find` da un `Option`.
 - Sin importar nada: `len`, `push`, `set_at`, `pop`, `remove_at`, `str_trim`, `str_contains`, `str_starts_with`, `str_index_of`, `str_to_int`, `str_to_float`.
 - Módulos: `import "std/list"`, `import "./otro.rt"`. En el otro archivo, lo que se comparte lleva `pub`.
@@ -122,7 +120,7 @@ fn primeros(n: int) -> [int] {
 
 ## No existe
 
-`+=`, `++`, `!`, `&&`, `||`, `?`, `null`, clases, métodos (`xs.len()`), rangos (`0..n`), excepciones, `var`, comillas simples ni parámetros por defecto. El error del compilador dice qué escribir en su lugar.
+`+=`, `++`, `!`, `&&`, `||`, `?`, `null`, clases, métodos (`xs.len()`), excepciones, `var`, comillas simples ni parámetros por defecto. El error del compilador dice qué escribir en su lugar.
 
 ## Probar
 

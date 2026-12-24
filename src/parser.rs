@@ -975,22 +975,25 @@ impl<'a> Parser<'a> {
             return None;
         }
         let iter = self.parse_expr_no_struct()?;
-        if self.check(&TokenKind::DotDot) {
-            self.diags.error_with_hint(
-                "'for' solo recorre listas, no rangos",
-                self.current().span,
-                format!("usa `let mut {0} = 0` y `while {0} < n {{ ... {0} = {0} + 1 }}`", var),
-            );
-            // Se salta el final del rango para seguir leyendo el resto.
-            self.advance();
-            self.eat(&TokenKind::Eq);
-            self.parse_expr_no_struct()?;
-        }
+        let to = if self.eat(&TokenKind::DotDot) {
+            if self.check(&TokenKind::Eq) {
+                self.diags.error_with_hint(
+                    "no hay rangos con `..=`",
+                    self.current().span,
+                    "el final de `a..b` no entra: para llegar a `b`, escribe `a..b + 1`",
+                );
+                self.advance();
+            }
+            Some(self.parse_expr_no_struct()?)
+        } else {
+            None
+        };
         let body = self.parse_block()?;
         let end = body.span;
         Some(Stmt::For {
             var,
             iter,
+            end: to,
             body,
             span: start.merge(end),
         })
@@ -1573,7 +1576,8 @@ impl<'a> Parser<'a> {
             (Some(T::LBracket | T::Comma), T::DotDot) => {
                 Some("para una copia con un elemento más usa `list_add(lista, valor)`, y para unir dos, `list_concat(a, b)`, de `std/list`".into())
             }
-            (_, T::KwFn) => Some("una función anónima se escribe `|x: int| x + 1`".into()),
+            (_, T::DotDot) => Some("`a..b` solo se escribe en un bucle: `for i in 0..n`".into()),
+            (_, T::KwFn) => Some("una función anónima se escribe `|x| x + 1`".into()),
             _ => None,
         };
         let mut diag = Diagnostic::error("se esperaba una expresión", self.current().span);
@@ -1805,10 +1809,13 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         while !self.check(&TokenKind::Bar) && !self.is_eof() {
             let (pname, pspan) = self.expect_ident("el nombre del parámetro de clausura")?;
-            if !self.expect_param_type(&pname, true) {
+            let ty = if matches!(self.current().kind, TokenKind::Comma | TokenKind::Bar) {
+                TypeName::Infer
+            } else if self.expect_param_type(&pname, true) {
+                self.parse_type()?
+            } else {
                 return None;
-            }
-            let ty = self.parse_type()?;
+            };
             params.push(Param {
                 name: pname,
                 ty,

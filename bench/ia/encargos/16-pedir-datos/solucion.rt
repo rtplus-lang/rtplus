@@ -11,7 +11,7 @@ enum Msg { Pedir, Llego(Result<Json, ApiError>) }
 fn update(_m: Modelo, msg: Msg) -> Modelo {
     match msg {
         Msg::Pedir => Modelo::Cargando,
-        Msg::Llego(Ok(Json::Arr(items))) => Modelo::Listo(list_map(items, |j: Json| json_str(j, "nombre"))),
+        Msg::Llego(Ok(Json::Arr(items))) => Modelo::Listo(list_map(items, |j| json_str(j, "nombre"))),
         Msg::Llego(_) => Modelo::Fallo,
     }
 }
@@ -20,7 +20,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
     match m {
         Modelo::Cargando => ui_el("main", "", [ui_leaf("p", "", "Cargando")]),
         Modelo::Listo(nombres) => ui_el("main", "", [
-            ui_el("ul", "", list_map(nombres, |n: str| ui_leaf("li", "", n))),
+            ui_el("ul", "", list_map(nombres, |n| ui_leaf("li", "", n))),
         ]),
         Modelo::Fallo => ui_el("main", "", [
             ui_leaf("p", "", "No se pudo cargar"),
@@ -32,7 +32,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
 fn effect(_m: Modelo, msg: Msg, send: fn(Msg)) {
     match msg {
         Msg::Pedir => {
-            let _p = api_get(api_new("/api"), "/clientes", |r: Result<Json, ApiError>| send(Msg::Llego(r)))
+            let _p = api_get(api_new("/api"), "/clientes", |r| send(Msg::Llego(r)))
         },
         _ => {},
     }

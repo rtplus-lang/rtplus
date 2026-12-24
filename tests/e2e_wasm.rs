@@ -7148,7 +7148,7 @@ fn e2e_common_mistakes_say_how_to_fix_them() {
     let cases = [
         ("let mut x = 1\n    x += 1", "no hay `+=`: escribe `x = x + ...`"),
         ("let mut x = 1\n    x++", "no hay `++`: escribe `x = x + 1`"),
-        ("for i in 0..10 { push(xs, i) }", "usa `let mut i = 0` y `while i < n"),
+        ("for i in 0..=10 { push(xs, i) }", "para llegar a `b`, escribe `a..b + 1`"),
         ("xs.push(2)", "`list_add(xs, valor)`"),
         ("let n = xs.len()", "usa `len(xs)`"),
         ("let t = s.trim()", "`str_trim(s, ...)`"),
@@ -8038,4 +8038,34 @@ fn e2e_old_names_warn_and_migrate_changes_them() {
     // Una función propia con ese nombre no es la de antes.
     assert_eq!(warnings("module m\nfn int_to_str(n: int) -> str { \"${n}\" }\nfn f() -> str { int_to_str(1) }\n"), "");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_ranges_and_lambdas_without_types() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (ok, text) in rtplus_test_both(&root.join("tests/fixtures/breve.rt")) {
+        assert!(ok, "{}", text);
+    }
+    let error = |src: &str| {
+        let src = format!("module m\nimport \"std/list\"\n{src}\n");
+        let mut diags = rtplus::diagnostic::Diagnostics::new();
+        let (program, sources) = rtplus::loader::load_program_from_str("m.rt", &src, None, &mut diags);
+        rtplus::sema::check(&program, &mut diags);
+        assert_eq!(diags.error_count(), 1, "{}", diags.render_all_files(&sources));
+        diags.render_all_files(&sources)
+    };
+    for (src, want) in [
+        ("fn f() -> int { let g = |x| x + 1 g(2) }", "aquí no se puede saber el tipo de 'x'"),
+        ("fn f(xs: [int]) -> [int] { list_map(xs, |a, b| a + b) }", "sobra el parámetro 'b'"),
+        ("fn f(xs: [int]) -> [str] { list_map(xs, |a| a.nombre) }", "se encontró 'int'"),
+        ("fn f(xs: [int]) -> [int] { list_map(nada, |x| x + 1) }", "'nada'"),
+        ("fn f(n: i64) { for _i in 0..n { } }", "un rango va de 'int' a 'int', se encontró 'i64'"),
+        ("fn f(n: int) { for _i in 0..=n { } }", "`a..b + 1`"),
+        ("fn f(n: int) { for _i in n { } }", "`for i in 0..n`"),
+        ("fn f() { let _r = 0..3 }", "solo se escribe en un bucle"),
+        ("fn f(a) -> int { a }", "se esperaba ':'"),
+    ] {
+        let out = error(src);
+        assert!(out.contains(want), "{}", out);
+    }
 }

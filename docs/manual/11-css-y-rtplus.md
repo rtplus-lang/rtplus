@@ -47,7 +47,7 @@ fn view(total: int, send: fn(int)) -> VNode {
 
 export fn init() {
     kit_start()
-    app_run("#app", 400, |_antes: int, total: int| -> int { total }, view)
+    app_run("#app", 400, |_antes, total| total, view)
 }
 
 test "avisa al pasar el límite" {

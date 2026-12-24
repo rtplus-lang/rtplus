@@ -60,7 +60,7 @@ enum Msg {
 
 fn update(m: Modelo, msg: Msg) -> Modelo {
     match msg {
-        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t| t.id != id) },
     }
 }
 
@@ -74,7 +74,7 @@ fn fila(t: Tarea, send: fn(Msg)) -> VNode {
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_leaf("h1", "", "Mis tareas"),
-        ui_el("ul", "lista", list_map(m.tareas, |t: Tarea| fila(t, send))),
+        ui_el("ul", "lista", list_map(m.tareas, |t| fila(t, send))),
     ])
 }
 
@@ -143,7 +143,7 @@ Sustituye `update`. Si olvidas un mensaje, el compilador te dice cuál falta:
 ```rust
 fn update(m: Modelo, msg: Msg) -> Modelo {
     match msg {
-        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t| t.id != id) },
         Msg::Escribir(texto) => Modelo { ..m, borrador: texto },
         Msg::Agregar => agregar(m),
     }
@@ -159,8 +159,8 @@ fn formulario(m: Modelo, send: fn(Msg)) -> VNode {
             "campo",
             "¿Qué hay que hacer?",
             m.borrador,
-            |texto: str| send(Msg::Escribir(texto)),
-            |_tecla: str| {},
+            |texto| send(Msg::Escribir(texto)),
+            |_tecla| {},
         ),
         ui_btn("", "Añadir", || {}),
     ])
@@ -190,7 +190,7 @@ Añade `alternar` antes de `update`:
 
 ```rust
 fn alternar(tareas: [Tarea], id: int) -> [Tarea] {
-    list_map(tareas, |t: Tarea| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t })
+    list_map(tareas, |t| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t })
 }
 ```
 
@@ -231,7 +231,7 @@ Añade estas funciones antes de `view`:
 
 ```rust
 fn visibles(tareas: [Tarea], filtro: Filtro) -> [Tarea] {
-    list_filter(tareas, |t: Tarea| match filtro {
+    list_filter(tareas, |t| match filtro {
         Filtro::Todas => true,
         Filtro::Pendientes => not t.hecha,
         Filtro::Hechas => t.hecha,
@@ -257,7 +257,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
             boton_filtro(m, Filtro::Pendientes, "Pendientes", send),
             boton_filtro(m, Filtro::Hechas, "Hechas", send),
         ]),
-        ui_el("ul", "lista", list_map(filas, |t: Tarea| fila(t, send))),
+        ui_el("ul", "lista", list_map(filas, |t| fila(t, send))),
         ui_leaf("p", "aviso", if len(filas) == 0 { "No hay tareas que mostrar." } else { "" }),
         ui_leaf("p", "resumen", "Pendientes: ${pendientes} de ${len(m.tareas)}"),
     ])
@@ -307,7 +307,7 @@ fn desde_json(texto: str) -> [Tarea] {
 }
 
 fn modelo(tareas: [Tarea]) -> Modelo {
-    let mayor = list_fold(tareas, 0, |n: int, t: Tarea| if t.id > n { t.id } else { n })
+    let mayor = list_fold(tareas, 0, |n, t| if t.id > n { t.id } else { n })
     Modelo { tareas: tareas, siguiente_id: mayor + 1, borrador: "", filtro: Filtro::Todas }
 }
 
@@ -440,7 +440,7 @@ fn agregar(m: Modelo) -> Modelo {
 }
 
 fn alternar(tareas: [Tarea], id: int) -> [Tarea] {
-    list_map(tareas, |t: Tarea| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t })
+    list_map(tareas, |t| if t.id == id { Tarea { ..t, hecha: not t.hecha } } else { t })
 }
 
 fn update(m: Modelo, msg: Msg) -> Modelo {
@@ -448,13 +448,13 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
         Msg::Escribir(texto) => Modelo { ..m, borrador: texto },
         Msg::Agregar => agregar(m),
         Msg::Alternar(id) => Modelo { ..m, tareas: alternar(m.tareas, id) },
-        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },
+        Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t| t.id != id) },
         Msg::Filtrar(filtro) => Modelo { ..m, filtro: filtro },
     }
 }
 
 fn visibles(tareas: [Tarea], filtro: Filtro) -> [Tarea] {
-    list_filter(tareas, |t: Tarea| match filtro {
+    list_filter(tareas, |t| match filtro {
         Filtro::Todas => true,
         Filtro::Pendientes => not t.hecha,
         Filtro::Hechas => t.hecha,
@@ -467,8 +467,8 @@ fn formulario(m: Modelo, send: fn(Msg)) -> VNode {
             "campo",
             "¿Qué hay que hacer?",
             m.borrador,
-            |texto: str| send(Msg::Escribir(texto)),
-            |_tecla: str| {},
+            |texto| send(Msg::Escribir(texto)),
+            |_tecla| {},
         ),
         ui_btn("", "Añadir", || {}),
     ])
@@ -497,7 +497,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
             boton_filtro(m, Filtro::Pendientes, "Pendientes", send),
             boton_filtro(m, Filtro::Hechas, "Hechas", send),
         ]),
-        ui_el("ul", "lista", list_map(filas, |t: Tarea| fila(t, send))),
+        ui_el("ul", "lista", list_map(filas, |t| fila(t, send))),
         ui_leaf("p", "aviso", if len(filas) == 0 { "No hay tareas que mostrar." } else { "" }),
         ui_leaf("p", "resumen", "Pendientes: ${pendientes} de ${len(m.tareas)}"),
     ])
@@ -518,7 +518,7 @@ fn desde_json(texto: str) -> [Tarea] {
 }
 
 fn modelo(tareas: [Tarea]) -> Modelo {
-    let mayor = list_fold(tareas, 0, |n: int, t: Tarea| if t.id > n { t.id } else { n })
+    let mayor = list_fold(tareas, 0, |n, t| if t.id > n { t.id } else { n })
     Modelo { tareas: tareas, siguiente_id: mayor + 1, borrador: "", filtro: Filtro::Todas }
 }
 

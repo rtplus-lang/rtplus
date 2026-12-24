@@ -59,7 +59,7 @@ fn view_search(label: str, value: str, on_query: fn(str)) -> VNode {
 }
 
 fn cell_text<T>(text: fn(T) -> str) -> fn(T) -> VNode {
-    |x: T| ui_leaf("span", "", text(x))
+    |x| ui_leaf("span", "", text(x))
 }
 
 struct Choice {

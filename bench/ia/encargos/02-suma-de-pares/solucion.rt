@@ -3,15 +3,13 @@ module app
 import "std/list"
 
 fn suma_pares(xs: [int]) -> int {
-    list_fold(list_filter(xs, |x: int| x % 2 == 0), 0, |total: int, x: int| total + x)
+    list_fold(list_filter(xs, |x| x % 2 == 0), 0, |total, x| total + x)
 }
 
 fn suma_hasta(n: int) -> int {
     let mut total = 0
-    let mut i = 1
-    while i <= n {
+    for i in 1..n + 1 {
         total = total + i
-        i = i + 1
     }
     total
 }

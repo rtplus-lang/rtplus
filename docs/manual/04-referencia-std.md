@@ -77,7 +77,7 @@ fn selector(color: str, send: fn(str)) -> VNode {
 }
 
 export fn init() {
-    app_run("#app", "azul", |_antes: str, elegido: str| elegido, selector)
+    app_run("#app", "azul", |_antes, elegido| elegido, selector)
 }
 ```
 
@@ -115,18 +115,18 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
 }
 
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
-    let campo = ui_input("nombre", "Nombre", "", |_s: str| {}, |_t: str| {})
+    let campo = ui_input("nombre", "Nombre", "", |_s| {}, |_t| {})
     let fila = ui_el("div", "fila", [
         ui_leaf("span", "", "Factura 7"),
         // Sin `ui_stop`, borrar también abriría la fila.
         ui_stop(ui_btn("borrar", "Borrar", || send(Msg::Borrar))),
     ])
     ui_el("main", "", [
-        ui_checkbox("activa", m.activa, |si: bool| send(Msg::Activar(si))),
+        ui_checkbox("activa", m.activa, |si| send(Msg::Activar(si))),
         ui_on_blur(campo, || send(Msg::Salir)),
         VNode { ..fila, on_click: Some(|| send(Msg::Abrir)) },
         ui_on_keys(ui_el_attrs("div", "menu", [ui_attr("tabindex", "0")], []), ["ArrowDown", "ArrowUp"],
-            |tecla: str| send(Msg::Mover(tecla))),
+            |tecla| send(Msg::Mover(tecla))),
         ui_leaf("p", "", m.aviso),
     ])
 }
@@ -177,7 +177,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
             ui_attr("data-estado", if m.avisos > 0 { "activo" } else { "vacio" }),
         ], [ui_leaf("span", "", "Avisos: ${m.avisos}")]),
         ui_form("datos", || send(Msg::Avisar), [
-            ui_input("nombre", "Tu nombre", m.nombre, |texto: str| send(Msg::Nombre(texto)), |tecla: str| {
+            ui_input("nombre", "Tu nombre", m.nombre, |texto| send(Msg::Nombre(texto)), |tecla| {
                 if tecla == "Escape" {
                     send(Msg::Nombre(""))
                 }
@@ -186,7 +186,7 @@ fn view(m: Modelo, send: fn(Msg)) -> VNode {
             ui_btn("enviar", "Enviar", || {}),
         ]),
         ui_link("ayuda", "#/ayuda", "Ayuda", || {}),
-        ui_el("ul", "", list_map(["rojo", "verde", "azul"], |c: str| ui_keyed(c, ui_leaf("li", "", c)))),
+        ui_el("ul", "", list_map(["rojo", "verde", "azul"], |c| ui_keyed(c, ui_leaf("li", "", c)))),
     ])
 }
 
@@ -240,7 +240,7 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
 
 fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        ui_input("nombre", "Tu nombre", m.nombre, |s: str| send(Msg::Nombre(s)), |_k: str| {}),
+        ui_input("nombre", "Tu nombre", m.nombre, |s| send(Msg::Nombre(s)), |_k| {}),
         ui_leaf("p", "", "${m.nombre}: ${m.cuenta}"),
         ui_btn("sumar", "Sumar", || send(Msg::Sumar(1))),
         ui_btn("reiniciar", "Reiniciar", || send(Msg::Reiniciar)),
@@ -271,7 +271,7 @@ test "sumar y reiniciar" {
 
 - Devuelve siempre un modelo nuevo. Si `update` hace `push` o `set_at` sobre una lista del modelo, cambia también el anterior; crea otra con `list_add`, `list_map` o `list_filter`. El compilador avisa.
 - Un campo de texto necesita su propio mensaje, como `Nombre`, para que el modelo sepa lo que hay escrito.
-- Para avisar desde fuera de la vista, guarda lo que devuelve `app_run`: `let send = app_run(...)` y después `router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))`.
+- Para avisar desde fuera de la vista, guarda lo que devuelve `app_run`: `let send = app_run(...)` y después `router_on_popstate(|ruta| send(Msg::Ruta(ruta)))`.
 - Si `selector` no existe, no se pinta nada.
 
 ### Si algo falla
@@ -374,7 +374,7 @@ fn effect(_ruta: str, msg: Msg, _send: fn(Msg)) {
 
 export fn init() {
     let send = app_run_fx("#app", router_get_path(), update, view, effect)
-    router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))
+    router_on_popstate(|ruta| send(Msg::Ruta(ruta)))
 }
 ```
 
@@ -421,14 +421,14 @@ struct Cliente { nombre: str, saldo: int }
 
 fn buscar(xs: [Cliente], texto: str) -> [Cliente] {
     let t = str_lower(texto)
-    let hallados = list_filter(xs, |c: Cliente| str_contains(str_lower(c.nombre), t))
-    list_sort(hallados, |a: Cliente, b: Cliente| a.saldo > b.saldo)
+    let hallados = list_filter(xs, |c| str_contains(str_lower(c.nombre), t))
+    list_sort(hallados, |a, b| a.saldo > b.saldo)
 }
 
 test "busca sin distinguir mayúsculas y ordena" {
     let xs = [Cliente { nombre: "Ñandú", saldo: 1 }, Cliente { nombre: "Peña", saldo: 5 }, Cliente { nombre: "Sol", saldo: 9 }]
     let r = buscar(xs, "Ñ")
-    assert(str_join(list_map(r, |c: Cliente| c.nombre), ", ") == "Peña, Ñandú", "de mayor a menor")
+    assert(str_join(list_map(r, |c| c.nombre), ", ") == "Peña, Ñandú", "de mayor a menor")
 }
 ```
 
@@ -542,18 +542,18 @@ struct Producto {
 test "std/list" {
     let numeros = [3, -1, 4]
     let total = numeros
-        |> list_filter(_, |n: int| -> bool { n > 0 })
-        |> list_map(_, |n: int| -> int { n * 10 })
-        |> list_fold(_, 0, |suma: int, n: int| -> int { suma + n })
+        |> list_filter(_, |n| n > 0)
+        |> list_map(_, |n| n * 10)
+        |> list_fold(_, 0, |suma, n| suma + n)
     assert(total == 70, "30 + 40")
-    assert(list_any(numeros, |n: int| -> bool { n < 0 }), "hay un negativo")
+    assert(list_any(numeros, |n| n < 0), "hay un negativo")
     assert(list_reverse(numeros)[0] == 4, "invertida")
 
     let productos = [
         Producto { nombre: "Taza", precio: 6.5 },
         Producto { nombre: "Plato", precio: 9.0 },
     ]
-    match list_find(productos, |p: Producto| -> bool { p.precio > 7.0 }) {
+    match list_find(productos, |p| p.precio > 7.0) {
         Some(p) => assert(p.nombre == "Plato", "el primero que cumple"),
         None => panic("debía encontrarlo"),
     }
@@ -724,8 +724,8 @@ fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
         Msg::Conectar => send(Msg::Creada(ws_connect(
             "wss://ejemplo.com/chat",
             || send(Msg::Abierta),
-            |texto: str| send(Msg::Llego(texto)),
-            |codigo: int| send(Msg::Cerrada(codigo)),
+            |texto| send(Msg::Llego(texto)),
+            |codigo| send(Msg::Cerrada(codigo)),
         ))),
         Msg::Saludar => match m.conexion {
             Some(id) => {

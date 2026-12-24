@@ -49,7 +49,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 
 ## 4. Memoria Dinámica, Cadenas, Command Buffer y Depuración
 
-- **Bucles**: `while cond { ... }` y `for item in lista { ... }` (soporta `break`).
+- **Bucles**: `while cond { ... }`, `for item in lista { ... }` y `for i in a..b { ... }`, con `break` y `continue`. En el último, `a` y `b` son `int`, se evalúan una vez, en ese orden, e `i` va de `a` a `b - 1`. `a..b` no es un valor: solo existe en `for`.
 - **Arenas (`pay-as-you-go`)**: `arena_mark()`, `arena_reset()`, doble arena (`arena_use_temp()`, `arena_use_main()`, `arena_reset_temp()`, `arena_used()`, `arena_temp_used()`), crecimiento automático vía `memory.grow`.
 - **Recolector (target `wasm`)**: marca y barrido conservador, sin mover bloques. Lo inicia el puente en una microtarea, cuando no hay ninguna función WASM a medias, si lo reservado desde la última limpieza supera `max(4 MB, 2 × memoria viva)`. En un módulo sin callbacks lo inicia además, sin esperar, al acabar la llamada más externa a `mod.exports`.
   - **Raíces**: datos estáticos, globales, callbacks de eventos del DOM, temporizadores, `http`, `router`, `ws` y `requestAnimationFrame`; resultados de `writeStr`; valores del montón que devuelve `mod.exports` o que recibe un `import` del usuario.
@@ -80,6 +80,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
   - Patrones `match` anidados (`Some(Boxed::Val(42))`) con evaluación cortocircuitada en WASM.
 - **Genéricos monomorfizados y `std/list`**: `struct S<T>`, `enum E<T>` y `fn f<T>(...)` se monomorfizan por cada combinación concreta de tipos. `import "std/list"` provee `list_map`, `list_filter`, `list_fold`, `list_any`, `list_find` y `list_reverse`.
 - **Inferencia de parámetros de tipo**: se deducen de los argumentos, también cuando van dentro de un `struct` o `enum` genérico (`fn f<T>(c: Caja<T>)`). Si nada los fija, hay que escribirlos: `f<T>(...)`, `Enum<T>::Variante`.
+- **Inferencia de parámetros en lambdas**: `|x| ...` toma el tipo de `x` de la función que espera su contexto. En una llamada genérica se deduce de los argumentos que no son lambdas, después de las lambdas anteriores y, si aún falta, del tipo que se espera del resultado. Si no se puede deducir, es un error. En `fn` los tipos son obligatorios.
 - **Inferencia de retorno en lambdas**: una lambda sin `->` toma el tipo que espera su contexto; si ese tipo depende de un parámetro genérico sin deducir, lo fija su primer `return` o su cuerpo. Un cuerpo que no coincide con el retorno es un error.
 - **Exhaustividad de `match`**: se comprueba por columnas de patrones, también en patrones anidados y con varios campos.
 - **`nombre < a, b > (c)`**: con espacios a ambos lados de `<` y solo nombres dentro se lee como comparación, salvo que `nombre` sea un genérico del mismo archivo.

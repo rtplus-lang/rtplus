@@ -2570,8 +2570,11 @@ fn mangle_block(blk: &mut Block, map: &HashMap<String, String>, locals: &HashSet
                 mangle_expr(cond, map, &locals);
                 mangle_block(body, map, &locals);
             }
-            Stmt::For { var, iter, body, .. } => {
+            Stmt::For { var, iter, end, body, .. } => {
                 mangle_expr(iter, map, &locals);
+                if let Some(end) = end {
+                    mangle_expr(end, map, &locals);
+                }
                 let mut inner = locals.clone();
                 inner.insert(var.clone());
                 mangle_block(body, map, &inner);

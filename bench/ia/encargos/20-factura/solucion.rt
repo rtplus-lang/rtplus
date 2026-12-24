@@ -15,10 +15,10 @@ fn dinero(centavos: i64) -> str {
 }
 
 fn view(lineas: [Linea], _send: fn(int)) -> VNode {
-    let subtotal = list_fold(lineas, 0 as i64, |t: i64, l: Linea| t + importe(l))
+    let subtotal = list_fold(lineas, 0 as i64, |t, l| t + importe(l))
     let iva = (subtotal * (16 as i64) + (50 as i64)) / (100 as i64)
     ui_el("main", "", [
-        ui_el("ul", "", list_map(lineas, |l: Linea| ui_leaf("li", "", "${l.concepto}: ${dinero(importe(l))}"))),
+        ui_el("ul", "", list_map(lineas, |l| ui_leaf("li", "", "${l.concepto}: ${dinero(importe(l))}"))),
         ui_leaf("p", "iva", "IVA: ${dinero(iva)}"),
         ui_leaf("p", "total", "Total: ${dinero(subtotal + iva)}"),
     ])
@@ -29,5 +29,5 @@ export fn init() {
         Linea { concepto: "Caja", piezas: 3, centavos: 1250 as i64 },
         Linea { concepto: "Cinta", piezas: 2, centavos: 499 as i64 },
     ]
-    app_run("#app", lineas, |l: [Linea], _n: int| l, view)
+    app_run("#app", lineas, |l, _n| l, view)
 }

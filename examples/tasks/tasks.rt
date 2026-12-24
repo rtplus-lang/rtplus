@@ -6,7 +6,7 @@ import "std/test"
 
 fn row(t: Task, send: fn(Msg)) -> VNode {
     ui_keyed("${t.id}", ui_el("li", if t.done { "task done" } else { "task" }, [
-        ui_checkbox("", t.done, |_on: bool| send(Msg::Toggle(t.id))),
+        ui_checkbox("", t.done, |_on| send(Msg::Toggle(t.id))),
         ui_leaf("span", "", t.title),
     ]))
 }
@@ -20,7 +20,7 @@ fn view(m: Model, send: fn(Msg)) -> VNode {
             ui_leaf("span", "status", "${filter_label(m.filter)}: ${len(shown)}"),
         ]),
         ui_el("nav", "", list_map([Filter::All, Filter::Pending, Filter::Done], tab)),
-        ui_el("ul", "", list_map(shown, |t: Task| row(t, send))),
+        ui_el("ul", "", list_map(shown, |t| row(t, send))),
         ui_btn("primary", "Agregar tarea", || send(Msg::Add)),
     ])
 }

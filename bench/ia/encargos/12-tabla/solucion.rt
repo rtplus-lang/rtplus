@@ -10,11 +10,11 @@ fn tabla() -> Table<Producto> {
         id: "productos",
         caption: "Productos",
         columns: [
-            table_col("nombre", "Nombre", |p: Producto| ui_leaf("span", "", p.nombre), |a: Producto, b: Producto| a.nombre < b.nombre),
-            table_col("piezas", "Piezas", |p: Producto| ui_leaf("span", "", "${p.piezas}"), |a: Producto, b: Producto| a.piezas < b.piezas),
+            table_col("nombre", "Nombre", |p| ui_leaf("span", "", p.nombre), |a, b| a.nombre < b.nombre),
+            table_col("piezas", "Piezas", |p| ui_leaf("span", "", "${p.piezas}"), |a, b| a.piezas < b.piezas),
         ],
-        row_key: |p: Producto| p.nombre,
-        row_name: |p: Producto| p.nombre,
+        row_key: |p| p.nombre,
+        row_name: |p| p.nombre,
         selectable: false,
         labels: table_labels_es(),
     }
@@ -27,7 +27,7 @@ fn view(s: TableState, send: fn(TableMsg)) -> VNode {
         Producto { nombre: "Vaso", piezas: 12 },
     ]
     let t = tabla()
-    table_view(t, s, table_local(t, s, productos, |_p: Producto, _q: str| true), send)
+    table_view(t, s, table_local(t, s, productos, |_p, _q| true), send)
 }
 
 export fn init() {

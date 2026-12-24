@@ -18,11 +18,11 @@ fn resultado(texto: str) -> str {
 
 fn view(texto: str, send: fn(str)) -> VNode {
     ui_el("main", "", [
-        ui_input("", "Celsius", texto, send, |_t: str| {}),
+        ui_input("", "Celsius", texto, send, |_t| {}),
         ui_leaf("p", "", resultado(texto)),
     ])
 }
 
 export fn init() {
-    app_run("#app", "", |_antes: str, texto: str| texto, view)
+    app_run("#app", "", |_antes, texto| texto, view)
 }

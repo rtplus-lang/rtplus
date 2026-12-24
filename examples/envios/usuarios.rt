@@ -34,7 +34,7 @@ fn accounts_new() -> Accounts {
 
 fn accounts_with(m: Accounts, a: Account) -> Remote<[Account]> {
     match m.list {
-        Remote::Ready(rows) => Remote<[Account]>::Ready(list_map(rows, |x: Account| if x.id == a.id { a } else { x })),
+        Remote::Ready(rows) => Remote<[Account]>::Ready(list_map(rows, |x| if x.id == a.id { a } else { x })),
         _ => m.list,
     }
 }
@@ -61,13 +61,13 @@ fn accounts_update(m: Accounts, msg: AccountMsg, t: Texts) -> Accounts {
 }
 
 fn accounts_load(api: Api, send: fn(AccountMsg)) {
-    let _c = api_get(api, "/usuarios", |r: Result<Json, ApiError>| send(AccountMsg::Listed(api_decode<AccountList>(r, account_list_from_json))))
+    let _c = api_get(api, "/usuarios", |r| send(AccountMsg::Listed(api_decode<AccountList>(r, account_list_from_json))))
 }
 
 fn accounts_effect(msg: AccountMsg, api: Api, send: fn(AccountMsg)) {
     match msg {
         AccountMsg::SetRole(a, role) => {
-            let _c = api_send(api, "PUT", "/usuarios/${a.id}", account_to_json(Account { ..a, role: role }), |r: Result<Json, ApiError>| {
+            let _c = api_send(api, "PUT", "/usuarios/${a.id}", account_to_json(Account { ..a, role: role }), |r| {
                 send(AccountMsg::Changed(api_decode<Account>(r, account_from_json)))
             })
         },
@@ -83,10 +83,10 @@ fn accounts_view(m: Accounts, t: Texts, send: fn(AccountMsg), go: fn(str)) -> VN
         kit_title(t.users),
         kit_notice(Tone::Good, m.notice),
         kit_notice(Tone::Bad, m.problem),
-        view_remote<[Account]>(t, m.list, || go("/usuarios"), |rows: [Account]| {
-            ui_el("div", "envios-people", list_map(rows, |a: Account| ui_keyed("${a.id}", kit_card(a.name, [
+        view_remote<[Account]>(t, m.list, || go("/usuarios"), |rows| {
+            ui_el("div", "envios-people", list_map(rows, |a| ui_keyed("${a.id}", kit_card(a.name, [
                 ui_leaf("p", "", a.email),
-                view_choice("rol-${a.id}", text_fill(t.role_of, [("name", a.name)]), roles, a.role, |x: str| send(AccountMsg::SetRole(a, x))),
+                view_choice("rol-${a.id}", text_fill(t.role_of, [("name", a.name)]), roles, a.role, |x| send(AccountMsg::SetRole(a, x))),
             ]))))
         }),
     ])

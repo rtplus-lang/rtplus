@@ -12,10 +12,8 @@ export fn fib(n: int) -> int {
 
 export fn factorial(n: int) -> int {
     let mut acc = 1
-    let mut i = 2
-    while i <= n {
+    for i in 2..n + 1 {
         acc = acc * i
-        i = i + 1
     }
     acc
 }
