@@ -237,7 +237,7 @@ Las tres últimas sirven también en `dev`, `test`, `emit-wat`, `stats` y `prere
 
 ## Estructura del Proyecto
 
-- `docs/manual/` — [Manual de usuario](docs/manual/README.md): instalación, tutoriales, biblioteca estándar, comandos y límites
+- `docs/manual/` — [Manual de usuario](docs/manual/README.md): [por dónde empezar](docs/manual/12-aprender-rtplus.md), instalación, tutoriales, ejercicios, biblioteca estándar, comandos y límites
 - `docs/spec.md` — Especificación formal del lenguaje y ABI
 - `AGENTS.md` — Guía técnica y contratos internos para mantenedores y agentes
 - `CONTRIBUTING.md` — [Guía para colaborar](CONTRIBUTING.md)

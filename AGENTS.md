@@ -39,7 +39,7 @@ archivo.rt (y sus imports)
 | `Cargo.toml` | Manifiesto `rtplus` v0.1.0, `edition = "2024"`, cero dependencias |
 | `docs/spec.md` | Especificación formal del lenguaje, tipos, ABI y puente `"rt"` |
 | `docs/ia/nucleo.md` | Guía corta que muestra `rtplus guide`. Va dentro del compilador; `cargo test` compila sus ejemplos. Que no pase de 7 000 caracteres |
-| `docs/manual/` | Manual de usuario, en 11 capítulos. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
+| `docs/manual/` | Manual de usuario, en 16 capítulos: del 12 al 16 y el 8 son para quien no conoce RT+. `cargo test` compila sus programas completos y ejecuta sus pruebas. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
 | `CONTRIBUTING.md` | Guía para colaborar: entorno, pruebas, reglas y pull requests |
 | `.github/workflows/pruebas.yml` | Integración continua: compila sin advertencias y pasa `cargo test` y `rtplus test examples/` en `master` y en cada pull request |
 | `src/span.rs` | `Span { start, end, line, col, file_id }`, `SourceFile` y `display_names`, los nombres de archivo que se pueden publicar |
@@ -218,7 +218,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 16 unitarias + 109 E2E en Node.js / V8
+# Suite completa: 16 unitarias + 112 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+
