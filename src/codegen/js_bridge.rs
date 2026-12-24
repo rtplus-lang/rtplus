@@ -5,7 +5,7 @@ use crate::codegen::sourcemap::encode_vlq;
 use crate::codegen::stops::{Sites, REASONS};
 use crate::codegen::wasm_binary::{CompileOptions, FuncCalls, Target};
 use crate::opt;
-use crate::sema::{self, ExportKind, TypedModule};
+use crate::sema::{self, ExportKind, Type, TypedModule};
 
 /// Limpieza de memoria. Se hace en una microtarea, cuando no queda ninguna función WASM
 /// a medias. Solo se activa con `loadRtModule`, que pasa `gc`.
@@ -524,6 +524,65 @@ const ROWS_BRIDGE: &str = r#"  let rowsBusy = false;
 
 pub fn generate(module: &TypedModule) -> String {
     generate_with_options(module, &CompileOptions::default())
+}
+
+/// Funciones de los módulos de `[js]`: reciben y devuelven valores de JavaScript, no punteros.
+/// Un valor de otro tipo se rechaza aquí; si no, WebAssembly lo cambiaría por otro sin avisar.
+/// Una función del programa se conserva mientras JavaScript tenga la suya.
+const JS_BRIDGE: &str = r#"  const js = {}, KINDS = {
+    i: ["un int", (v) => (v | 0) === v],
+    l: ["un bigint", (v) => typeof v === "bigint" && BigInt.asIntN(64, v) === v],
+    f: ["un número", (v) => typeof v === "number"],
+    b: ["true o false", (v) => typeof v === "boolean"],
+    s: ["un texto", (v) => typeof v === "string"],
+  };
+  @KEEP@const toRt = (kind, v, who) => {
+    const [name, ok] = KINDS[kind];
+    if (!ok(v)) throw new TypeError(`rt+: ${who} ${name}, no ${typeof v === "string" ? JSON.stringify(v) : String(v)}`);
+    return kind === "s" ? writeStr(getInstance(), v) : v;
+  };
+  const fromRt = (kind, v, who) => {
+    if (kind === "s") return readStr(mem(), v);
+    if (kind === "b") return v !== 0;
+    if (kind[0] !== "(") return v;
+    const arg = kind[1], call = arg === "s" ? "__rt_invoke_str" : arg ? "__rt_invoke_i32" : "__rt_invoke_void";
+    const f = (x) => {
+      const p = arg && toRt(arg, x, `la función que recibe ${who} espera`);
+      getInstance().exports[call](v, p);
+    };
+    @HOLD@return f;
+  };
+  for (const [m, name, args, ret] of env.js || env.simulated ? [@FUNCS@] : []) {
+    const fn = env.simulated ? () => ({ v: 0, l: 0n, b: false, s: "" })[ret] ?? 0 : env.js[m]?.[name], who = `${m}.${name}`;
+    if (typeof fn !== "function") {
+      if (env.extraImports?.[m]) continue;
+      throw new Error(`rt+: falta 'export function ${name}' en el archivo de JavaScript de '${m}'`);
+    }
+    (js[m] ??= {})[name] = (...a) => {
+      const r = fn(...a.map((v, i) => fromRt(args[i], v, who)));
+      return ret === "v" ? undefined : toRt(ret, r, `${who} debe devolver`);
+    };
+  }
+"#;
+
+/// Letra de un tipo en `JS_BRIDGE`; las funciones llevan `(` y la de su parámetro. `None` si el
+/// tipo no puede pasar a JavaScript.
+pub fn js_kind(ty: &Type) -> Option<&'static str> {
+    Some(match ty {
+        Type::I32 => "i",
+        Type::I64 => "l",
+        Type::F32 | Type::F64 => "f",
+        Type::Bool => "b",
+        Type::Str => "s",
+        Type::Fn { params, ret } if **ret == Type::Void => match params.as_slice() {
+            [] => "(",
+            [Type::I32] => "(i",
+            [Type::Bool] => "(b",
+            [Type::Str] => "(s",
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 /// Genera un micro-puente ES Module (`.mjs`) con tree-shaking estricto por imports reales.
@@ -1183,6 +1242,24 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if !options.release {
         out.push_str("  if (env.debug) {\n    for (const k of Object.keys(rt)) {\n      const orig = rt[k];\n      rt[k] = (...a) => { con?.log(`[rt+ ${k}]`, ...a); return orig(...a); };\n    }\n  }\n");
     }
+    let js_funcs: Vec<String> = module
+        .imports
+        .iter()
+        .filter(|i| module.js_modules.contains(&i.module))
+        .map(|i| {
+            let args: Vec<&str> = i.params.iter().map(|p| js_kind(p).unwrap_or("i")).collect();
+            format!("[{:?}, {:?}, {:?}, {:?}]", i.module, i.field, args, js_kind(&i.ret).unwrap_or("v"))
+        })
+        .collect();
+    let js = if js_funcs.is_empty() { "" } else { ", ...js" };
+    if !js_funcs.is_empty() {
+        out.push_str(
+            &JS_BRIDGE
+                .replace("@KEEP@", if gc { "const kept = new FinalizationRegistry((k) => held.delete(k));\n  " } else { "" })
+                .replace("@HOLD@", if gc { "kept.register(f, hold(v));\n    " } else { "" })
+                .replace("@FUNCS@", &js_funcs.join(", ")),
+        );
+    }
     let mut pinned_exports: Vec<String> = Vec::new();
     if gc {
         // Lo que una función propia de JavaScript recibe puede guardarlo para siempre.
@@ -1197,11 +1274,11 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
             .collect();
         if !pinned.is_empty() {
             out.push_str(&format!(
-                "  const extra = {{ ...env.extraImports }};\n  for (const [m, f, at] of [{}]) {{\n    const fn = extra[m]?.[f];\n    if (typeof fn === \"function\") extra[m] = {{ ...extra[m], [f]: (...a) => {{ for (const i of at) gc?.pins.add(a[i]); return fn(...a); }} }};\n  }}\n  return {{ rt, ...extra }};\n}}\n",
+                "  const extra = {{ ...env.extraImports }};\n  for (const [m, f, at] of [{}]) {{\n    const fn = extra[m]?.[f];\n    if (typeof fn === \"function\") extra[m] = {{ ...extra[m], [f]: (...a) => {{ for (const i of at) gc?.pins.add(a[i]); return fn(...a); }} }};\n  }}\n  return {{ rt{js}, ...extra }};\n}}\n",
                 pinned.join(", ")
             ));
         } else {
-            out.push_str("  return { rt, ...(env.extraImports ?? {}) };\n}\n");
+            out.push_str(&format!("  return {{ rt{js}, ...(env.extraImports ?? {{}}) }};\n}}\n"));
         }
         let imports = module.imports.len() as u32;
         pinned_exports = module
@@ -1217,7 +1294,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
             .map(|e| format!("{:?}", e.alias))
             .collect();
     } else {
-        out.push_str("  return { rt, ...(env.extraImports ?? {}) };\n}\n");
+        out.push_str(&format!("  return {{ rt{js}, ...(env.extraImports ?? {{}}) }};\n}}\n"));
     }
 
     out.push_str(DOWNLOAD);
@@ -1341,29 +1418,60 @@ pub fn start_function(module: &TypedModule) -> Option<&'static str> {
     })
 }
 
+/// Archivo de JavaScript de `[js]` que necesita la página.
+pub struct JsFile {
+    pub module: String,
+    /// Ruta desde la carpeta de salida, con `/`.
+    pub path: String,
+    /// Huella de su contenido.
+    pub version: String,
+}
+
 /// Contenido de `<stem>.start.js`, que carga el programa y llama a `start`. Es lo único que
-/// necesita la página. Sin función de arranque, explica en la consola qué falta.
+/// necesita la página. Si no se puede arrancar, explica en la consola qué falta.
 ///
-/// Con `version`, la de publicar, pide a la vez el `.mjs` y el `.wasm`, y su dirección cambia con
+/// Con `version`, la de publicar, pide a la vez todos los archivos, y su dirección cambia con
 /// el contenido: el navegador puede guardarlos sin volver a preguntar por ellos.
-pub fn start_script(stem: &str, wasm_file: &str, start: Option<&str>, version: Option<&str>) -> String {
+pub fn start_script(stem: &str, wasm_file: &str, start: Option<&str>, version: Option<&str>, js: Result<&[JsFile], &str>) -> String {
+    const HEAD: &str = "// Generado por rtplus: no lo edites.\n";
+    let fail = |why: &str| format!("{HEAD}throw new Error({:?});\n", format!("rt+: {why}"));
     let Some(start) = start else {
-        return "// Generado por rtplus: no lo edites.\nthrow new Error(\"rt+: falta una función 'export fn init()' sin parámetros para arrancar la aplicación\");\n".to_string();
+        return fail("falta una función 'export fn init()' sin parámetros para arrancar la aplicación");
     };
-    if let Some(v) = version {
+    let js = match js {
+        Ok(js) => js,
+        Err(why) => return fail(why),
+    };
+    let (stem, wasm_file) = (url_encode(stem), url_encode(wasm_file));
+    let tag = |v: &str| if version.is_some() { format!("?v={v}") } else { String::new() };
+    let (mjs, wasm) = match version {
+        Some(v) => (format!("./{stem}.mjs?v={v}"), format!("./{wasm_file}?v={v}")),
+        None => (format!("./{stem}.mjs"), format!("./{wasm_file}")),
+    };
+    let wasm = format!("new URL(\"{wasm}\", import.meta.url)");
+    let names: String = (0..js.len()).map(|i| format!(", js{i}")).collect();
+    let files: String = js
+        .iter()
+        .map(|f| {
+            let path: Vec<String> = f.path.split('/').map(url_encode).collect();
+            format!(", import(\"{}{}\")", path.join("/"), tag(&f.version))
+        })
+        .collect();
+    let options = match js {
+        [] => String::new(),
+        _ => format!(", {{ js: {{ {} }} }}", js.iter().enumerate().map(|(i, f)| format!("{:?}: js{i}", f.module)).collect::<Vec<_>>().join(", ")),
+    };
+    let load = match (js.is_empty(), version.is_some()) {
+        (true, false) => format!("import {{ loadRtModule }} from \"{mjs}\";\n"),
+        (true, true) => format!("const {{ loadRtModule }} = await import(\"{mjs}\");\n"),
+        (false, _) => format!("const [{{ loadRtModule }}{names}] = await Promise.all([import(\"{mjs}\"){files}]);\n"),
+    };
+    if version.is_some() {
         return format!(
-            "// Generado por rtplus: no lo edites.\nconst wasm = fetch(new URL(\"./{}?v={v}\", import.meta.url));\nwasm.catch(() => {{}}); // El fallo lo dice loadRtModule.\nconst {{ loadRtModule }} = await import(\"./{}.mjs?v={v}\");\nconst {{ exports }} = await loadRtModule(wasm);\nexports.{}();\n",
-            url_encode(wasm_file),
-            url_encode(stem),
-            start
+            "{HEAD}const wasm = fetch({wasm});\nwasm.catch(() => {{}}); // El fallo lo dice loadRtModule.\n{load}const {{ exports }} = await loadRtModule(wasm{options});\nexports.{start}();\n"
         );
     }
-    format!(
-        "// Generado por rtplus: no lo edites.\nimport {{ loadRtModule }} from \"./{}.mjs\";\nconst {{ exports }} = await loadRtModule(new URL(\"./{}\", import.meta.url));\nexports.{}();\n",
-        url_encode(stem),
-        url_encode(wasm_file),
-        start
-    )
+    format!("{HEAD}{load}const {{ exports }} = await loadRtModule({wasm}{options});\nexports.{start}();\n")
 }
 
 /// Nombre de archivo escrito como parte de una URL.

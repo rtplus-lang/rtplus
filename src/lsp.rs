@@ -154,7 +154,7 @@ fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) 
         match path_opt.as_deref().map_or_else(|| Ok(Default::default()), project::options_for) {
             Ok(options) => {
                 security::check_permissions(&tmod, &options, &mut diags);
-                crate::check_target(&tmod, options.target, &mut diags);
+                crate::check_target(&tmod, &options, &mut diags);
                 if options.strict {
                     diags.make_strict();
                 }

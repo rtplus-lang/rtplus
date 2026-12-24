@@ -22,13 +22,14 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
     let mut outside = outside_sources(entry_file, &serve_root);
     let mut last = watch_snapshot(&serve_root, out_dir, entry_file, &outside);
     let options = CompileOptions { source_map: true, ..wasm.apply(config.compile_options()) };
-    rebuild(entry_file, out_dir, &options);
+    rebuild(entry_file, out_dir, &options, config);
 
     let generation = Arc::new(AtomicU64::new(1));
     let gen_watch = Arc::clone(&generation);
     let watch_entry = entry_file.to_path_buf();
     let watch_out = out_dir.to_path_buf();
     let watch_root = serve_root.clone();
+    let watch_config = config.clone();
 
     thread::spawn(move || {
         loop {
@@ -54,7 +55,7 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
                         })
                         .collect();
                 }
-                rebuild(&watch_entry, &watch_out, &options);
+                rebuild(&watch_entry, &watch_out, &options, &watch_config);
             }
             last = now;
             gen_watch.fetch_add(1, Ordering::SeqCst);
@@ -88,7 +89,7 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
     Ok(())
 }
 
-fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions) {
+fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions, config: &ProjectConfig) {
     match crate::compile_file_with_options(entry, opts) {
         Ok(out) => {
             let stem = entry
@@ -98,7 +99,13 @@ fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions) {
             let _ = fs::create_dir_all(out_dir);
             let _ = fs::write(out_dir.join(format!("{}.wasm", stem)), &out.wasm_bytes);
             let _ = fs::write(out_dir.join(format!("{}.mjs", stem)), &out.js_bridge);
-            let start = start_script(stem, &format!("{}.wasm", stem), out.start_fn, None);
+            let root = crate::project::find_project_root(entry).unwrap_or_default();
+            let js = config.js_for(&root, out_dir, &out.foreign);
+            if let Err(why) = &js {
+                eprintln!("[rtplus dev] La página no puede arrancar: {}", why);
+            }
+            let js = js.as_deref().map_err(String::as_str);
+            let start = start_script(stem, &format!("{}.wasm", stem), out.start_fn, None, js);
             let _ = fs::write(out_dir.join(format!("{}.start.js", stem)), start);
             if let Some(sm) = &out.source_map {
                 let _ = fs::write(out_dir.join(format!("{}.wasm.map", stem)), sm);

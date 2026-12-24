@@ -1,0 +1,99 @@
+module grafico
+
+import "std/app"
+import "std/json"
+import "std/kit"
+import "std/list"
+import "std/test"
+
+// Están en js/grafico.js, como dice la sección [js] de rt.toml.
+import grafico.pintar(id: str, datos: str, elegida: str, al_elegir: fn(str))
+import grafico.quitar()
+
+// --- Datos ---
+
+json struct Venta { nombre: str, total: int }
+
+json struct Ventas { ventas: [Venta] }
+
+struct Modelo { ventas: [Venta], elegida: str, visible: bool }
+
+enum Msg {
+    Empezar,
+    Elegir(str),
+    Vender,
+    Mostrar(bool),
+}
+
+// --- Cambios ---
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Empezar => m,
+        Msg::Elegir(nombre) => Modelo { ..m, elegida: nombre },
+        Msg::Vender => Modelo {
+            ..m,
+            ventas: list_map(m.ventas, |v: Venta| if v.nombre == m.elegida { Venta { ..v, total: v.total + 10 } } else { v }),
+        },
+        Msg::Mostrar(visible) => Modelo { ..m, visible: visible },
+    }
+}
+
+// --- Pantalla ---
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let caja = if m.visible {
+        // Vacía: su contenido es de la biblioteca. La clave evita que otro elemento la reutilice.
+        ui_keyed("lienzo", ui_el_attrs("div", "", [ui_attr("id", "grafico-lienzo")], []))
+    } else {
+        ui_keyed("oculto", ui_leaf("p", "", "El gráfico está oculto"))
+    }
+    let texto = if m.elegida == "" { "Elige una barra" } else { "Sucursal: ${m.elegida}" }
+    ui_el("main", "", [
+        kit_title("Ventas por sucursal"),
+        caja,
+        ui_leaf("p", "", texto),
+        ui_btn("", "Sumar 10", || send(Msg::Vender)),
+        ui_btn("", if m.visible { "Ocultar" } else { "Mostrar" }, || send(Msg::Mostrar(not m.visible))),
+    ])
+}
+
+// Se ejecuta después de dibujar, así que la caja ya está en la página.
+fn effect(m: Modelo, _msg: Msg, send: fn(Msg)) {
+    if m.visible {
+        let datos = json_stringify(ventas_to_json(Ventas { ventas: m.ventas }))
+        pintar("grafico-lienzo", datos, m.elegida, |nombre: str| send(Msg::Elegir(nombre)))
+    } else {
+        quitar()
+    }
+}
+
+export fn init() {
+    let ventas = [
+        Venta { nombre: "Centro", total: 120 },
+        Venta { nombre: "Norte", total: 80 },
+        Venta { nombre: "Puerto", total: 45 },
+    ]
+    let send = app_run_fx("#app", Modelo { ventas: ventas, elegida: "", visible: true }, update, view, effect)
+    // `effect` solo se ejecuta tras un mensaje: este dibuja el gráfico al abrir la página.
+    send(Msg::Empezar)
+}
+
+// --- Pruebas ---
+
+// Aquí las funciones de JavaScript no hacen nada: se prueba lo que decide el programa.
+test "suma a la sucursal elegida" {
+    let m = Modelo { ventas: [Venta { nombre: "Norte", total: 80 }, Venta { nombre: "Sur", total: 5 }], elegida: "Sur", visible: true }
+    let despues = update(m, Msg::Vender)
+    assert(despues.ventas[0].total == 80, "la otra no cambia")
+    assert(despues.ventas[1].total == 15, "suma 10")
+}
+
+test "oculta y muestra la caja" {
+    init()
+    assert(test_count("#grafico-lienzo") == 1, "al abrir")
+    test_click("Ocultar")
+    assert(test_count("#grafico-lienzo") == 0, "oculta")
+    test_click("Mostrar")
+    assert(test_count("#grafico-lienzo") == 1, "vuelve")
+}

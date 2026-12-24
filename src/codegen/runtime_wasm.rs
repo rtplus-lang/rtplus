@@ -103,6 +103,27 @@ impl RuntimeNeeds {
             }
         }
 
+        // El puente convierte los valores de los módulos de `[js]`.
+        for imp in module.imports.iter().filter(|i| module.js_modules.contains(&i.module)) {
+            let mut takes_text = imp.ret == Type::Str;
+            for p in &imp.params {
+                if let Type::Fn { params, .. } = p {
+                    match params.first() {
+                        None => needs.invoke_void = true,
+                        Some(Type::Str) => {
+                            needs.invoke_str = true;
+                            takes_text = true;
+                        }
+                        Some(_) => needs.invoke_i32 = true,
+                    }
+                }
+            }
+            if takes_text {
+                needs.alloc_str_export = true;
+                needs.arena = true;
+            }
+        }
+
         if exports_take_str(module) {
             needs.alloc_str_export = true;
             needs.arena = true;
@@ -145,7 +166,7 @@ impl RuntimeNeeds {
         // Para decir que falta memoria hace falta el puente. Un módulo que no lo usa se
         // detiene sin mensaje y se puede seguir cargando solo.
         // Lo mismo vale para las cuentas.
-        if (needs.arena || needs.checks) && (module.wants_trap || module.imports.iter().any(|i| i.module == "rt")) {
+        if (needs.arena || needs.checks) && (module.wants_trap || module.imports.iter().any(|i| i.module == "rt" || module.js_modules.contains(&i.module))) {
             needs.trap = true;
         }
         needs

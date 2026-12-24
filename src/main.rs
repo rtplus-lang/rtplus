@@ -464,7 +464,7 @@ fn run() {
             // Los bloques `test` también se comprueban, pero no cuentan en el resumen.
             let (tested, _) = rtplus::sema::check_with_tests(&prog, true, &mut diags);
             rtplus::security::check_permissions(&tested, &compile_options, &mut diags);
-            rtplus::check_target(&tested, compile_options.target, &mut diags);
+            rtplus::check_target(&tested, &compile_options, &mut diags);
             if compile_options.strict {
                 diags.make_strict();
             }
@@ -694,7 +694,13 @@ fn run() {
                             match wasm_path.file_name().and_then(|f| f.to_str()).filter(|_| same_dir) {
                                 Some(wasm_file) => {
                                     let version = release.then(|| content_version(&[&out.wasm_bytes, out.js_bridge.as_bytes()]));
-                                    let text = start_script(stem, wasm_file, out.start_fn, version.as_deref());
+                                    let root = project.as_ref().map(|(_, root)| root.as_path()).unwrap_or(Path::new(""));
+                                    let js = config.js_for(root, &base_dir, &out.foreign);
+                                    if let Err(why) = &js {
+                                        eprintln!("Aviso: {} no puede arrancar la página: {}", start_path.display(), why);
+                                    }
+                                    let js = js.as_deref().map_err(String::as_str);
+                                    let text = start_script(stem, wasm_file, out.start_fn, version.as_deref(), js);
                                     write_output(&start_path, text.as_bytes());
                                     println!("INIT: {}", start_path.display());
                                 }

@@ -142,6 +142,7 @@ Las funciones `list_*` están en `std/list` y siempre devuelven otra lista. La f
 | Leer JSON | `JSON.parse(t)` | `json_parse(t)`, y [`json struct`](07-aplicaciones-de-gestion.md#json-desde-un-tipo) para pasarlo a tus tipos |
 | Temporizador | `setTimeout(f, 500)` | `time_set_timeout(500, f)`, de `std/time` |
 | Escribir en la consola | `console.log(t)` | Declara `import rt.console_log(texto: str)` y llama a `console_log(t)` |
+| Usar una biblioteca | `import { Chart } from "..."` | [Una función en un `.js`](17-bibliotecas-de-javascript.md), que declaras con `import` |
 
 ## Si vienes de JavaScript
 

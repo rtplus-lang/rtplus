@@ -1,0 +1,24 @@
+[package]
+name = "grafico"
+version = "0.1.0"
+template = "app"
+
+[build]
+entry = "grafico.rt"
+out_dir = "dist"
+js = true
+
+[check]
+# Los avisos del compilador son errores.
+strict = true
+
+[dev]
+port = 8080
+
+[security]
+# El navegador bloquea lo que no venga de este sitio.
+csp = "strict"
+
+[js]
+# Las funciones de `import grafico...` están en este archivo.
+grafico = "js/grafico.js"

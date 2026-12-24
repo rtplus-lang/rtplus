@@ -6,7 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use crate::codegen::js_bridge;
+use crate::codegen::js_bridge::{self, JsFile};
+use crate::codegen::stops::content_version;
 use crate::codegen::text_ops::Features;
 use crate::codegen::wasm_binary::{self, CompileOptions, Target, WasmFlags, WasmOutput};
 use crate::codegen::wasm_gc;
@@ -85,6 +86,8 @@ pub struct ProjectConfig {
     pub security: SecurityConfig,
     /// Clases de las que no se avisa aunque no tengan CSS. Un `*` al final vale por el resto.
     pub css_ignore: Vec<String>,
+    /// `[js]`: nombre del módulo y su archivo, desde la carpeta del proyecto.
+    pub js_files: Vec<(String, String)>,
 }
 
 impl Default for ProjectConfig {
@@ -108,6 +111,7 @@ impl Default for ProjectConfig {
             strict: false,
             security: SecurityConfig::default(),
             css_ignore: Vec::new(),
+            js_files: Vec::new(),
         }
     }
 }
@@ -121,6 +125,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("dev.proxy", &[]),
     ("security", &["allow", "csp", "csp_add"]),
     ("css", &["ignore"]),
+    ("js", &[]),
 ];
 
 impl ProjectConfig {
@@ -190,6 +195,14 @@ impl ProjectConfig {
             }
             ("security", "allow") => self.security.set(key, value)?,
             ("security", "csp" | "csp_add") => self.security.set(key, &text()?)?,
+            ("js", "rt") => return Err("'rt' es el módulo de RT+: usa otro nombre en [js]".to_string()),
+            ("js", _) => {
+                let file = text()?;
+                if !file.ends_with(".js") && !file.ends_with(".mjs") {
+                    return Err(format!("'{}' debe ser un archivo .js o .mjs del proyecto", file));
+                }
+                self.js_files.push((key.to_string(), file));
+            }
             ("css", "ignore") => {
                 let list = value
                     .strip_prefix('[')
@@ -223,6 +236,35 @@ impl ProjectConfig {
         }
     }
 
+    /// Archivos de `[js]` que usa el programa, vistos desde `out_dir`, que ya existe. El error dice
+    /// por qué no puede arrancar solo.
+    pub fn js_for(&self, dir: &Path, out_dir: &Path, foreign: &[String]) -> Result<Vec<JsFile>, String> {
+        let real = |p: &Path| fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p }).map_err(|e| format!("{}: {}", p.display(), e));
+        foreign
+            .iter()
+            .map(|module| {
+                let Some((_, file)) = self.js_files.iter().find(|(name, _)| name == module) else {
+                    return Err(format!(
+                        "el programa usa funciones de JavaScript de '{module}': di cuál es su archivo en la sección [js] de rt.toml, como {module} = \"js/{module}.js\", o carga la página con loadRtModule y extraImports"
+                    ));
+                };
+                let fail = |why: &str| format!("el archivo '{file}' de [js] en rt.toml {why}");
+                let path = match fs::canonicalize(dir.join(file)) {
+                    Ok(path) if !path.starts_with(real(dir)?) => return Err(fail("está fuera de la carpeta del proyecto")),
+                    Ok(path) if path.is_file() => path,
+                    _ => return Err(fail("no existe")),
+                };
+                let body = fs::read(&path).map_err(|e| fail(&format!("no se pudo leer: {e}")))?;
+                let out = real(out_dir)?;
+                let shared = path.components().zip(out.components()).take_while(|(a, b)| a == b).count();
+                let up = out.components().count() - shared;
+                let down: Vec<_> = path.components().skip(shared).map(|c| c.as_os_str().to_string_lossy()).collect();
+                let start = if up == 0 { "./".to_string() } else { "../".repeat(up) };
+                Ok(JsFile { module: module.clone(), path: start + &down.join("/"), version: content_version(&[&body]) })
+            })
+            .collect()
+    }
+
     /// Lo que `rt.toml` pide y `target` no hace.
     pub fn ignored_by(&self, target: Target) -> Option<&'static str> {
         (target == Target::WasmGc && self.max_memory.is_some())
@@ -239,6 +281,7 @@ impl ProjectConfig {
             allow_html: self.security.allow_html,
             allow_memory: self.security.allow_memory,
             strict: self.strict,
+            js_modules: self.js_files.iter().map(|(name, _)| name.clone()).collect(),
             ..CompileOptions::default()
         }
     }
@@ -644,8 +687,9 @@ const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
   // Con más marcos se encuentra la función del programa que hay detrás de las de `std`.
   Error.stackTraceLimit = 100;
   bridge = createRtImports(() => instance, env);
+  const { rt: _, ...js } = bridge;
   const rt = new Proxy({ ...bridge.rt, ...fake }, { get: (t, k) => t[k] ?? (() => 0) });
-  ({ instance, module: wasmModule } = await WebAssembly.instantiate(fs.readFileSync(WASM), { rt, ...OTHER }));
+  ({ instance, module: wasmModule } = await WebAssembly.instantiate(fs.readFileSync(WASM), { rt, ...OTHER, ...js }));
   for (const exp of TESTS.slice(Number(process.argv[1]))) {
     reset();
     try {
@@ -668,7 +712,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     let (mut tmod, tests) = sema::check_with_tests(&prog, true, &mut diags);
     let compile_opts = opts.wasm.apply(options_for(file)?);
     security::check_permissions(&tmod, &compile_opts, &mut diags);
-    crate::check_target(&tmod, compile_opts.target, &mut diags);
+    crate::check_target(&tmod, &compile_opts, &mut diags);
     if compile_opts.strict {
         diags.make_strict();
     }
@@ -686,6 +730,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     }
 
     tmod.files = display_names(&sources);
+    tmod.js_modules = compile_opts.js_modules.clone();
     tmod.place_messages();
     opt::optimize_module(&mut tmod, true, compile_opts.target == Target::Wasm);
     let mut wasm = match compile_opts.target {

@@ -39,7 +39,7 @@ archivo.rt (y sus imports)
 | `Cargo.toml` | Manifiesto `rtplus` v0.1.0, `edition = "2024"`, cero dependencias |
 | `docs/spec.md` | Especificación formal del lenguaje, tipos, ABI y puente `"rt"` |
 | `docs/ia/nucleo.md` | Guía corta que muestra `rtplus guide`. Va dentro del compilador; `cargo test` compila sus ejemplos. Que no pase de 7 000 caracteres |
-| `docs/manual/` | Manual de usuario, en 16 capítulos: del 12 al 16 y el 8 son para quien no conoce RT+. `cargo test` compila sus programas completos y ejecuta sus pruebas. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
+| `docs/manual/` | Manual de usuario, en 17 capítulos: del 12 al 16 y el 8 son para quien no conoce RT+. `cargo test` compila sus programas completos y ejecuta sus pruebas. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
 | `CONTRIBUTING.md` | Guía para colaborar: entorno, pruebas, reglas y pull requests |
 | `.github/workflows/pruebas.yml` | Integración continua: compila sin advertencias y pasa `cargo test` y `rtplus test examples/` en `master` y en cada pull request |
 | `src/span.rs` | `Span { start, end, line, col, file_id }`, `SourceFile` y `display_names`, los nombres de archivo que se pueden publicar |
@@ -88,6 +88,7 @@ archivo.rt (y sus imports)
 | `examples/notes/` | App con `std/app` (`update`/`view` puras, `app_run_fx` para `localStorage`, bloques `test`) |
 | `examples/envios/` | Herramienta de gestión con `std/api`, `std/auth`, `std/form`, `std/table`, `std/kit`, política de seguridad estricta (`csp = "strict"`), facturas, usuarios, dos idiomas, servidor de demostración y pruebas de pantalla |
 | `examples/gastos/` | App pequeña del [segundo tutorial](docs/manual/09-tutorial-gastos.md): dos páginas, formulario, tabla y `localStorage`. El capítulo copia su código: si cambias uno, cambia el otro |
+| `examples/grafico/` | Gráfico dibujado por una biblioteca de JavaScript (`js/barras.js`) con la sección `[js]` de `rt.toml` |
 | `examples/studio/` | Notas y gráfica con `std/app` (`std/json`, `std/canvas`, `std/router`, `std/http`) |
 | `examples/shop/` | Tienda con `std/app` (`app_run_fx`, `ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API) |
 | `tests/fixtures/v0/` | Los cuatro primeros ejemplos como eran, con globales `mut` y `std/dom`: comprueban que los programas antiguos siguen funcionando |
@@ -96,7 +97,7 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (118 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (129 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
 
 ---
@@ -213,6 +214,7 @@ archivo.rt (y sus imports)
 52. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
 53. **Rutas de un proyecto ajeno**: compilar, probar o abrir en el editor un proyecto no debe leer ni ejecutar nada de fuera. Todo `import` pasa por `Loader::resolve_import`, que comprueba la ruta real, y todo archivo que sirve `dev`, por `can_serve`. Un texto del programa que acabe dentro de JavaScript se escribe con `{:?}`, nunca escapando las comillas a mano. La entrada de `rt.toml` pasa por `ProjectConfig::entry_path`.
 54. **Claves de `rt.toml`**: una clave nueva va en `KNOWN_KEYS` y en `ProjectConfig::set` (`project.rs`), y en la tabla del capítulo 5 del manual. Lo que no se entiende es un error con su línea, nunca se ignora.
+55. **Módulos de `[js]`**: quien compila copia los nombres de `CompileOptions.js_modules` a `TypedModule.js_modules` antes de `RuntimeNeeds::analyze`. Solo sus funciones pasan por `JS_BRIDGE` (`js_bridge.rs`), que convierte los valores; las de `extraImports` siguen recibiendo punteros, para no romper páginas anteriores. Un tipo nuevo va en `js_kind`, `KINDS` y `fromRt`, y en la tabla del capítulo 17. Las funciones del programa se sueltan con `FinalizationRegistry`. `check_target` rechaza los tipos que no pasan, y `ProjectConfig::js_for` los archivos de fuera del proyecto.
 
 ---
 
@@ -222,7 +224,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 18 unitarias + 118 E2E en Node.js / V8
+# Suite completa: 21 unitarias + 129 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

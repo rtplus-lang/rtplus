@@ -83,6 +83,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 - **Textos desde JavaScript**: si una función exportada recibe `str`, el módulo exporta `__rt_alloc_str` y `loadRtModule` devuelve `writeStr(texto)`.
 - **Sistema de proyectos y tests nativos**: manifiesto `rt.toml`, `rtplus new <nombre> [--template app|lib]` y `rtplus test [ruta] [--timeout s] [--target t]` que ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js/V8 (omitidos en builds de producción; `check` y el LSP sí los revisan).
 - **Arranque de la página**: `dev` y `build --js` emiten `<modulo>.start.js`, un ES Module que carga `<modulo>.wasm` con `loadRtModule` (ruta relativa a `import.meta.url`) y llama a la función exportada sin parámetros `init` o, si no existe, `main`. Sin ninguna, `build` no lo emite; `dev`, y `build` si ya había uno, escriben un módulo que lanza un error que lo explica.
+- **Módulos de JavaScript (target `wasm`)**: `[js] nombre = "archivo.js"` en `rt.toml` indica el ES Module con las funciones de `import nombre.f(...)`. `.start.js` lo importa y lo pasa a `loadRtModule` como `js: { nombre }`. El puente convierte los valores: `int`, `float`, `i64` (`bigint`), `bool`, `str` y, solo como parámetro, `fn()`, `fn(int)`, `fn(bool)` y `fn(str)`. Otro tipo es un error de compilación, y un valor de JavaScript que no encaja lanza `TypeError`. Con `extraImports`, las funciones reciben los valores sin convertir.
 
 ## `std/app`: modelo, update, vista
 

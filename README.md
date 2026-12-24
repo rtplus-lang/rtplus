@@ -252,6 +252,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `examples/studio/` — Notas y gráfica con `std/app` (`std/json`, `std/canvas`, `std/router`, `std/http`)
 - `examples/envios/` — Herramienta de gestión: tres niveles de permisos, envíos, facturas con adjuntos, usuarios, dos idiomas, tema oscuro, CSV e impresión, con pruebas de pantalla
 - `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
+- `examples/grafico/` — Gráfico hecho por una biblioteca de JavaScript, con la sección `[js]` de `rt.toml` ([capítulo 17](docs/manual/17-bibliotecas-de-javascript.md))
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
 - `examples/shop/` — Tienda con `std/app` (`app_run_fx`, `ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
 - `tests/e2e_wasm.rs` — pruebas de integración validadas y ejecutadas en Node.js / V8

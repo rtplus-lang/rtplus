@@ -95,7 +95,7 @@ Publicar es copiar `index.html`, tu CSS y la carpeta `dist` a un servidor web. N
 
 - Es un lenguaje joven, en la versión 0.1.0. Encontrarás menos ejemplos en internet que de JavaScript: este manual y `rtplus guide` son la referencia.
 - Necesita navegadores recientes: Chrome 112, Firefox 121 o Safari 18.2. [Detalles](10-webassembly.md).
-- No hay un repositorio de paquetes. Tienes la [biblioteca estándar](04-referencia-std.md), y JavaScript puede [llamar a tus funciones](05-comandos.md#llamar-a-tus-funciones-desde-javascript).
+- No hay un repositorio de paquetes. Tienes la [biblioteca estándar](04-referencia-std.md), puedes [usar bibliotecas de JavaScript](17-bibliotecas-de-javascript.md), y JavaScript puede [llamar a tus funciones](05-comandos.md#llamar-a-tus-funciones-desde-javascript).
 - Lee los [límites conocidos](06-problemas-y-limites.md#límites-conocidos) antes de empezar un proyecto grande.
 
 Siguiente: [Instalación y primer hola mundo](01-instalacion-y-hola-mundo.md). Si te encuentras una palabra que no conoces, mira el [glosario](16-glosario.md)

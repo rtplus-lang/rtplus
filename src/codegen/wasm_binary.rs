@@ -88,6 +88,8 @@ pub struct CompileOptions {
     pub allow_memory: bool,
     /// Los avisos son errores (`[check] strict`).
     pub strict: bool,
+    /// Nombres de `[js]` en `rt.toml`: módulos escritos en JavaScript.
+    pub js_modules: Vec<String>,
 }
 
 impl Default for CompileOptions {
@@ -104,6 +106,7 @@ impl Default for CompileOptions {
             allow_html: false,
             allow_memory: false,
             strict: false,
+            js_modules: Vec::new(),
         }
     }
 }
