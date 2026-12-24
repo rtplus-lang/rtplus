@@ -5574,6 +5574,37 @@ fn e2e_kit_classes_have_a_prefix_and_old_names_warn() {
     assert_eq!(own.warnings, "");
 }
 
+/// Al salir de un campo aparece su error. Si no tuviera el hueco reservado, los botones de debajo
+/// bajarían antes de soltar el ratón y el clic se perdería.
+#[test]
+fn e2e_kit_keeps_room_for_the_field_error() {
+    let css = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/std/kit.css")).unwrap();
+    let rule = css.split(".rt-field-error {").nth(1).unwrap().split('}').next().unwrap();
+    assert!(rule.contains("min-height: 1lh"), "{}", rule);
+
+    // El elemento del error está siempre, también vacío.
+    let src = r##"module f
+import "std/app"
+import "std/form"
+import "std/test"
+fn view(f: Form, send: fn(FormMsg)) -> VNode {
+    ui_el("main", "", [form_input(f, "a", "Dato", [], send), form_checkbox(f, "b", "Casilla", send)])
+}
+test "hueco" {
+    let f = form_new("f", [form_field("a", ""), form_field("b", "")])
+    let _s = app_run("#app", f, |f: Form, m: FormMsg| form_update(f, [rule_required("a", "Falta")], m), view)
+    assert(test_count(".rt-field-error") == 2 and test_text("#f-a-error") == "", "vacío")
+}
+"##;
+    let dir = temp_dir("error_room");
+    let path = dir.join("f.rt");
+    fs::write(&path, src).unwrap();
+    for (ok, text) in rtplus_test_both(&path) {
+        assert!(ok, "{}", text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Una clase que no está en el CSS del proyecto suele ser una errata, así que se avisa.
 #[test]
 fn e2e_classes_without_css_warn() {

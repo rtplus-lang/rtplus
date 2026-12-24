@@ -364,7 +364,7 @@ form_select(m.form, "estado", "Estado", [
 ], campo)
 ```
 
-Cada control lleva su etiqueta y su error, unidos para los lectores de pantalla. `form_view` ignora un segundo envío mientras `form_busy` es `true`.
+Cada control lleva su etiqueta y su error, unidos para los lectores de pantalla. El kit reserva siempre una línea para el error, para que los botones de debajo no se muevan al aparecer. Escribe errores cortos: uno de dos líneas sí los mueve. `form_view` ignora un segundo envío mientras `form_busy` es `true`.
 
 **Filas que se añaden y quitan**: nombra los campos `contactos.0.correo`, `contactos.1.correo`...
 
