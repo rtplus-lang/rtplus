@@ -91,6 +91,8 @@ archivo.rt (y sus imports)
 | `tests/fixtures/v0/` | Los cuatro primeros ejemplos como eran, con globales `mut` y `std/dom`: comprueban que los programas antiguos siguen funcionando |
 | `bench/ia/` | Banco de 20 encargos y 25 errores típicos para medir cuánto le cuesta a una IA escribir RT+ (`node bench/ia/medir.mjs`) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
+| `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
+| `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
 | `tests/e2e_wasm.rs` | Suite E2E (101 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |

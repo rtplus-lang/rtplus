@@ -49,6 +49,7 @@ La compilación debe terminar sin advertencias y todas las pruebas deben pasar. 
 | Ejemplos | `examples/` | No |
 | Colores en VS Code y Emacs | `editors/` | No |
 | Extensión de VS Code | `editors/vscode/extension.js` | No, JavaScript |
+| Extensión de Zed y gramática Tree-sitter | `editors/zed/` y `editors/tree-sitter-rtplus/` | Solo para arrancar el servidor |
 | Comandos `dev`, `test`, `new`, `prerender` | `src/dev_server.rs`, `src/project.rs`, `src/prerender.rs` | Sí |
 | Lo que JavaScript hace por el programa | `src/codegen/js_bridge.rs` | Sí, y JavaScript |
 | Sintaxis | `src/lexer.rs` y `src/parser.rs` | Sí |

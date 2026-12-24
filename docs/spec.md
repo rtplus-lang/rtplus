@@ -217,7 +217,7 @@ Junto con el target (`wasm_gc`), se eligen en `[build]` de `rt.toml` y con `--[n
 
 - **LSP Completo (`rtplus lsp`)**: `publishDiagnostics` multi-archivo, `hover`, `definition` (navegando entre módulos importados vía `Span.file_id`), `completion` (contexto `alias.` solo símbolos `pub`, campos de `struct`, locales y keywords) y `formatting`.
 - **Generador TypeScript `.d.mts` (`--dts`)**: `rtplus build ... --dts` emite `<modulo>.d.mts`, que es el que TypeScript busca para `<modulo>.mjs`, con `RtExports`, `RtEnvOptions`, `RtModule`, `loadRtModule`, `createRtImports` y `readStr` para integración directa en Astro, React, Angular, Next.js o Vite.
-- **Editores (`editors/`)**: extensión VS Code (`editors/vscode/`, colores y cliente de `rtplus lsp`) y modo mayor Emacs (`editors/emacs/rt-mode.el` con `eglot`).
+- **Editores (`editors/`)**: extensión VS Code (`editors/vscode/`, colores y cliente de `rtplus lsp`), extensión Zed (`editors/zed/`, con la gramática de `editors/tree-sitter-rtplus/`) y modo mayor Emacs (`editors/emacs/rt-mode.el` con `eglot`).
 - **Pre-renderizado SSR (`rtplus prerender`)**: ejecuta una app `rt+` en Node.js sobre un DOM virtual serializable a HTML estático (`--entry`, `--root`, `--route`, `--template`, `-o`).
 - **Optimizaciones avanzadas (`opt.rs`)**: plegado extendido de constantes (`i64`, `f64`, `if true`/`if false`, simplificación `and`/`or`) e *inlining* de funciones privadas pequeñas antes del DCE.
 - **Código publicado (`shrink.rs`)**: con `--release` y target `wasm`, quita el código que no se ejecuta y los valores que nadie lee, da el mismo sitio a variables que no se usan a la vez y une las funciones idénticas. No cambia ningún resultado ni ninguna comprobación.
