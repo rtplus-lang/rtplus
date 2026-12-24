@@ -1,0 +1,140 @@
+==================
+Módulo e importaciones
+==================
+
+module demo
+
+import "std/list" as l
+import env.log(x: str) -> int as registrar
+import "env"."log"(x: str)
+
+---
+
+(source_file
+  (module_declaration
+    (identifier))
+  (import_declaration
+    (string
+      (string_content))
+    (identifier))
+  (host_import_declaration
+    (identifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (identifier))
+  (host_import_declaration
+    (string
+      (string_content))
+    (string
+      (string_content))
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))))
+
+==================
+Tipos con genéricos y JSON
+==================
+
+pub json struct P<T> { x: T as "equis", y: fn(int) -> [T] }
+
+enum Arbol<T> {
+    Hoja
+    Nodo(Option<Option<T>>, (int, m.Otro))
+}
+
+---
+
+(source_file
+  (struct_declaration
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (field_declaration_list
+      (field_declaration
+        (field_identifier)
+        (type_identifier)
+        (string
+          (string_content)))
+      (field_declaration
+        (field_identifier)
+        (function_type
+          (primitive_type)
+          (list_type
+            (type_identifier))))))
+  (enum_declaration
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (variant_declaration_list
+      (variant_declaration
+        (variant_identifier))
+      (variant_declaration
+        (variant_identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (generic_type
+              (type_identifier)
+              (type_arguments
+                (type_identifier)))))
+        (tuple_type
+          (primitive_type)
+          (qualified_type
+            (identifier)
+            (type_identifier)))))))
+
+==================
+Globales, exportación y prueba
+==================
+
+pub const n: Option<int>= None
+mut total: int = 0
+export f as "g"
+export fn f() { total = total + 1 }
+test "suma" { assert(1 + 1 == 2, "dos") }
+
+---
+
+(source_file
+  (global_declaration
+    (identifier)
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (primitive_type)))
+    (identifier))
+  (global_declaration
+    (identifier)
+    (primitive_type)
+    (integer))
+  (export_declaration
+    (identifier)
+    (string
+      (string_content)))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (identifier)
+          (integer)))))
+  (test_declaration
+    (string
+      (string_content))
+    (block
+      (expression_statement
+        (assert_expression
+          (binary_expression
+            (binary_expression
+              (integer)
+              (integer))
+            (integer))
+          (string
+            (string_content)))))))
