@@ -1585,6 +1585,7 @@ fn e2e_v05_project_new_and_native_rtplus_test() {
         .expect("rt.toml existe");
     assert_eq!(cfg_app.name, "mi_app");
     assert_eq!(cfg_app.entry, "src/main.rt");
+    assert!(cfg_app.js && cfg_app.port == 8080);
     let opts = TestOptions::default();
     let summary = |passed, failed| TestSummary { passed, failed, broken: 0 };
     let ran = rtplus::project::run_tests(Some(&app_dir), &opts).expect("run_tests app");
@@ -6763,7 +6764,7 @@ fn e2e_wasm_features_from_toml_and_flags() {
     assert!(!ok && text.contains("rt.toml:3: booleano inválido '1'"), "{}", text);
     toml("");
     for (args, error) in [
-        (&["check", "--simd"][..], "opción desconocida '--simd' en 'check'"),
+        (&["fmt", "m.rt", "--simd"][..], "opción desconocida '--simd' en 'fmt'"),
         (&["build", "--target", "gc"], "target desconocido 'gc'"),
     ] {
         let (ok, text) = run(args);
@@ -6825,6 +6826,58 @@ fn e2e_toml_mistakes_are_errors() {
     let out = lsp_session(&uri, "module m\nexport fn f() -> int { 1 }\n", &[]);
     assert!(out.contains("rt.toml:2: clave desconocida 'simdd'"), "{}", out);
     let _ = fs::remove_dir_all(&base);
+}
+
+/// Lo que solo se podía pedir en la línea de comandos, desde `rt.toml`, y al revés para una vez.
+#[test]
+fn e2e_toml_chooses_what_build_writes() {
+    let dir = temp_dir("toml_salidas");
+    fs::write(
+        dir.join("m.rt"),
+        "module m\nfn f(n: int) -> int { if n == 0 { 0 } else { f(n - 1) } }\nexport fn init() { f(3) }\ntest \"f\" { assert(f(9) == 0, \"cero\") }\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    let toml = |lines: &str| fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"m.rt\"\n{}", lines)).unwrap();
+    let files = |sub: &str| {
+        let mut names: Vec<_> = fs::read_dir(dir.join(sub)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+
+    toml("js = true\ndts = true\nsource_map = true\n");
+    run(&["build"]);
+    assert_eq!(files("dist"), ["m.d.mts", "m.mjs", "m.start.js", "m.wasm"]);
+    assert!(files("dist-privado").contains(&"m.wasm.map".to_string()));
+    run(&["build", "--js", "--no-js", "--no-dts", "--no-source-map", "--out-dir", "solo"]);
+    assert_eq!(files("solo"), ["m.wasm"]);
+
+    // Renovar solo el `.wasm` dejaría la página con el puente anterior.
+    toml("");
+    assert!(run(&["build"]).contains("Aviso: dist/m.mjs es de otra compilación"));
+    assert!(!run(&["build", "--js"]).contains("Aviso"));
+    assert!(!run(&["build", "--out-dir", "solo"]).contains("Aviso"));
+
+    let tail = |args: &[&str]| run(&[&["emit-wat"], args].concat()).contains("return_call");
+    assert!(tail(&[]) && !tail(&["--no-tail-calls"]));
+    toml("tail_calls = false\n");
+    assert!(!tail(&[]) && tail(&["--tail-calls"]) && !tail(&["--wasm-gc"]));
+    run(&["build", "--wat"]);
+    assert!(!fs::read_to_string(dir.join("dist/m.wat")).unwrap().contains("return_call"));
+    for command in ["test", "stats", "check"] {
+        run(&[command, "--no-tail-calls"]);
+        run(&[command]);
+    }
+
+    let port = |toml: &str| rtplus::project::ProjectConfig::parse(toml).map(|c| c.port);
+    assert_eq!(port("[dev]\nport = 3000\n"), Ok(3000));
+    assert_eq!(port("[build]\nport = 3000\n"), Ok(3000));
+    assert!(port("[build]\nport = 1\n[dev]\nport = 2\n").unwrap_err().contains("rt.toml:4: 'port' ya está en la línea 2: deja solo la de [dev]"));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

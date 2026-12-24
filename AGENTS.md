@@ -93,7 +93,7 @@ archivo.rt (y sus imports)
 | `bench/ia/` | Banco de 20 encargos y 25 errores típicos para medir cuánto le cuesta a una IA escribir RT+ (`node bench/ia/medir.mjs`) |
 | `editors/vscode/` | Extensión para `.rt`: colores (`rtplus.tmLanguage.json`) y cliente de `rtplus lsp` (`extension.js`, con `vscode-languageclient`). Pruebas en `test/`, dentro de un VS Code aparte: `xvfb-run -a npm test` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (115 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (116 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`) y `ref` |
 
 ---
@@ -203,7 +203,7 @@ archivo.rt (y sus imports)
 45. **Llamadas de cola a JavaScript**: un import se llama siempre con `call`, aunque esté en posición de cola. Con `return_call`, la función que llama desaparece de la pila y los avisos pierden su línea.
 46. **Política de seguridad**: `BASE_POLICY` (`security.rs`) y la cabecera del capítulo 11 del manual deben decir lo mismo: la gente la copia en su servidor. El puente no puede usar `eval`, scripts en línea ni el atributo `style`; `ui_var` funciona porque escribe con `setProperty`.
 47. **Importes grandes**: `format_money` no pasa por un decimal desde 10^15 (`fmt_money_big`). No conviertas un `i64` a `float` para mostrarlo: pierde céntimos.
-48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
+48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`), igual que `--no-tail-calls` (`tail_calls`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
 49. **Ayuda en los errores**: `src/hints.rs` conoce los nombres de otros lenguajes y los de `std`, y `Diagnostic.hint` sale como `nota:`. `rtplus guide módulo` saca las firmas del código de `std` y las explicaciones de las tablas de los capítulos 4 y 7 del manual. Una función de `std` que no aparece en ellos se considera interna: ni se sugiere ni sale en la guía. Documéntala allí si es para quien usa RT+.
 50. **Avisos de mutación**: `src/lint.rs` recorre el AST sin conocer los tipos y solo dentro de cada función. Lo que devuelve una llamada se da por nuevo, así que hay casos que no ve; prefiere callar a avisar de más. No revisa `std`. Un `push` dentro de `std` o del código que genera `json struct` debe ir igualmente sobre una lista propia. Los ejemplos y los programas completos del manual no pueden dar avisos: `e2e_examples_and_manual_give_no_warnings` lo comprueba, salvo en los módulos `error_*`.
 51. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
@@ -219,7 +219,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 18 unitarias + 115 E2E en Node.js / V8
+# Suite completa: 18 unitarias + 116 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

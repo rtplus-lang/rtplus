@@ -204,7 +204,7 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 | `bulk_memory` | Sí | `memory.copy` y `memory.fill`. Sin ella, bucles de 8 bytes, o de 16 con `simd` |
 | `simd` | No | `v128` en `__rt_str_eq`, `__rt_str_starts_with` y `__rt_str_index_of`. No lee fuera del texto |
 
-Junto con el target (`wasm_gc`), se eligen en `[build]` de `rt.toml` y con `--[no-]bulk-memory`, `--[no-]simd` y `--[no-]wasm-gc`. `WasmFlags` aplica la línea de comandos sobre `rt.toml`.
+Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen en `[build]` de `rt.toml` y con `--[no-]bulk-memory`, `--[no-]simd`, `--[no-]wasm-gc` y `--[no-]tail-calls`. `WasmFlags` aplica la línea de comandos sobre `rt.toml`.
 
 ## Extensiones v0.6 (Ola 3)
 

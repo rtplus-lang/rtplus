@@ -6,6 +6,9 @@ template = "app"
 [build]
 entry = "gastos.rt"
 out_dir = "dist"
+js = true
+
+[dev]
 port = 8080
 
 [security]
