@@ -290,6 +290,7 @@ El `Form` va en tu modelo y tiene un campo de texto por dato. Incluye `std/ui`, 
 | `form_new(id: str, fields: [FormField]) -> Form`, `form_field(name, value)` | Lo crea |
 | `form_update(f, rules, msg: FormMsg) -> Form` | Aplica lo que escribe la persona |
 | `form_submit(f, rules) -> Form` | Muestra todos los errores. Si no hay, `sending` pasa a `true`: envía entonces |
+| `form_busy(f) -> bool` | ¿Se está enviando, o [espera al servidor](#comprobar-un-campo-con-el-servidor) para hacerlo? Para `kit_submit` |
 | `form_saved(f) -> Form` | Se guardó: ya no hay cambios pendientes |
 | `form_failed(f, errors: [FieldError]) -> Form` | Falló: reparte los errores del servidor |
 | `form_other_errors(f, errors) -> [str]` | Errores que no son de ningún campo |
@@ -302,7 +303,49 @@ El error de un campo aparece al salir de él o al enviar, no mientras se escribe
 
 **Reglas**: `rule_required`, `rule_length(campo, min, max, msg)`, `rule_int(campo, min, max, msg)`, `rule_email`, `rule(campo, msg, |v: str| ...)` y `rule_with_form(campo, msg, |v: str, f: Form| ...)`, que puede mirar otros campos. Todas menos `rule_required` y las tuyas aceptan un campo vacío.
 
-**Vista**:
+### Comprobar un campo con el servidor
+
+Algunas cosas solo las sabe el servidor, como si un correo ya está en uso. `rule_api` lo pregunta al salir del campo. Va en la misma lista que las demás reglas:
+
+```rust
+fn reglas() -> [FormRule] {
+    [
+        rule_required("correo", "Escribe el correo"),
+        rule_email("correo", "Escribe un correo como ana@empresa.com"),
+        rule_api("correo", "Ese correo ya está en uso", "/correos/libre?correo=", |j: Json| json_bool(j, "libre")),
+    ]
+}
+```
+
+La dirección se completa con el valor del campo, ya codificado. La función recibe la respuesta y dice si el valor se puede usar.
+
+Las peticiones las hace `form_effect`. Llámala al final de `effect`, después de cualquier mensaje y con las mismas reglas que en `update`. **Si falta, el campo se queda en «Comprobando…» y el formulario no se envía**:
+
+```rust
+fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
+    match msg {
+        // ... lo de siempre: con `Msg::Enviar`, envía si `m.form.sending`
+        _ => {},
+    }
+    form_effect(m.form, reglas(), api_new("/api"), |x: FormMsg| send(Msg::Campo(x)), || send(Msg::Enviar))
+}
+```
+
+| Función | Efecto |
+|---|---|
+| `rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule` | La regla |
+| `form_effect(f, rules, api: Api, send: fn(FormMsg), submit: fn())` | Pide lo que falta y cancela lo que ya no sirve. `submit` repite el mensaje de enviar |
+| `form_checking(f, name: str) -> bool` | ¿Espera ese campo una respuesta? |
+
+- **Cuándo pregunta**: al salir del campo, y al enviar si aún no se hizo. No pregunta si está vacío, si otra regla ya falla, si tiene el valor guardado o si ese valor ya se comprobó.
+- **Al enviar**: si faltan respuestas, el formulario espera y se envía solo cuando llegan todas. Si una es negativa, o si se cambia algún campo mientras tanto, no se envía.
+- **Si no se puede comprobar**, por la red o por un error del servidor, el valor se acepta. Cada pregunta espera 5 segundos como mucho y no se repite.
+- **Otro motivo**: con una respuesta 422 se muestra el texto que dé el servidor para ese campo.
+- **Mientras comprueba**, el campo lleva `aria-busy` y debajo dice «Comprobando…». Los lectores de pantalla anuncian ese texto y el resultado. Para cambiarlo: `Form { ..form_new("alta", campos), checking_label: "Checking…" }`.
+
+La comprobación es una ayuda: el servidor debe repetirla al guardar, porque otra persona puede usar ese correo entre tanto. En [`examples/envios`](../../examples/envios/) la usa el nombre de un cliente nuevo.
+
+### Controles y filas
 
 | Función | Qué crea |
 |---|---|
@@ -321,7 +364,7 @@ form_select(m.form, "estado", "Estado", [
 ], campo)
 ```
 
-Cada control lleva su etiqueta y su error, unidos para los lectores de pantalla. `form_view` ignora un segundo envío mientras `sending` es `true`.
+Cada control lleva su etiqueta y su error, unidos para los lectores de pantalla. `form_view` ignora un segundo envío mientras `form_busy` es `true`.
 
 **Filas que se añaden y quitan**: nombra los campos `contactos.0.correo`, `contactos.1.correo`...
 

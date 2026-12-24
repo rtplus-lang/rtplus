@@ -127,3 +127,108 @@ test "componentes y archivos" {
     let c = file_send(api, "/subir", r, "archivo", [], |p: int| send(G::P(p)), |_x: Result<Json, ApiError>| send(G::L("no")))
     api_cancel(c) test_wait(1) assert(test_text(".rt-bad") == "hola;subido;", "cancelada")
 }
+// `rule_api`: comprobaciones con el servidor.
+struct Alta { f: Form, sent: int }
+enum Al { F(FormMsg), Send, Fail }
+fn alta_rules() -> [FormRule] {
+    [
+        rule_required("n", "falta"),
+        rule_email("c", "formato"),
+        rule_api("c", "en uso", "/libre?c=", |j: Json| json_bool(j, "ok")),
+        rule_api("d.*.x", "repetido", "/x/", |j: Json| json_bool(j, "ok")),
+    ]
+}
+fn alta_up(m: Alta, g: Al) -> Alta {
+    match g {
+        Al::F(x) => Alta { ..m, f: form_update(m.f, alta_rules(), x) },
+        Al::Send => {
+            let f = form_submit(m.f, alta_rules())
+            Alta { f: f, sent: m.sent + (if f.sending { 1 } else { 0 }) }
+        },
+        Al::Fail => Alta { ..m, f: form_failed(m.f, []) },
+    }
+}
+fn alta_view(m: Alta, send: fn(Al)) -> VNode {
+    let on = |x: FormMsg| send(Al::F(x))
+    ui_el("main", "", [
+        form_view(m.f, "", || send(Al::Send), [
+            form_input(m.f, "n", "Nombre", [], on), form_input(m.f, "c", "Correo", [], on),
+            form_input(m.f, "d.0.x", "Fila", [], on), kit_submit("Guardar", form_busy(m.f)),
+        ]),
+        ui_leaf("p", "sent", "${m.sent}"),
+    ])
+}
+fn alta_effect(m: Alta, g: Al, send: fn(Al)) {
+    match g {
+        Al::Send => match form_first_error(m.f) { Some(id) => dom_focus(id), None => {} },
+        _ => {},
+    }
+    form_effect(m.f, alta_rules(), api_new("/api"), |x: FormMsg| send(Al::F(x)), || send(Al::Send))
+}
+fn alta() -> fn(Al) {
+    let f = form_new("a", [form_field("n", "Ana"), form_field("c", "yo@a.mx"), form_field("d.0.x", "")])
+    app_run_fx("#app", Alta { f: f, sent: 0 }, alta_up, alta_view, alta_effect)
+}
+const SI: str = "{\"ok\":true}"
+const NO: str = "{\"ok\":false}"
+test "comprueba con el servidor al salir del campo" {
+    let send = alta()
+    send(Al::F(FormMsg::Set("c", "a+b@a.mx")))
+    assert(test_sent_count() == 0 and test_attr("#a-c-error", "role") == "status", "mientras se escribe no pregunta")
+    test_http("GET", "/api/libre?c=a%2Bb%40a.mx", 200, NO)
+    send(Al::F(FormMsg::Leave("c")))
+    assert(test_text("#a-c-error") == "Comprobando…" and test_attr("Correo", "aria-busy") == "true" and test_attr("Correo", "aria-describedby") == "a-c-error" and test_count("input[aria-invalid]") == 0, "comprobando")
+    test_wait(0)
+    assert(test_text("#a-c-error") == "en uso" and test_attr("Correo", "aria-invalid") == "true" and test_count("input[aria-busy]") == 0, "rechazado")
+    send(Al::F(FormMsg::Leave("c"))) test_wait(0)
+    assert(test_sent_count() == 1, "no pregunta dos veces por el mismo valor")
+    test_click("Guardar") test_wait(0)
+    assert(test_text(".sent") == "0" and test_focused() == "#a-c" and test_sent_count() == 1, "no se envía")
+    for v in ["", "mal", "yo@a.mx"] { send(Al::F(FormMsg::Set("c", v))) send(Al::F(FormMsg::Leave("c"))) }
+    assert(test_sent_count() == 1, "ni vacío, ni con otro error, ni el valor guardado")
+}
+test "una respuesta antigua no vale para el valor nuevo" {
+    let send = alta()
+    test_http_after(50, "GET", "/api/libre?c=a%40a.mx", 200, NO)
+    test_http_after(10, "GET", "/api/libre?c=b%40a.mx", 200, SI)
+    send(Al::F(FormMsg::Set("c", "a@a.mx"))) send(Al::F(FormMsg::Leave("c")))
+    send(Al::F(FormMsg::Set("c", "b@a.mx"))) assert(test_text("#a-c-error") == "", "ya no comprueba")
+    send(Al::F(FormMsg::Leave("c")))
+    test_wait(100) assert(test_text("#a-c-error") == "" and test_count("input[aria-busy]") == 0, "vale el segundo")
+    send(Al::F(FormMsg::Checked("/libre?c=a%40a.mx", "tarde"))) assert(test_text("#a-c-error") == "", "tarde")
+}
+test "el envío espera las comprobaciones" {
+    let send = alta()
+    test_http_after(10, "GET", "/api/libre?c=a%40a.mx", 200, SI)
+    test_http_after(30, "GET", "/api/x/7%2F8", 200, SI)
+    send(Al::F(FormMsg::Set("c", "a@a.mx"))) send(Al::F(FormMsg::Set("d.0.x", "7/8")))
+    test_click("Guardar") test_click("Guardar")
+    assert(test_text(".sent") == "0" and test_attr("Guardar", "aria-disabled") == "true" and test_sent_count() == 2, "espera")
+    test_wait(15) assert(test_text(".sent") == "0" and test_count("input[aria-busy]") == 1, "falta una")
+    test_wait(30) assert(test_text(".sent") == "1", "se envía solo, una vez")
+    send(Al::Fail) test_click("Guardar") assert(test_text(".sent") == "2" and test_sent_count() == 2, "lo comprobado vale al reintentar")
+}
+test "un rechazo o un cambio detienen el envío que esperaba" {
+    let send = alta()
+    test_http_after(10, "GET", "/api/libre?c=a%40a.mx", 422, "{\"errors\":{\"c\":\"dominio prohibido\"}}")
+    test_http_after(5000, "GET", "/api/x/7", 200, SI)
+    send(Al::F(FormMsg::Set("c", "a@a.mx"))) send(Al::F(FormMsg::Set("d.0.x", "7")))
+    test_click("Guardar") test_wait(15)
+    assert(test_text("#a-c-error") == "dominio prohibido" and test_focused() == "#a-c" and test_count("[aria-disabled]") == 0, "motivo del servidor, sin esperar al resto")
+    test_http_after(10, "GET", "/api/libre?c=b%40a.mx", 200, SI)
+    send(Al::F(FormMsg::Set("c", "b@a.mx"))) send(Al::F(FormMsg::Set("d.0.x", "")))
+    test_click("Guardar") send(Al::F(FormMsg::Set("n", "Eva"))) test_wait(50)
+    assert(test_text(".sent") == "0" and test_count("[aria-disabled]") == 0, "cambió algo: hay que pulsar otra vez")
+    test_click("Guardar") assert(test_text(".sent") == "1", "ahora sí")
+}
+test "si no se puede comprobar, decide el servidor al guardar" {
+    let send = alta()
+    test_http("GET", "/api/libre?c=a%40a.mx", 503, "")
+    send(Al::F(FormMsg::Set("c", "a@a.mx"))) test_click("Guardar") test_wait(0)
+    assert(test_text(".sent") == "1" and test_sent_count() == 1, "sin reintentos")
+    let mut f = form_new("p", [form_field("n", "x"), form_field("d.0.x", ""), form_field("d.1.x", "")])
+    f = form_submit(form_set(f, "d.1.x", "5"), alta_rules()) assert(f.waiting and form_checking(f, "d.1.x"), "fila")
+    f = form_check(form_remove_row(f, "d", 0), alta_rules()) assert(not f.waiting and form_checking(f, "d.0.x"), "la comprobación sigue a su fila")
+    f = form_update(f, alta_rules(), FormMsg::Checked("/x/5", "repetido")) assert(form_error(f, "d.0.x") == "repetido", "y su error")
+    assert(not form_busy(form_saved(f)) and len(form_saved(f).checks) == 0, "guardado")
+}

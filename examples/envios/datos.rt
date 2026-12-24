@@ -173,13 +173,15 @@ fn shipment_body(f: Form, s: Shipment) -> Json {
     })
 }
 
-fn client_form() -> Form {
-    form_saved(form_add_row(form_new("cliente", [form_field("nombre", ""), form_field("ciudad", "")]), "contactos", ["nombre", "correo"]))
+fn client_form(t: Texts) -> Form {
+    let empty = Form { ..form_new("cliente", [form_field("nombre", ""), form_field("ciudad", "")]), checking_label: t.checking }
+    form_saved(form_add_row(empty, "contactos", ["nombre", "correo"]))
 }
 
 fn client_rules(t: Texts) -> [FormRule] {
     [
         rule_required("nombre", t.need_name),
+        rule_api("nombre", t.name_taken, "/clientes/libre?nombre=", |j: Json| json_bool(j, "libre")),
         rule_required("ciudad", t.need_city),
         rule_required("contactos.*.nombre", t.need_contact),
         rule_required("contactos.*.correo", t.need_email),

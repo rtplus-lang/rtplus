@@ -201,6 +201,8 @@ fn effect(m: Model, msg: Msg, send: fn(Msg)) {
         _ => {},
     }
     form_warn_unsaved(unsaved(m))
+    // Al final, porque puede repetir `SaveClient`.
+    form_effect(m.client_form, client_rules(texts_of(m)), api(m, send), |x: FormMsg| send(Msg::ClientField(x)), || send(Msg::SaveClient))
 }
 
 export fn init() {
@@ -341,11 +343,24 @@ test "alta de cliente con varios contactos" {
     test_type("#cliente-contactos-1-correo", "eva@ejemplo.com")
     test_click("Quitar contacto 1")
     assert(test_value("Nombre del contacto") == "Eva" and test_count("fieldset") == 1, "queda el segundo")
+    test_http("GET", "/api/clientes/libre?nombre=Nuevo", 200, "{\"libre\":true}")
     test_http("POST", "/api/clientes", 201, "{\"id\":3,\"nombre\":\"Nuevo\",\"ciudad\":\"Puebla\",\"contactos\":[]}")
     test_click("Crear cliente")
     test_wait(0)
+    test_wait(0)
     assert(test_count("dialog") == 0 and test_text(".rt-notice.rt-good") == "Cliente Nuevo creado." and test_focused() == "Nuevo cliente", "creado")
     assert(test_sent_body() == "" and test_sent_count() > 0, "recarga la lista")
+}
+
+test "avisa de que un cliente ya existe antes de guardarlo" {
+    start_at("/clientes", "operador")
+    test_click("Nuevo cliente")
+    test_http("GET", "/api/clientes/libre?nombre=Caf%C3%A9", 200, "{\"libre\":false}")
+    test_type("Nombre", "Café")
+    test_type("Ciudad", "León")
+    assert(test_text("#cliente-nombre-error") == "Comprobando…", "se comprueba al salir")
+    test_wait(0)
+    assert(test_text("#cliente-nombre-error") == "Ya hay un cliente con ese nombre", "ya existe")
 }
 
 test "una sesión caducada lleva al acceso sin perder la ruta" {

@@ -3,7 +3,7 @@ struct Texts {
     lang: str, locale: str,
     app: str, main_nav: str, shipments: str, shipment: str, new_shipment: str, clients: str, invoices: str, invoice: str, users: str, settings: str,
     log_in: str, log_in_title: str, log_out: str, email: str, password: str, bad_login: str, not_found: str, go_shipments: str, forbidden_page: str,
-    loading: str, retry: str, save: str, saving: str, close: str, print: str, export_csv: str, crashed: str, logout_failed: str,
+    loading: str, retry: str, save: str, saving: str, checking: str, close: str, print: str, export_csv: str, crashed: str, logout_failed: str,
     folio: str, client: str, city: str, destination: str, weight: str, cost: str, cost_field: str, due: str, due_field: str, state: str, notes: str, no_notes: str,
     pending: str, on_route: str, delivered: str, cancelled: str,
     search_shipments: str, search_clients: str, search_invoices: str, mark_delivered: str, delivered_one: str, delivered_many: str,
@@ -16,7 +16,7 @@ struct Texts {
     role: str, role_of: str, admin: str, operator: str, reader: str, role_saved: str,
     language: str, theme: str, theme_auto: str, theme_light: str, theme_dark: str, zone: str, zone_browser: str, now: str, appearance: str, region: str,
     offline: str, timeout: str, expired: str, forbidden: str, invalid: str, missing: str, conflict: str, status: str, bad_json: str,
-    need_email: str, bad_email: str, need_password: str, need_client: str, need_city: str, bad_weight: str, bad_cost: str, need_due: str, bad_due: str, long_notes: str, need_reason: str, need_name: str, need_contact: str,
+    need_email: str, bad_email: str, need_password: str, need_client: str, need_city: str, bad_weight: str, bad_cost: str, need_due: str, bad_due: str, long_notes: str, need_reason: str, need_name: str, name_taken: str, need_contact: str,
 }
 
 fn texts(lang: str) -> Texts {
@@ -28,7 +28,7 @@ fn texts_es() -> Texts {
         lang: "es", locale: "es-MX",
         app: "Envíos", main_nav: "Principal", shipments: "Envíos", shipment: "Envío {id}", new_shipment: "Nuevo envío", clients: "Clientes", invoices: "Facturas", invoice: "Factura {id}", users: "Usuarios", settings: "Ajustes",
         log_in: "Entrar", log_in_title: "Entrar en Envíos", log_out: "Salir", email: "Correo", password: "Contraseña", bad_login: "El correo o la contraseña no son correctos.", not_found: "Página no encontrada", go_shipments: "Ir a los envíos", forbidden_page: "No tienes permiso para ver esta página",
-        loading: "Cargando…", retry: "Reintentar", save: "Guardar", saving: "Guardando…", close: "Cerrar", print: "Imprimir", export_csv: "Exportar CSV", crashed: "Algo ha fallado y ya hemos avisado. Si la página no responde, recárgala.", logout_failed: "No se pudo cerrar la sesión.",
+        loading: "Cargando…", retry: "Reintentar", save: "Guardar", saving: "Guardando…", checking: "Comprobando…", close: "Cerrar", print: "Imprimir", export_csv: "Exportar CSV", crashed: "Algo ha fallado y ya hemos avisado. Si la página no responde, recárgala.", logout_failed: "No se pudo cerrar la sesión.",
         folio: "Folio", client: "Cliente", city: "Ciudad", destination: "Destino", weight: "Peso (kg)", cost: "Costo", cost_field: "Costo (MXN)", due: "Entrega", due_field: "Fecha de entrega", state: "Estado", notes: "Notas", no_notes: "Sin notas",
         pending: "Pendiente", on_route: "En ruta", delivered: "Entregado", cancelled: "Cancelado",
         search_shipments: "Buscar por folio, cliente o destino", search_clients: "Buscar por nombre o ciudad", search_invoices: "Buscar por folio o cliente", mark_delivered: "Marcar como entregados ({n})", delivered_one: "Se marcó {n} envío como entregado.", delivered_many: "Se marcaron {n} envíos como entregados.",
@@ -41,7 +41,7 @@ fn texts_es() -> Texts {
         role: "Permisos", role_of: "Permisos de {name}", admin: "Administración", operator: "Operación", reader: "Consulta", role_saved: "Permisos de {name} guardados.",
         language: "Idioma", theme: "Tema", theme_auto: "Como el sistema", theme_light: "Claro", theme_dark: "Oscuro", zone: "Zona horaria", zone_browser: "La de este equipo", now: "Ahora son las {time}", appearance: "Aspecto", region: "Idioma y hora",
         offline: "No hay conexión con el servidor. Comprueba tu red y vuelve a intentarlo.", timeout: "El servidor tarda demasiado. Vuelve a intentarlo.", expired: "Tu sesión ha terminado. Entra de nuevo.", forbidden: "No tienes permiso para hacer esto.", invalid: "Revisa los campos marcados.", missing: "No existe o ya no está disponible.", conflict: "Otra persona lo cambió mientras lo editabas. Vuelve a cargarlo antes de guardar.", status: "El servidor no pudo atender la petición ({code}).", bad_json: "El servidor envió una respuesta que no se entiende.",
-        need_email: "Escribe tu correo", bad_email: "Escribe un correo como ana@empresa.com", need_password: "Escribe tu contraseña", need_client: "Elige un cliente", need_city: "Escribe la ciudad", bad_weight: "Escribe un peso entre 0.1 y 1000 kg", bad_cost: "Escribe un importe, por ejemplo 1,250.50", need_due: "Elige la fecha de entrega", bad_due: "Esa fecha no existe", long_notes: "Usa 200 caracteres como máximo", need_reason: "Un envío cancelado necesita el motivo en las notas", need_name: "Escribe el nombre", need_contact: "Escribe el nombre del contacto",
+        need_email: "Escribe tu correo", bad_email: "Escribe un correo como ana@empresa.com", need_password: "Escribe tu contraseña", need_client: "Elige un cliente", need_city: "Escribe la ciudad", bad_weight: "Escribe un peso entre 0.1 y 1000 kg", bad_cost: "Escribe un importe, por ejemplo 1,250.50", need_due: "Elige la fecha de entrega", bad_due: "Esa fecha no existe", long_notes: "Usa 200 caracteres como máximo", need_reason: "Un envío cancelado necesita el motivo en las notas", need_name: "Escribe el nombre", name_taken: "Ya hay un cliente con ese nombre", need_contact: "Escribe el nombre del contacto",
     }
 }
 
@@ -50,7 +50,7 @@ fn texts_en() -> Texts {
         lang: "en", locale: "en-US",
         app: "Shipments", main_nav: "Main", shipments: "Shipments", shipment: "Shipment {id}", new_shipment: "New shipment", clients: "Clients", invoices: "Invoices", invoice: "Invoice {id}", users: "Users", settings: "Settings",
         log_in: "Log in", log_in_title: "Log in to Shipments", log_out: "Log out", email: "Email", password: "Password", bad_login: "The email or password is incorrect.", not_found: "Page not found", go_shipments: "Go to shipments", forbidden_page: "You don't have permission to see this page",
-        loading: "Loading…", retry: "Try again", save: "Save", saving: "Saving…", close: "Close", print: "Print", export_csv: "Export CSV", crashed: "Something went wrong and we have been notified. If the page stops responding, reload it.", logout_failed: "We couldn't log you out.",
+        loading: "Loading…", retry: "Try again", save: "Save", saving: "Saving…", checking: "Checking…", close: "Close", print: "Print", export_csv: "Export CSV", crashed: "Something went wrong and we have been notified. If the page stops responding, reload it.", logout_failed: "We couldn't log you out.",
         folio: "Number", client: "Client", city: "City", destination: "Destination", weight: "Weight (kg)", cost: "Cost", cost_field: "Cost (MXN)", due: "Due", due_field: "Due date", state: "Status", notes: "Notes", no_notes: "No notes",
         pending: "Pending", on_route: "On route", delivered: "Delivered", cancelled: "Cancelled",
         search_shipments: "Search by number, client or destination", search_clients: "Search by name or city", search_invoices: "Search by number or client", mark_delivered: "Mark as delivered ({n})", delivered_one: "{n} shipment marked as delivered.", delivered_many: "{n} shipments marked as delivered.",
@@ -63,6 +63,6 @@ fn texts_en() -> Texts {
         role: "Permissions", role_of: "Permissions for {name}", admin: "Administrator", operator: "Operator", reader: "Read only", role_saved: "Permissions for {name} saved.",
         language: "Language", theme: "Theme", theme_auto: "Same as system", theme_light: "Light", theme_dark: "Dark", zone: "Time zone", zone_browser: "This device's", now: "The time is now {time}", appearance: "Appearance", region: "Language and time",
         offline: "We can't reach the server. Check your connection and try again.", timeout: "The server is taking too long. Try again.", expired: "Your session has ended. Log in again.", forbidden: "You don't have permission to do this.", invalid: "Check the highlighted fields.", missing: "It doesn't exist or is no longer available.", conflict: "Someone else changed it while you were editing. Reload it before saving.", status: "The server couldn't complete the request ({code}).", bad_json: "The server sent a response we can't read.",
-        need_email: "Enter your email", bad_email: "Enter an email like ana@company.com", need_password: "Enter your password", need_client: "Choose a client", need_city: "Enter the city", bad_weight: "Enter a weight between 0.1 and 1000 kg", bad_cost: "Enter an amount, such as 1,250.50", need_due: "Choose the due date", bad_due: "That date doesn't exist", long_notes: "Use 200 characters at most", need_reason: "A cancelled shipment needs the reason in its notes", need_name: "Enter the name", need_contact: "Enter the contact's name",
+        need_email: "Enter your email", bad_email: "Enter an email like ana@company.com", need_password: "Enter your password", need_client: "Choose a client", need_city: "Enter the city", bad_weight: "Enter a weight between 0.1 and 1000 kg", bad_cost: "Enter an amount, such as 1,250.50", need_due: "Choose the due date", bad_due: "That date doesn't exist", long_notes: "Use 200 characters at most", need_reason: "A cancelled shipment needs the reason in its notes", need_name: "Enter the name", name_taken: "There is already a client with that name", need_contact: "Enter the contact's name",
     }
 }
