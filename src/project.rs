@@ -72,6 +72,14 @@ pub struct ProjectConfig {
     pub features: Features,
     /// `wasm-gc` en lugar de `wasm`.
     pub wasm_gc: bool,
+    /// Llamadas de cola, que piden navegadores de 2023 o posteriores.
+    pub tail_calls: bool,
+    /// `build` genera también `.mjs` y `.start.js`.
+    pub js: bool,
+    /// `build` genera también `.d.mts`.
+    pub dts: bool,
+    /// `build` genera también el mapa con el código fuente.
+    pub source_map: bool,
     pub security: SecurityConfig,
 }
 
@@ -89,6 +97,10 @@ impl Default for ProjectConfig {
             max_memory: None,
             features: Features::default(),
             wasm_gc: false,
+            tail_calls: true,
+            js: false,
+            dts: false,
+            source_map: false,
             security: SecurityConfig::default(),
         }
     }
@@ -97,8 +109,8 @@ impl Default for ProjectConfig {
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "template", "entry"]),
-    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "release"]),
-    ("dev", &["proxy"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "dts", "source_map", "release"]),
+    ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
     ("security", &["allow", "csp", "csp_add"]),
 ];
@@ -111,10 +123,12 @@ impl ProjectConfig {
         for entry in &entries {
             cfg.set(entry).map_err(|e| at_line(entry.line, e))?;
         }
-        // La entrada admite dos secciones; con las dos, una se ignoraría.
-        let mut places = entries.iter().filter(|e| e.key == "entry");
-        if let (Some(first), Some(second)) = (places.next(), places.next()) {
-            return Err(at_line(second.line, format!("'entry' ya está en la línea {}: deja solo la de [build]", first.line)));
+        // Estas claves admiten también su sección antigua; con las dos, una se ignoraría.
+        for (key, home) in [("entry", "build"), ("port", "dev")] {
+            let mut places = entries.iter().filter(|e| e.key == key && e.section != "dev.proxy");
+            if let (Some(first), Some(second)) = (places.next(), places.next()) {
+                return Err(at_line(second.line, format!("'{}' ya está en la línea {}: deja solo la de [{}]", key, first.line, home)));
+            }
         }
         Ok(cfg)
     }
@@ -142,7 +156,7 @@ impl ProjectConfig {
             ("package", "template") => self.template = text()?,
             ("build" | "package", "entry") => self.entry = text()?,
             ("build", "out_dir") => self.out_dir = text()?,
-            ("build", "port") => {
+            ("dev" | "build", "port") => {
                 self.port = plain()?.parse().map_err(|_| format!("puerto inválido '{}'", value))?;
             }
             ("build", "max_memory") => {
@@ -151,12 +165,16 @@ impl ProjectConfig {
                     format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", value)
                 })?);
             }
-            ("build", "bulk_memory" | "simd" | "wasm_gc" | "release") => {
+            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "dts" | "source_map" | "release") => {
                 let on = plain()?.parse().map_err(|_| format!("booleano inválido '{}'", value))?;
                 match key {
                     "bulk_memory" => self.features.bulk_memory = on,
                     "simd" => self.features.simd = on,
                     "wasm_gc" => self.wasm_gc = on,
+                    "tail_calls" => self.tail_calls = on,
+                    "js" => self.js = on,
+                    "dts" => self.dts = on,
+                    "source_map" => self.source_map = on,
                     _ => self.release = Some(on),
                 }
             }
@@ -194,11 +212,12 @@ impl ProjectConfig {
             .then_some("max_memory de rt.toml no cambia nada con wasm-gc: ahí la memoria la limita el navegador")
     }
 
-    /// Lo que `rt.toml` decide sobre el programa. `release` lo aplica solo `build`.
+    /// Lo que `rt.toml` decide sobre el programa. `release`, `js`, `dts` y `source_map` los aplica solo `build`.
     pub fn compile_options(&self) -> CompileOptions {
         CompileOptions {
             target: if self.wasm_gc { Target::WasmGc } else { Target::Wasm },
             features: self.features,
+            tail_calls: self.tail_calls,
             max_memory: self.max_memory.unwrap_or(wasm_binary::DEFAULT_MAX_MEMORY),
             allow_html: self.security.allow_html,
             allow_memory: self.security.allow_memory,
@@ -293,10 +312,12 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
         "src/lib.rt"
     };
     let toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\n{}\n[dev]\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
         name.replace('\\', "\\\\").replace('"', "\\\""),
         template,
-        entry
+        entry,
+        // Una biblioteca se importa desde otro programa: no tiene página.
+        if template == "app" { "js = true\n" } else { "" }
     );
     fs::write(proj_dir.join("rt.toml"), toml)
         .map_err(|e| format!("error escribiendo rt.toml: {}", e))?;

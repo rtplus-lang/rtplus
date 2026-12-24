@@ -15,6 +15,9 @@ template = "app"
 [build]
 entry = "src/main.rt"
 out_dir = "dist"
+js = true
+
+[dev]
 port = 8080
 
 [security]
@@ -34,6 +37,27 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 - Son errores una sección o una clave que no existe, una clave repetida y un texto sin comillas.
 - Los textos van entre comillas dobles o simples. En las dobles, una barra `\` se escribe `\\`.
 - `entry` debe ser un archivo de la carpeta del proyecto.
+
+### Todas las claves
+
+| Clave | Por defecto | Efecto | Para cambiarla una vez |
+|---|---|---|---|
+| `[build] entry` | `"src/main.rt"` | Archivo principal | Escribe el archivo en el comando |
+| `[build] out_dir` | `"dist"` | Carpeta de salida | `--out-dir` |
+| `[build] js` | `false`, pero `rtplus new` pone `true` en las apps | Generar `.mjs` y `.start.js`, que la web necesita | `--js`, `--no-js` |
+| `[build] dts` | `false` | Generar los tipos de TypeScript | `--dts`, `--no-dts` |
+| `[build] source_map` | `false` | Guardar el mapa de cada versión en `dist-privado` | `--source-map`, `--no-source-map` |
+| `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
+| `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `false` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
+| `[build] max_memory` | `512` | [Memoria máxima](#memoria-máxima), en MB | |
+| `[dev] port` | `8080` | Puerto de `rtplus dev` | `--port` |
+| `[dev] proxy` | Ninguno | [Conectar con tu API](#conectar-con-tu-api) | |
+| `[security] allow`, `csp`, `csp_add` | Sin permisos, `"report"`, nada | [Seguridad](#seguridad) | |
+| `[package] name`, `version`, `template` | | Solo informan | |
+
+Manda la línea de comandos, después `rt.toml` y después el valor por defecto. Si repites una opción en el comando, vale la última. `js`, `dts` y `source_map` solo cambian `build`; `rtplus dev` genera siempre lo que necesita la página.
+
+`port` también se admite en `[build]`, donde estaba antes, pero no en las dos secciones a la vez.
 
 ### Memoria máxima
 
@@ -153,7 +177,7 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 
 | Opción | Efecto |
 |---|---|
-| `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web** |
+| `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web**: con `js = true` en `rt.toml` no hace falta escribirlo |
 | `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
 | `--debug` | Añade los nombres de tus funciones y variables, para depurar. **No publiques el resultado** |
 | `--release` | Sin datos de depuración. Es lo normal: solo hace falta con `--target wasm-gc` |
@@ -165,7 +189,9 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | `--no-bulk-memory` | Sin `memory.copy` ni `memory.fill`, para motores muy antiguos |
 | `--wasm-gc` o `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
 
-`--simd`, `--no-bulk-memory` y `--wasm-gc` también sirven en `dev`, `test`, `emit-wat`, `stats` y `prerender`. Si `rt.toml` las activa, las contrarias son `--no-simd`, `--bulk-memory` y `--no-wasm-gc`.
+`--simd`, `--no-bulk-memory`, `--no-tail-calls` y `--wasm-gc` también sirven en `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. Si `rt.toml` las activa, las contrarias son `--no-simd`, `--bulk-memory`, `--tail-calls` y `--no-wasm-gc`.
+
+Sin `--js` ni `js = true`, `build` solo renueva el `.wasm`. Si en la carpeta queda un `.mjs` anterior, avisa: la página seguiría usando la versión vieja.
 
 Las comprobaciones de `assert`, de los índices de listas y de los enteros siguen activas en los archivos que publicas. Consulta [Diferencias con `--debug`](06-problemas-y-limites.md#diferencias-con---debug).
 
