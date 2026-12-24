@@ -7012,6 +7012,31 @@ fn e2e_expenses_tutorial_matches_the_example() {
     }
 }
 
+/// Guarda en `dir` los programas completos del manual, en una carpeta por capítulo y con el nombre
+/// de su módulo, para que puedan importarse. Los `error_*` enseñan un error y no se guardan.
+fn write_manual_programs(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for chapter in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/manual")).unwrap() {
+        let chapter = chapter.unwrap().path();
+        let text = fs::read_to_string(&chapter).unwrap();
+        let out = dir.join(chapter.file_stem().unwrap());
+        fs::create_dir_all(&out).unwrap();
+        for (i, block) in text.split("```rust\nmodule ").skip(1).enumerate() {
+            let name = block.lines().next().unwrap();
+            if name.starts_with("error_") {
+                continue;
+            }
+            let mut file = out.join(format!("{}.rt", name));
+            if file.exists() {
+                file = out.join(format!("{}_{}.rt", name, i));
+            }
+            fs::write(&file, format!("module {}", block.split("```").next().unwrap())).unwrap();
+            files.push(file);
+        }
+    }
+    files
+}
+
 /// Los ejemplos y los programas completos del manual siguen lo que recomiendan los avisos.
 #[test]
 fn e2e_examples_and_manual_give_no_warnings() {
@@ -7019,19 +7044,7 @@ fn e2e_examples_and_manual_give_no_warnings() {
     let mut files = Vec::new();
     rtplus::project::collect_rt_files(&root.join("examples"), &mut files);
     let dir = temp_dir("manual");
-    for chapter in fs::read_dir(root.join("docs/manual")).unwrap() {
-        let chapter = chapter.unwrap().path();
-        let text = fs::read_to_string(&chapter).unwrap();
-        for (i, block) in text.split("```rust\nmodule ").skip(1).enumerate() {
-            // Los `error_*` enseñan un error.
-            if block.starts_with("error_") {
-                continue;
-            }
-            let file = dir.join(format!("{}_{}.rt", chapter.file_stem().unwrap().to_string_lossy(), i));
-            fs::write(&file, format!("module {}", block.split("```").next().unwrap())).unwrap();
-            files.push(file);
-        }
-    }
+    files.extend(write_manual_programs(&dir));
     assert!(files.len() > 50, "{}", files.len());
     for file in files {
         let mut diags = rtplus::diagnostic::Diagnostics::new();
@@ -7039,6 +7052,23 @@ fn e2e_examples_and_manual_give_no_warnings() {
         rtplus::sema::check(&program, &mut diags);
         assert!(diags.items().is_empty(), "{}: {}", file.display(), diags.render_all_files(&sources));
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Las pruebas que enseña el manual pasan, también las soluciones de los ejercicios.
+#[test]
+fn e2e_manual_programs_pass_their_tests() {
+    let dir = temp_dir("manual_pruebas");
+    for file in write_manual_programs(&dir) {
+        // El capítulo de comandos enseña con este cómo se ve una prueba que falla.
+        if file.ends_with("05-comandos/pruebas.rt") {
+            fs::remove_file(file).unwrap();
+        }
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(&dir).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}{}", text, String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("PASS falla y se reintenta"), "{}", text);
     let _ = fs::remove_dir_all(&dir);
 }
 
