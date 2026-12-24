@@ -37,6 +37,7 @@ archivo.rt (y sus imports)
 |---|---|
 | `Cargo.toml` | Manifiesto `rtplus` v0.1.0, `edition = "2024"`, cero dependencias |
 | `docs/spec.md` | Especificación formal del lenguaje, tipos, ABI y puente `"rt"` |
+| `docs/ia/nucleo.md` | Guía corta que muestra `rtplus guide`. Va dentro del compilador; `cargo test` compila sus ejemplos. Que no pase de 7 000 caracteres |
 | `docs/manual/` | Manual de usuario, en 11 capítulos. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
 | `CONTRIBUTING.md` | Guía para colaborar: entorno, pruebas, reglas y pull requests |
 | `.github/workflows/pruebas.yml` | Integración continua: compila sin advertencias y pasa `cargo test` y `rtplus test examples/` en `master` y en cada pull request |
@@ -198,6 +199,7 @@ archivo.rt (y sus imports)
 46. **Política de seguridad**: `BASE_POLICY` (`security.rs`) y la cabecera del capítulo 11 del manual deben decir lo mismo: la gente la copia en su servidor. El puente no puede usar `eval`, scripts en línea ni el atributo `style`; `ui_var` funciona porque escribe con `setProperty`.
 47. **Importes grandes**: `format_money` no pasa por un decimal desde 10^15 (`fmt_money_big`). No conviertas un `i64` a `float` para mostrarlo: pierde céntimos.
 48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
+49. **Ayuda en los errores**: `src/hints.rs` conoce los nombres de otros lenguajes y los de `std`, y `Diagnostic.hint` sale como `nota:`. `rtplus guide módulo` saca las firmas del código de `std` y las explicaciones de las tablas de los capítulos 4 y 7 del manual. Una función de `std` que no aparece en ellos se considera interna: ni se sugiere ni sale en la guía. Documéntala allí si es para quien usa RT+.
 49. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
 50. **Puente publicado**: `minify.rs` solo entiende el JavaScript de `js_bridge.rs`. No escribas ahí una expresión regular justo después de `)`, `]` o `}`, ni dos instrucciones en la misma línea sin `;`. `start_script` recibe la huella (`content_version`) al publicar y nada en `--debug` ni en `dev`.
 

@@ -231,6 +231,15 @@ Llama siempre a tus funciones con `m.exports`. Lo que devuelven, y lo que crea `
 
 No guardes lo que devuelve `m.instance.exports` para usarlo más tarde: RT+ puede liberarlo entre un evento y el siguiente. En un programa sin eventos no lo libera, pero desde que usas `m.instance` tampoco libera nada más. Si lees una lista directamente de la memoria, vuelve a leer dónde están sus datos después de cada llamada: pueden haber cambiado de sitio. Una función de JavaScript que declares con `import` sí puede guardar los textos y funciones que recibe.
 
+## `rtplus guide`
+
+Muestra en la terminal lo que hace falta para escribir RT+: el lenguaje y una app completa en unas 100 líneas. Está pensado para darlo a una IA en vez del manual entero, que ocupa treinta veces más.
+
+```bash
+rtplus guide          # el lenguaje
+rtplus guide table    # las funciones y los tipos de std/table
+```
+
 ## `rtplus error`
 
 En la página publicada, un fallo no dice el archivo, la línea ni la causa. Muestra un código:

@@ -17,9 +17,8 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
             if texto == "" {
                 m
             } else {
-                let tareas = list_map(m.tareas, |t: Tarea| t)
-                push(tareas, Tarea { id: m.siguiente, texto: texto })
-                Modelo { borrador: "", siguiente: m.siguiente + 1, tareas: tareas }
+                let nueva = Tarea { id: m.siguiente, texto: texto }
+                Modelo { borrador: "", siguiente: m.siguiente + 1, tareas: list_add(m.tareas, nueva) }
             }
         },
         Msg::Borrar(id) => Modelo { ..m, tareas: list_filter(m.tareas, |t: Tarea| t.id != id) },

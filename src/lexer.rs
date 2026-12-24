@@ -1,4 +1,4 @@
-use crate::diagnostic::Diagnostics;
+use crate::diagnostic::{Diagnostic, Diagnostics};
 use crate::span::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -441,10 +441,18 @@ impl<'a> Lexer<'a> {
                 _ if self.peek_char().is_some_and(is_ident_start) => self.lex_ident_or_kw(start, line, col),
                 _ => {
                     let ch = self.advance_char();
-                    self.diags.error(
+                    let hint = match ch {
+                        '\'' | '`' => Some("los textos van entre comillas dobles: \"Hola ${nombre}\""),
+                        '?' => Some("no hay operador `?`: usa `if a { b } else { c }`, y `match` para leer un `Option` o un `Result`"),
+                        '#' | '@' => Some("los comentarios empiezan por `//` y no hay anotaciones"),
+                        _ => None,
+                    };
+                    let mut diag = Diagnostic::error(
                         format!("carácter inesperado '{}'", ch),
                         self.span(start, line, col),
                     );
+                    diag.hint = hint.map(str::to_string);
+                    self.diags.push(diag);
                 }
             }
         }

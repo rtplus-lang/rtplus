@@ -45,6 +45,8 @@ Medido el 23 de diciembre de 2026, antes de cambiar nada:
 | Errores que dicen cómo arreglarlos | 3 de 25 |
 | Manual completo | 174 377 caracteres |
 
+Con errores que sugieren y la guía corta (`rtplus guide`), el mismo día: 25 de 25, y 5 458 caracteres de guía. Los 25 fallos se eligieron antes de escribir las sugerencias, pero las sugerencias se escribieron mirándolos: no dicen cuánto ayudan con otros errores.
+
 Falta la medida con una IA.
 
 ## Añadir un encargo

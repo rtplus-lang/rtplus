@@ -10,18 +10,16 @@ enum Msg { Agregar, Deshacer }
 
 fn update(m: Modelo, msg: Msg) -> Modelo {
     match msg {
-        Msg::Agregar => {
-            let actual = list_map(m.actual, |n: int| n)
-            push(actual, len(actual) + 1)
-            let antes = list_map(m.antes, |v: [int]| v)
-            push(antes, m.actual)
-            Modelo { actual: actual, antes: antes }
+        Msg::Agregar => Modelo {
+            actual: list_add(m.actual, len(m.actual) + 1),
+            antes: list_add(m.antes, m.actual),
         },
         Msg::Deshacer => {
-            let antes = list_map(m.antes, |v: [int]| v)
-            match pop(antes) {
-                Some(version) => Modelo { actual: version, antes: antes },
-                None => m,
+            let ultima = len(m.antes) - 1
+            if ultima < 0 {
+                m
+            } else {
+                Modelo { actual: m.antes[ultima], antes: list_remove(m.antes, ultima) }
             }
         },
     }

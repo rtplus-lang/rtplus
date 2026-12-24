@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::diagnostic::Diagnostics;
+use crate::diagnostic::{Diagnostic, Diagnostics};
 use crate::json_derive;
 use crate::lexer::{self, InterpChunk, Token, TokenKind};
 use crate::span::Span;
@@ -463,10 +463,25 @@ impl<'a> Parser<'a> {
                     }
                 }
                 _ => {
-                    self.diags.error(
+                    let hint = match &self.current().kind {
+                        TokenKind::KwLet => Some("fuera de una función usa `const nombre: tipo = ...`"),
+                        TokenKind::Ident(w) if matches!(w.as_str(), "function" | "def" | "func" | "async") => {
+                            Some("una función se escribe `fn nombre(x: int) -> int { ... }`")
+                        }
+                        TokenKind::Ident(w) if matches!(w.as_str(), "class" | "interface" | "type") => {
+                            Some("usa `struct Nombre { campo: tipo }`, o `enum` si puede ser varias cosas")
+                        }
+                        TokenKind::Ident(w) if matches!(w.as_str(), "use" | "from" | "require") => {
+                            Some("un módulo se trae con `import \"std/list\"` o `import \"./archivo.rt\"`")
+                        }
+                        _ => None,
+                    };
+                    let mut diag = Diagnostic::error(
                         "se esperaba una declaración de nivel superior (import, pub, struct, enum, const, mut, fn, export, test)",
                         self.current().span,
                     );
+                    diag.hint = hint.map(str::to_string);
+                    self.diags.push(diag);
                     self.advance();
                     self.synchronize_top();
                 }
@@ -746,7 +761,7 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         while !self.check(&TokenKind::RParen) && !self.is_eof() {
             let (name, pspan) = self.expect_ident("el nombre del parámetro")?;
-            if !self.expect_token(&TokenKind::Colon, ":") {
+            if !self.expect_param_type(&name, false) {
                 return None;
             }
             let ty = self.parse_type()?;
@@ -781,6 +796,21 @@ impl<'a> Parser<'a> {
         while !self.check(&TokenKind::RBrace) && !self.is_eof() {
             if let Some(prev_tail) = tail.take() {
                 stmts.push(Stmt::Expr(*prev_tail));
+            }
+            if self.at_foreign_let() {
+                self.diags.error_with_hint(
+                    "dentro de una función las variables empiezan por 'let'",
+                    self.current().span,
+                    "usa `let x = ...`, o `let mut x = ...` si va a cambiar",
+                );
+                match self.parse_let() {
+                    // Como `mut`, para que no dé más errores al cambiarla.
+                    Some(Stmt::Let { name, ty, init, span, .. }) => {
+                        stmts.push(Stmt::Let { name, mutable: true, ty, init, span });
+                    }
+                    _ => self.synchronize_stmt(),
+                }
+                continue;
             }
             match self.current().kind {
                 TokenKind::KwLet => {
@@ -936,6 +966,17 @@ impl<'a> Parser<'a> {
             return None;
         }
         let iter = self.parse_expr_no_struct()?;
+        if self.check(&TokenKind::DotDot) {
+            self.diags.error_with_hint(
+                "'for' solo recorre listas, no rangos",
+                self.current().span,
+                format!("usa `let mut {0} = 0` y `while {0} < n {{ ... {0} = {0} + 1 }}`", var),
+            );
+            // Se salta el final del rango para seguir leyendo el resto.
+            self.advance();
+            self.eat(&TokenKind::Eq);
+            self.parse_expr_no_struct()?;
+        }
         let body = self.parse_block()?;
         let end = body.span;
         Some(Stmt::For {
@@ -1080,6 +1121,10 @@ impl<'a> Parser<'a> {
             }
 
             let op_tok = self.advance();
+            if op_tok.kind == TokenKind::Bar && self.check(&TokenKind::Bar) {
+                self.diags.error_with_hint("se esperaba una expresión", self.current().span, "la condición «o» se escribe `or`");
+                return None;
+            }
             if op_kind == InfixKind::Pipe {
                 let rhs = self.parse_bp(r_bp, allow_struct_lit)?;
                 lhs = self.desugar_pipe(lhs, rhs, op_tok.span)?;
@@ -1482,11 +1527,71 @@ impl<'a> Parser<'a> {
                 })
             }
             _ => {
-                self.diags.error("se esperaba una expresión", tok.span);
+                self.expression_error();
                 self.advance();
                 None
             }
         }
+    }
+
+    /// «Se esperaba una expresión», con la forma de RT+ si parece sintaxis de otro lenguaje.
+    fn expression_error(&mut self) {
+        use TokenKind as T;
+        let before = |n: usize| self.pos.checked_sub(n).map(|i| &self.tokens[i].kind);
+        let name = |n: usize| match before(n) {
+            Some(T::Ident(name)) => name.as_str(),
+            _ => "x",
+        };
+        let hint = match (before(1), &self.current().kind) {
+            (Some(op @ (T::Plus | T::Minus | T::Star | T::Slash | T::Percent)), T::Eq) => {
+                let op = match op {
+                    T::Plus => '+',
+                    T::Minus => '-',
+                    T::Star => '*',
+                    T::Slash => '/',
+                    _ => '%',
+                };
+                Some(format!("no hay `{0}=`: escribe `{1} = {1} {0} ...`", op, name(2)))
+            }
+            (Some(T::Plus), T::Plus) => Some(format!("no hay `++`: escribe `{0} = {0} + 1`", name(2))),
+            (Some(T::Ident(field)), T::Eq) if before(2) == Some(&T::Dot) => {
+                Some(format!("un campo no se cambia: crea otro valor con `{0} = Tipo {{ ..{0}, {1}: ... }}`", name(3), field))
+            }
+            (Some(T::RBracket), T::Eq) => {
+                Some("una posición no se cambia así: usa `list_set(lista, i, valor)`, de `std/list`, que devuelve una lista nueva".into())
+            }
+            (Some(T::Amp), T::Amp) => Some("se escribe `and`".into()),
+            (Some(T::LBracket | T::Comma), T::DotDot) => {
+                Some("para una copia con un elemento más usa `list_add(lista, valor)`, y para unir dos, `list_concat(a, b)`, de `std/list`".into())
+            }
+            (_, T::KwFn) => Some("una función anónima se escribe `|x: int| x + 1`".into()),
+            _ => None,
+        };
+        let mut diag = Diagnostic::error("se esperaba una expresión", self.current().span);
+        diag.hint = hint;
+        self.diags.push(diag);
+    }
+
+    /// `:` tras el nombre de un parámetro. Sin él, recuerda que el tipo es obligatorio.
+    fn expect_param_type(&mut self, name: &str, lambda: bool) -> bool {
+        if self.check(&TokenKind::Colon) {
+            self.advance();
+            return true;
+        }
+        let bar = if lambda { "|" } else { "" };
+        let hint = format!("cada parámetro lleva su tipo: `{0}{1}: int{0}`", bar, name);
+        self.diags.error_with_hint("se esperaba ':'", self.current().span, hint);
+        false
+    }
+
+    /// `var x = 1`, y `const` o `mut` sin `let`, dentro de una función.
+    fn at_foreign_let(&self) -> bool {
+        let word = match &self.current().kind {
+            TokenKind::Ident(name) => matches!(name.as_str(), "var" | "val"),
+            TokenKind::KwConst | TokenKind::KwMut => true,
+            _ => false,
+        };
+        word && matches!(self.peek_next().kind, TokenKind::Ident(_)) && !self.peek_next().preceded_by_newline
     }
 
     /// Decide si `nombre<...>` son argumentos de tipo. Lo de dentro tiene que poder leerse
@@ -1691,7 +1796,7 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         while !self.check(&TokenKind::Bar) && !self.is_eof() {
             let (pname, pspan) = self.expect_ident("el nombre del parámetro de clausura")?;
-            if !self.expect_token(&TokenKind::Colon, ":") {
+            if !self.expect_param_type(&pname, true) {
                 return None;
             }
             let ty = self.parse_type()?;
