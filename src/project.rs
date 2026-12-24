@@ -13,6 +13,7 @@ use crate::codegen::wasm_gc;
 use crate::diagnostic::Diagnostics;
 use crate::lexer::{self, TokenKind};
 use crate::loader;
+use crate::manifest::{self, Entry};
 use crate::opt;
 use crate::sema;
 use crate::security::{self, SecurityConfig};
@@ -65,12 +66,20 @@ pub struct ProjectConfig {
     /// `true` obliga a `build` a no incluir datos de depuración, también en `wasm-gc`.
     pub release: Option<bool>,
     pub proxy: Vec<ProxyRule>,
-    /// Tope de memoria del programa, en MB.
-    pub max_memory: u32,
+    /// Tope de memoria del programa, en MB, si se ha elegido.
+    pub max_memory: Option<u32>,
     /// `bulk_memory` y `simd`.
     pub features: Features,
     /// `wasm-gc` en lugar de `wasm`.
     pub wasm_gc: bool,
+    /// Llamadas de cola, que piden navegadores de 2023 o posteriores.
+    pub tail_calls: bool,
+    /// `build` genera también `.mjs` y `.start.js`.
+    pub js: bool,
+    /// `build` genera también `.d.mts`.
+    pub dts: bool,
+    /// `build` genera también el mapa con el código fuente.
+    pub source_map: bool,
     pub security: SecurityConfig,
     /// Clases de las que no se avisa aunque no tengan CSS. Un `*` al final vale por el resto.
     pub css_ignore: Vec<String>,
@@ -87,165 +96,140 @@ impl Default for ProjectConfig {
             port: 8080,
             release: None,
             proxy: Vec::new(),
-            max_memory: wasm_binary::DEFAULT_MAX_MEMORY,
+            max_memory: None,
             features: Features::default(),
             wasm_gc: false,
+            tail_calls: true,
+            js: false,
+            dts: false,
+            source_map: false,
             security: SecurityConfig::default(),
             css_ignore: Vec::new(),
         }
     }
 }
 
-/// Quita el comentario final; un `#` entre comillas no lo empieza.
-fn strip_comment(line: &str) -> &str {
-    let mut quoted = false;
-    let mut escaped = false;
-    for (i, c) in line.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            '#' if !quoted => return &line[..i],
-            _ => {}
-        }
-    }
-    line
-}
-
-/// Contenido de un texto entre comillas, sin la de apertura. `None` si no cierra al final.
-fn unescape(rest: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    loop {
-        match chars.next()? {
-            '"' => return chars.next().is_none().then_some(out),
-            '\\' => out.push(match chars.next()? {
-                'n' => '\n',
-                't' => '\t',
-                c => c,
-            }),
-            c => out.push(c),
-        }
-    }
-}
-
-/// Parte `a = 1, b = 2` por las comas que no están entre comillas.
-fn split_pairs(table: &str) -> Vec<&str> {
-    let mut quoted = false;
-    let mut escaped = false;
-    table
-        .split(|c| {
-            match c {
-                _ if escaped => escaped = false,
-                '\\' if quoted => escaped = true,
-                '"' => quoted = !quoted,
-                _ => return c == ',' && !quoted,
-            }
-            false
-        })
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect()
-}
-
-/// `"/api" = "http://…"`, con comillas en las dos partes.
-fn proxy_pair(pair: &str) -> Result<ProxyRule, String> {
-    let quoted = |s: &str| s.trim().strip_prefix('"').and_then(unescape);
-    let (prefix, target) = pair
-        .split_once('=')
-        .and_then(|(k, v)| Some((quoted(k)?, quoted(v)?)))
-        .ok_or_else(|| format!("se esperaba \"/ruta\" = \"http://servidor\" y hay '{}'", pair))?;
-    ProxyRule::parse(&prefix, &target)
-}
+/// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
+const KNOWN_KEYS: &[(&str, &[&str])] = &[
+    ("package", &["name", "version", "template", "entry"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "dts", "source_map", "release"]),
+    ("dev", &["port", "proxy"]),
+    ("dev.proxy", &[]),
+    ("security", &["allow", "csp", "csp_add"]),
+    ("css", &["ignore"]),
+];
 
 impl ProjectConfig {
     pub fn parse(src: &str) -> Result<Self, String> {
+        let at_line = |line: usize, e: String| format!("rt.toml:{}: {}", line, e);
         let mut cfg = Self::default();
-        let mut section = String::new();
-        for (idx, raw_line) in src.lines().enumerate() {
-            let line = strip_comment(raw_line).trim();
-            if line.is_empty() {
-                continue;
-            }
-            if line.starts_with('[') && line.ends_with(']') {
-                section = line[1..line.len() - 1].trim().to_string();
-                continue;
-            }
-            let Some((k, v)) = line.split_once('=') else {
-                return Err(format!("rt.toml:{}: línea inválida '{}'", idx + 1, line));
-            };
-            let key = k.trim();
-            let val = v.trim();
-            let unquoted = match val.strip_prefix('"') {
-                Some(rest) => unescape(rest).ok_or_else(|| {
-                    format!("rt.toml:{}: texto mal cerrado {}", idx + 1, val)
-                })?,
-                None => val.to_string(),
-            };
-            let unquoted = unquoted.as_str();
-            let at_line = |e: String| format!("rt.toml:{}: {}", idx + 1, e);
-            match (section.as_str(), key) {
-                ("dev", "proxy") => {
-                    let table = val
-                        .strip_prefix('{')
-                        .and_then(|v| v.strip_suffix('}'))
-                        .ok_or_else(|| at_line("proxy debe ser { \"/ruta\" = \"http://servidor\" }".to_string()))?;
-                    for pair in split_pairs(table) {
-                        cfg.proxy.push(proxy_pair(pair).map_err(at_line)?);
-                    }
-                }
-                ("dev.proxy", _) => cfg.proxy.push(proxy_pair(line).map_err(at_line)?),
-                ("package", "name") => cfg.name = unquoted.to_string(),
-                ("package", "version") => cfg.version = unquoted.to_string(),
-                ("package", "template") => cfg.template = unquoted.to_string(),
-                ("build", "entry") | ("package", "entry") => cfg.entry = unquoted.to_string(),
-                ("build", "out_dir") => cfg.out_dir = unquoted.to_string(),
-                ("build", "port") => {
-                    cfg.port = unquoted
-                        .parse::<u16>()
-                        .map_err(|_| format!("rt.toml:{}: puerto inválido '{}'", idx + 1, val))?;
-                }
-                ("build", "max_memory") => {
-                    cfg.max_memory = unquoted
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|mb| (16..=4095).contains(mb))
-                        .ok_or_else(|| at_line(format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", val)))?;
-                }
-                ("css", "ignore") => {
-                    let list = val.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
-                    let names = list.map(|l| split_pairs(l).into_iter().map(|n| n.strip_prefix('"').and_then(unescape)));
-                    cfg.css_ignore = names
-                        .and_then(|n| n.collect::<Option<Vec<_>>>())
-                        .ok_or_else(|| at_line("ignore debe ser una lista de clases, como [\"mi-clase\"]".to_string()))?;
-                }
-                ("css", _) => return Err(at_line(format!("clave desconocida '{}' en [css]", key))),
-                ("security", _) => cfg.security.set(key, unquoted).map_err(at_line)?,
-                ("build", "bulk_memory" | "simd" | "wasm_gc" | "release") => {
-                    let on = match unquoted {
-                        "true" => true,
-                        "false" => false,
-                        _ => return Err(at_line(format!("booleano inválido '{}'", val))),
-                    };
-                    match key {
-                        "bulk_memory" => cfg.features.bulk_memory = on,
-                        "simd" => cfg.features.simd = on,
-                        "wasm_gc" => cfg.wasm_gc = on,
-                        _ => cfg.release = Some(on),
-                    }
-                }
-                _ => {}
+        let entries = manifest::entries(src).map_err(|(line, e)| at_line(line, e))?;
+        for entry in &entries {
+            cfg.set(entry).map_err(|e| at_line(entry.line, e))?;
+        }
+        // Estas claves admiten también su sección antigua; con las dos, una se ignoraría.
+        for (key, home) in [("entry", "build"), ("port", "dev")] {
+            let mut places = entries.iter().filter(|e| e.key == key && e.section != "dev.proxy");
+            if let (Some(first), Some(second)) = (places.next(), places.next()) {
+                return Err(at_line(second.line, format!("'{}' ya está en la línea {}: deja solo la de [{}]", key, first.line, home)));
             }
         }
         Ok(cfg)
     }
 
-    /// Lo que `rt.toml` decide sobre el programa. `release` lo aplica solo `build`.
+    fn set(&mut self, entry: &Entry) -> Result<(), String> {
+        let (section, key, value) = (entry.section.as_str(), entry.key.as_str(), entry.value.as_str());
+        let text = || manifest::text(value);
+        // Los números y los sí o no se admiten también entre comillas.
+        let plain = || if value.starts_with(['"', '\'']) { text() } else { Ok(value.to_string()) };
+        match (section, key) {
+            ("dev", "proxy") => {
+                let table = value
+                    .strip_prefix('{')
+                    .and_then(|v| v.strip_suffix('}'))
+                    .ok_or("proxy debe ser { \"/ruta\" = \"http://servidor\" }")?;
+                for item in manifest::split_items(table) {
+                    let (prefix, target) = manifest::pair(item)
+                        .ok_or_else(|| format!("se esperaba \"/ruta\" = \"http://servidor\" y hay '{}'", item))?;
+                    self.add_proxy(&prefix, target)?;
+                }
+            }
+            ("dev.proxy", _) => self.add_proxy(key, value)?,
+            ("package", "name") => self.name = text()?,
+            ("package", "version") => self.version = text()?,
+            ("package", "template") => self.template = text()?,
+            ("build" | "package", "entry") => self.entry = text()?,
+            ("build", "out_dir") => self.out_dir = text()?,
+            ("dev" | "build", "port") => {
+                self.port = plain()?.parse().map_err(|_| format!("puerto inválido '{}'", value))?;
+            }
+            ("build", "max_memory") => {
+                let mb = plain()?.parse().ok().filter(|mb| (16..=4095).contains(mb));
+                self.max_memory = Some(mb.ok_or_else(|| {
+                    format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", value)
+                })?);
+            }
+            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "dts" | "source_map" | "release") => {
+                let on = plain()?.parse().map_err(|_| format!("booleano inválido '{}'", value))?;
+                match key {
+                    "bulk_memory" => self.features.bulk_memory = on,
+                    "simd" => self.features.simd = on,
+                    "wasm_gc" => self.wasm_gc = on,
+                    "tail_calls" => self.tail_calls = on,
+                    "js" => self.js = on,
+                    "dts" => self.dts = on,
+                    "source_map" => self.source_map = on,
+                    _ => self.release = Some(on),
+                }
+            }
+            ("security", "allow") => self.security.set(key, value)?,
+            ("security", "csp" | "csp_add") => self.security.set(key, &text()?)?,
+            ("css", "ignore") => {
+                let list = value
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("ignore debe ser una lista de clases, como [\"mi-clase\"]")?;
+                self.css_ignore = manifest::split_items(list).into_iter().map(manifest::text).collect::<Result<_, _>>()?;
+            }
+            _ => return Err(manifest::unknown(section, key, KNOWN_KEYS)),
+        }
+        Ok(())
+    }
+
+    fn add_proxy(&mut self, prefix: &str, target: &str) -> Result<(), String> {
+        let rule = ProxyRule::parse(prefix, &manifest::text(target)?)?;
+        if self.proxy.iter().any(|r| r.prefix == rule.prefix) {
+            return Err(format!("la ruta '{}' de proxy está repetida", prefix));
+        }
+        self.proxy.push(rule);
+        Ok(())
+    }
+
+    /// Archivo de `entry`, con `dir` delante. Un proyecto ajeno no debe hacer que se lea uno de fuera.
+    pub fn entry_path(&self, dir: &Path) -> Result<PathBuf, String> {
+        let path = dir.join(&self.entry);
+        let fail = |why: &str| Err(format!("{}: la entrada '{}' {}", dir.join("rt.toml").display(), self.entry, why));
+        let root = fs::canonicalize(if dir.as_os_str().is_empty() { Path::new(".") } else { dir });
+        match (fs::canonicalize(&path), root) {
+            (Ok(file), Ok(root)) if !file.starts_with(&root) => fail("está fuera de la carpeta del proyecto"),
+            (Ok(file), _) if file.is_file() => Ok(path),
+            _ => fail("no existe o no es un archivo: corrige entry en [build]"),
+        }
+    }
+
+    /// Lo que `rt.toml` pide y `target` no hace.
+    pub fn ignored_by(&self, target: Target) -> Option<&'static str> {
+        (target == Target::WasmGc && self.max_memory.is_some())
+            .then_some("max_memory de rt.toml no cambia nada con wasm-gc: ahí la memoria la limita el navegador")
+    }
+
+    /// Lo que `rt.toml` decide sobre el programa. `release`, `js`, `dts` y `source_map` los aplica solo `build`.
     pub fn compile_options(&self) -> CompileOptions {
         CompileOptions {
             target: if self.wasm_gc { Target::WasmGc } else { Target::Wasm },
             features: self.features,
-            max_memory: self.max_memory,
+            tail_calls: self.tail_calls,
+            max_memory: self.max_memory.unwrap_or(wasm_binary::DEFAULT_MAX_MEMORY),
             allow_html: self.security.allow_html,
             allow_memory: self.security.allow_memory,
             ..CompileOptions::default()
@@ -285,9 +269,14 @@ pub fn options_for(entry: &Path) -> Result<CompileOptions, String> {
 
 /// Raíz del proyecto (directorio con `rt.toml`) más cercana que contiene `entry`.
 pub fn find_project_root(entry: &Path) -> Option<PathBuf> {
-    let full = fs::canonicalize(entry).ok()?;
-    full.ancestors()
-        .skip(1)
+    project_root_from(fs::canonicalize(entry).ok()?.parent()?)
+}
+
+/// Raíz del proyecto que contiene la carpeta `dir`, o que es ella misma.
+pub fn project_root_from(dir: &Path) -> Option<PathBuf> {
+    fs::canonicalize(dir)
+        .ok()?
+        .ancestors()
         .find(|d| d.join("rt.toml").is_file())
         .map(Path::to_path_buf)
 }
@@ -334,10 +323,12 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
         "src/lib.rt"
     };
     let toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\n{}\n[dev]\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
         name.replace('\\', "\\\\").replace('"', "\\\""),
         template,
-        entry
+        entry,
+        // Una biblioteca se importa desde otro programa: no tiene página.
+        if template == "app" { "js = true\n" } else { "" }
     );
     fs::write(proj_dir.join("rt.toml"), toml)
         .map_err(|e| format!("error escribiendo rt.toml: {}", e))?;
@@ -477,10 +468,7 @@ pub fn run_tests(path_opt: Option<&Path>, opts: &TestOptions) -> Result<TestSumm
         Some(p) if p.is_file() => files.push(p.to_path_buf()),
         Some(p) if p.is_dir() => {
             if let Some((cfg, _)) = ProjectConfig::load(p)? {
-                let entry = p.join(&cfg.entry);
-                if entry.exists() {
-                    files.push(entry);
-                }
+                files.push(cfg.entry_path(p)?);
             }
             if files.is_empty() {
                 collect_rt_files(p, &mut files);
@@ -492,10 +480,7 @@ pub fn run_tests(path_opt: Option<&Path>, opts: &TestOptions) -> Result<TestSumm
         None => {
             let cwd = Path::new(".");
             if let Some((cfg, _)) = ProjectConfig::load(cwd)? {
-                let entry = cwd.join(&cfg.entry);
-                if entry.exists() {
-                    files.push(entry);
-                }
+                files.push(cfg.entry_path(cwd)?);
             }
             if files.is_empty() {
                 collect_rt_files(cwd, &mut files);
@@ -712,7 +697,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     let extra_mods: String = import_mods
         .iter()
         .filter(|m| m.as_str() != "rt")
-        .map(|m| format!("\"{}\": STUB", m.replace('"', "\\\"")))
+        .map(|m| format!("{:?}: STUB", m))
         .collect::<Vec<_>>()
         .join(", ");
 

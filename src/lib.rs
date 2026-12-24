@@ -10,6 +10,7 @@ pub mod lexer;
 pub mod lint;
 pub mod loader;
 pub mod lsp;
+pub mod manifest;
 pub mod migrate;
 pub mod opt;
 pub mod json_derive;

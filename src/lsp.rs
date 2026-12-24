@@ -151,10 +151,14 @@ fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) 
     let (prog, sources) = loader::load_program_from_str(&name, src, base_dir, &mut diags);
     if !diags.has_errors() {
         let (tmod, _) = sema::check_with_tests(&prog, true, &mut diags);
-        // Un `rt.toml` con errores ya lo explican los comandos.
-        let options = path_opt.as_deref().and_then(|p| project::options_for(p).ok()).unwrap_or_default();
-        security::check_permissions(&tmod, &options, &mut diags);
-        crate::check_target(&tmod, options.target, &mut diags);
+        match path_opt.as_deref().map_or_else(|| Ok(Default::default()), project::options_for) {
+            Ok(options) => {
+                security::check_permissions(&tmod, &options, &mut diags);
+                crate::check_target(&tmod, options.target, &mut diags);
+            }
+            // Sin las opciones, los permisos que falten no serían errores del programa.
+            Err(e) => diags.error(e, Span::default()),
+        }
     }
     (prog, sources, diags)
 }

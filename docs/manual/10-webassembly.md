@@ -19,17 +19,18 @@ RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, u
 - Si usas `std/kit`, su hoja de estilos necesita `@layer`: Chrome 99, Firefox 97 y Safari 15.4. Esto solo cambia la fila de `wasm` con `--no-tail-calls`.
 - [`std/task`](07-aplicaciones-de-gestion.md#stdtask) necesita Firefox 114. Esto solo cambia la fila de `wasm` con `--no-tail-calls`.
 - `--simd` no cambia los mínimos del modo normal ni de `wasm-gc`: las llamadas de cola y GC ya piden navegadores más nuevos.
-- `--no-tail-calls` solo existe en `rtplus build`. `rtplus dev`, `test` y `prerender` siempre usan llamadas de cola.
+- Para publicar sin llamadas de cola, pon `tail_calls = false` en `[build]` de `rt.toml`. Así `dev`, `test` y `prerender` usan lo mismo que publicas.
 - En Node.js, `wasm` funciona desde la versión 20 y `wasm-gc` desde la 22.
 
 ## Elegir las instrucciones
 
-Tres características se activan o se quitan al compilar:
+Cuatro características se activan o se quitan al compilar:
 
 | Característica | Por defecto | En `rt.toml`, sección `[build]` | En la línea de comandos |
 |---|---|---|---|
 | Memoria en bloque | Activada | `bulk_memory = false` | `--no-bulk-memory` o `--bulk-memory` |
 | SIMD de 128 bits | Desactivada | `simd = true` | `--simd` o `--no-simd` |
+| Llamadas de cola | Activadas | `tail_calls = false` | `--no-tail-calls` o `--tail-calls` |
 | WebAssembly GC (experimental) | Desactivada | `wasm_gc = true` | `--wasm-gc` o `--no-wasm-gc` |
 
 ```toml
@@ -37,7 +38,7 @@ Tres características se activan o se quitan al compilar:
 simd = true
 ```
 
-- Las opciones sirven en `build`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. La línea de comandos manda sobre `rt.toml` y, si dos opciones se contradicen, vale la última.
+- Las opciones sirven en `build`, `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. La línea de comandos manda sobre `rt.toml` y, si dos opciones se contradicen, vale la última.
 - `--wasm-gc` es lo mismo que `--target wasm-gc`, que sigue funcionando.
 - Si una característica está desactivada, el `.wasm` no contiene ninguna de sus instrucciones.
 - Un navegador que no admite una instrucción rechaza el `.wasm` entero, aunque tu programa no llegue a usarla. RT+ no genera una segunda versión para ellos.

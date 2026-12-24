@@ -98,6 +98,10 @@ export fn nulo() -> str {
 
 De la biblioteca estándar, solo `std/list`, `std/text`, `std/ref` y las funciones de `std/math` que no dependen de JavaScript admiten `as`. Importa los demás módulos sin alias.
 
+### «el import ... sale de la carpeta del proyecto»
+
+Con `rt.toml`, solo se importa lo que está en su carpeta. Copia el archivo dentro, o pon `rt.toml` en una carpeta que contenga los dos. También sale este error si la ruta pasa por un enlace simbólico que lleva fuera. Las demás reglas están en [Seguridad de los `import`](05-comandos.md#seguridad-de-los-import).
+
 ### «inserta HTML sin filtrar y necesita permiso»
 
 `dom_set_html` y `cmd_set_html` pueden ejecutar código que venga en el texto. Usa `dom_set_text`, `cmd_set_text` o `std/ui`. Para vaciar un elemento, `dom_set_text("app", "")`. Si necesitas insertar HTML en el que confías, [da el permiso en `rt.toml`](05-comandos.md#seguridad).
@@ -118,7 +122,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 
 - abres la página por `http://` y no con doble clic;
 - los nombres de `index.html` coinciden con los de `dist/`: `main.rt` produce `main.wasm`, `main.mjs` y `main.start.js`;
-- compilaste con `--js`, si usaste `build`;
+- compilaste con `--js` o con `js = true` en `rt.toml`, si usaste `build`;
 - tu función de arranque es `export fn init()`, sin parámetros;
 - el selector que recibe `app_run`, como `"#app"`, existe en la página. Si no, no se pinta nada, sin avisar.
 
@@ -226,7 +230,7 @@ test "cuenta un millón sin desbordar" {
 
 Si queda algo por hacer después, como en `1 + contar(n - 1)`, cada llamada ocupa pila y falla con unas 15 000. Lo mismo ocurre dentro de `json_stringify` y `json_parse` con datos anidados a miles de niveles.
 
-Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores, compila con `rtplus build --no-tail-calls`.
+Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores, pon `tail_calls = false` en `[build]` de `rt.toml`, o compila con `rtplus build --no-tail-calls`.
 
 ### WasmGC
 

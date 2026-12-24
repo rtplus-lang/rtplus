@@ -2,6 +2,7 @@
 
 use crate::codegen::wasm_binary::CompileOptions;
 use crate::diagnostic::Diagnostics;
+use crate::manifest;
 use crate::sema::{Permission, TypedModule};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,7 +43,7 @@ const BASE_POLICY: &[(&str, &str)] = &[
 ];
 
 impl SecurityConfig {
-    /// Lee una clave de la sección `[security]`. `value` ya no lleva comillas si las tenía.
+    /// Lee una clave de la sección `[security]`. `value` va sin comillas, salvo la lista de `allow`.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
             "allow" => {
@@ -50,10 +51,10 @@ impl SecurityConfig {
                     .strip_prefix('[')
                     .and_then(|v| v.strip_suffix(']'))
                     .ok_or("allow debe ser una lista, como [\"html\"]")?;
-                for item in list.split(',').map(str::trim).filter(|i| !i.is_empty()) {
-                    match item {
-                        "\"html\"" => self.allow_html = true,
-                        "\"memory\"" => self.allow_memory = true,
+                for item in manifest::split_items(list) {
+                    match manifest::text(item).as_deref() {
+                        Ok("html") => self.allow_html = true,
+                        Ok("memory") => self.allow_memory = true,
                         _ => return Err(format!("permiso desconocido {}: usa \"html\" o \"memory\"", item)),
                     }
                 }

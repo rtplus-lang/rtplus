@@ -32,7 +32,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 
 ## 3. Módulos Multi-archivo y Biblioteca Estándar
 
-- Importación de módulos locales: `import "./state.rt"` (resolución topológica con detección de ciclos).
+- Importación de módulos locales: `import "./state.rt"` (resolución topológica con detección de ciclos). La ruta es un texto fijo, relativo al archivo que importa, y se resuelve al compilar. Es un error si es absoluta o una URL, si está vacía o tiene caracteres de control, si no lleva a un archivo normal `.rt` o si, con `rt.toml`, el archivo real (tras seguir los enlaces simbólicos) está fuera de su carpeta. Los nombres que empiezan por `std/` están reservados.
 - Módulos virtuales integrados:
   - `import "std/dom"`: `dom_query`, `dom_create`, `dom_create_in`, `dom_append`, `dom_remove`, `dom_set_text`, `dom_set_int`, `dom_on_click`, `dom_on_click_fn`, `dom_set_click_fn`, `dom_set_input_fn`, `dom_set_keydown_fn`, `dom_set_submit_fn`, `dom_clear_fn`, `dom_get_value`, `dom_set_value`, `dom_flush`.
   - `import "std/ui"`: UI declarativa en WASM (`Attr`, `VNode`, `MountedNode`, `ui_attr`, `ui_el`, `ui_el_attrs`, `ui_leaf`, `ui_btn`, `ui_input`, `ui_form`, `ui_link`, `ui_var`, `ui_keyed`, `ui_mount`, `ui_patch`, `ui_render`) con reconciliación sobre el Command Buffer (`cmd_remove_attr`, `cmd_set_prop_value`, `cmd_set_style`).
@@ -161,6 +161,10 @@ El nombre de una función genérica vale como valor donde el contexto fija sus t
 
 Una función del programa llamada como una integrada (`len`, `str_trim`...) la sustituye solo en los archivos que la ven: el suyo y los que lo importan sin alias. La biblioteca estándar sigue usando la integrada.
 
+## `rt.toml`
+
+Se lee la parte de TOML con secciones, textos de una línea, números, `true` y `false`, listas y tablas en línea; listas y tablas pueden ocupar varias líneas. Una sección o clave desconocida, una clave repetida y un texto sin comillas son errores. `entry` no puede salir de la carpeta del proyecto, tampoco por un enlace simbólico.
+
 ## Proxy de desarrollo
 
 `rtplus dev` reenvía a otro servidor las rutas de `rt.toml`: `[dev] proxy = { "/ruta" = "http://host:puerto" }`, o una tabla `[dev.proxy]` con una ruta por línea. El prefijo cubre segmentos completos (`/api` no cubre `/apis`) y gana el más largo. Se conservan método, ruta, cabeceras (también `Host`), cuerpo y respuesta; una ruta en el destino se antepone. Admite WebSocket y respuestas progresivas, no `https`.
@@ -200,7 +204,7 @@ Las llamadas directas e indirectas en posición de cola se emiten como `return_c
 | `bulk_memory` | Sí | `memory.copy` y `memory.fill`. Sin ella, bucles de 8 bytes, o de 16 con `simd` |
 | `simd` | No | `v128` en `__rt_str_eq`, `__rt_str_starts_with` y `__rt_str_index_of`. No lee fuera del texto |
 
-Junto con el target (`wasm_gc`), se eligen en `[build]` de `rt.toml` y con `--[no-]bulk-memory`, `--[no-]simd` y `--[no-]wasm-gc`. `WasmFlags` aplica la línea de comandos sobre `rt.toml`.
+Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen en `[build]` de `rt.toml` y con `--[no-]bulk-memory`, `--[no-]simd`, `--[no-]wasm-gc` y `--[no-]tail-calls`. `WasmFlags` aplica la línea de comandos sobre `rt.toml`.
 
 ## Extensiones v0.6 (Ola 3)
 

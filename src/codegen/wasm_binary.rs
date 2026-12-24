@@ -54,6 +54,7 @@ pub struct WasmFlags {
     pub target: Option<Target>,
     pub bulk_memory: Option<bool>,
     pub simd: Option<bool>,
+    pub tail_calls: Option<bool>,
 }
 
 impl WasmFlags {
@@ -61,6 +62,7 @@ impl WasmFlags {
         options.target = self.target.unwrap_or(options.target);
         options.features.bulk_memory = self.bulk_memory.unwrap_or(options.features.bulk_memory);
         options.features.simd = self.simd.unwrap_or(options.features.simd);
+        options.tail_calls = self.tail_calls.unwrap_or(options.tail_calls);
         options
     }
 }

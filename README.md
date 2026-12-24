@@ -182,7 +182,7 @@ fn contar(n: int, total: int) -> int {
 
 Una llamada es de cola cuando su resultado es el de la función sin más operaciones: la última expresión de `if`, `match` o un bloque, `return f(x)`, el lado derecho de `and`/`or` o la última sentencia de una función `void`. Incluye recursión mutua y llamadas a clausuras. `1 + f(x)` no es de cola.
 
-Funciona en `wasm` y `wasm-gc` con [WebAssembly tail calls](https://web.dev/blog/wasmgc-wasm-tail-call-optimizations-baseline), disponible en Chrome 112, Firefox 121 y Safari 18.2 o posteriores. Para navegadores anteriores, compila con `--no-tail-calls` (la opción aplica a `build`).
+Funciona en `wasm` y `wasm-gc` con [WebAssembly tail calls](https://web.dev/blog/wasmgc-wasm-tail-call-optimizations-baseline), disponible en Chrome 112, Firefox 121 y Safari 18.2 o posteriores. Para navegadores anteriores, compila con `--no-tail-calls` o pon `tail_calls = false` en `rt.toml`.
 
 ---
 
@@ -217,13 +217,13 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 - `--debug`: añade la sección `"name"` y las ayudas de depuración del puente. No publiques el resultado
 - `--release` (por defecto con `wasm`; en `wasm-gc` hay que pedirlo): omite sección `"name"`, muestra los errores como un código (la tabla va a `<salida>-privado/`), conserva las comprobaciones de índices, `assert` y enteros, y genera puente JS mínimo de navegador
 - `--no-dce`: desactiva *inlining* y Dead Code Elimination
-- `--no-tail-calls`: no emite llamadas de cola (ver abajo)
 - `--source-map`: genera Source Map v3 multi-archivo (`<modulo>.wasm.map`). Contiene el código fuente: sin `--debug` se escribe en `<salida>-privado/`
 - `--target wasm|wasm-gc`: selecciona el backend: `wasm` (por defecto) o `wasm-gc` (experimental). `--wasm-gc` equivale a `--target wasm-gc`
 - `--simd`: compara y busca textos con SIMD de 128 bits
 - `--no-bulk-memory`: no usa `memory.copy` ni `memory.fill`
+- `--no-tail-calls`: no emite llamadas de cola
 
-Las tres últimas sirven también en `dev`, `test`, `emit-wat`, `stats` y `prerender`, y en `[build]` de `rt.toml` (`wasm_gc`, `simd`, `bulk_memory`). [Navegadores que pide cada una](docs/manual/10-webassembly.md#elegir-las-instrucciones).
+`--target` y las tres últimas sirven también en `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`, y en `[build]` de `rt.toml` (`wasm_gc`, `simd`, `bulk_memory`, `tail_calls`). `js`, `dts` y `source_map` se eligen igual, y `--no-js`, `--no-dts` y `--no-source-map` los apagan una vez. [Todas las claves](docs/manual/05-comandos.md#todas-las-claves). [Navegadores que pide cada una](docs/manual/10-webassembly.md#elegir-las-instrucciones).
 
 ### Opciones de `prerender`
 - `--entry <fn>`: función exportada a ejecutar (por defecto `init`)

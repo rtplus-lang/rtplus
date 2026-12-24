@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::ast::{
@@ -12,6 +12,7 @@ use crate::hints;
 use crate::lexer;
 use crate::lint;
 use crate::parser;
+use crate::project::{find_project_root, project_root_from};
 use crate::sema::Intrinsic;
 use crate::span::{SourceFile, Span};
 
@@ -1834,6 +1835,7 @@ pub fn load_program_from_file(
 ) -> (Program, Vec<SourceFile>) {
     let mut loader = Loader::new(diags);
     let canonical = fs::canonicalize(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
+    loader.root = find_project_root(&canonical);
     loader.load_file(&canonical, Span::dummy());
     loader.finish()
 }
@@ -1845,6 +1847,8 @@ pub fn load_program_from_str(
     diags: &mut Diagnostics,
 ) -> (Program, Vec<SourceFile>) {
     let mut loader = Loader::new(diags);
+    // El archivo puede no estar guardado todavía: cuenta la carpeta.
+    loader.root = base_dir.and_then(|dir| project_root_from(dir));
     loader.load_source(name, src, base_dir);
     loader.finish()
 }
@@ -1867,6 +1871,8 @@ struct ModuleImport {
 /// Carga en dos pasos. Primero lee cada archivo una sola vez y anota quién importa a
 /// quién; después decide los nombres finales y une todos los símbolos en un programa.
 struct Loader<'a> {
+    /// Carpeta del proyecto. Los `import` no salen de ella; sin `rt.toml` no hay ninguna.
+    root: Option<PathBuf>,
     loaded: HashMap<String, usize>,
     visiting: HashSet<String>,
     sources: Vec<SourceFile>,
@@ -1879,6 +1885,7 @@ struct Loader<'a> {
 impl<'a> Loader<'a> {
     fn new(diags: &'a mut Diagnostics) -> Self {
         Self {
+            root: None,
             loaded: HashMap::new(),
             visiting: HashSet::new(),
             sources: Vec::new(),
@@ -1969,21 +1976,70 @@ impl<'a> Loader<'a> {
     }
 
     fn load_import(&mut self, path: &str, base_dir: Option<&Path>, span: Span) -> Option<usize> {
-        let Some(std_src) = std_source(path) else {
-            let target = match base_dir {
-                Some(dir) => {
-                    let mut target = dir.join(path);
-                    if target.extension().is_none() {
-                        target.set_extension("rt");
-                    }
-                    target
-                }
-                None => PathBuf::from(path),
-            };
-            let canon = fs::canonicalize(&target).unwrap_or(target);
-            return self.load_file(&canon, span);
+        if let Some(std_src) = std_source(path) {
+            return Some(self.load_virtual(path, std_src));
+        }
+        match self.resolve_import(path, base_dir) {
+            Ok(file) => self.load_file(&file, span),
+            Err((message, hint)) => {
+                self.diags.error_with_hint(message, span, hint);
+                None
+            }
+        }
+    }
+
+    /// Archivo real de un `import`, sin enlaces simbólicos, o el error y cómo arreglarlo. Un
+    /// proyecto ajeno no debe poder leer con un `import` otros archivos del equipo.
+    fn resolve_import(&self, path: &str, base_dir: Option<&Path>) -> Result<PathBuf, (String, String)> {
+        // Se comprueba antes de tocar el disco: en Windows, mirar `//servidor/x` ya se conecta a él.
+        let absolute = |c| matches!(c, Component::Prefix(_) | Component::RootDir);
+        if path.is_empty() || path.contains(char::is_control) {
+            return Err((
+                "la ruta del import está vacía o tiene caracteres que no se ven".to_string(),
+                "escribe la ruta desde este archivo, como \"./datos.rt\"".to_string(),
+            ));
+        }
+        if Path::new(path).components().any(absolute) {
+            return Err((
+                format!("el import '{}' usa una ruta absoluta", path),
+                "escribe la ruta desde este archivo, como \"./datos.rt\" o \"../comun/datos.rt\"".to_string(),
+            ));
+        }
+        if path.contains("://") {
+            return Err((
+                format!("el import '{}' es una URL", path),
+                "RT+ no descarga código: guarda el archivo en tu proyecto e impórtalo con su ruta".to_string(),
+            ));
+        }
+        if path.starts_with("std/") {
+            return Err((
+                format!("la biblioteca estándar no tiene el módulo '{}'", path),
+                format!("`rtplus guide` los lista; si es un archivo tuyo, escribe \"./{}\"", path),
+            ));
+        }
+        let mut target = base_dir.unwrap_or(Path::new("")).join(path);
+        if target.extension().is_none() {
+            target.set_extension("rt");
+        }
+        // Si no existe, `load_file` lo explica.
+        let Ok(file) = fs::canonicalize(&target) else {
+            return Ok(target);
         };
-        Some(self.load_virtual(path, std_src))
+        if self.root.as_ref().is_some_and(|root| !file.starts_with(root)) {
+            return Err((
+                format!("el import '{}' sale de la carpeta del proyecto", path),
+                "solo se importa lo que está en la carpeta de rt.toml, también a través de enlaces simbólicos: copia el archivo dentro, o pon rt.toml en una carpeta que contenga los dos".to_string(),
+            ));
+        }
+        // Los errores muestran líneas del archivo: uno de claves no debe llegar a leerse. Y leer
+        // una tubería o un dispositivo no acabaría nunca.
+        if file.extension().is_none_or(|e| e != "rt") || !file.is_file() {
+            return Err((
+                format!("el import '{}' no es un archivo .rt", path),
+                "solo se importan archivos de código RT+".to_string(),
+            ));
+        }
+        Ok(file)
     }
 
     fn finish(self) -> (Program, Vec<SourceFile>) {

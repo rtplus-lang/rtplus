@@ -1585,6 +1585,7 @@ fn e2e_v05_project_new_and_native_rtplus_test() {
         .expect("rt.toml existe");
     assert_eq!(cfg_app.name, "mi_app");
     assert_eq!(cfg_app.entry, "src/main.rt");
+    assert!(cfg_app.js && cfg_app.port == 8080);
     let opts = TestOptions::default();
     let summary = |passed, failed| TestSummary { passed, failed, broken: 0 };
     let ran = rtplus::project::run_tests(Some(&app_dir), &opts).expect("run_tests app");
@@ -6826,12 +6827,119 @@ fn e2e_wasm_features_from_toml_and_flags() {
     assert!(!ok && text.contains("rt.toml:3: booleano inválido '1'"), "{}", text);
     toml("");
     for (args, error) in [
-        (&["check", "--simd"][..], "opción desconocida '--simd' en 'check'"),
+        (&["fmt", "m.rt", "--simd"][..], "opción desconocida '--simd' en 'fmt'"),
         (&["build", "--target", "gc"], "target desconocido 'gc'"),
     ] {
         let (ok, text) = run(args);
         assert!(!ok && text.contains(error), "{}", text);
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Ningún error de `rt.toml` pasa en silencio, y cada uno dice su línea y cómo arreglarlo.
+#[test]
+fn e2e_toml_mistakes_are_errors() {
+    let base = temp_dir("toml_errores");
+    let dir = base.join("app");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("m.rt"), "module m\nexport fn f() -> int { 1 }\ntest \"f\" { assert(f() == 1, \"uno\") }\n").unwrap();
+    fs::write(base.join("fuera.rt"), "module fuera\nexport fn f() -> int { 1 }\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    for (toml, expected) in [
+        ("[build]\nsimdd = true\n", "rt.toml:2: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?"),
+        ("[build]\ncolor = 1\n", "en [build]: usa entry, out_dir"),
+        ("[biuld]\nsimd = true\n", "rt.toml:2: sección desconocida [biuld]: ¿querías decir [build]?"),
+        ("[dev]\nsimd = true\n", "en [dev]: va en [build]"),
+        ("simd = true\n", "rt.toml:1: clave desconocida 'simd' fuera de una sección: va en [build]"),
+        ("[build]\nsimd = true\n[security]\n[build]\nsimd = false\n", "rt.toml:5: 'simd' ya está en la línea 2"),
+        ("[package]\nentry = \"m.rt\"\n[build]\nentry = \"m.rt\"\n", "rt.toml:4: 'entry' ya está en la línea 2"),
+        ("[build]\nout_dir = dist\n", "rt.toml:2: falta poner entre comillas el texto: \"dist\""),
+        ("[build]\nout_dir = \"C:\\dist\"\n", "'\\d' no vale"),
+        ("[security]\ncsp = strict\n", "falta poner entre comillas"),
+        ("[dev]\nproxy = { \"/a\" = \"http://x\", \"/a\" = \"http://y\" }\n", "'/a' de proxy está repetida"),
+        ("[build]\nentry = \"no.rt\"\n", "la entrada 'no.rt' no existe"),
+        ("[build]\nentry = \"../fuera.rt\"\n", "la entrada '../fuera.rt' está fuera"),
+    ] {
+        fs::write(dir.join("rt.toml"), toml).unwrap();
+        for command in ["check", "test"] {
+            let (ok, text) = run(&[command]);
+            assert!(!ok && text.contains(expected), "{} {}\n{}", command, toml, text);
+        }
+    }
+
+    // Lo que es TOML correcto se lee bien.
+    fs::write(
+        dir.join("rt.toml"),
+        "\u{feff}[build]\r\nentry = 'm.rt'\r\nout_dir = 'sal'\r\n[security]\r\nallow = [\r\n  \"html\", # uno\r\n  'memory',\r\n]\r\n",
+    )
+    .unwrap();
+    let (ok, text) = run(&["build"]);
+    assert!(ok && dir.join("sal/m.wasm").is_file(), "{}", text);
+
+    fs::write(dir.join("rt.toml"), "[build]\nentry = \"m.rt\"\nmax_memory = 64\nwasm_gc = true\n").unwrap();
+    assert!(run(&["check"]).1.contains("Aviso: max_memory"));
+    assert!(!run(&["stats", "--no-wasm-gc"]).1.contains("Aviso"));
+
+    // El editor también lo dice.
+    fs::write(dir.join("rt.toml"), "[build]\nsimdd = true\n").unwrap();
+    let uri = format!("file://{}", fs::canonicalize(dir.join("m.rt")).unwrap().display());
+    let out = lsp_session(&uri, "module m\nexport fn f() -> int { 1 }\n", &[]);
+    assert!(out.contains("rt.toml:2: clave desconocida 'simdd'"), "{}", out);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// Lo que solo se podía pedir en la línea de comandos, desde `rt.toml`, y al revés para una vez.
+#[test]
+fn e2e_toml_chooses_what_build_writes() {
+    let dir = temp_dir("toml_salidas");
+    fs::write(
+        dir.join("m.rt"),
+        "module m\nfn f(n: int) -> int { if n == 0 { 0 } else { f(n - 1) } }\nexport fn init() { f(3) }\ntest \"f\" { assert(f(9) == 0, \"cero\") }\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    let toml = |lines: &str| fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"m.rt\"\n{}", lines)).unwrap();
+    let files = |sub: &str| {
+        let mut names: Vec<_> = fs::read_dir(dir.join(sub)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+
+    toml("js = true\ndts = true\nsource_map = true\n");
+    run(&["build"]);
+    assert_eq!(files("dist"), ["m.d.mts", "m.mjs", "m.start.js", "m.wasm"]);
+    assert!(files("dist-privado").contains(&"m.wasm.map".to_string()));
+    run(&["build", "--js", "--no-js", "--no-dts", "--no-source-map", "--out-dir", "solo"]);
+    assert_eq!(files("solo"), ["m.wasm"]);
+
+    // Renovar solo el `.wasm` dejaría la página con el puente anterior.
+    toml("");
+    assert!(run(&["build"]).contains("Aviso: dist/m.mjs es de otra compilación"));
+    assert!(!run(&["build", "--js"]).contains("Aviso"));
+    assert!(!run(&["build", "--out-dir", "solo"]).contains("Aviso"));
+
+    let tail = |args: &[&str]| run(&[&["emit-wat"], args].concat()).contains("return_call");
+    assert!(tail(&[]) && !tail(&["--no-tail-calls"]));
+    toml("tail_calls = false\n");
+    assert!(!tail(&[]) && tail(&["--tail-calls"]) && !tail(&["--wasm-gc"]));
+    run(&["build", "--wat"]);
+    assert!(!fs::read_to_string(dir.join("dist/m.wat")).unwrap().contains("return_call"));
+    for command in ["test", "stats", "check"] {
+        run(&[command, "--no-tail-calls"]);
+        run(&[command]);
+    }
+
+    let port = |toml: &str| rtplus::project::ProjectConfig::parse(toml).map(|c| c.port);
+    assert_eq!(port("[dev]\nport = 3000\n"), Ok(3000));
+    assert_eq!(port("[build]\nport = 3000\n"), Ok(3000));
+    assert!(port("[build]\nport = 1\n[dev]\nport = 2\n").unwrap_err().contains("rt.toml:4: 'port' ya está en la línea 2: deja solo la de [dev]"));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -7075,6 +7183,40 @@ fn e2e_expenses_tutorial_matches_the_example() {
     }
 }
 
+#[test]
+fn e2e_warns_about_a_subtraction_lost_in_a_new_line() {
+    let text = "esta línea no continúa la resta: empieza otra expresión";
+    for code in [
+        "let x = a\n - 3\n x",
+        "let x = a\n -b\n x",
+        "let x = a\n - b * 2 + 1\n x",
+        "let mut x = 0\n x = a\n - b\n - 2\n x",
+        "a\n - b",
+        "a\n -b",
+        "a * 2\n - b\n - 1",
+        "let x = a\n - b",
+        "return a\n -b",
+        "if a > 1 { let y = a\n - 1\n return y }\n b",
+    ] {
+        let out = warnings(&format!("module m\nfn f(a: int, b: int) -> int {{\n {}\n}}\n", code));
+        assert!(out.lines().count() == 1 && out.contains(text), "{}: {}", code, out);
+    }
+    // Un número negativo como resultado, o una resta bien partida.
+    for code in [
+        "let x = a -\n b\n x",
+        "let x = a\n -x",
+        "for x in [a] { if x > b { return x } }\n -1",
+        "for x in [a] { if x > b { return x } }\n - 1",
+        "g(a)\n -1",
+        "-a - b",
+        "- a",
+        "if a > b { -1 } else { - b }",
+    ] {
+        let out = warnings(&format!("module m\nfn g(_n: int) {{}}\nfn f(a: int, b: int) -> int {{\n {}\n}}\n", code));
+        assert_eq!(out, "", "{}", code);
+    }
+}
+
 /// Guarda en `dir` los programas completos del manual, en una carpeta por capítulo y con el nombre
 /// de su módulo, para que puedan importarse. Los `error_*` enseñan un error y no se guardan.
 fn write_manual_programs(dir: &Path) -> Vec<PathBuf> {
@@ -7242,4 +7384,115 @@ fn e2e_lsp_offers_fixes_and_current_names() {
     assert!(out.contains("Copia con `v` al final"), "{}", out);
     assert!(out.contains("```rt\\nlet xs\\n```"), "{}", out);
     assert!(out.contains("\"id\":4,\"result\":null"), "{}", out);
+}
+
+/// Un `import` no lee nada de fuera del proyecto, ni archivos que no sean `.rt`.
+#[test]
+fn e2e_imports_stay_inside_the_project() {
+    let dir = temp_dir("import_seguro");
+    let app = dir.join("app");
+    fs::create_dir_all(app.join("src/std")).unwrap();
+    fs::create_dir_all(app.join("src/carpeta.rt")).unwrap();
+    let module = "module x\npub fn x() -> int { 7 }\n";
+    for file in ["fuera.rt", "app/comun.rt", "app/src/x.rt", "app/src/std/x.rt", "app/src/ñandú 日本.rt"] {
+        fs::write(dir.join(file), module).unwrap();
+    }
+    fs::write(app.join("src/claves.conf"), "CLAVE=secreta\n").unwrap();
+    let absolute = app.join("src/x.rt").display().to_string().replace('\\', "/");
+    let main = app.join("src/main.rt");
+    let check = |path: &str| {
+        fs::write(&main, format!("module main\nimport \"{}\"\nexport fn main() -> int {{ x() }}\n", path)).unwrap();
+        rtplus::compile_file_with_options(&main, &CompileOptions::default()).map(|_| ())
+    };
+    let rejects = |path: &str, why: &str| {
+        let err = check(path).expect_err(path);
+        assert!(err.contains(why) && err.contains("main.rt:2:1") && !err.contains("secreta"), "{path:?}: {err}");
+    };
+
+    // Sin rt.toml no hay carpeta de proyecto: vale cualquier ruta relativa a un `.rt`.
+    check("../../fuera.rt").unwrap();
+    rejects(&absolute, "ruta absoluta");
+    rejects("./claves.conf", "no es un archivo .rt");
+
+    fs::write(app.join("rt.toml"), "[package]\nname = \"app\"\n").unwrap();
+    for path in ["./x.rt", "./x", "../comun.rt", "./../src/.././src/x.rt", "./std/x", "./ñandú 日本.rt"] {
+        check(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+    rejects("../../fuera.rt", "sale de la carpeta del proyecto");
+    rejects("./std/../../../fuera", "sale de la carpeta del proyecto");
+    rejects("std/../../../fuera.rt", "no tiene el módulo");
+    rejects("std/x", "no tiene el módulo");
+    rejects(&absolute, "ruta absoluta");
+    rejects("//servidor/x.rt", "ruta absoluta");
+    rejects("https://ejemplo.com/x.rt", "es una URL");
+    rejects("./claves.conf", "no es un archivo .rt");
+    rejects("./carpeta.rt", "no es un archivo .rt");
+    rejects("./x\\0.rt", "caracteres que no se ven");
+    rejects("", "está vacía");
+    rejects("./main.rt", "ciclo de importación");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../comun.rt", app.join("src/dentro.rt")).unwrap();
+        symlink(dir.join("fuera.rt"), app.join("src/enlace.rt")).unwrap();
+        symlink(&dir, app.join("src/arriba")).unwrap();
+        symlink("claves.conf", app.join("src/claves.rt")).unwrap();
+        check("./dentro.rt").unwrap();
+        rejects("./enlace.rt", "sale de la carpeta del proyecto");
+        rejects("./arriba/fuera.rt", "sale de la carpeta del proyecto");
+        rejects("./claves.rt", "no es un archivo .rt");
+    }
+
+    // El editor analiza el texto que tiene abierto, aunque el archivo aún no exista.
+    let mut diags = rtplus::diagnostic::Diagnostics::new();
+    let src = "module n\nimport \"../../fuera.rt\"\n";
+    rtplus::loader::load_program_from_str("nuevo.rt", src, Some(&app.join("src")), &mut diags);
+    assert!(diags.items()[0].message.contains("sale de la carpeta"), "{:?}", diags.items());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `rtplus dev` no sirve archivos ocultos ni lo que un enlace simbólico trae de fuera.
+#[cfg(unix)]
+#[test]
+fn e2e_dev_server_hides_secrets_and_outside_links() {
+    use std::os::unix::fs::symlink;
+    let dir = temp_dir("dev_seguro");
+    let app = rtplus::project::create_new_project(&dir, "app", "app").unwrap();
+    fs::write(dir.join("clave.txt"), "secreta").unwrap();
+    fs::create_dir_all(app.join(".git")).unwrap();
+    fs::create_dir_all(app.join(".well-known")).unwrap();
+    for file in [".env", ".git/config.txt", "visible.txt", ".well-known/a.txt"] {
+        fs::write(app.join(file), "contenido").unwrap();
+    }
+    symlink(dir.join("clave.txt"), app.join("enlace.txt")).unwrap();
+    symlink(&dir, app.join("arriba")).unwrap();
+    symlink(".env", app.join("env.txt")).unwrap();
+    symlink("visible.txt", app.join("dentro.txt")).unwrap();
+
+    let server = DevServer::start(&app, &[]);
+    for path in ["/visible.txt", "/dentro.txt", "/.well-known/a.txt"] {
+        assert!(server.request("GET", path).1.ends_with("contenido"), "{path}");
+    }
+    for path in ["/.env", "/%2eenv", "/.git/config.txt", "/env.txt", "/enlace.txt", "/arriba/clave.txt", "/../clave.txt"] {
+        assert_eq!(server.request("GET", path).0, 404, "{path}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// El nombre de un módulo de JavaScript no puede convertirse en código del ejecutor de pruebas.
+#[test]
+fn e2e_test_runner_escapes_import_module_names() {
+    let dir = temp_dir("test_seguro");
+    let file = dir.join("a.rt");
+    let made = dir.join("hecho").display().to_string().replace('\\', "/");
+    let src = r#"module a
+import "\\\": 0, y: require('fs').writeFileSync('HECHO', 'x') }; //".f()
+test "a" { f() assert(1 == 1, "ok") }
+"#;
+    fs::write(&file, src.replace("HECHO", &made)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(&file).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!Path::new(&made).exists());
+    let _ = fs::remove_dir_all(&dir);
 }

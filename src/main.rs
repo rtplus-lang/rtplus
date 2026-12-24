@@ -45,16 +45,18 @@ OPCIONES DE COMPILACIÓN (build):
   --debug                    Con datos de depuración, que revelan tu código. No lo publiques
   --release                  Sin datos de depuración. Es lo normal con --target wasm
   --no-dce                   Desactiva Dead Code Elimination
-  --no-tail-calls            No emitir return_call (para navegadores antiguos)
   --source-map               Emite Source Map v3 (<modulo>.wasm.map). Sin --debug va a
                              <salida>-privado, porque contiene tu código fuente
+  --no-js, --no-dts, --no-source-map
+                             Lo contrario, si rt.toml dice otra cosa. Vale la última
   --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc (experimental)
 
-INSTRUCCIONES DE WEBASSEMBLY (build, dev, test, emit-wat, stats y prerender):
+INSTRUCCIONES DE WEBASSEMBLY (build, check, dev, test, emit-wat, stats y prerender):
   --simd                     Compara y busca textos de 16 en 16 bytes
   --no-bulk-memory           No usar memory.copy ni memory.fill
   --wasm-gc                  Lo mismo que --target wasm-gc (experimental)
-  --no-simd, --bulk-memory, --no-wasm-gc
+  --no-tail-calls            No emitir return_call (para navegadores antiguos)
+  --no-simd, --bulk-memory, --no-wasm-gc, --tail-calls
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
 
 OTRAS OPCIONES:
@@ -90,10 +92,12 @@ const WASM_OPTIONS: &[&str] = &[
     "--no-bulk-memory",
     "--wasm-gc",
     "--no-wasm-gc",
+    "--tail-calls",
+    "--no-tail-calls",
 ];
 
 /// Comandos que admiten `WASM_OPTIONS`.
-const WASM_COMMANDS: &[&str] = &["build", "dev", "emit-wat", "prerender", "stats", "test"];
+const WASM_COMMANDS: &[&str] = &["build", "check", "dev", "emit-wat", "prerender", "stats", "test"];
 
 /// Opciones de cada comando que se lee con `check_args`; `None` si el comando no existe.
 fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
@@ -115,8 +119,10 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--debug",
             "--release",
             "--no-dce",
-            "--no-tail-calls",
             "--source-map",
+            "--no-js",
+            "--no-dts",
+            "--no-source-map",
         ],
         _ => return None,
     })
@@ -177,6 +183,8 @@ fn wasm_flags(args: &[String]) -> WasmFlags {
             "--no-bulk-memory" => flags.bulk_memory = Some(false),
             "--wasm-gc" => flags.target = Some(Target::WasmGc),
             "--no-wasm-gc" => flags.target = Some(Target::Wasm),
+            "--tail-calls" => flags.tail_calls = Some(true),
+            "--no-tail-calls" => flags.tail_calls = Some(false),
             "--target" => {
                 flags.target = Some(match args.next().map(String::as_str) {
                     Some("wasm") => Target::Wasm,
@@ -194,6 +202,18 @@ fn wasm_flags(args: &[String]) -> WasmFlags {
         }
     }
     flags
+}
+
+/// `--js` y `--no-js` mandan sobre `configured`, lo que dice `rt.toml`; vale la última.
+fn switch(args: &[String], name: &str, configured: bool) -> bool {
+    args.iter()
+        .rev()
+        .find_map(|a| match a.strip_prefix("--")? {
+            a if a == name => Some(true),
+            a if a.strip_prefix("no-") == Some(name) => Some(false),
+            _ => None,
+        })
+        .unwrap_or(configured)
 }
 
 fn fail(message: impl std::fmt::Display) -> ! {
@@ -380,7 +400,7 @@ fn run() {
             return None;
         }
         let cfg = ProjectConfig::load(Path::new("")).unwrap_or_else(|e| fail(e));
-        cfg.map(|(c, _)| c.entry)
+        cfg.map(|(c, _)| c.entry_path(Path::new("")).unwrap_or_else(|e| fail(e)).to_string_lossy().into_owned())
     });
     let Some(ref input_path_str) = owned_input else {
         fail("falta el archivo de entrada .rt\nUsa 'rtplus --help' para más información.");
@@ -394,6 +414,9 @@ fn run() {
     };
     let config = project.as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
     let compile_options = wasm_flags(rest).apply(config.compile_options());
+    if let Some(why) = config.ignored_by(compile_options.target) {
+        eprintln!("Aviso: {}", why);
+    }
     let project_out_dir = project.as_ref().map(|(c, root)| root.join(&c.out_dir));
 
     match cmd {
@@ -606,11 +629,10 @@ fn run() {
             let opts = CompileOptions {
                 release,
                 dce: !flag("--no-dce"),
-                tail_calls: !flag("--no-tail-calls"),
-                source_map: flag("--source-map"),
+                source_map: switch(rest, "source-map", config.source_map),
                 ..compile_options
             };
-            let (emit_wat, emit_js, emit_dts) = (flag("--wat"), flag("--js"), flag("--dts"));
+            let (emit_wat, emit_js, emit_dts) = (flag("--wat"), switch(rest, "js", config.js), switch(rest, "dts", config.dts));
 
             match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
                 Ok(out) => {
@@ -669,6 +691,13 @@ fn run() {
                                 ),
                             }
                         }
+                    }
+                    let old_bridge = base_dir.join(format!("{}.mjs", stem));
+                    if !emit_js && old_bridge.is_file() {
+                        eprintln!(
+                            "Aviso: {} es de otra compilación y la página seguiría usándolo. Compila con --js, o pon js = true en [build] de rt.toml",
+                            old_bridge.display()
+                        );
                     }
                     if emit_dts {
                         let dts_path = base_dir.join(format!("{}.d.mts", stem));

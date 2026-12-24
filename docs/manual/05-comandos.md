@@ -15,6 +15,9 @@ template = "app"
 [build]
 entry = "src/main.rt"
 out_dir = "dist"
+js = true
+
+[dev]
 port = 8080
 
 [security]
@@ -23,7 +26,39 @@ csp = "strict"
 
 Con él, los comandos que se ejecutan desde la carpeta del proyecto no necesitan que indiques el archivo `.rt`. Es opcional: sin `rt.toml`, pasa la ruta en cada comando.
 
-Si compilas un archivo del proyecto desde otra carpeta, `build` también usa su `rt.toml`, y `out_dir` cuenta desde la carpeta del proyecto. Un `rt.toml` con errores detiene el comando.
+Si compilas un archivo del proyecto desde otra carpeta, `build` también usa su `rt.toml`, y `out_dir` cuenta desde la carpeta del proyecto.
+
+Un `rt.toml` con errores detiene el comando y dice la línea. También lo muestra el editor al abrir un `.rt` del proyecto:
+
+```text
+error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
+```
+
+- Son errores una sección o una clave que no existe, una clave repetida y un texto sin comillas.
+- Los textos van entre comillas dobles o simples. En las dobles, una barra `\` se escribe `\\`.
+- `entry` debe ser un archivo de la carpeta del proyecto.
+
+### Todas las claves
+
+| Clave | Por defecto | Efecto | Para cambiarla una vez |
+|---|---|---|---|
+| `[build] entry` | `"src/main.rt"` | Archivo principal | Escribe el archivo en el comando |
+| `[build] out_dir` | `"dist"` | Carpeta de salida | `--out-dir` |
+| `[build] js` | `false`, pero `rtplus new` pone `true` en las apps | Generar `.mjs` y `.start.js`, que la web necesita | `--js`, `--no-js` |
+| `[build] dts` | `false` | Generar los tipos de TypeScript | `--dts`, `--no-dts` |
+| `[build] source_map` | `false` | Guardar el mapa de cada versión en `dist-privado` | `--source-map`, `--no-source-map` |
+| `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
+| `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `false` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
+| `[build] max_memory` | `512` | [Memoria máxima](#memoria-máxima), en MB | |
+| `[dev] port` | `8080` | Puerto de `rtplus dev` | `--port` |
+| `[dev] proxy` | Ninguno | [Conectar con tu API](#conectar-con-tu-api) | |
+| `[security] allow`, `csp`, `csp_add` | Sin permisos, `"report"`, nada | [Seguridad](#seguridad) | |
+| `[css] ignore` | `[]` | [Clases sin CSS](#clases-sin-css) de las que no se avisa | |
+| `[package] name`, `version`, `template` | | Solo informan | |
+
+Manda la línea de comandos, después `rt.toml` y después el valor por defecto. Si repites una opción en el comando, vale la última. `js`, `dts` y `source_map` solo cambian `build`; `rtplus dev` genera siempre lo que necesita la página.
+
+`port` también se admite en `[build]`, donde estaba antes, pero no en las dos secciones a la vez.
 
 ### Memoria máxima
 
@@ -73,6 +108,19 @@ Para dar los dos permisos, escribe `allow = ["html", "memory"]`. Sin permiso, us
 
 `csp` y `csp_add` solo cambian las cabeceras de `rtplus dev`. **Al publicar, las cabeceras las pone tu servidor**: [cópialas del capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp). Reinicia `rtplus dev` después de cambiar `rt.toml`.
 
+### Seguridad de los `import`
+
+`import "./datos.rt"` no es como el `include` de PHP. La ruta es un texto fijo que se lee al compilar: no puede venir de una variable ni de lo que escriba un usuario, y la app publicada no carga archivos `.rt`.
+
+Para que un proyecto que has descargado tampoco pueda leer otros archivos de tu equipo al compilarlo o abrirlo en el editor, el compilador rechaza:
+
+- Lo que está fuera de la carpeta de `rt.toml`, también si se llega por `..` o por un enlace simbólico. Un archivo suelto, sin `rt.toml`, sí puede importar de otras carpetas con `..`.
+- Las rutas absolutas, como `/home/ana/datos.rt`, y las direcciones de internet.
+- Los archivos que no son `.rt`.
+- Los nombres que empiezan por `std/` y no son de la biblioteca estándar. Si tienes una carpeta `std`, escribe `"./std/datos.rt"`.
+
+Para compartir código entre dos proyectos, pon un solo `rt.toml` en la carpeta que los contiene a los dos.
+
 ## `rtplus new`
 
 Crea un proyecto en una carpeta nueva.
@@ -99,6 +147,8 @@ rtplus dev tareas/app.rt --port 3000
 |---|---|
 | `--port <número>` | El de `rt.toml`, o 8080 |
 | `--out-dir <carpeta>` | La de `rt.toml`, o `dist` junto al archivo |
+
+No sirve archivos ni carpetas cuyo nombre empieza por punto, como `.env` o `.git` (salvo `.well-known`), ni enlaces simbólicos que lleven fuera del proyecto. Lo demás de la carpeta sí se puede abrir desde el navegador, también los `.rt`: no guardes ahí claves con otro nombre.
 
 Si hay un error de compilación, aparece en la terminal y el navegador sigue con la última versión correcta. Las rutas sin extensión, como `/productos`, devuelven `index.html`. Solo acepta conexiones de tu propio equipo: es para desarrollo, no para publicar.
 
@@ -137,7 +187,7 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 
 | Opción | Efecto |
 |---|---|
-| `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web** |
+| `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web**: con `js = true` en `rt.toml` no hace falta escribirlo |
 | `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
 | `--debug` | Añade los nombres de tus funciones y variables, para depurar. **No publiques el resultado** |
 | `--release` | Sin datos de depuración. Es lo normal: solo hace falta con `--target wasm-gc` |
@@ -149,7 +199,9 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | `--no-bulk-memory` | Sin `memory.copy` ni `memory.fill`, para motores muy antiguos |
 | `--wasm-gc` o `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
 
-`--simd`, `--no-bulk-memory` y `--wasm-gc` también sirven en `dev`, `test`, `emit-wat`, `stats` y `prerender`. Si `rt.toml` las activa, las contrarias son `--no-simd`, `--bulk-memory` y `--no-wasm-gc`.
+`--simd`, `--no-bulk-memory`, `--no-tail-calls` y `--wasm-gc` también sirven en `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. Si `rt.toml` las activa, las contrarias son `--no-simd`, `--bulk-memory`, `--tail-calls` y `--no-wasm-gc`.
+
+Sin `--js` ni `js = true`, `build` solo renueva el `.wasm`. Si en la carpeta queda un `.mjs` anterior, avisa: la página seguiría usando la versión vieja.
 
 Las comprobaciones de `assert`, de los índices de listas y de los enteros siguen activas en los archivos que publicas. Consulta [Diferencias con `--debug`](06-problemas-y-limites.md#diferencias-con---debug).
 

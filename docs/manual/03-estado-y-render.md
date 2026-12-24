@@ -219,6 +219,8 @@ Divide la vista en funciones que devuelven `VNode`, como `formulario(m, send)` o
 - `import "./estado.rt"` añade todo su contenido a tu programa.
 - `import "./estado.rt" as estado` obliga a escribir `estado.nombre` y solo da acceso a lo marcado con `pub`.
 
+La ruta se escribe desde el archivo que importa y se lee al compilar: la app publicada no carga archivos `.rt`. Si el proyecto tiene `rt.toml`, solo se puede importar lo que está dentro de su carpeta. Más en [Seguridad de los `import`](05-comandos.md#seguridad-de-los-import).
+
 Si dos archivos importados sin alias tienen algo con el mismo nombre, cada uno usa lo suyo, y lo que declara tu archivo tapa lo importado. Si usas desde fuera un nombre repetido, gana el que lleva `pub`; si ninguno o varios lo llevan, el compilador pide que uses un alias.
 
 El alias solo vale en el archivo que lo escribe: otro archivo puede usar `estado` para un módulo distinto. Si varios archivos importan el mismo módulo, todos comparten sus variables y sus tipos, aunque cada uno le dé otro alias.
