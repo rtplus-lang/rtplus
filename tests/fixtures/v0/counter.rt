@@ -1,0 +1,39 @@
+module counter
+
+import rt.dom_set_text(id: str, text: str)
+import rt.dom_set_int(id: str, val: int)
+import rt.dom_on_click(id: str, handler: str)
+
+mut count: int = 0
+
+export fn fib(n: int) -> int {
+    if n <= 1 {
+        n
+    } else {
+        fib(n - 1) + fib(n - 2)
+    }
+}
+
+fn render() {
+    dom_set_int("counter-value", count)
+    count
+        |> fib
+        |> dom_set_int("fib-value", _)
+}
+
+export fn on_increment() {
+    count = count + 1
+    render()
+}
+
+export fn on_reset() {
+    count = 0
+    render()
+}
+
+export fn init() {
+    dom_set_text("title", "rt+ — WebAssembly nativo para la web")
+    render()
+    dom_on_click("btn-inc", "on_increment")
+    dom_on_click("btn-reset", "on_reset")
+}

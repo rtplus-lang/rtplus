@@ -1,24 +1,74 @@
-struct Task {
+import "std/list"
+
+pub struct Task {
     id: int,
     title: str,
     done: bool,
 }
 
-enum Filter {
+pub enum Filter {
     All,
     Pending,
     Done,
 }
 
-fn format_task_line(t: Task) -> str {
-    let prefix = if t.done { "[x] #" } else { "[ ] #" }
-    prefix + int_to_str(t.id) + " " + t.title
+pub struct Model {
+    tasks: [Task],
+    next_id: int,
+    filter: Filter,
 }
 
-fn filter_label(f: Filter) -> str {
+pub enum Msg {
+    Add,
+    Toggle(int),
+    Show(Filter),
+}
+
+pub fn initial_model() -> Model {
+    Model {
+        tasks: [
+            Task { id: 1, title: "Compilar rt+ a WASM", done: true },
+            Task { id: 2, title: "Dibujar con std/app", done: false },
+        ],
+        next_id: 3,
+        filter: Filter::All,
+    }
+}
+
+pub fn update(m: Model, msg: Msg) -> Model {
+    match msg {
+        Msg::Add => {
+            let task = Task { id: m.next_id, title: "Tarea WebAssembly #${m.next_id}", done: false }
+            Model { ..m, tasks: list_add(m.tasks, task), next_id: m.next_id + 1 }
+        },
+        Msg::Toggle(id) => Model {
+            ..m,
+            tasks: list_map(m.tasks, |t: Task| if t.id == id { Task { ..t, done: not t.done } } else { t }),
+        },
+        Msg::Show(filter) => Model { ..m, filter: filter },
+    }
+}
+
+pub fn visible(m: Model) -> [Task] {
+    list_filter(m.tasks, |t: Task| match m.filter {
+        Filter::All => true,
+        Filter::Pending => not t.done,
+        Filter::Done => t.done,
+    })
+}
+
+pub fn filter_label(f: Filter) -> str {
     match f {
         Filter::All => "Todas",
         Filter::Pending => "Pendientes",
         Filter::Done => "Completadas",
     }
+}
+
+test "update no cambia el modelo anterior" {
+    let before = initial_model()
+    let after = update(update(before, Msg::Add), Msg::Toggle(2))
+    assert(len(after.tasks) == 3 and after.tasks[1].done, "añade y marca")
+    assert(len(before.tasks) == 2 and not before.tasks[1].done, "el anterior sigue igual")
+    assert(len(visible(Model { ..after, filter: Filter::Pending })) == 1, "queda una pendiente")
 }

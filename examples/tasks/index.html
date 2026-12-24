@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>rt+ v0.2 — Tareas en WebAssembly</title>
+    <title>rt+ — Tareas en WebAssembly</title>
     <style>
       body {
         margin: 0;
@@ -27,9 +27,11 @@
         align-items: center;
         margin-bottom: 1rem;
       }
-      #status { color: #38bdf8; font-weight: 600; }
+      .status { color: #38bdf8; font-weight: 600; }
       ul { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: 0.5rem; }
-      li.task { padding: 0.65rem 0.9rem; border-radius: 8px; background: #0f172a; }
+      nav { display: flex; gap: 0.5rem; }
+      nav button { padding: 0.4rem; background: #334155; color: #f8fafc; }
+      li.task { display: flex; gap: 0.6rem; padding: 0.65rem 0.9rem; border-radius: 8px; background: #0f172a; }
       li.task.done { color: #94a3b8; text-decoration: line-through; }
       button {
         width: 100%; padding: 0.75rem; border: 0; border-radius: 8px;
@@ -38,14 +40,7 @@
     </style>
   </head>
   <body>
-    <main>
-      <header>
-        <strong>rt+ Tasks</strong>
-        <span id="status">Cargando...</span>
-      </header>
-      <ul id="task-list"></ul>
-      <button id="btn-add" type="button">Agregar tarea desde WASM</button>
-    </main>
+    <div id="app"></div>
     <script type="module" src="./dist/tasks.start.js"></script>
   </body>
 </html>

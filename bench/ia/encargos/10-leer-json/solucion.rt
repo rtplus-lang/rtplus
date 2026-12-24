@@ -8,7 +8,7 @@ json struct Persona { nombre: str, activo: bool }
 fn nombres_activos(texto: str) -> Result<[str], str> {
     match json_parse(texto) {
         Ok(Json::Arr(items)) => {
-            let salida: [str] = []
+            let mut salida: [str] = []
             for j in items {
                 match persona_from_json(j) {
                     Ok(p) => if p.activo { push(salida, p.nombre) },

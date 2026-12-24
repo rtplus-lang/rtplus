@@ -135,7 +135,7 @@ pub fn functions(decl: &TopLevel, names: &[String], diags: &mut Diagnostics) -> 
                 }
             }
             if diags.error_count() == before {
-                out.add(&format!("{vis}fn {fname}_to_json(v: {name}) -> Json {{ let out: [JsonEntry] = []"), head, diags);
+                out.add(&format!("{vis}fn {fname}_to_json(v: {name}) -> Json {{ let mut out: [JsonEntry] = []"), head, diags);
                 for (f, key) in s.fields.iter().zip(names) {
                     let val = convert(&f.ty, &format!("v.{}", f.name), false, 0);
                     out.add(&format!("push(out, JsonEntry {{ key: {}, val: {val} }})", quoted(key)), f.span, diags);

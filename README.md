@@ -41,6 +41,7 @@ RT+ toma ideas de tres lenguajes:
 - **DOM de alto rendimiento**: handles numéricos (`dom_query`, `dom_create`, `dom_on_click_fn`) y **Command Buffer** en memoria lineal (`cmd_begin` ... `cmd_flush`) para actualizar el DOM en un solo cruce WASM ↔ JS.
 - **Depuración y optimización**: plegado extendido de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`), *inlining* de funciones pequeñas, **Dead Code Elimination (DCE)**, optimizador propio del `.wasm` publicado (variables compartidas y funciones idénticas unidas), sección Custom `"name"`, **Source Map v3** (`--source-map`), definiciones TypeScript (`--dts`), tree-shaking automático del puente `.mjs` y modo `--release`.
 - **Errores claros**: el compilador da un solo error por cada fallo y, si parece sintaxis de otro lenguaje o una errata, dice qué escribir. Al ejecutar, un índice fuera de la lista, una división entre cero, un entero que no cabe, un `assert`, la falta de memoria o una recursión sin fin detienen el programa con [archivo, línea y causa](docs/manual/06-problemas-y-limites.md#problemas-al-ejecutar). La versión publicada muestra solo un código, que se lee con `rtplus error`.
+- **Funcional por defecto**: los datos no cambian, se crean otros. El compilador avisa de las variables globales `mut` y de cambiar una lista ajena, y `rtplus migrate` ayuda a pasar programas antiguos.
 - **Seguridad por defecto**: insertar HTML sin filtrar o tocar la memoria directamente [necesita permiso en `rt.toml`](docs/manual/05-comandos.md#seguridad), y `rtplus dev` envía una política de seguridad (CSP) que puedes copiar en tu servidor.
 - **CSS separado**: RT+ declara la estructura y el estado; el aspecto va en tu CSS. Las clases y variables del kit empiezan por `rt-` y `--rt-`, y `ui_var` entrega valores calculados. Mira [CSS y RT+](docs/manual/11-css-y-rtplus.md).
 - **Backend experimental `--target wasm-gc`** (congelado; usa `wasm`): `struct` (`0x5F`), `array` (`0x5E`), grupos `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para structs recursivos, enums/`Option`/`Result`, listas dinámicas y clausuras recolectadas por el GC nativo de V8. Los textos no se liberan.
@@ -52,14 +53,15 @@ RT+ toma ideas de tres lenguajes:
 
 | Ejemplo | Modo | `.wasm` | `.mjs` (puente) |
 |---|---|---:|---:|
-| `examples/counter/counter.rt` | `--debug` | 668 B | 7,758 B |
-| `examples/counter/counter.rt` | Para publicar | **536 B** | **6,121 B** |
-| `examples/tasks/tasks.rt` (varios archivos) | `--debug` | 3,056 B | 15,003 B |
-| `examples/tasks/tasks.rt` | Para publicar | **2,283 B** | **13,326 B** |
-| `examples/gastos/gastos.rt` (`std/kit`, formulario y tabla) | `--debug` | 79,092 B | 26,566 B |
-| `examples/gastos/gastos.rt` | Para publicar | **63,847 B** | **24,090 B** |
-| `examples/envios/envios.rt` (herramienta de gestión completa) | `--debug` | 217,111 B | 36,750 B |
-| `examples/envios/envios.rt` | Para publicar | **172,661 B** | **32,338 B** |
+| `tests/fixtures/v0/counter.rt` (contador sin `std`) | Para publicar | **536 B** | **4,691 B** |
+| `examples/counter/counter.rt` (con `std/app`) | `--debug` | 14,631 B | 16,942 B |
+| `examples/counter/counter.rt` | Para publicar | **11,113 B** | **11,528 B** |
+| `examples/tasks/tasks.rt` (varios archivos) | `--debug` | 18,318 B | 17,022 B |
+| `examples/tasks/tasks.rt` | Para publicar | **13,366 B** | **11,568 B** |
+| `examples/gastos/gastos.rt` (`std/kit`, formulario y tabla) | `--debug` | 78,496 B | 21,428 B |
+| `examples/gastos/gastos.rt` | Para publicar | **59,350 B** | **15,038 B** |
+| `examples/envios/envios.rt` (herramienta de gestión completa) | `--debug` | 216,973 B | 32,282 B |
+| `examples/envios/envios.rt` | Para publicar | **149,749 B** | **22,672 B** |
 
 Tamaños sin comprimir, del 2026-12-23, con `rtplus build --js`. Repítelos con `rtplus stats <archivo.rt>`.
 
@@ -198,6 +200,7 @@ En proyectos con `rt.toml`, `[archivo.rt]` es opcional para `check`, `build`, `d
 | `rtplus dev [archivo.rt] [--port 8080] [--out-dir dir]` | Servidor HTTP local: recompila al cambiar `.rt`, recarga también al cambiar `.html`/`.css` y sirve `index.html` en rutas de cliente (`/productos`). Reenvía a otro servidor las rutas de `[dev] proxy` en `rt.toml` y envía las cabeceras de seguridad de `[security]` |
 | `rtplus new <nombre> [--template app\|lib]` | Crea un proyecto nuevo con `rt.toml`, código inicial y test |
 | `rtplus test [ruta] [--timeout 30] [--target t]` | Ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js / V8, con un límite de segundos por bloque |
+| `rtplus migrate <ruta> [--write]` | Reúne los avisos sobre estado que cambia desde fuera y añade los `let mut` que faltan |
 | `rtplus guide [módulo]` | Resume el lenguaje, o las funciones de un módulo de `std`. Es lo que conviene dar a una IA |
 | `rtplus error <código> [--dir carpeta]` | Dice archivo, línea y causa de un código de error de una versión publicada |
 | `rtplus prerender [archivo.rt] [opciones]` | Pre-renderiza SSR a HTML estático sobre DOM virtual en Node.js |
@@ -240,12 +243,12 @@ Las tres últimas sirven también en `dev`, `test`, `emit-wat`, `stats` y `prere
 - `editors/vscode/` — Extensión para VS Code: colores y conexión con `rtplus lsp`. Instalación en su [README](editors/vscode/README.md)
 - `editors/emacs/rt-mode.el` — Modo mayor Emacs `rt-mode` con soporte `eglot`
 - `examples/math/` — Módulo puro de cómputo WASM
-- `examples/counter/` — Demo web interactiva v0.1
-- `examples/tasks/` — Aplicación web multi-archivo v0.2 con Command Buffer y ADTs
-- `examples/studio/` — SPA standalone completa (`std/ui` diffing, `std/json`, `std/canvas`, `std/router`, `std/http`)
+- `examples/counter/` — Contador con `std/app`
+- `examples/tasks/` — Tareas con `std/app` en dos archivos: el modelo y la vista
+- `examples/studio/` — Notas y gráfica con `std/app` (`std/json`, `std/canvas`, `std/router`, `std/http`)
 - `examples/envios/` — Herramienta de gestión: tres niveles de permisos, envíos, facturas con adjuntos, usuarios, dos idiomas, tema oscuro, CSV e impresión, con pruebas de pantalla
 - `examples/gastos/` — App pequeña con `std/kit`, `std/form` y `std/table`: es el [segundo tutorial](docs/manual/09-tutorial-gastos.md) del manual
 - `examples/notes/` — Notas con `std/app`: `update` y `view` puras, efectos aparte (`localStorage`)
-- `examples/shop/` — Tienda SPA v0.4 (`ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
+- `examples/shop/` — Tienda con `std/app` (`app_run_fx`, `ui_form`, `ui_input`, `ui_keyed`, `attrs`, `http_post_json`, `Json::Float`, History API)
 - `tests/e2e_wasm.rs` — pruebas de integración validadas y ejecutadas en Node.js / V8
 - `tests/fixtures/` — Pruebas de la biblioteca estándar escritas en RT+

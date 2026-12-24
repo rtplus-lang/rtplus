@@ -91,7 +91,7 @@ fn money(t: Texts, cents: i64) -> str {
 
 // En el CSV los números van sin símbolo ni miles, para que la hoja pueda sumarlos.
 fn shipment_rows(rows: [Shipment], t: Texts) -> [[str]] {
-    let out = [[t.folio, t.client, t.destination, t.weight, t.cost_field, t.due, t.state, t.notes]]
+    let mut out = [[t.folio, t.client, t.destination, t.weight, t.cost_field, t.due, t.state, t.notes]]
     for s in rows {
         push(out, [s.id, s.client, s.city, "${s.weight}", money_input(s.cost, 2), s.due, state_label(t, s.state), s.notes])
     }
@@ -188,7 +188,7 @@ fn client_rules(t: Texts) -> [FormRule] {
 }
 
 fn client_body(f: Form) -> Json {
-    let contacts: [Contact] = []
+    let mut contacts: [Contact] = []
     let mut i = 0
     while i < form_rows(f, "contactos") {
         push(contacts, Contact { name: str_trim(form_value(f, "contactos.${i}.nombre")), email: str_trim(form_value(f, "contactos.${i}.correo")) })

@@ -1,9 +1,9 @@
-# 3. El patrón de estado y `render()`
+# 3. Modelo, mensajes y vista
 
-Casi todas las aplicaciones con `std/ui` siguen el mismo ciclo:
+Las aplicaciones con `std/app` siguen siempre el mismo ciclo:
 
 ```text
-evento → cambia el estado → render() → vista() → la página se actualiza
+evento → mensaje → update → modelo nuevo → view → la página se actualiza
 ```
 
 ## La plantilla mínima
@@ -11,60 +11,79 @@ evento → cambia el estado → render() → vista() → la página se actualiza
 ```rust
 module minima
 
-import "std/ui"
+import "std/app"
 
-mut raiz: int = 0
-mut montado: Option<MountedNode> = None
-mut cuenta: int = 0
+enum Msg { Sumar }
 
-fn vista() -> VNode {
+fn update(cuenta: int, msg: Msg) -> int {
+    match msg {
+        Msg::Sumar => cuenta + 1,
+    }
+}
+
+fn view(cuenta: int, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_leaf("p", "", "Cuenta: ${cuenta}"),
-        ui_btn("", "Sumar", || {
-            cuenta = cuenta + 1
-            render()
-        }),
+        ui_btn("", "Sumar", || send(Msg::Sumar)),
     ])
 }
 
-fn render() {
-    montado = Some(ui_render(raiz, montado, vista()))
-}
-
 export fn init() {
-    raiz = dom_query("#app")
-    render()
+    app_run("#app", 0, update, view)
 }
 ```
 
-- **Estado**: variables globales `mut` con los datos de la aplicación.
-- **`vista()`**: lee el estado y devuelve un `VNode`. No cambia nada.
-- **`render()`**: la única función que toca la página.
-- **`montado`**: lo que hay ahora en pantalla. `ui_render` lo necesita para calcular las diferencias, así que guarda siempre su resultado.
+- **Modelo**: un valor con todo el estado. Aquí es un `int`; casi siempre es un `struct`.
+- **Mensajes**: un `enum` con todo lo que puede pasar.
+- **`update`**: calcula el modelo nuevo. No cambia el que recibe ni toca nada de fuera.
+- **`view`**: lee el modelo y devuelve un `VNode`. No cambia nada.
+- **`effect`**, con `app_run_fx`: guarda datos, pide a la red o cambia la dirección, después de pintar.
+
+La [referencia](04-referencia-std.md#stdapp) explica cada función y qué ocurre si algo falla.
 
 ## Reglas prácticas
 
-**Cambia el estado y después llama a `render()`.** RT+ no detecta los cambios por sí solo. Si la pantalla no se actualiza, casi siempre falta esa llamada.
+**Todo lo que cambia va en el modelo.** Si la pantalla no se actualiza, casi siempre es porque el dato está en otro sitio, o porque `update` cambió una lista en vez de devolver otra.
 
-**Haz un solo `render()` por evento**, al final, cuando el estado ya esté completo.
-
-**No llames a `render()` desde `vista()`.** Se llamarían la una a la otra sin fin.
-
-**Guarda en el estado lo que se escribe en un campo**, y llama a `render()` en cada cambio. El [paso 2 del tutorial](02-tutorial-lista-de-tareas.md#paso-2-añadir-tareas) lo muestra.
+**Guarda en el modelo lo que se escribe en un campo**, con un mensaje en cada cambio. El [paso 2 del tutorial](02-tutorial-lista-de-tareas.md#paso-2-añadir-tareas) lo muestra.
 
 **Usa `ui_keyed` en las listas**, con una clave única y estable, como un `id`. No uses la posición: cambia al borrar. Si dos filas comparten clave, se emparejan en orden.
 
-**Calcula, no dupliques.** Un total o un número de pendientes se obtiene en `vista()` a partir de los datos. Si lo guardas aparte, acabará desfasado.
+**Calcula, no dupliques.** Un total o un número de pendientes se obtiene en `view` a partir de los datos. Si lo guardas aparte, acabará desfasado.
+
+**No uses variables globales `mut`.** Cualquier función puede cambiarlas, y ni la pantalla ni las pruebas se enteran. El compilador avisa si declaras una.
 
 ## Valores y copias
-
-Los números, `bool` y `str` se copian. Las listas se comparten: si pasas una a una función y esta hace `push`, el cambio se ve fuera.
 
 Los campos de un `struct` no se pueden reasignar. Crea una copia con `..`:
 
 ```rust
-        set_at(tareas, i, Tarea { ..t, hecha: not t.hecha })
+Tarea { ..t, hecha: not t.hecha }
 ```
+
+Con las listas haz lo mismo: `list_add`, `list_set`, `list_remove`, `list_map` y las demás de [`std/list`](04-referencia-std.md#stdlist) devuelven otra lista.
+
+`push`, `set_at`, `pop`, `remove_at` y `clear_list` sí cambian la lista, y las listas se comparten: el cambio lo ven todos los que la tienen. En `update`, eso estropea el modelo anterior. Úsalas solo para llenar una lista que acabas de crear en esa función con `let mut`:
+
+```rust
+module pares
+
+fn pares(hasta: int) -> [int] {
+    let mut salida: [int] = []
+    let mut n = 0
+    while n <= hasta {
+        push(salida, n)
+        n = n + 2
+    }
+    salida
+}
+
+test "pares" {
+    assert(pares(6) == [0, 2, 4, 6], "hasta 6")
+}
+```
+
+El compilador avisa si cambias una lista que llegó como parámetro, que está en un campo o que tiene otra variable. No lo ve si te la devolvió una función.
 
 ## Elegir con `match`
 
@@ -103,21 +122,16 @@ test "alternativas y condiciones" {
 
 ## Funciones anónimas
 
-Una función anónima copia las variables locales que usa en el momento de crearse. Las variables globales, en cambio, se leen cuando se ejecuta:
+Una función anónima copia las variables que usa en el momento de crearse:
 
 ```rust
 module cierres
 
-mut global: int = 1
-
 test "qué valor ve una función anónima" {
     let mut local = 1
-    let leer_local = || -> int { local }
-    let leer_global = || -> int { global }
+    let leer = || -> int { local }
     local = 5
-    global = 5
-    assert(leer_local() == 1, "copió el valor antiguo")
-    assert(leer_global() == 5, "lee el valor actual")
+    assert(leer() == 1, "copió el valor antiguo")
 }
 ```
 
@@ -148,46 +162,59 @@ La función copia la caja, no su contenido, así que todas las copias ven el mis
 
 ## Eventos que llegan más tarde
 
-Las respuestas de red y los temporizadores siguen el mismo ciclo. Guarda el resultado y llama a `render()`:
+Las respuestas de red y los temporizadores son mensajes como los demás. `app_run_fx` devuelve `send`, que también sirve para enviar el primero:
 
 ```rust
 module tarde
 
-import "std/ui"
+import "std/app"
 import "std/http"
 
-mut raiz: int = 0
-mut montado: Option<MountedNode> = None
-mut mensaje: str = "Cargando..."
+enum Msg { Pedir, Llego(str), Fallo(int) }
 
-fn render() {
-    montado = Some(ui_render(raiz, montado, ui_leaf("p", "", mensaje)))
+fn update(_antes: str, msg: Msg) -> str {
+    match msg {
+        Msg::Pedir => "Cargando...",
+        Msg::Llego(cuerpo) => "Recibido: ${str_len(cuerpo)} bytes",
+        Msg::Fallo(codigo) => "Error ${codigo}",
+    }
+}
+
+fn view(mensaje: str, _send: fn(Msg)) -> VNode {
+    ui_leaf("p", "", mensaje)
+}
+
+fn effect(_mensaje: str, msg: Msg, send: fn(Msg)) {
+    match msg {
+        Msg::Pedir => http_get(
+            "/api/usuarios",
+            |cuerpo: str| send(Msg::Llego(cuerpo)),
+            |codigo: int| send(Msg::Fallo(codigo)),
+        ),
+        _ => {},
+    }
 }
 
 export fn init() {
-    raiz = dom_query("#app")
-    render()
-    http_get(
-        "/api/usuarios",
-        |cuerpo: str| {
-            mensaje = "Recibido: ${str_len(cuerpo)} bytes"
-            render()
-        },
-        |codigo: int| {
-            mensaje = "Error ${codigo}"
-            render()
-        },
-    )
+    let send = app_run_fx("#app", "", update, view, effect)
+    send(Msg::Pedir)
 }
 ```
 
-## Sin variables globales: `std/app`
+## Pasar un programa antiguo
 
-`std/app` se encarga del ciclo por ti: guarda el estado, llama a tu vista y actualiza la página. Tú escribes una función que calcula el estado nuevo a partir de un mensaje. Conviene cuando la aplicación crece, porque esa función se prueba sin navegador. La explicación está en la [referencia](04-referencia-std.md#stdapp).
+`rtplus migrate app.rt` dice qué partes usan variables globales o cambian listas ajenas. Con `--write` añade además los `let mut` que faltan. El resto se pasa a mano:
+
+1. Reúne las variables globales en un `struct Modelo`.
+2. Convierte cada función que las cambia en un mensaje y un caso de `update`.
+3. Pasa `m` y `send` a las funciones de la vista, y cambia `render()` por `send(...)`.
+4. Lleva a `effect` lo que guarda, pide o navega.
+
+Los programas con variables globales y `ui_render` siguen funcionando: el compilador solo avisa.
 
 ## Varias partes en un archivo grande
 
-Divide la vista en funciones que devuelven `VNode`, como `formulario()` o `fila(t)` en el tutorial. También puedes repartir el código en varios archivos:
+Divide la vista en funciones que devuelven `VNode`, como `formulario(m, send)` o `fila(t, send)` en el tutorial. También puedes repartir el código en varios archivos:
 
 - `import "./estado.rt"` añade todo su contenido a tu programa.
 - `import "./estado.rt" as estado` obliga a escribir `estado.nombre` y solo da acceso a lo marcado con `pub`.

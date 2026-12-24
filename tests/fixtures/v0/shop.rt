@@ -1,0 +1,178 @@
+module shop
+
+import "std/ui"
+import "std/json"
+import "std/http"
+import "std/router"
+import "std/map"
+
+struct Product {
+    id: int,
+    name: str,
+    price: float,
+}
+
+mut root_handle: int = 0
+mut mounted: Option<MountedNode> = None
+mut current_path: str = "/productos"
+mut search_query: str = ""
+mut order_status: str = ""
+mut catalog: [Product] = []
+mut cart: [Product] = []
+
+fn add_to_cart(p: Product) {
+    push(cart, p)
+    render_app()
+}
+
+fn remove_cart_idx(idx: int) {
+    remove_at(cart, idx)
+    render_app()
+}
+
+fn cart_total() -> float {
+    let mut sum = 0.0
+    for item in cart {
+        sum = sum + item.price
+    }
+    sum
+}
+
+fn submit_order() {
+    if len(cart) == 0 {
+        order_status = "El carrito está vacío"
+        render_app()
+        return
+    }
+    let items: [Json] = []
+    for item in cart {
+        push(items, Json::Obj([
+            JsonEntry { key: "id", val: Json::Num(item.id) },
+            JsonEntry { key: "name", val: Json::Str(item.name) },
+            JsonEntry { key: "price", val: Json::Float(item.price) },
+        ]))
+    }
+    let payload = Json::Obj([
+        JsonEntry { key: "total", val: Json::Float(cart_total()) },
+        JsonEntry { key: "items", val: Json::Arr(items) },
+    ])
+    http_post_json(
+        "/api/orders",
+        json_stringify(payload),
+        |resp: str| {
+            order_status = "Pedido confirmado: " + resp
+            clear_list(cart)
+            render_app()
+        },
+        |code: int| {
+            order_status = "Error HTTP " + int_to_str(code)
+            render_app()
+        },
+    )
+}
+
+fn nav_to(path: str) {
+    current_path = path
+    router_push(path)
+    render_app()
+}
+
+fn build_view() -> VNode {
+    let nav = ui_el("nav", "nav", [
+        ui_btn("tab", "Productos", || nav_to("/productos")),
+        ui_btn("tab", "Carrito (" + int_to_str(len(cart)) + ")", || nav_to("/carrito?promo=rt")),
+    ])
+
+    let body = if str_starts_with(current_path, "/carrito") {
+        let promo = match router_query_param(current_path, "promo") {
+            Some(code) => "Promo activa: " + code,
+            None => "Sin cupón",
+        }
+        let rows: [VNode] = []
+        let mut i = 0
+        while i < len(cart) {
+            let item = cart[i]
+            let idx = i
+            push(rows, ui_keyed(
+                "cart-" + int_to_str(item.id) + "-" + int_to_str(idx),
+                ui_el("li", "cart-row", [
+                    ui_leaf("span", "name", item.name + " — $" + float_to_str(item.price)),
+                    ui_btn("danger", "Quitar", || remove_cart_idx(idx)),
+                ]),
+            ))
+            i = i + 1
+        }
+        ui_el("section", "cart", [
+            ui_leaf("p", "promo", promo),
+            ui_el("ul", "cart-list", rows),
+            ui_leaf("strong", "total", "Total: $" + float_to_str(cart_total())),
+            ui_form("checkout-form", || submit_order(), [
+                ui_btn("primary", "Enviar pedido", || {}),
+            ]),
+            ui_leaf("p", "status", order_status),
+        ])
+    } else {
+        let cards: [VNode] = []
+        for p in catalog {
+            if search_query == "" or str_contains(p.name, search_query) {
+                let prod = p
+                push(cards, ui_keyed(
+                    "prod-" + int_to_str(prod.id),
+                    ui_el("div", "card", [
+                        ui_leaf("h3", "title", prod.name),
+                        ui_leaf("span", "price", "$" + float_to_str(prod.price)),
+                        ui_btn("primary", "Añadir", || add_to_cart(prod)),
+                    ]),
+                ))
+            }
+        }
+        ui_el("section", "catalog", [
+            ui_input(
+                "search",
+                "Buscar producto...",
+                search_query,
+                |val: str| {
+                    search_query = val
+                    render_app()
+                },
+                |key: str| {
+                    if key == "Escape" {
+                        search_query = ""
+                        render_app()
+                    }
+                },
+            ),
+            ui_el("div", "grid", cards),
+        ])
+    }
+
+    ui_el("div", "shop", [
+        ui_leaf("h1", "brand", "rt+ Shop"),
+        nav,
+        body,
+    ])
+}
+
+fn render_app() {
+    let next = build_view()
+    mounted = Some(ui_render(root_handle, mounted, next))
+}
+
+export fn init() {
+    root_handle = dom_query("#shop-root")
+    cart = []
+    catalog = [
+        Product { id: 1, name: "Teclado Mecánico", price: 89.5 },
+        Product { id: 2, name: "Monitor 4K", price: 349.99 },
+        Product { id: 3, name: "Mouse Ergonómico", price: 45.25 },
+    ]
+    let p = router_get_path()
+    if p != "" and p != "/" {
+        current_path = p
+    }
+    router_on_popstate(|np: str| {
+        current_path = np
+        render_app()
+    })
+    render_app()
+}

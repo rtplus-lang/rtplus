@@ -184,7 +184,7 @@ console.log("CF_OK");
 fn e2e_counter_web_bridge_with_mock_dom() {
     let src = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/examples/counter/counter.rt"
+        "/tests/fixtures/v0/counter.rt"
     ))
     .expect("leer counter.rt");
     let compiled = rtplus::compile_source("counter.rt", &src).expect("compilación exitosa");
@@ -369,7 +369,7 @@ console.log("V02_ALL_OK");
 fn e2e_tasks_multifile_command_buffer_and_closure_click() {
     let tasks_path = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/examples/tasks/tasks.rt"
+        "/tests/fixtures/v0/tasks/tasks.rt"
     ));
     let opts = CompileOptions {
         source_map: true,
@@ -837,7 +837,7 @@ console.log("UI_DIFF_OK");
 fn e2e_studio_standalone_spa_in_v8() {
     let studio_path = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/examples/studio/studio.rt"
+        "/tests/fixtures/v0/studio.rt"
     ));
     let compiled = rtplus::compile_file_with_options(studio_path, &CompileOptions::default())
         .expect("compilar studio.rt");
@@ -1216,7 +1216,7 @@ console.log("V04_UI_OK");
 fn e2e_v04_shop_spa_in_v8() {
     let shop_path = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/examples/shop/shop.rt"
+        "/tests/fixtures/v0/shop.rt"
     ));
     let compiled = rtplus::compile_file_with_options(shop_path, &CompileOptions::default())
         .expect("compilar shop.rt");
@@ -2263,7 +2263,7 @@ fn e2e_new_app_template_works_when_served_by_dev() {
 
     let (status, html) = server.request("GET", "/");
     assert_eq!(status, 200);
-    assert!(html.contains("id=\"contador\""));
+    assert!(html.contains("id=\"app\""));
     assert_eq!(server.request("GET", "/dist/main.wasm").0, 200);
     assert_eq!(server.request("GET", "/dist/main.mjs").0, 200);
 
@@ -2274,15 +2274,14 @@ fn e2e_new_app_template_works_when_served_by_dev() {
 
     // Lo ejecuta con un DOM mínimo.
     let script = format!(
-        r#"
-import assert from "node:assert/strict";
-const els = {{ contador: {{ textContent: "" }}, btn: {{ addEventListener(_, f) {{ this.click = f; }} }} }};
-globalThis.document = {{ getElementById: (id) => els[id] ?? null, querySelector: (s) => els[s.slice(1)] ?? null }};
+        r#"{MINI_DOM}
+globalThis.document = document;
 await import({start:?});
-assert.equal(String(els.contador.textContent), "0");
-els.btn.click();
-els.btn.click();
-assert.equal(String(els.contador.textContent), "2");
+const main = root.kids[0], cuenta = () => main.kids[1].text();
+assert.equal(cuenta(), "Cuenta: 0");
+main.kids[2].fire("click");
+main.kids[2].fire("click");
+assert.equal(cuenta(), "Cuenta: 2");
 console.log("ok");
 "#,
         start = format!("file://{}", proj.join("dist/main.start.js").display())
@@ -2569,7 +2568,7 @@ fn e2e_dev_server_client_routes_and_live_reload() {
 
     let (status, body) = server.request("GET", "/productos?x=1");
     assert_eq!(status, 200);
-    assert!(body.contains("id=\"contador\"") && !body.contains("<base"));
+    assert!(body.contains("id=\"app\"") && !body.contains("<base"));
     let (status, body) = server.request("GET", "/productos/7");
     assert_eq!(status, 200);
     assert!(body.contains("<head><base href=\"/\">"));
@@ -2626,6 +2625,7 @@ export fn paint(h: int) {
         root.join("examples/tasks/tasks.rt"),
         root.join("examples/studio/studio.rt"),
         root.join("examples/shop/shop.rt"),
+        root.join("tests/fixtures/v0/counter.rt"),
         no_closures.clone(),
     ];
     for input in &inputs {
@@ -6911,4 +6911,120 @@ fn e2e_guide_is_short_and_its_examples_work() {
     for module in rtplus::loader::STD_MODULES {
         assert!(rtplus::guide::text(Some(module)).unwrap().lines().count() > 2, "{}", module);
     }
+}
+
+/// Avisos de `src`, uno por línea: `línea:columna: mensaje`.
+fn warnings(src: &str) -> String {
+    let mut diags = rtplus::diagnostic::Diagnostics::new();
+    rtplus::loader::load_program_from_str("m.rt", src, None, &mut diags);
+    assert!(!diags.has_errors(), "{}", src);
+    diags.items().iter().map(|d| format!("{}:{}: {}\n", d.span.line, d.span.col, d.message)).collect()
+}
+
+#[test]
+fn e2e_warns_about_state_changed_from_outside() {
+    // Una global `mut` da un aviso, en su declaración, por mucho que se use.
+    let out = warnings("module m\nmut total: int = 0\nmut xs: [int] = []\nfn f() { total = 1\n push(xs, 1) }\n");
+    assert_eq!(out.lines().count(), 2, "{}", out);
+    assert!(out.starts_with("2:1: cualquier función puede cambiar la variable global 'total'"), "{}", out);
+
+    let shared = "'push' cambia una lista que no se creó en esta función";
+    let head = "module m\nimport \"std/list\"\nimport \"std/ref\"\nstruct M { xs: [int] }\n";
+    for code in [
+        "fn f(m: M) { push(m.xs, 1) }",
+        "fn f(xs: [int]) { push(xs, 1) }",
+        "fn f(xs: [int]) { let mut ys = xs push(ys, 1) }",
+        "fn f(m: M) { let mut ys = if true { m.xs } else { [] } push(ys, 1) }",
+        "fn f(o: Option<[int]>) { let mut ys = match o { Some(v) => v, None => [] } push(ys, 1) }",
+        "fn f(m: M) { let mut ys = [1] ys = m.xs push(ys, 1) }",
+        "fn f(o: Option<[int]>) { match o { Some(v) => push(v, 1), None => {} } }",
+        "fn f(xss: [[int]]) { for xs in xss { push(xs, 1) } }",
+        "fn f(xss: [[int]]) { xss[0] |> push(_, 1) }",
+        "fn f() { let mut xs = [1] let g = |x: int| push(xs, x) g(1) }",
+    ] {
+        let out = warnings(&format!("{}{}\n", head, code));
+        assert!(out.lines().count() == 1 && out.contains(shared), "{}: {}", code, out);
+    }
+    // Falta `mut`: un aviso por variable, en su `let`.
+    let out = warnings(&format!("{}fn f() {{\n let xs = [1]\n push(xs, 1)\n pop(xs) }}\n", head));
+    assert_eq!(out, "6:2: 'push' cambia la lista 'xs', que no está declarada con 'mut'\n");
+    for code in [
+        "fn f() { let mut xs = [1] push(xs, 1) }",
+        "fn f(m: M) { let mut xs = list_add(m.xs, 1) push(xs, 1) }",
+        "fn f(m: M) { let mut xs = m.xs |> list_map(_, |x: int| x) pop(xs) }",
+        "fn f() { let mut a = [1] let mut b = [2] a = b push(a, 1) }",
+        "fn f() { let r = ref_new([1]) push(ref_get(r), 1) }",
+        "fn f() { let g = |n: int| { let mut xs = [n] push(xs, 1) } g(1) }",
+        // `push` es aquí otra función.
+        "fn push(xs: [int], n: int) {}\nfn f(xs: [int]) { push(xs, 1) }",
+        "fn f(xs: [int], push: fn([int], int)) { push(xs, 1) }",
+        "json struct J { a: int, b: [int] }",
+    ] {
+        let import = if code.starts_with("json") { "module m\nimport \"std/json\"\n" } else { head };
+        assert_eq!(warnings(&format!("{}{}\n", import, code)), "", "{}", code);
+    }
+}
+
+#[test]
+fn e2e_migrate_adds_mut_and_lists_the_rest() {
+    let dir = temp_dir("migrate");
+    let app = "module app\nimport \"./otro.rt\"\nmut n: int = 0\nexport fn f() -> int {\n    // ñandú\n    let xs: [int] = [] let ys = [1]\n    push(xs, n)\n    push(ys, 1)\n    len(xs) + otro()\n}\n";
+    let other = "pub fn otro() -> int {\n    let zs = [1]\n    push(zs, 1)\n    len(zs)\n}\n";
+    fs::write(dir.join("app.rt"), app).unwrap();
+    fs::write(dir.join("otro.rt"), other).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("migrate").args(args).current_dir(&dir).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text.into_owned())
+    };
+
+    let (ok, text) = run(&["."]);
+    assert!(ok && text.contains("./app.rt:6: falta 'mut'") && text.contains("app.rt:3: a mano:"), "{}", text);
+    assert!(text.ends_with("Resumen: 3 se arreglan con --write, 1 a mano\n"), "{}", text);
+    assert_eq!(fs::read_to_string(dir.join("app.rt")).unwrap(), app, "sin --write no cambia nada");
+
+    // De un archivo solo cambia ese, no los que importa.
+    assert!(run(&["app.rt", "--write"]).0);
+    let fixed = fs::read_to_string(dir.join("app.rt")).unwrap();
+    assert_eq!(fixed, app.replace("let xs", "let mut xs").replace("let ys", "let mut ys"));
+    assert_eq!(fs::read_to_string(dir.join("otro.rt")).unwrap(), other);
+    assert!(run(&[".", "--write"]).0);
+    assert!(run(&["."]).1.ends_with("Resumen: 0 se arreglan con --write, 1 a mano\n"));
+
+    // Con un error en cualquier archivo no escribe ninguno.
+    fs::write(dir.join("otro.rt"), other).unwrap();
+    fs::write(dir.join("z_mal.rt"), "fn f( {").unwrap();
+    assert!(!run(&[".", "--write"]).0);
+    assert_eq!(fs::read_to_string(dir.join("otro.rt")).unwrap(), other);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Los ejemplos y los programas completos del manual siguen lo que recomiendan los avisos.
+#[test]
+fn e2e_examples_and_manual_give_no_warnings() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rtplus::project::collect_rt_files(&root.join("examples"), &mut files);
+    let dir = temp_dir("manual");
+    for chapter in fs::read_dir(root.join("docs/manual")).unwrap() {
+        let chapter = chapter.unwrap().path();
+        let text = fs::read_to_string(&chapter).unwrap();
+        for (i, block) in text.split("```rust\nmodule ").skip(1).enumerate() {
+            // Los `error_*` enseñan un error.
+            if block.starts_with("error_") {
+                continue;
+            }
+            let file = dir.join(format!("{}_{}.rt", chapter.file_stem().unwrap().to_string_lossy(), i));
+            fs::write(&file, format!("module {}", block.split("```").next().unwrap())).unwrap();
+            files.push(file);
+        }
+    }
+    assert!(files.len() > 50, "{}", files.len());
+    for file in files {
+        let mut diags = rtplus::diagnostic::Diagnostics::new();
+        let (program, sources) = rtplus::loader::load_program_from_file(&file, &mut diags);
+        rtplus::sema::check(&program, &mut diags);
+        assert!(diags.items().is_empty(), "{}: {}", file.display(), diags.render_all_files(&sources));
+    }
+    let _ = fs::remove_dir_all(&dir);
 }

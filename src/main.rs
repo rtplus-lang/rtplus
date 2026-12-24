@@ -26,6 +26,7 @@ COMANDOS:
   build <archivo.rt>         Compila a .wasm (y opcionalmente .wat, .mjs, .map)
   stats <archivo.rt>         Muestra estadísticas de tamaño, DCE y subsistemas
   fmt <archivo.rt> [--write] Formatea código fuente rt+
+  migrate <ruta> [--write]   Declara con 'mut' las listas que cambian y dice qué queda
   dev [archivo.rt]           Inicia servidor local con recarga automática (SSE)
   new <nombre>               Crea un proyecto nuevo con rt.toml (--template app|lib)
   test [ruta]                Ejecuta bloques 'test \"...\" {{ ... }}' en Node.js/V8
@@ -98,7 +99,7 @@ const WASM_COMMANDS: &[&str] = &["build", "dev", "emit-wat", "prerender", "stats
 fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
     Some(match cmd {
         "lex" | "parse" | "check" | "stats" => &[],
-        "fmt" => &["--write"],
+        "fmt" | "migrate" => &["--write"],
         "emit-wat" => &["-o"],
         "dev" => &["--port", "--out-dir"],
         "test" => &["--timeout"],
@@ -310,6 +311,17 @@ fn run() {
     }
 
     let positional = check_args(cmd, rest);
+    if cmd == "migrate" {
+        let Some(path) = positional else { fail("falta el archivo o la carpeta\nUso: rtplus migrate <ruta> [--write]") };
+        match rtplus::migrate::run(Path::new(&path), rest.iter().any(|a| a == "--write")) {
+            Ok(report) => print!("{}", report),
+            Err(e) => {
+                eprint!("{}", e);
+                process::exit(1);
+            }
+        }
+        return;
+    }
     if cmd == "guide" {
         match rtplus::guide::text(positional.as_deref()) {
             Ok(text) => print!("{}", text),

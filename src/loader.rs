@@ -8,6 +8,7 @@ use crate::ast::{
 };
 use crate::diagnostic::{Diagnostic, Diagnostics};
 use crate::lexer;
+use crate::lint;
 use crate::parser;
 use crate::sema::Intrinsic;
 use crate::span::{SourceFile, Span};
@@ -1930,6 +1931,14 @@ impl<'a> Loader<'a> {
             }
         }
         let mut modules: Vec<Module> = self.modules.into_iter().flatten().collect();
+        // Con errores de sintaxis falta código: los avisos esperan a que se arreglen.
+        if !self.diags.has_errors() {
+            for (id, m) in modules.iter().enumerate().filter(|(_, m)| !m.label.starts_with("std/")) {
+                for warning in lint::check(&m.prog, |name| sees(&modules, id, name)) {
+                    self.diags.push(warning);
+                }
+            }
+        }
         let module_name = modules.first().and_then(|m| m.prog.module_name.clone());
 
         // Un `import` sin alias trae los nombres tal cual, así que basta con uno para que

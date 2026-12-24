@@ -118,10 +118,7 @@ fn guardar(m: Modelo) -> Modelo {
                 categoria: form_value(f, "categoria"),
                 centavos: centavos,
             }
-            // Una lista nueva, para no cambiar la del modelo anterior.
-            let gastos = list_map(m.gastos, |g: Gasto| g)
-            push(gastos, nuevo)
-            Modelo { ..m, gastos: gastos, form: form_vacio(), ruta: "/", aviso: "Gasto guardado" }
+            Modelo { ..m, gastos: list_add(m.gastos, nuevo), form: form_vacio(), ruta: "/", aviso: "Gasto guardado" }
         },
         _ => Modelo { ..m, form: f },
     }
@@ -187,8 +184,8 @@ fn pagina_lista(m: Modelo, send: fn(Msg)) -> VNode {
     let t = tabla(send)
     let pagina = table_local(t, m.tabla, m.gastos, coincide)
     let total = list_fold(m.gastos, 0 as i64, |suma: i64, g: Gasto| suma + g.centavos)
-    let buscar = ui_input("gastos-buscar", "Buscar por concepto", m.tabla.query, |q: str| send(Msg::Tabla(TableMsg::Query(q))), |_tecla: str| {})
-    push(buscar.attrs, ui_attr("aria-label", "Buscar"))
+    let campo = ui_input("gastos-buscar", "Buscar por concepto", m.tabla.query, |q: str| send(Msg::Tabla(TableMsg::Query(q))), |_tecla: str| {})
+    let buscar = VNode { ..campo, attrs: list_add(campo.attrs, ui_attr("aria-label", "Buscar")) }
     ui_el("section", "", [
         kit_title("Mis gastos"),
         ui_leaf("p", "gastos-total", "Total: ${dinero(total)}"),

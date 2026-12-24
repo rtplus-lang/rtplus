@@ -54,7 +54,7 @@
 - **Máximo de memoria (target `wasm`)**: el módulo lo declara, 512 MB o `[build] max_memory`. Con recolector, el montón usa hasta 3/4 y el resto queda para limpiar. Si una reserva no cabe, se avisa con `rt.__rt_trap(-2, 0, 0)`, y el puente busca la línea en la pila de llamadas, o `unreachable` si el módulo no importa nada de `rt`. `wasm-gc` no declara máximo.
 - **`rt.app_try(draw, undo, again)`**: si `draw` falla llama a `undo` y relanza el error. Si `undo` también falla por memoria, limpia en una microtarea y llama a `again`.
 - **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `int_to_str`, `float_to_str`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`, `str_concat([str])`.
-- **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`.
+- **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`. `push`, `pop`, `remove_at`, `clear_list` y `set_at` cambian la lista, que se comparte por referencia. El compilador avisa, sin dar error, si la lista no se creó en la misma función, si es una variable local declarada sin `mut` y si se declara una global `mut`.
 - **Command Buffer DOM**: `cmd_begin()`, `cmd_set_text(h, s)`, `cmd_set_int(h, v)`, `cmd_set_html(h, s)`, `cmd_add_class(h, c)`, `cmd_remove_class(h, c)`, `cmd_set_attr(h, k, v)`, `cmd_clear(h)`, `cmd_create_append_text(p, tag, text, cls)`, `cmd_flush()`.
 - **Depuración y Optimización**:
   - `assert(cond, "msg")` y `panic("msg")` con archivo, línea y columna (`rt.__rt_trap`). Con `--release`, un código.

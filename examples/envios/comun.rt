@@ -68,7 +68,7 @@ struct Choice {
 }
 
 fn view_choice(id: str, label: str, options: [Choice], current: str, on_pick: fn(str)) -> VNode {
-    let items: [VNode] = []
+    let mut items: [VNode] = []
     for o in options {
         push(items, VNode { ..ui_leaf("option", "", o.label), attrs: [ui_attr("value", o.value)] })
     }

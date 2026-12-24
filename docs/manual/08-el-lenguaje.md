@@ -10,14 +10,9 @@ Empieza con `module` y un nombre. Después van los `import` y el resto. No hace 
 module basico
 
 const IVA: int = 16
-mut visitas: int = 0
 
 fn con_iva(precio: int) -> int {
     precio + precio * IVA / 100
-}
-
-fn visitar() {
-    visitas = visitas + 1
 }
 
 test "funciones y variables" {
@@ -25,14 +20,11 @@ test "funciones y variables" {
     let mut total = con_iva(precio)
     total = total + 10
     assert(total == 242, "232 + 10")
-
-    visitar()
-    assert(visitas == 1, "una visita")
 }
 ```
 
 - `let` crea un valor que no cambia. `let mut`, uno que puedes reasignar.
-- Fuera de las funciones, `const` es fijo y `mut` puede cambiar. Los dos llevan su tipo.
+- Fuera de las funciones se usa `const`, con su tipo. También existe `mut`, que puede cambiar, pero el compilador avisa: el estado va en el [modelo](03-estado-y-render.md).
 - Una función devuelve su última expresión. `return valor` sale antes. Sin `->`, no devuelve nada.
 - Los parámetros siempre llevan tipo. En un `let` casi nunca hace falta.
 
@@ -203,8 +195,7 @@ module listas
 import "std/list"
 
 test "listas" {
-    let xs = [5, 2, 8]
-    push(xs, 1)
+    let xs = list_add([5, 2, 8], 1)
     assert(len(xs) == 4 and xs[0] == 5, "se cuenta desde 0")
 
     let dobles = list_map(xs, |n: int| n * 2)
@@ -224,7 +215,7 @@ test "listas" {
 
 - `|n: int| n * 2` es una función anónima. Con varias líneas, usa llaves. Sin parámetros, `|| ...`.
 - `a |> f(_, b)` pone `a` en el lugar de `_`. Sirve para leer los pasos en orden.
-- `push` y `set_at` cambian la lista, aunque la hayas creado con `let`. Las funciones `list_*` devuelven otra.
+- Las funciones `list_*` devuelven otra lista. `push` y `set_at` cambian la que reciben: úsalas solo con una lista que creaste con `let mut` en la misma función.
 - Una función anónima no puede cambiar una variable de fuera. Para eso están las cajas de [`std/ref`](04-referencia-std.md#stdref).
 - Una lista vacía necesita saber de qué es: `let xs: [str] = []`.
 

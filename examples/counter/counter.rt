@@ -1,10 +1,12 @@
 module counter
 
-import rt.dom_set_text(id: str, text: str)
-import rt.dom_set_int(id: str, val: int)
-import rt.dom_on_click(id: str, handler: str)
+import "std/app"
+import "std/test"
 
-mut count: int = 0
+enum Msg {
+    Increment,
+    Reset,
+}
 
 export fn fib(n: int) -> int {
     if n <= 1 {
@@ -14,26 +16,44 @@ export fn fib(n: int) -> int {
     }
 }
 
-fn render() {
-    dom_set_int("counter-value", count)
-    count
-        |> fib
-        |> dom_set_int("fib-value", _)
+fn update(count: int, msg: Msg) -> int {
+    match msg {
+        Msg::Increment => count + 1,
+        Msg::Reset => 0,
+    }
 }
 
-export fn on_increment() {
-    count = count + 1
-    render()
+fn metric(label: str, value: int) -> VNode {
+    ui_el("div", "metric", [
+        ui_leaf("div", "label", label),
+        ui_leaf("div", "value", "${value}"),
+    ])
 }
 
-export fn on_reset() {
-    count = 0
-    render()
+fn view(count: int, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_leaf("h1", "", "rt+ — WebAssembly nativo para la web"),
+        ui_el("div", "metrics", [
+            metric("Contador", count),
+            metric("fib(contador)", fib(count)),
+        ]),
+        ui_el("div", "actions", [
+            ui_btn("", "Incrementar", || send(Msg::Increment)),
+            ui_btn("secondary", "Reiniciar", || send(Msg::Reset)),
+        ]),
+    ])
 }
 
 export fn init() {
-    dom_set_text("title", "rt+ — WebAssembly nativo para la web")
-    render()
-    dom_on_click("btn-inc", "on_increment")
-    dom_on_click("btn-reset", "on_reset")
+    app_run("#app", 0, update, view)
+}
+
+test "cuenta y reinicia" {
+    init()
+    test_click("Incrementar")
+    test_click("Incrementar")
+    test_click("Incrementar")
+    assert(test_text(".value") == "3", "tres clics")
+    test_click("Reiniciar")
+    assert(test_text(".value") == "0", "vuelve a cero")
 }

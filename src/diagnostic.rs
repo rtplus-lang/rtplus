@@ -12,6 +12,8 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub hint: Option<String>,
+    /// Texto que lo arregla y en qué byte va, para `rtplus migrate`.
+    pub insert: Option<(usize, &'static str)>,
 }
 
 impl Diagnostic {
@@ -21,6 +23,7 @@ impl Diagnostic {
             message: message.into(),
             span,
             hint: None,
+            insert: None,
         }
     }
 
@@ -30,11 +33,17 @@ impl Diagnostic {
             message: message.into(),
             span,
             hint: None,
+            insert: None,
         }
     }
 
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn with_insert(mut self, at: usize, text: &'static str) -> Self {
+        self.insert = Some((at, text));
         self
     }
 

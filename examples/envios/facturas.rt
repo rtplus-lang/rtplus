@@ -160,7 +160,7 @@ fn invoice_open(api: Api, id: str, send: fn(InvoiceMsg)) {
 
 // En el CSV los números van sin símbolo ni miles, para que la hoja pueda sumarlos.
 fn invoice_rows(rows: [Invoice], t: Texts) -> [[str]] {
-    let out = [[t.folio, t.client, t.date, t.subtotal, text_fill(t.tax, [("rate", "16")]), t.total]]
+    let mut out = [[t.folio, t.client, t.date, t.subtotal, text_fill(t.tax, [("rate", "16")]), t.total]]
     for v in rows {
         let x = invoice_totals(v)
         push(out, [v.id, v.client, v.date, dec_text(x.subtotal), dec_text(x.tax), dec_text(x.total)])
@@ -218,7 +218,7 @@ fn cell(label: str, cls: str, text: str) -> VNode {
 
 fn invoice_table(v: Invoice, t: Texts) -> VNode {
     let x = invoice_totals(v)
-    let rows: [VNode] = []
+    let mut rows: [VNode] = []
     let mut i = 0
     for l in v.lines {
         push(rows, ui_el("tr", "", [
@@ -248,11 +248,11 @@ fn invoice_view(m: Invoices, id: str, may_attach: bool, t: Texts, send: fn(Invoi
         kit_notice(Tone::Good, m.notice),
         kit_notice(Tone::Bad, m.problem),
         view_remote<Invoice>(t, m.open, || go("/facturas/" + id), |v: Invoice| {
-            let files: [VNode] = []
+            let mut files: [VNode] = []
             for f in v.files {
                 push(files, ui_leaf("li", "", f.name + " · " + format_size(f.size, t.locale)))
             }
-            let attach = [if len(files) == 0 { ui_leaf("p", "", t.no_attachments) } else { ui_el("ul", "envios-files", files) }]
+            let mut attach = [if len(files) == 0 { ui_leaf("p", "", t.no_attachments) } else { ui_el("ul", "envios-files", files) }]
             if may_attach {
                 match m.upload {
                     Some(u) => push(attach, ui_keyed("subida", ui_el("div", "", [

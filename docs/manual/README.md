@@ -6,7 +6,7 @@ RT+ es un lenguaje pequeño, con tipos estáticos, que compila a WebAssembly. Es
 
 1. [Instalación y primer hola mundo](01-instalacion-y-hola-mundo.md)
 2. [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md)
-3. [El patrón de estado y `render()`](03-estado-y-render.md)
+3. [Modelo, mensajes y vista](03-estado-y-render.md)
 4. [Referencia de la biblioteca estándar](04-referencia-std.md)
 5. [Comandos](05-comandos.md)
 6. [Solución de problemas y límites conocidos](06-problemas-y-limites.md)

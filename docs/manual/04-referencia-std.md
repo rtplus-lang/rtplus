@@ -62,24 +62,22 @@ También puedes crear SVG con `ui_el` y `ui_el_attrs`, empezando por la etiqueta
 ```rust
 module demo_select
 
-import "std/ui"
-
-mut color: str = "azul"
+import "std/app"
 
 fn opcion(valor: str) -> VNode {
     VNode { ..ui_leaf("option", "", valor), attrs: [ui_attr("value", valor)] }
 }
 
-fn selector() -> VNode {
+fn selector(color: str, send: fn(str)) -> VNode {
     VNode {
         ..ui_el("select", "", [opcion("rojo"), opcion("azul")]),
         value: color,
-        on_input: Some(|s: str| { color = s }),
+        on_input: Some(send),
     }
 }
 
 export fn init() {
-    let _v = ui_render(dom_query("#app"), None, selector())
+    app_run("#app", "azul", |_antes: str, elegido: str| elegido, selector)
 }
 ```
 
@@ -144,7 +142,7 @@ export fn init() {
 
 | Función | Resultado |
 |---|---|
-| `ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode` | Pinta la vista o la actualiza. Es la que usarás normalmente |
+| `ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode` | Pinta la vista o la actualiza. `std/app` la llama por ti |
 | `ui_mount(parent: int, node: VNode) -> MountedNode` | Añade un elemento nuevo |
 | `ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode` | Actualiza un elemento ya montado |
 
@@ -155,59 +153,47 @@ export fn init() {
 ```rust
 module demo_ui
 
-import "std/ui"
+import "std/app"
+import "std/list"
 
-mut raiz: int = 0
-mut montado: Option<MountedNode> = None
-mut nombre: str = ""
-mut avisos: int = 0
+struct Modelo { nombre: str, avisos: int }
+
+enum Msg { Nombre(str), Avisar }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Nombre(texto) => Modelo { ..m, nombre: texto },
+        Msg::Avisar => Modelo { ..m, avisos: m.avisos + 1 },
+    }
+}
 
 fn boton_seguro(clase: str, texto: str, al_pulsar: fn()) -> VNode {
     VNode { ..ui_btn(clase, texto, al_pulsar), attrs: [ui_attr("type", "button")] }
 }
 
-fn vista() -> VNode {
-    let filas: [VNode] = []
-    for color in ["rojo", "verde", "azul"] {
-        push(filas, ui_keyed(color, ui_leaf("li", "", color)))
-    }
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
     ui_el("section", "demo", [
-        ui_leaf("h2", "titulo", "Hola, ${nombre}"),
+        ui_leaf("h2", "titulo", "Hola, ${m.nombre}"),
         ui_el_attrs("div", "caja", [
             ui_attr("role", "status"),
-            ui_attr("data-estado", if avisos > 0 { "activo" } else { "vacio" }),
-        ], [ui_leaf("span", "", "Avisos: ${avisos}")]),
-        ui_form("datos", || {
-            avisos = avisos + 1
-            render()
-        }, [
-            ui_input("nombre", "Tu nombre", nombre, |texto: str| {
-                nombre = texto
-                render()
-            }, |tecla: str| {
+            ui_attr("data-estado", if m.avisos > 0 { "activo" } else { "vacio" }),
+        ], [ui_leaf("span", "", "Avisos: ${m.avisos}")]),
+        ui_form("datos", || send(Msg::Avisar), [
+            ui_input("nombre", "Tu nombre", m.nombre, |texto: str| send(Msg::Nombre(texto)), |tecla: str| {
                 if tecla == "Escape" {
-                    nombre = ""
-                    render()
+                    send(Msg::Nombre(""))
                 }
             }),
-            boton_seguro("limpiar", "Limpiar", || {
-                nombre = ""
-                render()
-            }),
+            boton_seguro("limpiar", "Limpiar", || send(Msg::Nombre(""))),
             ui_btn("enviar", "Enviar", || {}),
         ]),
         ui_link("ayuda", "#/ayuda", "Ayuda", || {}),
-        ui_el("ul", "", filas),
+        ui_el("ul", "", list_map(["rojo", "verde", "azul"], |c: str| ui_keyed(c, ui_leaf("li", "", c)))),
     ])
 }
 
-fn render() {
-    montado = Some(ui_render(raiz, montado, vista()))
-}
-
 export fn init() {
-    raiz = dom_query("#app")
-    render()
+    app_run("#app", Modelo { nombre: "", avisos: 0 }, update, view)
 }
 ```
 
@@ -285,7 +271,7 @@ test "sumar y reiniciar" {
 }
 ```
 
-- Devuelve siempre un modelo nuevo. Si `update` hace `push` o `set_at` sobre una lista del modelo, cambia también el anterior; crea otra con `list_map` o `list_filter`.
+- Devuelve siempre un modelo nuevo. Si `update` hace `push` o `set_at` sobre una lista del modelo, cambia también el anterior; crea otra con `list_add`, `list_map` o `list_filter`. El compilador avisa.
 - Un campo de texto necesita su propio mensaje, como `Nombre`, para que el modelo sepa lo que hay escrito.
 - Para avisar desde fuera de la vista, guarda lo que devuelve `app_run`: `let send = app_run(...)` y después `router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))`.
 - Si `selector` no existe, no se pinta nada.
@@ -523,25 +509,23 @@ Hay un ejemplo en [Datos](#ejemplo-de-datos) y otro más completo en el [tutoria
 
 Para rutas con parámetros, como `/envios/:id`, y páginas que piden sesión, mira [Rutas con parámetros y acceso](07-aplicaciones-de-gestion.md#rutas-con-parámetros-y-acceso).
 
-`router_push` no llama a `router_on_popstate`. Después de usarlo, cambia el estado y llama a `render()`:
+`router_push` no llama a `router_on_popstate`. Por eso el mensaje `Ir` cambia el modelo y también la dirección, y `Ruta` solo el modelo:
 
 ```rust
 module demo_router
 
-import "std/ui"
+import "std/app"
 import "std/router"
 
-mut raiz: int = 0
-mut montado: Option<MountedNode> = None
-mut ruta: str = "/"
+enum Msg { Ir(str), Ruta(str) }
 
-fn ir_a(destino: str) {
-    router_push(destino)
-    ruta = destino
-    render()
+fn update(_antes: str, msg: Msg) -> str {
+    match msg {
+        Msg::Ir(ruta) | Msg::Ruta(ruta) => ruta,
+    }
 }
 
-fn pagina() -> str {
+fn titulo(ruta: str) -> str {
     if str_starts_with(ruta, "/producto") {
         match router_query_param(ruta, "id") {
             Some(id) => "Producto ${id}",
@@ -552,26 +536,24 @@ fn pagina() -> str {
     }
 }
 
-fn vista() -> VNode {
+fn view(ruta: str, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        ui_btn("inicio", "Inicio", || ir_a("/")),
-        ui_btn("producto", "Producto 7", || ir_a("/producto?id=7")),
-        ui_leaf("h1", "", pagina()),
+        ui_btn("inicio", "Inicio", || send(Msg::Ir("/"))),
+        ui_btn("producto", "Producto 7", || send(Msg::Ir("/producto?id=7"))),
+        ui_leaf("h1", "", titulo(ruta)),
     ])
 }
 
-fn render() {
-    montado = Some(ui_render(raiz, montado, vista()))
+fn effect(_ruta: str, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Ir(ruta) => router_push(ruta),
+        Msg::Ruta(_) => {},
+    }
 }
 
 export fn init() {
-    raiz = dom_query("#app")
-    ruta = router_get_path()
-    router_on_popstate(|nueva: str| {
-        ruta = nueva
-        render()
-    })
-    render()
+    let send = app_run_fx("#app", router_get_path(), update, view, effect)
+    router_on_popstate(|ruta: str| send(Msg::Ruta(ruta)))
 }
 ```
 
@@ -681,7 +663,7 @@ test "comparar" {
 - **No pongas cajas en el modelo de `std/app`.** Si la vista falla, `std/app` recupera el modelo anterior, pero no lo que cambió dentro de una caja. Lo que se ve en pantalla va en el modelo y cambia con un mensaje.
 - `==` pregunta si es la misma caja. Para comparar el contenido, escribe `ref_get(a) == ref_get(b)`.
 - Una caja no se puede pasar a JSON. Pasa su contenido con `ref_get`.
-- Una variable global no puede empezar con `ref_new(...)`. Declárala como `mut r: Option<Ref<int>> = None` y créala en `init()`.
+- Una variable global no puede empezar con `ref_new(...)`. Crea la caja en `init()` y pásala a quien la necesite.
 - En una cuenta con millones de vueltas, `let mut` es más rápido.
 
 ## std/map
@@ -797,7 +779,7 @@ test "cadenas y listas integradas" {
     assert(str_len("ñ") == 2, "cuenta bytes, no letras")
     assert("${2 + 3} de ${10}" == "5 de 10", "interpolación")
 
-    let xs = [10, 20, 30]
+    let mut xs = [10, 20, 30]
     push(xs, 40)
     set_at(xs, 0, 11)
     remove_at(xs, 1)
@@ -839,13 +821,10 @@ Este ejemplo mueve un círculo y se detiene. Necesita `<canvas id="lienzo" width
 module demo_canvas
 
 import "std/canvas"
+import "std/ref"
 import "std/time"
 
-mut ctx: int = 0
-mut x: int = 0
-mut reloj: int = 0
-
-fn dibujar() {
+fn dibujar(ctx: int, x: int) {
     canvas_clear(ctx, 200, 100)
     canvas_fill_style(ctx, "#0ea5e9")
     canvas_fill_circle(ctx, x, 50, 10)
@@ -854,19 +833,17 @@ fn dibujar() {
 }
 
 export fn init() {
-    ctx = canvas_get("#lienzo")
-    dibujar()
-    reloj = time_set_interval(50, || {
-        x = x + 10
-        dibujar()
-        if x >= 100 {
-            time_clear_timer(reloj)
+    let ctx = canvas_get("#lienzo")
+    let x = ref_new(0)
+    let reloj = ref_new(0)
+    dibujar(ctx, 0)
+    ref_set(reloj, time_set_interval(50, || {
+        ref_set(x, ref_get(x) + 10)
+        dibujar(ctx, ref_get(x))
+        if ref_get(x) >= 100 {
+            time_clear_timer(ref_get(reloj))
         }
-    })
-}
-
-export fn posicion() -> int {
-    x
+    }))
 }
 
 export fn fecha() -> str {
@@ -891,23 +868,17 @@ module demo_ws
 import "std/dom"
 import "std/ws"
 
-mut conexion: int = 0
-
-export fn conectar() {
-    conexion = ws_connect(
+export fn init() {
+    let conexion = ws_connect(
         "wss://ejemplo.com/chat",
         || dom_set_text("estado", "conectado"),
         |mensaje: str| dom_set_text("ultimo", mensaje),
         |codigo: int| dom_set_text("estado", "cerrado (${codigo})"),
     )
-}
-
-export fn saludar() -> bool {
-    ws_send(conexion, "hola")
-}
-
-export fn salir() {
-    ws_close(conexion)
+    dom_on_click_fn(dom_query("#saludar"), || {
+        let _enviado = ws_send(conexion, "hola")
+    })
+    dom_on_click_fn(dom_query("#salir"), || ws_close(conexion))
 }
 ```
 

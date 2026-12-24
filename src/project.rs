@@ -334,26 +334,41 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
     if template == "app" {
         let main_rt = r##"module app
 
-import "std/dom"
+import "std/app"
+import "std/test"
 
-mut cuenta: i32 = 0
+enum Msg {
+    Sumar,
+    Reiniciar,
+}
 
-export fn incrementar() -> i32 {
-    cuenta = cuenta + 1
-    dom_set_int("contador", cuenta)
-    cuenta
+fn update(cuenta: int, msg: Msg) -> int {
+    match msg {
+        Msg::Sumar => cuenta + 1,
+        Msg::Reiniciar => 0,
+    }
+}
+
+fn view(cuenta: int, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_leaf("h1", "", "Mi app"),
+        ui_leaf("p", "cuenta", "Cuenta: ${cuenta}"),
+        ui_btn("", "Sumar", || send(Msg::Sumar)),
+        ui_btn("", "Reiniciar", || send(Msg::Reiniciar)),
+    ])
 }
 
 export fn init() {
-    dom_set_int("contador", cuenta)
-    dom_on_click_fn(dom_query("#btn"), || {
-        incrementar()
-    })
+    app_run("#app", 0, update, view)
 }
 
-test "incrementar actualiza cuenta" {
-    let v = incrementar()
-    assert(v == 1, "incrementar debe devolver 1")
+test "sumar y reiniciar" {
+    init()
+    test_click("Sumar")
+    test_click("Sumar")
+    assert(test_text(".cuenta") == "Cuenta: 2", "dos clics")
+    test_click("Reiniciar")
+    assert(test_text(".cuenta") == "Cuenta: 0", "vuelve a cero")
 }
 "##;
         let index_html = format!(
@@ -364,9 +379,7 @@ test "incrementar actualiza cuenta" {
   <title>{name}</title>
 </head>
 <body>
-  <h1>{name}</h1>
-  <p>Cuenta: <span id="contador">0</span></p>
-  <button id="btn">+1</button>
+  <div id="app"></div>
   <script type="module" src="./dist/main.start.js"></script>
 </body>
 </html>
@@ -404,7 +417,7 @@ test "sumar y es_par" {{
     Ok(proj_dir)
 }
 
-fn collect_rt_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub fn collect_rt_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
