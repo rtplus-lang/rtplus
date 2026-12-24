@@ -1,4 +1,4 @@
-//! Avisos sobre estado que cambia fuera de la función que lo creó.
+//! Avisos sobre estado que cambia fuera de la función que lo creó, y sobre restas que se pierden.
 //!
 //! No conoce los tipos: mira de dónde sale cada lista dentro de su función. Lo que devuelve
 //! una llamada se da por nuevo, así que no ve todos los casos.
@@ -140,6 +140,7 @@ impl Lint<'_> {
     }
 
     fn block(&mut self, b: &Block) {
+        self.lost_minus(b);
         self.scoped(|l| {
             for stmt in &b.stmts {
                 l.stmt(stmt);
@@ -148,6 +149,40 @@ impl Lint<'_> {
                 l.expr(tail);
             }
         });
+    }
+
+    /// Una línea que empieza por `-` es otra expresión: no continúa la cuenta de la anterior.
+    fn lost_minus(&mut self, b: &Block) {
+        let mut before = None;
+        let last = b.tail.as_deref().map(|e| (e, true));
+        let lines = b.stmts.iter().map(|s| (Some(s), None)).chain(last.map(|l| (None, Some(l))));
+        for (stmt, tail) in lines {
+            let (e, is_tail) = match (stmt, tail) {
+                (Some(Stmt::Expr(e)), _) => (e, false),
+                (_, Some(tail)) => tail,
+                _ => {
+                    before = stmt;
+                    continue;
+                }
+            };
+            let lost = leading_minus(e).zip(before).is_some_and(|(spaced, prev)| match prev {
+                // Un aviso por cuenta, aunque siga en más líneas.
+                Stmt::Expr(p) if leading_minus(p).is_some() => false,
+                _ if !is_tail => true,
+                // Al final del bloque, `-x` suele ser el resultado.
+                Stmt::Expr(p) => spaced || is_plain_value(p),
+                Stmt::Let { .. } | Stmt::LetTuple { .. } | Stmt::Assign { .. } => spaced,
+                Stmt::Return { .. } => true,
+                _ => false,
+            });
+            if lost {
+                self.out.push(
+                    Diagnostic::warning("esta línea no continúa la resta: empieza otra expresión", e.span)
+                        .with_hint("deja el `-` al final de la línea anterior"),
+                );
+            }
+            before = stmt;
+        }
     }
 
     fn stmt(&mut self, stmt: &Stmt) {
@@ -282,4 +317,29 @@ impl Lint<'_> {
                 .with_hint(hint),
         );
     }
+}
+
+/// Si `e` empieza por `-`, dice si hay un espacio detrás, como en una resta.
+fn leading_minus(e: &Expr) -> Option<bool> {
+    match &e.kind {
+        ExprKind::Unary(UnaryOp::Neg, x) => Some(x.span.start > e.span.start + 1),
+        ExprKind::Binary(_, a, _) | ExprKind::Cast(a, _) => leading_minus(a).filter(|_| a.span.start == e.span.start),
+        _ => None,
+    }
+}
+
+/// Calcularlo sin usarlo no sirve de nada.
+fn is_plain_value(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::Int(..)
+            | ExprKind::Float(..)
+            | ExprKind::Var(_)
+            | ExprKind::Unary(..)
+            | ExprKind::Binary(..)
+            | ExprKind::Cast(..)
+            | ExprKind::FieldAccess { .. }
+            | ExprKind::TupleIndex { .. }
+            | ExprKind::Index { .. }
+    )
 }

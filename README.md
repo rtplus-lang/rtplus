@@ -47,7 +47,7 @@ RT+ toma ideas de tres lenguajes:
 - **Seguridad por defecto**: insertar HTML sin filtrar o tocar la memoria directamente [necesita permiso en `rt.toml`](docs/manual/05-comandos.md#seguridad), y `rtplus dev` envía una política de seguridad (CSP) que puedes copiar en tu servidor.
 - **CSS separado**: RT+ declara la estructura y el estado; el aspecto va en tu CSS. Las clases y variables del kit empiezan por `rt-` y `--rt-`, y `ui_var` entrega valores calculados. Mira [CSS y RT+](docs/manual/11-css-y-rtplus.md).
 - **Backend experimental `--target wasm-gc`** (congelado; usa `wasm`): `struct` (`0x5F`), `array` (`0x5E`), grupos `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para structs recursivos, enums/`Option`/`Result`, listas dinámicas y clausuras recolectadas por el GC nativo de V8. Los textos no se liberan.
-- **Herramientas integradas**: `rt.toml`, `rtplus new <nombre> [--template app|lib]`, `rtplus test [ruta]` (bloques `test "..." { ... }` en V8), `rtplus prerender` (SSR estático a HTML), `fmt`, `stats`, servidor de desarrollo `dev` con recarga en vivo (SSE), servidor `lsp` completo (`hover`, `definition`, `completion`, `formatting`) y gramáticas para **VS Code** y **Emacs** (`editors/`).
+- **Herramientas integradas**: `rt.toml`, `rtplus new <nombre> [--template app|lib]`, `rtplus test [ruta]` (bloques `test "..." { ... }` en V8), `rtplus prerender` (SSR estático a HTML), `fmt`, `stats`, servidor de desarrollo `dev` con recarga en vivo (SSE), servidor `lsp` completo (`hover`, `definition`, `completion`, `formatting`) y soporte para **VS Code**, **Zed** y **Emacs** (`editors/`).
 
 ---
 
@@ -237,12 +237,14 @@ Las tres últimas sirven también en `dev`, `test`, `emit-wat`, `stats` y `prere
 
 ## Estructura del Proyecto
 
-- `docs/manual/` — [Manual de usuario](docs/manual/README.md): instalación, tutoriales, biblioteca estándar, comandos y límites
+- `docs/manual/` — [Manual de usuario](docs/manual/README.md): [por dónde empezar](docs/manual/12-aprender-rtplus.md), instalación, tutoriales, ejercicios, biblioteca estándar, comandos y límites
 - `docs/spec.md` — Especificación formal del lenguaje y ABI
 - `AGENTS.md` — Guía técnica y contratos internos para mantenedores y agentes
 - `CONTRIBUTING.md` — [Guía para colaborar](CONTRIBUTING.md)
 - `src/` — Compilador completo en Rust sin dependencias externas
 - `editors/vscode/` — Extensión para VS Code: colores y conexión con `rtplus lsp`. Instalación en su [README](editors/vscode/README.md)
+- `editors/zed/` — Extensión para Zed: colores, esquema y conexión con `rtplus lsp`. Instalación en su [README](editors/zed/README.md)
+- `editors/tree-sitter-rtplus/` — Gramática Tree-sitter, que usa la extensión de Zed
 - `editors/emacs/rt-mode.el` — Modo mayor Emacs `rt-mode` con soporte `eglot`
 - `examples/math/` — Módulo puro de cómputo WASM
 - `examples/counter/` — Contador con `std/app`

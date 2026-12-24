@@ -1,0 +1,18 @@
+{
+  "grammars": [
+    {
+      "name": "rtplus",
+      "camelcase": "Rtplus",
+      "scope": "source.rtplus",
+      "path": ".",
+      "file-types": ["rt"],
+      "highlights": "../zed/languages/rtplus/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "UNLICENSED",
+    "description": "Gramática Tree-sitter de RT+",
+    "links": { "repository": "https://github.com/jorgehc1/rtplus" }
+  }
+}

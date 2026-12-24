@@ -1,0 +1,426 @@
+==================
+Una línea nueva no continúa con ( [ ni -
+==================
+
+fn f(a: int) {
+    a
+    (b, 1)
+    a
+    [1]
+    a
+    -c
+    a(b)[1] - c
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (block
+      (expression_statement
+        (identifier))
+      (expression_statement
+        (tuple
+          (identifier)
+          (integer)))
+      (expression_statement
+        (identifier))
+      (expression_statement
+        (list
+          (integer)))
+      (expression_statement
+        (identifier))
+      (expression_statement
+        (unary_expression
+          (identifier)))
+      (expression_statement
+        (binary_expression
+          (index_expression
+            (call_expression
+              (identifier)
+              (arguments
+                (identifier)))
+            (integer))
+          (identifier))))))
+
+==================
+return con y sin valor
+==================
+
+fn f() {
+    return x
+    return
+    x
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (return_statement
+        (identifier))
+      (return_statement)
+      (expression_statement
+        (identifier)))))
+
+==================
+Bloque o struct tras un nombre
+==================
+
+fn f() {
+    if q {}
+    while a { b }
+    let p = P {}
+    let q = P { ..p, /* c */ x: 1 }
+    let r = Par<int, [str]> { x: 1 }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (if_expression
+          (identifier)
+          (block)))
+      (while_statement
+        (identifier)
+        (block
+          (expression_statement
+            (identifier))))
+      (let_statement
+        (identifier)
+        (struct_expression
+          (type_identifier)
+          (field_initializer_list)))
+      (let_statement
+        (identifier)
+        (struct_expression
+          (type_identifier)
+          (field_initializer_list
+            (spread
+              (identifier))
+            (block_comment)
+            (field_initializer
+              (field_identifier)
+              (integer)))))
+      (let_statement
+        (identifier)
+        (struct_expression
+          (generic_type
+            (type_identifier)
+            (type_arguments
+              (primitive_type)
+              (list_type
+                (primitive_type))))
+          (field_initializer_list
+            (field_initializer
+              (field_identifier)
+              (integer))))))))
+
+==================
+Genérico o comparación
+==================
+
+fn f() {
+    id<Option<int>>(1)
+    a < b
+    x as int < y
+    if a < b and c > (d) { e }
+    Remoto<T>::Listo(v)
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (call_expression
+          (generic_function
+            (identifier)
+            (type_arguments
+              (generic_type
+                (type_identifier)
+                (type_arguments
+                  (primitive_type)))))
+          (arguments
+            (integer))))
+      (expression_statement
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (expression_statement
+        (binary_expression
+          (cast_expression
+            (identifier)
+            (primitive_type))
+          (identifier)))
+      (expression_statement
+        (if_expression
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (binary_expression
+              (identifier)
+              (parenthesized_expression
+                (identifier))))
+          (block
+            (expression_statement
+              (identifier)))))
+      (expression_statement
+        (call_expression
+          (scoped_variant
+            (generic_type
+              (type_identifier)
+              (type_arguments
+                (type_identifier)))
+            (variant_identifier))
+          (arguments
+            (identifier)))))))
+
+==================
+Índices de tupla y números
+==================
+
+fn f() {
+    x.1.0 + 1.5e2 - 0xFF_00i64
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (binary_expression
+          (binary_expression
+            (field_expression
+              (field_expression
+                (identifier)
+                (tuple_index))
+              (tuple_index))
+            (float))
+          (integer))))))
+
+==================
+Tubería y función anónima
+==================
+
+fn f() {
+    lista |> map(_, |x: int, g: fn(int) -> int| -> int g(x) + 1) |> suma
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (call_expression
+              (identifier)
+              (arguments
+                (wildcard)
+                (lambda
+                  (lambda_parameters
+                    (parameter
+                      (identifier)
+                      (primitive_type))
+                    (parameter
+                      (identifier)
+                      (function_type
+                        (primitive_type)
+                        (primitive_type))))
+                  (primitive_type)
+                  (binary_expression
+                    (call_expression
+                      (identifier)
+                      (arguments
+                        (identifier)))
+                    (integer))))))
+          (identifier))))))
+
+==================
+Cadenas con código dentro
+==================
+
+fn f() {
+    "a // b /* c */ ${f("${x}") + 1} \u{1F680} \${y} 100$"
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (string
+          (string_content)
+          (interpolation
+            (binary_expression
+              (call_expression
+                (identifier)
+                (arguments
+                  (string
+                    (interpolation
+                      (identifier)))))
+              (integer)))
+          (string_content)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)
+          (string_content))))))
+
+==================
+Comentarios anidados
+==================
+
+fn f() {
+    a /* uno /* dos */ tres */ + b // fin
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (binary_expression
+          (identifier)
+          (block_comment)
+          (identifier)))
+      (line_comment))))
+
+==================
+match
+==================
+
+fn f() {
+    match x {
+        A | B => return,
+        m.E::C(v, Some(None | 3), _) if v > 1 => { v }
+        -1 => break
+        "s" => |y: int| y
+        _ => if a { b } else if c { d } else { e }
+    }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (match_expression
+          (identifier)
+          (match_block
+            (match_arm
+              (match_pattern
+                (variant_identifier)
+                (variant_identifier))
+              (return_statement))
+            (match_arm
+              (match_pattern
+                (variant_pattern
+                  (scoped_variant
+                    (qualified_type
+                      (identifier)
+                      (type_identifier))
+                    (variant_identifier))
+                  (identifier)
+                  (variant_pattern
+                    (variant_identifier)
+                    (or_pattern
+                      (identifier)
+                      (integer)))
+                  (wildcard)))
+              (binary_expression
+                (identifier)
+                (integer))
+              (block
+                (expression_statement
+                  (identifier))))
+            (match_arm
+              (match_pattern
+                (negative_integer
+                  (integer)))
+              (break_statement))
+            (match_arm
+              (match_pattern
+                (string
+                  (string_content)))
+              (lambda
+                (lambda_parameters
+                  (parameter
+                    (identifier)
+                    (primitive_type)))
+                (identifier)))
+            (match_arm
+              (match_pattern
+                (wildcard))
+              (if_expression
+                (identifier)
+                (block
+                  (expression_statement
+                    (identifier)))
+                (if_expression
+                  (identifier)
+                  (block
+                    (expression_statement
+                      (identifier)))
+                  (block
+                    (expression_statement
+                      (identifier))))))))))))
+
+==================
+Nombres con acentos
+==================
+
+fn f(año: int) {
+    Niño { año: año }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (block
+      (expression_statement
+        (struct_expression
+          (type_identifier)
+          (field_initializer_list
+            (field_initializer
+              (field_identifier)
+              (identifier))))))))
