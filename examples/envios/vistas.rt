@@ -5,6 +5,8 @@ import "./estado.rt"
 import "./facturas.rt"
 import "./textos.rt"
 import "./usuarios.rt"
+import "std/api"
+import "std/combo"
 import "std/form"
 import "std/format"
 import "std/i18n"
@@ -106,27 +108,17 @@ fn view_shipment_form(m: Model, s: Shipment, send: fn(Msg)) -> VNode {
     let t = texts_of(m)
     let f = m.form
     let field = |x: FormMsg| send(Msg::Field(x))
-    let mut clients = [FormOption { value: "", label: t.choose_client }]
-    match m.clients {
-        Remote::Ready(list) => {
-            for c in list {
-                push(clients, FormOption { value: "${c.id}", label: c.name })
-            }
-        },
-        // Mientras llega la lista, el cliente actual ya se puede leer.
-        _ => {
-            if s.client_id != 0 {
-                push(clients, FormOption { value: "${s.client_id}", label: s.client })
-            }
-        },
-    }
+    // El formulario guarda el `id`. El nombre del cliente que ya tenía viene con el envío.
+    let named = if form_value(f, "cliente_id") == "${s.client_id}" { s.client } else { "" }
+    let clients = ComboSource::Remote(ComboRemote { api: api(m, send), path: |text| "/clientes?q=" + url_encode(text), read: client_options })
+    let client = combo_field(f, "cliente_id", t.client, named, clients, field)
     let states = list_map(["pendiente", "ruta", "entregado", "cancelado"], |x| FormOption { value: x, label: state_label(t, x) })
     let mut buttons = [kit_submit(if f.sending { t.saving } else { t.save }, f.sending)]
     if s.id != "" and s.state != "cancelado" and s.state != "entregado" {
         push(buttons, kit_button(Kind::Danger, t.cancel_shipment, || send(Msg::AskCancel)))
     }
     form_view(f, "rt-card envios-grid", || send(Msg::Save), [
-        form_select(f, "cliente_id", t.client, clients, field),
+        combo_view(Combo { ..client, placeholder: t.choose_client, labels: if m.prefs.lang == "es" { combo_labels_es() } else { combo_labels_en() } }),
         form_input(f, "ciudad", t.city, [ui_attr("autocomplete", "off")], field),
         form_input(f, "peso", t.weight, [ui_attr("inputmode", "decimal")], field),
         form_input(f, "costo", t.cost_field, [ui_attr("inputmode", "decimal")], field),

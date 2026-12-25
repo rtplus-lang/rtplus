@@ -19,21 +19,14 @@ import "std/table"
 import "std/test"
 import "std/time"
 
-// El idioma va en la petición para que el servidor conteste en el mismo.
-fn api(m: Model, send: fn(Msg)) -> Api {
-    Api { ..api_new("/api"), headers: [json_entry("Accept-Language", Json::Str(m.prefs.lang))], on_expired: || send(Msg::Expired) }
-}
-
 // Pide los datos de la página actual.
 fn load(m: Model, send: fn(Msg)) {
     match page_shown(m) {
         Page::List => load_list(m, send),
-        Page::New => load_clients(m, send),
         Page::Clients => load_clients(m, send),
         Page::Detail(id) => {
             let path = m.path
             let _c = api_get(api(m, send), "/envios/" + url_encode(id), |r| send(Msg::Loaded(path, api_decode<Shipment>(r, shipment_from_json))))
-            load_clients(m, send)
         },
         Page::Invoices => invoices_load(api(m, send), to_invoice(m, send)),
         Page::Invoice(id) => invoice_open(api(m, send), id, to_invoice(m, send)),
@@ -260,7 +253,7 @@ test "sin sesión pide entrar y después vuelve a la ruta" {
     test_wait(0)
     test_wait(0)
     assert(test_path() == "/envios/A1" and test_text("h1") == "Envío A1" and test_focused() == "#titulo", "vuelve al envío")
-    assert(test_value("Costo (MXN)") == "1250.50" and test_value("Cliente") == "1", "formulario relleno")
+    assert(test_value("Costo (MXN)") == "1250.50" and test_value("Cliente") == "Café", "formulario relleno")
 }
 
 test "la lista ordena, marca y entrega" {
@@ -276,6 +269,28 @@ test "la lista ordena, marca y entrega" {
     test_click("Destino")
     test_wait(0)
     assert(test_path() == "/envios?sort=ciudad&dir=asc&page=1" and test_text("td") == "No hay resultados", "orden en la dirección")
+}
+
+test "elige el cliente buscando por su nombre" {
+    start_at("/envios/A1", "operador")
+    test_http("GET", "/api/clientes?q=op", 200, "{\"filas\":[{\"id\":2,\"nombre\":\"Óptica\",\"ciudad\":\"Mérida\",\"contactos\":[]}]}")
+    test_type("Cliente", "op")
+    test_wait(300)
+    test_wait(0)
+    test_click(".rt-combo-option")
+    assert(test_value("Cliente") == "Óptica" and test_focused() == "#envio-cliente_id", "elegido")
+    test_type("Cliente", "")
+    test_click("Guardar")
+    assert(test_text("#envio-cliente_id-error") == "Elige un cliente" and test_focused() == "#envio-cliente_id", "es obligatorio")
+    test_type("Cliente", "op")
+    test_http("GET", "/api/clientes?q=op", 200, "{\"filas\":[{\"id\":2,\"nombre\":\"Óptica\",\"ciudad\":\"Mérida\",\"contactos\":[]}]}")
+    test_wait(300)
+    test_wait(0)
+    test_key("Cliente", "Enter")
+    test_http("PUT", "/api/envios/A1", 200, fake_shipment("A1", 2))
+    test_key("Cliente", "Enter")
+    test_wait(0)
+    assert(str_contains(test_sent_body(), "\"cliente_id\":2"), "se guarda el elegido")
 }
 
 test "avisa de los cambios sin guardar" {

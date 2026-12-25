@@ -20,6 +20,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/api`](07-aplicaciones-de-gestion.md#stdapi) | Cliente de una API JSON |
 | [`std/auth`](07-aplicaciones-de-gestion.md#stdauth) | Sesión de usuario |
 | [`std/form`](07-aplicaciones-de-gestion.md#stdform) | Formularios con validación |
+| [`std/part`](07-aplicaciones-de-gestion.md#stdpart) | Componentes con estado propio |
 | [`std/combo`](07-aplicaciones-de-gestion.md#stdcombo) | Campo que busca mientras se escribe, en una lista o en un servidor |
 | [`std/table`](07-aplicaciones-de-gestion.md#stdtable) | Tablas con orden, filtros, selección y páginas |
 | [`std/decimal`](07-aplicaciones-de-gestion.md#stddecimal) | Decimales exactos para importes e impuestos |

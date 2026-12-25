@@ -2,6 +2,7 @@ import "./textos.rt"
 import "std/form"
 import "std/format"
 import "std/json"
+import "std/list"
 import "std/table"
 
 json struct User {
@@ -44,6 +45,14 @@ json struct Client {
 
 json struct ClientList {
     rows: [Client] as "filas",
+}
+
+// Para el campo que busca un cliente.
+pub fn client_options(j: Json) -> Result<[FormOption], str> {
+    match client_list_from_json(j) {
+        Ok(l) => Ok(list_map(l.rows, |c| FormOption { value: "${c.id}", label: c.name })),
+        Err(e) => Err(e),
+    }
 }
 
 json struct Delivered {

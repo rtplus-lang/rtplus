@@ -5159,14 +5159,16 @@ fn rtplus_test_both(path: &std::path::Path) -> [(bool, String); 2] {
 #[test]
 fn e2e_business_modules_and_shipments_example() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in ["tests/fixtures/empresa.rt", "tests/fixtures/gestion.rt", "examples/envios/envios.rt", "examples/gastos/gastos.rt"] {
+    for file in ["tests/fixtures/empresa.rt", "tests/fixtures/gestion.rt", "examples/gastos/gastos.rt"] {
         for (ok, text) in rtplus_test_both(&root.join(file)) {
             assert!(ok, "{}:\n{}", file, text);
         }
     }
-    // Usa la sección `[js]`, que `wasm-gc` no admite.
-    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(root.join("examples/grafico/grafico.rt")).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    // `envios` usa `std/combo`, y `grafico` la sección `[js]`: `wasm-gc` no admite ninguna de las dos.
+    for file in ["examples/envios/envios.rt", "examples/grafico/grafico.rt"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(root.join(file)).output().unwrap();
+        assert!(out.status.success(), "{}:\n{}", file, String::from_utf8_lossy(&out.stdout));
+    }
 }
 
 #[test]
@@ -5538,9 +5540,8 @@ fn e2e_parts_keep_their_state_by_key() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let [(ok, text), (gc_ok, gc_text)] = rtplus_test_both(&root.join("tests/fixtures/piezas.rt"));
     assert!(ok, "{}", text);
-    assert!(text.contains("aviso: std/part es interno"), "{}", text);
+    assert!(!text.contains("aviso"), "{}", text);
     assert!(!gc_ok && gc_text.contains("std/part no funciona con --target wasm-gc"), "{}", gc_text);
-    assert!(rtplus::guide::text(Some("part")).is_err(), "la guía no lo ofrece");
 
     // `..` completa los tipos que los campos escritos no dicen, y manda lo escrito.
     check_in_both_targets(
@@ -7154,6 +7155,10 @@ fn e2e_disabled_wasm_features_leave_no_instructions() {
     let mut count = 0;
     for name in ["math", "counter", "tasks", "studio", "shop", "notes", "envios", "gastos", "grafico"] {
         for target in [Target::Wasm, Target::WasmGc] {
+            // Lleva un componente con estado propio.
+            if name == "envios" && target == Target::WasmGc {
+                continue;
+            }
             for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
                 let opts = CompileOptions { target, features, release, ..CompileOptions::default() };
                 let out = rtplus::compile_file_with_options(&root.join(name).join(format!("{}.rt", name)), &opts).unwrap();
