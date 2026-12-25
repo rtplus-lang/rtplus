@@ -189,6 +189,9 @@ pub fn check_target(module: &TypedModule, options: &CompileOptions, diags: &mut 
             "usa int, i64, float, bool, str, o una función sin resultado y con un int, bool o str como mucho. Lo demás, envíalo como texto JSON",
         );
     }
+    if target == Target::WasmGc && module.parts {
+        diags.error("std/part no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
+    }
     if target == Target::WasmGc && module.imports.iter().any(|i| i.module == "rt" && i.field == "task_result") {
         diags.error("std/task no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
     }

@@ -303,6 +303,8 @@ pub struct TypedModule {
     pub files: Vec<String>,
     /// Módulos de `[js]`, cuyas funciones reciben y devuelven valores de JavaScript. Lo pone quien carga.
     pub js_modules: Vec<String>,
+    /// Usa los componentes de `std/part`.
+    pub parts: bool,
 }
 
 impl TypedModule {
@@ -602,6 +604,7 @@ pub fn check_with_tests(
         generic_overflow: false,
         func_sigs: HashMap::new(),
         globals_map: HashMap::new(),
+        type_slots: HashMap::new(),
         imports: Vec::new(),
         globals: Vec::new(),
         exports: Vec::new(),
@@ -823,6 +826,7 @@ pub fn check_with_tests(
         });
     }
 
+    let parts = checker.run_with_parts().is_some();
     let mut funcs = Vec::with_capacity(func_items.len());
     for f in &func_items {
         funcs.push(checker.check_func(f));
@@ -847,6 +851,7 @@ pub fn check_with_tests(
             wants_trap: false,
             files: Vec::new(),
             js_modules: Vec::new(),
+            parts,
         },
         test_entries,
     )
@@ -876,6 +881,8 @@ struct Checker<'a> {
     generic_overflow: bool,
     func_sigs: HashMap<String, FuncSig>,
     globals_map: HashMap<String, GlobalInfo>,
+    /// Lista estática de `app_slot<T>()` para cada `T`.
+    type_slots: HashMap<Type, u32>,
     imports: Vec<TypedImport>,
     globals: Vec<TypedGlobal>,
     exports: Vec<TypedExport>,
@@ -1425,6 +1432,12 @@ impl<'a> Checker<'a> {
         self.generic_stack.pop();
         self.enums[id as usize] = layout;
         Some(id)
+    }
+
+    /// La función de `std/part` que sustituye a `app_run_fx`, si el programa carga ese módulo.
+    fn run_with_parts(&self) -> Option<&str> {
+        let std = |f: &&FuncDecl| self.std_files.contains(&f.span.file_id);
+        self.generic_funcs.values().filter(std).map(|f| f.name.as_str()).find(|n| source_name(n) == "app_run_parts")
     }
 
     fn instantiate_func(&mut self, name: &str, args: Vec<Type>, span: Span) -> Option<FuncSig> {
@@ -3895,6 +3908,16 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     return self.check_intrinsic(intr, name, args, span);
                 }
             }
+            // Una lista estática por cada tipo concreto. Permite reencontrar un valor cuyo tipo se
+            // había perdido, sin conversiones: con otro tipo, es otra lista.
+            if let ("app_slot", [ty]) = (name.as_str(), type_args)
+                && self.checker.std_files.contains(&span.file_id)
+            {
+                let ty = self.checker.resolve_type(ty, span);
+                let pool = &mut self.checker.string_pool;
+                let ptr = *self.checker.type_slots.entry(ty.clone()).or_insert_with(|| pool.alloc_empty_list());
+                return TypedExpr { kind: TypedExprKind::I32Const(ptr as i32), ty: Type::List(Box::new(ty)), span };
+            }
             if let Some(sig) = self.checker.func_sigs.get(&name).cloned() {
                 self.checker.restrict_import(sig.func_idx, span);
                 return self.finish_direct_call(&name, sig, args, span);
@@ -3979,7 +4002,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     .iter()
                     .map(|tp| bindings.get(tp).cloned().unwrap_or(Type::I32))
                     .collect();
-                if let Some(sig) = self.checker.instantiate_func(&name, final_type_args, span) {
+                let from_std = self.checker.std_files.contains(&gdecl.span.file_id);
+                let run = if from_std && source_name(&name) == "app_run_fx" { self.checker.run_with_parts() } else { None };
+                let target = run.unwrap_or(&name).to_string();
+                if let Some(sig) = self.checker.instantiate_func(&target, final_type_args, span) {
                     if typed_args.len() != sig.params.len() {
                         let hint = hints::usage(source_name(&name), sig.params.len());
                         self.checker.error_maybe_hint(
@@ -4551,6 +4577,20 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         self.checker.diags.truncate(errors_before);
                     } else {
                         checked.insert(fname, te);
+                    }
+                }
+                // Lo que los campos escritos no dicen lo dice el valor de `..`.
+                if let Some(spread) = spread
+                    && gdecl.type_params.iter().any(|tp| !bindings.contains_key(tp))
+                {
+                    let errors_before = self.checker.diags.items().len();
+                    let te = self.check_expr(spread, None);
+                    let clean = self.checker.diags.items().len() == errors_before;
+                    self.checker.diags.truncate(errors_before);
+                    if clean && let Some(args) = self.checker.generic_args(&name, &te.ty, span) {
+                        for (tp, ty) in gdecl.type_params.iter().zip(args) {
+                            bindings.entry(tp.clone()).or_insert(ty);
+                        }
                     }
                 }
                 gdecl

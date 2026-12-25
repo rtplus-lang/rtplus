@@ -1694,8 +1694,13 @@ const STD_FILE_SRC: &str = include_str!("std/file.rt");
 const STD_TASK_SRC: &str = include_str!("std/task.rt");
 const STD_REPORT_SRC: &str = include_str!("std/report.rt");
 const STD_REF_SRC: &str = include_str!("std/ref.rt");
+const STD_PART_SRC: &str = include_str!("std/part.rt");
 const STD_KIT_SRC: &str = include_str!("std/kit.rt");
 const STD_KIT_CSS: &str = include_str!("std/kit.css");
+
+/// Componentes con estado propio. No está en `STD_MODULES`: es interno, y un programa que lo
+/// importa recibe un aviso.
+const PART_MODULE: &str = "std/part";
 
 /// Módulos de `std`, con los más usados primero.
 pub const STD_MODULES: &[&str] = &[
@@ -1756,6 +1761,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/task" => STD_TASK_SRC,
         "std/report" => STD_REPORT_SRC,
         "std/ref" => STD_REF_SRC,
+        PART_MODULE => STD_PART_SRC,
         // La hoja de estilos va dentro del módulo como un texto.
         "std/kit" => KIT.get_or_init(|| {
             STD_KIT_SRC.replace("KIT_CSS", &format!("{:?}", STD_KIT_CSS.replace('\n', " ")))
@@ -1995,6 +2001,10 @@ impl<'a> Loader<'a> {
                 continue;
             };
             let target = self.load_import(path, base_dir, *span);
+            if path == PART_MODULE && !name.starts_with("std/") {
+                let text = format!("{} es interno y puede cambiar sin avisar", PART_MODULE);
+                self.diags.push(Diagnostic::warning(text, *span).with_hint("guarda el estado en el modelo de la app"));
+            }
             if let (Some(name), Some(target)) = (alias, target) {
                 let clash = imports.iter().any(|i| {
                     i.alias.as_ref() == Some(name) && i.target.is_some_and(|t| t != target)

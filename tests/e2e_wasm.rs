@@ -5532,6 +5532,140 @@ console.log("FAIL_OK");
     }
 }
 
+/// Componentes de `std/part`: estado por clave, props, orden, anidación y cierre.
+#[test]
+fn e2e_parts_keep_their_state_by_key() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let [(ok, text), (gc_ok, gc_text)] = rtplus_test_both(&root.join("tests/fixtures/piezas.rt"));
+    assert!(ok, "{}", text);
+    assert!(text.contains("aviso: std/part es interno"), "{}", text);
+    assert!(!gc_ok && gc_text.contains("std/part no funciona con --target wasm-gc"), "{}", gc_text);
+    assert!(rtplus::guide::text(Some("part")).is_err(), "la guía no lo ofrece");
+
+    // `..` completa los tipos que los campos escritos no dicen, y manda lo escrito.
+    check_in_both_targets(
+        "spread_generic",
+        "module m\nstruct Par<A, B> { a: A, b: B }\nfn par<A, B>(a: A, b: B) -> Par<A, B> { Par { a: a, b: b } }\n\
+         export fn f() -> int { let p = Par { ..par(1, \"abc\"), a: 7 }\n p.a + str_len(p.b) }\n",
+        "const env = {};",
+        "assert.equal(e.f(), 10);",
+    );
+}
+
+/// Una app que no los usa no lleva nada de ellos.
+#[test]
+fn e2e_apps_without_parts_do_not_pay_for_them() {
+    let build = |part: &str| {
+        let src = format!(
+            "module m\nimport \"std/app\"\n{part}export fn init() {{ let _s = app_run(\"#a\", 0, |m: int, g: int| m + g, |m: int, _s: fn(int)| ui_leaf(\"p\", \"\", \"${{m}}\")) }}\n"
+        );
+        let opts = CompileOptions { release: false, ..CompileOptions::default() };
+        let bytes = rtplus::compile_source_with_options("m.rt", &src, &opts).unwrap().wasm_bytes;
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    for name in ["app_run_parts", "app_expand", "rt-part"] {
+        assert!(!build("").contains(name), "{}", name);
+        assert!(build("import \"std/part\"\n").contains(name), "{}", name);
+    }
+}
+
+/// Si falla la vista de la app, la de un componente o el dibujo, se conservan todos los estados.
+/// Y los componentes que se quitan liberan su memoria.
+#[test]
+fn e2e_parts_survive_failures_and_free_their_memory() {
+    let page = fs::read_to_string(format!("{}/src/test_dom.js", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let src = r##"module m
+import "std/app"
+import "std/list"
+import "std/part"
+
+struct M { ids: [str], modo: str }
+enum Msg { Modo(str), Poner([str]) }
+
+fn cuenta(id: str) -> VNode {
+    let view = |p: str, n: int, send: fn(int)| {
+        if n == 3 { panic("vista del componente") }
+        ui_el("li", "", [ui_leaf("b", "", "${p}${n}"), ui_btn("mas-" + p, "+", || send(1))])
+    }
+    app_part(part_new("cuenta", |_p: str| 0, |_p: str, n: int, g: int| n + g, view), id, id)
+}
+
+fn update(m: M, g: Msg) -> M {
+    match g { Msg::Modo(s) => M { ..m, modo: s }, Msg::Poner(ids) => M { ..m, ids: ids } }
+}
+
+fn view(m: M, send: fn(Msg)) -> VNode {
+    if m.modo == "vista" { panic("vista de la app") }
+    let boton = |s: str| ui_btn(s, s, || send(Msg::Modo(s)))
+    let mut hijos = [
+        boton("vista"), boton("dibujo"), boton("repetida"), boton("adorno"),
+        ui_btn("llenar", "", || send(Msg::Poner(["a", "b", "c", "d"]))),
+        ui_btn("vaciar", "", || send(Msg::Poner([]))),
+        ui_el("ul", "", list_map(m.ids, cuenta)),
+        ui_el_attrs("i", "", if m.modo == "dibujo" { [ui_attr("a b", "x")] } else { [] }, []),
+    ]
+    if m.modo == "repetida" { push(hijos, cuenta("a")) }
+    if m.modo == "adorno" { push(hijos, ui_on(cuenta("z"), "click", |_v| {})) }
+    ui_el("main", "", hijos)
+}
+
+export fn init() {
+    app_run("#app", M { ids: ["a", "b"], modo: "" }, update, view)
+}
+"##;
+    for release in [false, true] {
+        let opts = CompileOptions { release, ..CompileOptions::default() };
+        let out = rtplus::compile_source_with_options("m.rt", src, &opts).unwrap();
+        let dir = temp_dir("parts");
+        fs::write(dir.join("p.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("p.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+import assert from "node:assert/strict";
+globalThis.location = {{ origin: "http://x", pathname: "/", search: "", hash: "" }};
+{page}
+const set = El.prototype.setAttribute;
+El.prototype.setAttribute = function (k, v) {{ if (/\s/.test(k)) throw new Error("nombre no válido"); set.call(this, k, v); }};
+document.activeElement = document.body;
+const {{ loadRtModule }} = await import({mjs:?});
+const m = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, queueMicrotask: (f) => micro.push(f), console: {{ log() {{}}, error() {{}} }} }});
+m.exports.init();
+settle();
+const click = (cls) => {{ select("." + cls)[0].fire("click"); settle(); }};
+const list = () => select("b").map((e) => e.text()).join(" ");
+click("mas-a"); click("mas-b"); click("mas-b");
+assert.equal(list(), "a1 b2");
+const size = document.body.all().length;
+for (const what of ["vista", "dibujo", "repetida", "adorno", "mas-b"]) {{
+  for (let i = 0; i < 2; i++) {{
+    assert.throws(() => click(what), undefined, what);
+    assert.equal(list(), "a1 b2", what);
+    assert.equal(document.body.all().length, size, what + " deja restos");
+  }}
+}}
+click("mas-a");
+assert.equal(list(), "a2 b2");
+
+const memory = async (times) => {{
+  for (let i = 0; i < times; i++) {{
+    click("llenar"); click("mas-c"); click("vaciar");
+    if (i % 25 === 0) await new Promise((r) => setImmediate(r));
+  }}
+  return m.memory.buffer.byteLength;
+}};
+const before = await memory(2500);
+assert.equal(await memory(5000), before, "la memoria crece");
+console.log("PARTS_OK");
+"#,
+            mjs = dir.join("p.mjs").to_string_lossy(),
+            wasm = dir.join("p.wasm").to_string_lossy(),
+        );
+        assert_eq!(run_node(&script), "PARTS_OK", "release={}", release);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 /// `ui_var` entrega valores al CSS sin usar el atributo `style`, que una CSP estricta bloquea.
 #[test]
 fn e2e_css_variables_reach_the_style_and_change_with_the_view() {
