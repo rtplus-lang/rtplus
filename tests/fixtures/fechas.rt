@@ -1,0 +1,108 @@
+// Días del calendario: `std/date`.
+module fechas
+
+import "std/date"
+import "std/format"
+import "std/list"
+import "std/test"
+
+fn dia(text: str) -> Date {
+    match date_parse(text) {
+        Some(d) => d,
+        None => panic("fecha de prueba mal escrita"),
+    }
+}
+fn mas_dias(text: str, n: int) -> str { date_text(date_add_days(dia(text), n)) }
+fn mas_meses(text: str, n: int) -> str { date_text(date_add_months(dia(text), n)) }
+fn dias(a: str, b: str) -> int { date_days_between(dia(a), dia(b)) }
+fn meses(a: str, b: str) -> int { date_months_between(dia(a), dia(b)) }
+
+test "solo se crean días que existen" {
+    assert(date_new(2024, 2, 29) == Some(Date { year: 2024, month: 2, day: 29 }), "bisiesto")
+    assert(date_new(2026, 2, 29) == None, "no bisiesto")
+    assert(date_new(1900, 2, 29) == None, "1900 no es bisiesto")
+    assert(date_new(2000, 2, 29) != None, "2000 sí")
+    assert(date_new(2026, 13, 1) == None and date_new(2026, 0, 1) == None, "mes")
+    assert(date_new(2026, 4, 31) == None and date_new(2026, 4, 0) == None, "día")
+    assert(date_new(0, 1, 1) == None and date_new(10000, 1, 1) == None, "año")
+    for t in ["", "2026-2-03", "2026/02/03", "2026-02-30", "2026-02-03T10:00", "año-02-03", "+026-02-03"] {
+        assert(date_parse(t) == None, "texto que no es una fecha")
+    }
+    assert(date_text(dia("0007-03-09")) == "0007-03-09", "con ceros")
+}
+
+test "suma días" {
+    assert(mas_dias("2026-12-31", 1) == "2027-01-01", "cambia de año")
+    assert(mas_dias("2024-02-28", 1) == "2024-02-29", "bisiesto")
+    assert(mas_dias("2026-03-01", -1) == "2026-02-28", "resta")
+    assert(mas_dias("2026-01-31", 30) == "2026-03-02", "30 días no son un mes")
+    assert(mas_dias("1970-01-01", -1) == "1969-12-31", "antes de 1970")
+    assert(mas_dias("0001-01-01", 3652058) == "9999-12-31", "de punta a punta")
+    assert(mas_dias("9999-12-31", -3652058) == "0001-01-01", "y al revés")
+}
+
+test "ida y vuelta de todos los días de 800 años" {
+    let mut d = dia("1600-01-01")
+    let mut week = date_weekday(d)
+    for i in 0..292194 {
+        let next = date_add_days(d, 1)
+        assert(date_new(next.year, next.month, next.day) == Some(next), "existe")
+        assert(next.day == d.day + 1 or (next.day == 1 and d == date_month_end(d)), "es el siguiente")
+        week = week % 7 + 1
+        assert(date_weekday(next) == week, "día de la semana")
+        d = next
+    }
+    assert(date_text(d) == "2400-01-01", "llega")
+}
+
+test "suma meses sin pasarse del final" {
+    assert(mas_meses("2026-01-31", 1) == "2026-02-28", "a febrero")
+    assert(mas_meses("2024-01-31", 1) == "2024-02-29", "a febrero bisiesto")
+    assert(mas_meses("2026-01-31", 2) == "2026-03-31", "marzo entero")
+    assert(mas_meses("2026-12-15", 1) == "2027-01-15", "cambia de año")
+    assert(mas_meses("2026-01-15", -1) == "2025-12-15", "resta")
+    assert(mas_meses("2024-02-29", 12) == "2025-02-28", "un año")
+    assert(mas_meses("2024-02-29", 48) == "2028-02-29", "cuatro años")
+}
+
+test "cuenta días y meses" {
+    assert(dias("2026-12-25", "2027-01-01") == 7, "días")
+    assert(dias("2027-01-01", "2026-12-25") == -7, "al revés")
+    assert(dias("2026-03-07", "2026-03-09") == 2, "el cambio de hora no cuenta")
+    assert(meses("2026-01-15", "2026-03-14") == 1, "falta un día")
+    assert(meses("2026-01-15", "2026-03-15") == 2, "justos")
+    assert(meses("2026-03-15", "2026-01-15") == -2, "al revés")
+    assert(meses("2026-01-31", "2026-02-28") == 1, "fin de mes")
+    assert(meses("2026-01-31", "2026-02-27") == 0, "aún no")
+    assert(meses("1990-06-10", "2026-06-09") / 12 == 35, "edad, la víspera")
+    assert(meses("1990-06-10", "2026-06-10") / 12 == 36, "edad, el día")
+}
+
+test "compara, ordena y agrupa" {
+    assert(date_cmp(dia("2026-01-02"), dia("2026-01-10")) == -1, "antes")
+    assert(date_cmp(dia("2027-01-02"), dia("2026-12-31")) == 1, "después")
+    assert(date_cmp(dia("2026-01-02"), dia("2026-01-02")) == 0, "igual")
+    let xs = list_sort([dia("2026-05-01"), dia("2025-12-31"), dia("2026-01-20")], |a, b| date_cmp(a, b) < 0)
+    assert(list_map(xs, date_text) == ["2025-12-31", "2026-01-20", "2026-05-01"], "ordena")
+    assert(date_weekday(dia("2026-12-25")) == 5, "viernes")
+    assert(date_weekday(dia("2026-12-27")) == 7, "domingo")
+    assert(date_text(date_month_start(dia("2024-02-10"))) == "2024-02-01", "inicio")
+    assert(date_text(date_month_end(dia("2024-02-10"))) == "2024-02-29", "fin")
+}
+
+test "del reloj y de una zona" {
+    assert(date_text(date_today("UTC")) == "2026-01-01", "reloj de las pruebas")
+    assert(date_text(date_today("America/Guayaquil")) == "2025-12-31", "allí aún es el día anterior")
+    // 2026-03-08 06:30 UTC, la noche en que cambia la hora en Nueva York.
+    let ms = date_ms(dia("2026-03-08")) + 23400000.0
+    assert(date_text(date_of(ms, "America/New_York")) == "2026-03-08", "cambio de hora")
+    assert(date_text(date_of(ms, "America/Los_Angeles")) == "2026-03-07", "más al oeste")
+    assert(date_text(date_of(date_ms(dia("0033-04-03")), "UTC")) == "0033-04-03", "año corto")
+}
+
+test "se entiende con std/format" {
+    let d = dia("2026-12-23")
+    assert(parse_date("2026-12-23") == Some(date_ms(d)), "mismo instante")
+    assert(date_input(date_ms(d)) == date_text(d), "mismo texto")
+    assert(date_format(d, "long", "es-MX") == "23 de diciembre de 2026", "para leer")
+}

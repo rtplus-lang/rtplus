@@ -7284,8 +7284,13 @@ fn e2e_guide_is_short_and_its_examples_work() {
     assert!(table.contains("table_update(s: TableState, msg: TableMsg) -> TableState\n    Aplica un clic."), "{}", table);
     assert_eq!(rtplus::guide::text(Some("std/table")).unwrap(), table);
     assert!(rtplus::guide::text(Some("nada")).unwrap_err().contains("table"));
+    // La tabla de nombres anteriores cita funciones que ya explica otra fila.
+    assert!(rtplus::guide::text(Some("time")).unwrap().contains("time_perf_ms() -> float\n    Reloj preciso"));
     for module in rtplus::loader::STD_MODULES {
         assert!(rtplus::guide::text(Some(module)).unwrap().lines().count() > 2, "{}", module);
+        // La guía corta los nombra todos, menos el de pruebas, que está en su ejemplo.
+        let name = module.trim_start_matches("std/");
+        assert!(guide.contains(&format!("`{}`", name)) || guide.contains(module), "{}", module);
     }
 }
 
@@ -8090,6 +8095,37 @@ fn e2e_old_names_warn_and_migrate_changes_them() {
     assert!(run(&["check", "app.rt"]).0);
     // Una función propia con ese nombre no es la de antes.
     assert_eq!(warnings("module m\nfn int_to_str(n: int) -> str { \"${n}\" }\nfn f() -> str { int_to_str(1) }\n"), "");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_calendar_dates() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (ok, text) in rtplus_test_both(&root.join("tests/fixtures/fechas.rt")) {
+        assert!(ok, "{}", text);
+    }
+    // Salirse de los años 1 a 9999 detiene el programa.
+    let dir = std::env::temp_dir().join(format!("rtplus_fechas_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let first = "Date { year: 1, month: 1, day: 1 }";
+    let last = "Date { year: 9999, month: 12, day: 31 }";
+    for (i, call) in [
+        format!("date_add_days({first}, -1)"),
+        format!("date_add_days({last}, 1)"),
+        format!("date_add_months({first}, -1)"),
+        format!("date_add_months({last}, 1)"),
+        "date_of(0.0 / 0.0, \"UTC\")".to_string(),
+        "date_of(1.0e18, \"UTC\")".to_string(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = dir.join(format!("f{i}.rt"));
+        fs::write(&path, format!("module f\nimport \"std/date\"\ntest \"t\" {{ let _d = {call} }}\n")).unwrap();
+        for (ok, text) in rtplus_test_both(&path) {
+            assert!(!ok && text.contains("la fecha se sale de los años 1 a 9999"), "{call}: {text}");
+        }
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

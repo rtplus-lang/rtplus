@@ -19,7 +19,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 
 ```text
 archivo.rt (y sus imports)
-  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 28 std/*)
+  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 29 std/*)
         └─► lexer.rs   (tokens + Span.file_id + "${...}" + preceded_by_newline)
               └─► parser.rs  (recursivo descendente + Pratt + desazucarado |>)
                     └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
@@ -51,7 +51,7 @@ archivo.rt (y sus imports)
 | `src/json_derive.rs` | Conversiones de `json struct` y `json enum`: escribe código RT+ y lo devuelve como tokens con el `Span` del campo |
 | `src/std/kit.css` | Estilos de `std/kit`, en `@layer rt`. `loader.rs` los pone en lugar de `KIT_CSS` |
 | `src/css.rs` | Clases de los `.css` del proyecto, para avisar de las que no tienen estilo. Ante la duda da la clase por buena |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/storage`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/storage`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task` |
 | `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
 | `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, teclado, diálogos y selectores sencillos |
 | `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
@@ -76,6 +76,7 @@ archivo.rt (y sus imports)
 | `src/dev_server.rs` | Servidor HTTP local con `std::net::TcpListener` y recarga SSE (`/__rt_reload`) al cambiar `.rt`/`.html`/`.css`, fallback a `index.html` en rutas de cliente y proxy HTTP/WebSocket (`[dev] proxy`) |
 | `src/hints.rs`, `src/guide.rs` | Sugerencias de los errores y `rtplus guide` |
 | `src/lint.rs`, `src/migrate.rs` | Avisos sobre estado que cambia desde fuera, valores que se pierden y código que no se ejecuta, y `rtplus migrate`, que aplica los que llevan `Diagnostic.fix` |
+| `src/paths.rs` | Rutas y direcciones `file://` iguales en Linux, macOS y Windows (`canonical`, `to_url`, `from_url`) |
 | `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |
 | `src/prerender.rs` | Pre-renderizado SSR (`rtplus prerender`) sobre DOM virtual serializable en Node.js |
 | `src/manifest.rs` | Lectura de `rt.toml` línea a línea y errores de secciones y claves desconocidas |
@@ -98,8 +99,8 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (135 pruebas) ejecutada en Node.js / V8 |
-| `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref` y `breve` (rangos y funciones anónimas sin tipos) |
+| `tests/e2e_wasm.rs` | Suite E2E (139 pruebas) ejecutada en Node.js / V8 |
+| `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref`, `breve` (rangos y funciones anónimas sin tipos) y `fechas` (`std/date`) |
 
 ---
 
@@ -219,6 +220,9 @@ archivo.rt (y sus imports)
 56. **Comprobaciones de `std/form`**: `form_update` y `form_submit` solo apuntan en `Form.checks` lo que hay que preguntar; las peticiones las hace `form_effect`. Cada una se busca por su dirección, que lleva el valor, nunca por el nombre del campo: `form_remove_row` renumera los campos. Lo que cambie un dato del formulario debe poner `waiting` en `false`.
 57. **Tipos deducidos**: `TypeName::Infer` solo aparece en los parámetros de una función anónima y lo resuelve `check_lambda`, con lo que da quien la usa (`known`). Un sitio nuevo que espere una función debe pasar su tipo a `check_expr`; si no, `|x| ...` da error ahí. En una llamada genérica, el tipo esperado del resultado solo sirve para esos parámetros: usarlo para el retorno cambiaría lo que se deduce en programas que ya compilan. `for i in a..b` es un `Stmt::For` con `end` y se convierte en un `while` en `sema.rs`, así que los backends no lo ven.
 
+58. **Rutas en Windows**: usa `paths::canonical` y nunca `fs::canonicalize`, que ahí añade `\\?\` y haría distintas dos rutas del mismo archivo. Una dirección `file://` se escribe con `paths::to_url`. En las pruebas, compara rutas con `slashes`. `.gitattributes` fija los saltos de línea porque el compilador lleva dentro partes del repositorio.
+59. **Listas de opciones**: `form_wire` escucha `change` en un `select`, no `input`: ChromeDriver y EdgeDriver solo envían el primero.
+
 ---
 
 ## 5. Comandos de Verificación
@@ -227,7 +231,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 21 unitarias + 135 E2E en Node.js / V8
+# Suite completa: 21 unitarias + 139 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

@@ -45,7 +45,7 @@ const MUTATORS: &[Mutator] = &[
 
 /// Módulos de `std` cuyas funciones solo calculan: si no se usa lo que devuelven, no hacen nada.
 const PURE_MODULES: &[&str] =
-    &["std/list", "std/text", "std/math", "std/map", "std/json", "std/decimal", "std/format"];
+    &["std/list", "std/text", "std/math", "std/map", "std/json", "std/decimal", "std/format", "std/date"];
 
 /// Llaman a una función del programa con cada elemento, y esa sí puede hacer algo.
 const CALLS_BACK: &[&str] = &["list_map", "list_fold"];

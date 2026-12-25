@@ -265,3 +265,4 @@ Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen
 - En un campo de archivo, y en `drop`, el texto del evento es una línea por archivo con número, tamaño, tipo y nombre separados por tabuladores. El `File` se queda en JavaScript hasta `file_release`.
 - **`readStr`** conserva la marca U+FEFF al principio de un texto. Antes se perdía al pasar a JavaScript.
 - **`rtplus test`**: `test_file` elige un archivo, `test_saved_file` da el último descargado y los selectores alcanzan también `html`. El idioma del navegador es `es-MX`.
+- **`std/date`**: `Date { year, month, day }`, un día del calendario gregoriano entre los años 1 y 9999, y las funciones `date_*`. Las cuentas se hacen en RT+ con el número de día, sin zonas; solo `date_today` y `date_of` piden la zona, con el import `rt.fmt_day(ms, zone) -> str`, que da `AAAA-MM-DD`, o vacío fuera de esos años.

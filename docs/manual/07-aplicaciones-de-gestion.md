@@ -139,6 +139,7 @@ Guarda la sesión en una cookie `HttpOnly` que ponga tu servidor. JavaScript no 
 | `session_open<U>(api, path, body, decode, on_done: fn(Result<U, ApiError>))` | Entra con POST. `Expired` significa datos incorrectos |
 | `session_close(api, path, on_done: fn(Result<Json, ApiError>))` | Sale con DELETE |
 | `session_user<U>(s: Session<U>) -> Option<U>` | El usuario, si lo hay |
+| `auth_can(grants: [str], wanted: str) -> bool` | ¿Está el permiso en la lista? `envios.*` vale por todos los de envíos, y `*` por todos |
 
 Ocultar un botón a quien no tiene permiso es una ayuda, no una protección. El servidor debe comprobarlo siempre, igual que los datos de cada formulario.
 
@@ -336,7 +337,7 @@ fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
 
 | Función | Efecto |
 |---|---|
-| `rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule` | La regla |
+| `rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule` | Regla que pregunta al servidor en `path`. `ok` lee la respuesta y dice si vale |
 | `form_effect(f, rules, api: Api, send: fn(FormMsg), submit: fn())` | Pide lo que falta y cancela lo que ya no sirve. `submit` repite el mensaje de enviar |
 | `form_checking(f, name: str) -> bool` | ¿Espera ese campo una respuesta? |
 
@@ -519,8 +520,71 @@ Al cambiar de página, lleva el foco al título (`h1` con `tabindex="-1"`). Así
 
 - Guarda el dinero en centavos con `i64`. Con `float` se pierden centavos.
 - `parse_money` acepta `1.250,50` y `1,250.50`. Con un solo separador y tres cifras detrás, como `1.250`, entiende mil doscientos cincuenta.
+- Para sumar días o meses y comparar fechas, usa [`std/date`](#stddate).
 - Para una fecha sin hora usa la zona `"UTC"`; con otra puede salir el día anterior. Con `""` se usa la zona del navegador.
 - `format_relative(ms, now, locale)` da textos como `hace 2 horas`, y `format_size(bytes, locale)`, como `1.5 MB`.
+
+## std/date
+
+Días del calendario: vencimientos, periodos, plazos y edades. Un `Date` es un día sin hora ni zona, así que el cambio de hora no lo mueve.
+
+| Función | Qué hace |
+|---|---|
+| `date_parse(text: str) -> Option<Date>`, `date_text(d: Date) -> str` | Entre `2026-12-23`, el valor de un campo `date`, y un `Date` |
+| `date_new(year: int, month: int, day: int) -> Option<Date>` | `None` si ese día no existe |
+| `date_today(zone: str) -> Date` | Hoy. `zone` es una zona como `"America/Guayaquil"`; con `""`, la del navegador |
+| `date_of(ms: float, zone: str) -> Date` | El día de un instante en esa zona |
+| `date_add_days(d: Date, n: int) -> Date` | Suma días; con `n` negativo, resta |
+| `date_add_months(d: Date, n: int) -> Date` | Suma meses. El 31 de enero más un mes es el último día de febrero |
+| `date_days_between(from: Date, to: Date) -> int` | Días de una fecha a otra; negativo si `to` es anterior |
+| `date_months_between(from: Date, to: Date) -> int` | Meses completos. Entre 12, los años cumplidos |
+| `date_cmp(a: Date, b: Date) -> int` | -1 si `a` es anterior, 0 si es el mismo día y 1 si es posterior |
+| `date_weekday(d: Date) -> int` | De 1, lunes, a 7, domingo |
+| `date_month_start(d: Date) -> Date`, `date_month_end(d: Date) -> Date` | El primer y el último día de su mes |
+| `date_format(d: Date, style: str, locale: str) -> str` | `date_format(d, "long", "es-MX")` da `23 de diciembre de 2026` |
+| `date_ms(d: Date) -> float` | El mismo instante que da `parse_date`, para `std/format` |
+
+```rust
+module vencimientos
+
+import "std/date"
+import "std/list"
+
+struct Factura { folio: str, emitida: Date, plazo: int }
+
+fn vence(f: Factura) -> Date { date_add_days(f.emitida, f.plazo) }
+
+fn aviso(f: Factura, hoy: Date) -> str {
+    let faltan = date_days_between(hoy, vence(f))
+    if faltan < 0 { "Vencida hace ${-faltan} días" } else if faltan == 0 { "Vence hoy" } else { "Faltan ${faltan} días" }
+}
+
+// Un pago al mes. Se cuenta siempre desde el primero, para que el 31 no se pierda en febrero.
+fn cuotas(primera: Date, cuantas: int) -> [Date] {
+    let mut out: [Date] = []
+    for i in 0..cuantas { push(out, date_add_months(primera, i)) }
+    out
+}
+
+test "avisa de los vencimientos" {
+    let f = Factura { folio: "F-1", emitida: Date { year: 2026, month: 12, day: 20 }, plazo: 30 }
+    assert(date_text(vence(f)) == "2027-01-19", "30 días después")
+    assert(aviso(f, Date { year: 2027, month: 1, day: 16 }) == "Faltan 3 días", "antes")
+    assert(aviso(f, Date { year: 2027, month: 1, day: 24 }) == "Vencida hace 5 días", "después")
+}
+
+test "el día 31 vuelve en marzo" {
+    let dias = list_map(cuotas(Date { year: 2026, month: 1, day: 31 }, 3), date_text)
+    assert(dias == ["2026-01-31", "2026-02-28", "2026-03-31"], "cuotas")
+}
+```
+
+- Los años van del 1 al 9999. Si una suma se sale, el programa se detiene.
+- `date_new` y `date_parse` comprueban que el día existe. `Date { ... }` escrito a mano, no: úsalo solo con fechas fijas.
+- `==` compara dos fechas. Para ordenar una lista, `list_sort(xs, |a, b| date_cmp(a, b) < 0)`.
+- En JSON, envía el texto: un campo `str` con `date_text`, y `date_parse` al leer.
+- El inicio de la semana es `date_add_days(d, 1 - date_weekday(d))`.
+- No conoce los días festivos.
 
 ## JSON desde un tipo
 

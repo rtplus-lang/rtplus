@@ -134,7 +134,7 @@ The [examples](examples/) directory contains complete applications. The most ext
 |---|---|
 | Application and interface | `std/app`, `std/ui`, `std/kit`, `std/router` |
 | Business applications | `std/api`, `std/auth`, `std/form`, `std/table`, `std/report` |
-| Formats and languages | `std/format`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
+| Formats and languages | `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
 | Data | `std/list`, `std/text`, `std/map`, `std/math`, `std/ref` |
 | Browser | `std/storage`, `std/time`, `std/canvas`, `std/ws` |
 | Advanced | `std/dom`, `std/http` |

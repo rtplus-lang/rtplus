@@ -1,0 +1,136 @@
+import "std/format"
+import "std/time"
+
+import rt.fmt_day(ms: float, zone: str) -> str
+
+// Un día del calendario, sin hora ni zona, entre los años 1 y 9999.
+// Créalo con `date_new` o `date_parse`, que comprueban que existe.
+pub struct Date {
+    year: int,
+    // De 1 a 12.
+    month: int,
+    day: int,
+}
+
+pub fn date_new(year: int, month: int, day: int) -> Option<Date> {
+    if year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > format_month_days(year, month) {
+        None
+    } else {
+        Some(Date { year: year, month: month, day: day })
+    }
+}
+
+// Lee `2026-12-23`, como lo da un campo `date`.
+pub fn date_parse(text: str) -> Option<Date> {
+    if str_len(text) != 10 or str_byte(text, 4) != 45 or str_byte(text, 7) != 45 {
+        return None
+    }
+    date_new(format_digits(text, 0, 4), format_digits(text, 5, 7), format_digits(text, 8, 10))
+}
+
+fn date_pad(n: int, size: int) -> str {
+    let s = "0000${n}"
+    str_slice(s, str_len(s) - size, str_len(s))
+}
+
+// Inversa de `date_parse`.
+pub fn date_text(d: Date) -> str {
+    date_pad(d.year, 4) + "-" + date_pad(d.month, 2) + "-" + date_pad(d.day, 2)
+}
+
+// Días desde el 1 de marzo del año 0.
+fn date_number(d: Date) -> int {
+    format_day_number(d.year, d.month, d.day)
+}
+
+fn date_from_number(n: int) -> Date {
+    // Del 0001-01-01 al 9999-12-31.
+    if n < 306 or n > 3652364 {
+        panic("la fecha se sale de los años 1 a 9999")
+    }
+    // Ciclos de 400 años, que tienen siempre 146097 días.
+    let rest = n % 146097
+    let y = (rest - rest / 1460 + rest / 36524 - rest / 146096) / 365
+    let in_year = rest - (365 * y + y / 4 - y / 100)
+    let m = (5 * in_year + 2) / 153
+    let year = n / 146097 * 400 + y
+    Date {
+        year: if m >= 10 { year + 1 } else { year },
+        month: if m >= 10 { m - 9 } else { m + 3 },
+        day: in_year - (153 * m + 2) / 5 + 1,
+    }
+}
+
+// El día de un instante. `zone` es una zona como `America/Guayaquil`, `UTC`, o "" para la del
+// navegador.
+pub fn date_of(ms: float, zone: str) -> Date {
+    match date_parse(fmt_day(ms, zone)) {
+        Some(d) => d,
+        None => panic("la fecha se sale de los años 1 a 9999"),
+    }
+}
+
+pub fn date_today(zone: str) -> Date {
+    date_of(time_now_ms(), zone)
+}
+
+// Con `n` negativo resta.
+pub fn date_add_days(d: Date, n: int) -> Date {
+    date_from_number(date_number(d) + n)
+}
+
+// Si el mes de llegada es más corto, da su último día: 31 de enero más un mes es 28 o 29 de febrero.
+pub fn date_add_months(d: Date, n: int) -> Date {
+    let total = d.year * 12 + d.month - 1 + n
+    let year = total / 12
+    if total < 12 or year > 9999 {
+        panic("la fecha se sale de los años 1 a 9999")
+    }
+    let month = total % 12 + 1
+    let last = format_month_days(year, month)
+    Date { year: year, month: month, day: if d.day > last { last } else { d.day } }
+}
+
+// Días de `from` a `to`: negativo si `to` es anterior.
+pub fn date_days_between(from: Date, to: Date) -> int {
+    date_number(to) - date_number(from)
+}
+
+// Meses completos de `from` a `to`: negativo si `to` es anterior.
+pub fn date_months_between(from: Date, to: Date) -> int {
+    if date_cmp(from, to) > 0 {
+        return -date_months_between(to, from)
+    }
+    let n = (to.year - from.year) * 12 + to.month - from.month
+    // El último día de un mes corto completa el mes, igual que en `date_add_months`.
+    if to.day < from.day and to.day < format_month_days(to.year, to.month) { n - 1 } else { n }
+}
+
+// -1 si `a` es anterior, 0 si es el mismo día y 1 si es posterior.
+pub fn date_cmp(a: Date, b: Date) -> int {
+    let n = date_days_between(b, a)
+    if n < 0 { -1 } else if n > 0 { 1 } else { 0 }
+}
+
+// 1 es lunes y 7, domingo.
+pub fn date_weekday(d: Date) -> int {
+    (date_number(d) + 2) % 7 + 1
+}
+
+pub fn date_month_start(d: Date) -> Date {
+    Date { ..d, day: 1 }
+}
+
+pub fn date_month_end(d: Date) -> Date {
+    Date { ..d, day: format_month_days(d.year, d.month) }
+}
+
+// `style` es `short`, `medium`, `long` o `full`, como en `format_date`.
+pub fn date_format(d: Date, style: str, locale: str) -> str {
+    format_date(date_ms(d), style, locale, "UTC")
+}
+
+// Medianoche UTC de ese día, en milisegundos: lo mismo que da `parse_date`.
+pub fn date_ms(d: Date) -> float {
+    ((date_number(d) - 719468) as float) * 86400000.0
+}

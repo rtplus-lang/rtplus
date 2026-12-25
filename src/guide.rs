@@ -24,7 +24,8 @@ fn documented() -> &'static HashMap<&'static str, &'static str> {
             if let Some((code, about)) = row {
                 let about = about.trim_end_matches('|').trim();
                 for name in code.split('`').step_by(2).filter_map(leading_name) {
-                    out.insert(name, about);
+                    // La primera fila es la que la explica; las siguientes solo la citan.
+                    out.entry(name).or_insert(about);
                 }
             }
         }

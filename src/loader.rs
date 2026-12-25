@@ -1682,6 +1682,7 @@ pub fn str_replace(s: str, old: str, new: str) -> str {
 
 const STD_TEST_SRC: &str = include_str!("std/test.rt");
 const STD_FORMAT_SRC: &str = include_str!("std/format.rt");
+const STD_DATE_SRC: &str = include_str!("std/date.rt");
 const STD_API_SRC: &str = include_str!("std/api.rt");
 const STD_AUTH_SRC: &str = include_str!("std/auth.rt");
 const STD_FORM_SRC: &str = include_str!("std/form.rt");
@@ -1710,6 +1711,7 @@ pub const STD_MODULES: &[&str] = &[
     "std/table",
     "std/kit",
     "std/format",
+    "std/date",
     "std/math",
     "std/time",
     "std/ref",
@@ -1742,6 +1744,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/text" => STD_TEXT_SRC,
         "std/test" => STD_TEST_SRC,
         "std/format" => STD_FORMAT_SRC,
+        "std/date" => STD_DATE_SRC,
         "std/api" => STD_API_SRC,
         "std/auth" => STD_AUTH_SRC,
         "std/form" => STD_FORM_SRC,
