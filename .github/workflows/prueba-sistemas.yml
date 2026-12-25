@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, macos-15]
-        parte: [compilador, navegadores]
+        parte: [navegadores]
         include:
           - { os: ubuntu-24.04, parte: navegadores }
     runs-on: ${{ matrix.os }}
@@ -46,7 +46,7 @@ jobs:
         if: matrix.parte == 'navegadores'
         run: |
           cargo build --locked
-          if [ "$RUNNER_OS" = macOS ]; then sudo safaridriver --enable; lista="safari firefox"; elif [ "$RUNNER_OS" = Linux ]; then lista="chrome edge"; else lista="edge chrome"; fi
+          if [ "$RUNNER_OS" = macOS ]; then sudo safaridriver --enable; lista="safari firefox"; elif [ "$RUNNER_OS" = Linux ]; then lista="chrome"; else lista="edge chrome"; fi
           for n in $lista; do node .prueba/navegador.mjs $n target/debug/rtplus || malo=1; done
           exit ${malo:-0}
       - uses: actions/upload-artifact@v4

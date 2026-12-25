@@ -22,7 +22,7 @@ const drivers = {
   firefox: [exe(env.GECKOWEBDRIVER, "geckodriver"), ["--port", `${D}`], { browserName: "firefox", "moz:firefoxOptions": { args: ["-headless"] } }],
   safari: ["safaridriver", ["-p", `${D}`], { browserName: "safari" }],
   edge: [exe(env.EDGEWEBDRIVER, "msedgedriver"), [`--port=${D}`], { browserName: "MicrosoftEdge", "ms:edgeOptions": { args: ["--headless=new"] } }],
-  chrome: [exe(env.CHROMEWEBDRIVER, "chromedriver"), [`--port=${D}`], { browserName: "chrome", "goog:chromeOptions": { args: ["--headless=new"] } }],
+  chrome: [exe(env.CHROMEWEBDRIVER, "chromedriver"), [`--port=${D}`], { browserName: "chrome", "goog:chromeOptions": { args: ["--headless=new"], prefs: { "profile.password_manager_leak_detection": false } } }],
 };
 const [cmd, args, caps] = drivers[name];
 const driver = run(cmd, args);
@@ -96,7 +96,7 @@ const apps = [
   }],
   ["lienzo", async () => {
     // Referencia sin RT+: ¿deja este navegador leer un lienzo desde la automatización?
-    await js("document.body.innerHTML='<canvas id=q width=20 height=20></canvas>';const c=document.querySelector('#q').getContext('2d');c.fillStyle='red';c.fillRect(0,0,20,20)");
+    await js("document.body.innerHTML='<canvas id=q width=20 height=20></canvas>';const c=document.querySelector('#q').getContext('2d');c.fillStyle='red';c.fillRect(0,0,20,20)"); await sleep(500); writeFileSync(`studio-referencia-${name}.png`, Buffer.from(await wd("GET", "/screenshot"), "base64"));
     await until("leer", () => js("return document.querySelector('#q').getContext('2d').getImageData(0,0,20,20).data[0]===255"), 2000);
   }],
   ["pieza", async () => { await click("Cola"); await has(".cola", "3000000"); await click("Tarea"); await has(".tarea", "hecho 2000000"); }],
