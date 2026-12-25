@@ -5569,8 +5569,9 @@ fn e2e_apps_without_parts_do_not_pay_for_them() {
     }
 }
 
-/// Si falla la vista de la app, la de un componente o el dibujo, se conservan todos los estados.
-/// Y los componentes que se quitan liberan su memoria.
+/// Si falla la vista de la app, la de un componente, la de otro que lleva dentro o el dibujo, se
+/// conservan todos los estados. Un `stop` que falla no impide los demás ni el efecto, y los
+/// componentes que se quitan liberan su memoria.
 #[test]
 fn e2e_parts_survive_failures_and_free_their_memory() {
     let page = fs::read_to_string(format!("{}/src/test_dom.js", env!("CARGO_MANIFEST_DIR"))).unwrap();
@@ -5578,9 +5579,10 @@ fn e2e_parts_survive_failures_and_free_their_memory() {
 import "std/app"
 import "std/list"
 import "std/part"
+import rt.console_log(s: str)
 
-struct M { ids: [str], modo: str }
-enum Msg { Modo(str), Poner([str]) }
+struct M { ids: [str], modo: str, fragiles: [str] }
+enum Msg { Modo(str), Poner([str]), Fragiles([str]) }
 
 fn cuenta(id: str) -> VNode {
     let view = |p: str, n: int, send: fn(int)| {
@@ -5590,8 +5592,50 @@ fn cuenta(id: str) -> VNode {
     app_part(part_new("cuenta", |_p: str| 0, |_p: str, n: int, g: int| n + g, view), id, id)
 }
 
+// Lleva otro dentro. Con 3 falla su vista; con 2 falla la del de dentro.
+fn grupo() -> VNode {
+    let dentro = part_new("dentro", |_p: int| 0, |_p: int, n: int, g: int| n + g, |p: int, n: int, send: fn(int)| {
+        if p == 2 or n == 2 { panic("vista del de dentro") }
+        ui_el("p", "", [ui_leaf("u", "", "${p}-${n}"), ui_btn("dentro", "+", || send(1))])
+    })
+    app_part(part_new("grupo", |_p: str| 0, |_p: str, _n: int, g: int| g, |_p: str, n: int, send: fn(int)| {
+        if n == 3 { panic("vista del grupo") }
+        ui_el("div", "", [
+            app_part(dentro, "x", n), ui_btn("grupo-1", "", || send(1)), ui_btn("grupo-2", "", || send(2)), ui_btn("grupo-3", "", || send(3)),
+        ])
+    }), "g", "")
+}
+
+// Su `stop` falla con las claves que empiezan por `mal`.
+fn fragil(id: str) -> VNode {
+    app_part(Part {
+        ..part_new("fragil", |p: str| p, |_p: str, s: str, _g: int| s, |_p: str, s: str, _e: fn(int)| ui_leaf("s", "", s)),
+        stop: |s: str| {
+            console_log("stop " + s)
+            assert(not str_starts_with(s, "mal"), "stop que falla")
+        },
+    }, id, id)
+}
+
+// Al recibir un mensaje se quita a sí mismo, y su efecto se ejecuta aunque un `stop` falle.
+fn suicida(quitar: fn()) -> VNode {
+    app_part(Part {
+        ..part_new("suicida", |_p: int| 0, |_p: int, n: int, _g: int| n + 1, |_p: int, n: int, send: fn(int)| {
+            ui_el("div", "", if n == 0 { [ui_btn("cambia", "", || send(1)), fragil("mal-hijo")] } else { [] })
+        }),
+        effect: |_p: int, n: int, _g: int, _send: fn(int)| {
+            console_log("efecto del componente ${n}")
+            quitar()
+        },
+    }, "s", 0)
+}
+
 fn update(m: M, g: Msg) -> M {
-    match g { Msg::Modo(s) => M { ..m, modo: s }, Msg::Poner(ids) => M { ..m, ids: ids } }
+    match g { Msg::Modo(s) => M { ..m, modo: s }, Msg::Poner(ids) => M { ..m, ids: ids }, Msg::Fragiles(ids) => M { ..m, fragiles: ids } }
+}
+
+fn effect(_m: M, g: Msg, _send: fn(Msg)) {
+    match g { Msg::Fragiles(_) => console_log("efecto de la app"), _ => {} }
 }
 
 fn view(m: M, send: fn(Msg)) -> VNode {
@@ -5601,16 +5645,22 @@ fn view(m: M, send: fn(Msg)) -> VNode {
         boton("vista"), boton("dibujo"), boton("repetida"), boton("adorno"),
         ui_btn("llenar", "", || send(Msg::Poner(["a", "b", "c", "d"]))),
         ui_btn("vaciar", "", || send(Msg::Poner([]))),
+        ui_btn("fragiles", "", || send(Msg::Fragiles(["mal-1", "bien-1", "mal-2", "bien-2"]))),
+        ui_btn("sin-fragiles", "", || send(Msg::Fragiles([]))),
+        boton("suicida"),
         ui_el("ul", "", list_map(m.ids, cuenta)),
+        grupo(),
+        ui_el("div", "", list_map(m.fragiles, fragil)),
         ui_el_attrs("i", "", if m.modo == "dibujo" { [ui_attr("a b", "x")] } else { [] }, []),
     ]
     if m.modo == "repetida" { push(hijos, cuenta("a")) }
+    if m.modo == "suicida" { push(hijos, suicida(|| send(Msg::Modo("")))) }
     if m.modo == "adorno" { push(hijos, ui_on(cuenta("z"), "click", |_v| {})) }
     ui_el("main", "", hijos)
 }
 
 export fn init() {
-    app_run("#app", M { ids: ["a", "b"], modo: "" }, update, view)
+    app_run_fx("#app", M { ids: ["a", "b"], modo: "", fragiles: [] }, update, view, effect)
 }
 "##;
     for release in [false, true] {
@@ -5628,24 +5678,44 @@ globalThis.location = {{ origin: "http://x", pathname: "/", search: "", hash: ""
 const set = El.prototype.setAttribute;
 El.prototype.setAttribute = function (k, v) {{ if (/\s/.test(k)) throw new Error("nombre no válido"); set.call(this, k, v); }};
 document.activeElement = document.body;
+const logs = [], errors = [];
 const {{ loadRtModule }} = await import({mjs:?});
-const m = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, queueMicrotask: (f) => micro.push(f), console: {{ log() {{}}, error() {{}} }} }});
+const m = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, queueMicrotask: (f) => micro.push(f), console: {{ log: (s) => logs.push(s), error: (s) => errors.push(String(s)) }} }});
 m.exports.init();
 settle();
 const click = (cls) => {{ select("." + cls)[0].fire("click"); settle(); }};
 const list = () => select("b").map((e) => e.text()).join(" ");
 click("mas-a"); click("mas-b"); click("mas-b");
 assert.equal(list(), "a1 b2");
+click("dentro");
+const inside = () => select("u").map((e) => e.text()).join(" ");
+assert.equal(inside(), "0-1");
 const size = document.body.all().length;
-for (const what of ["vista", "dibujo", "repetida", "adorno", "mas-b"]) {{
+for (const what of ["vista", "dibujo", "repetida", "adorno", "mas-b", "grupo-2", "grupo-3", "dentro"]) {{
   for (let i = 0; i < 2; i++) {{
     assert.throws(() => click(what), undefined, what);
     assert.equal(list(), "a1 b2", what);
+    assert.equal(inside(), "0-1", what);
     assert.equal(document.body.all().length, size, what + " deja restos");
   }}
 }}
 click("mas-a");
 assert.equal(list(), "a2 b2");
+click("grupo-1");
+assert.equal(inside(), "1-1");
+assert.ok(errors.some((e) => e.includes("más de un componente 'cuenta' con la clave 'a'")), errors.join());
+
+// Fallan dos de los cuatro `stop`: se ejecutan todos una vez, y después el efecto.
+click("fragiles"); logs.length = errors.length = 0;
+assert.throws(() => click("sin-fragiles"));
+assert.deepEqual(logs, ["stop mal-1", "stop bien-1", "stop mal-2", "stop bien-2", "efecto de la app"]);
+assert.equal(select("s").length, 0);
+click("fragiles"); click("suicida"); logs.length = 0;
+assert.throws(() => click("cambia"));
+assert.deepEqual(logs, ["stop mal-hijo", "efecto del componente 1"]);
+assert.equal(select("cambia").length, 0);
+click("llenar");
+assert.equal(list(), "a2 b2 c0 d0");
 
 const memory = async (times) => {{
   for (let i = 0; i < times; i++) {{
@@ -5654,8 +5724,8 @@ const memory = async (times) => {{
   }}
   return m.memory.buffer.byteLength;
 }};
-const before = await memory(2500);
-assert.equal(await memory(5000), before, "la memoria crece");
+const before = await memory(10000);
+assert.equal(await memory(30000), before, "la memoria crece");
 console.log("PARTS_OK");
 "#,
             mjs = dir.join("p.mjs").to_string_lossy(),
@@ -8425,6 +8495,19 @@ fn e2e_warns_about_a_ref_in_the_model() {
         let out = all_warnings(&program(types, init));
         assert!(out.lines().count() == 1 && out.contains("el modelo de la app lleva una caja `Ref`") && out.contains(place), "{}\n{}", types, out);
     }
+    // En el estado de un componente, igual. En sus `props`, no.
+    let part = |props: &str, state: &str, p: &str, s: &str| {
+        all_warnings(&format!(
+            "module m\nimport \"std/app\"\nimport \"std/api\"\nimport \"std/part\"\nimport \"std/ref\"\nstruct P {{ {props} }}\nstruct E {{ {state} }}\n\
+             pub fn caja() -> VNode {{\n    app_part(part_new(\"c\", |_p: P| E {{ {s} }}, |_p: P, e: E, _g: int| e, |_p: P, _e: E, _s: fn(int)| ui_leaf(\"p\", \"\", \"\")), \"k\", P {{ {p} }})\n}}\n\
+             export fn init() {{ app_run(\"#a\", 0, |m: int, _g: int| m, |_m: int, _s: fn(int)| caja()) }}\n"
+        ))
+    };
+    let out = part("n: int", "c: Ref<int>", "n: 1", "c: ref_new(1)");
+    assert!(out.contains("9:14: el estado del componente lleva una caja `Ref` en 'E.c'"), "{}", out);
+    let out = part("c: Ref<int>", "a: ApiLatest", "c: ref_new(1)", "a: api_latest()");
+    assert!(!out.contains("caja `Ref`"), "{}", out);
+
     for (types, init) in [
         // La caja de `Form` es de `std`, que la usa solo en `form_effect`.
         ("struct M { c: Form }", "app_run(\"#app\", M { c: form_new(\"f\", []) }, update, view)"),

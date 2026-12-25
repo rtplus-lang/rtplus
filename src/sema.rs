@@ -2685,18 +2685,17 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         self.check_block_with_expected(block, None)
     }
 
-    /// `app_run(selector, modelo, ...)` con una caja `Ref` en el modelo: `update` puede cambiarla
-    /// sin crear otro modelo, y `std/app` no recupera lo que había si la vista falla.
-    fn warn_ref_in_model(&mut self, args: &[TypedExpr], span: Span) {
-        let Some(model) = args.get(1) else { return };
-        let Some(place) = self.checker.find_ref(&model.ty, &mut Vec::new()) else { return };
-        let text = match place {
-            Some(place) => format!("el modelo de la app lleva una caja `Ref` en '{}'", place),
-            None => "el modelo de la app lleva una caja `Ref`".to_string(),
+    /// Una caja `Ref` en el modelo de `app_run`, o en el estado de un componente (`state`): `update`
+    /// puede cambiarla sin crear otro valor, y `std/app` no recupera lo que había si la vista falla.
+    fn warn_ref_in_model(&mut self, ty: &Type, state: bool, span: Span) {
+        let Some(place) = self.checker.find_ref(ty, &mut Vec::new()) else { return };
+        let (whose, hint) = if state {
+            ("el estado del componente", "guarda el valor en el estado y cámbialo en `update`; si no se ve en pantalla, crea la caja fuera y pásala en los `props`")
+        } else {
+            ("el modelo de la app", "guarda el valor en el modelo y cámbialo en `update`; si no se ve en pantalla, crea la caja en `init()` y úsala en `effect`")
         };
-        self.checker.diags.push(Diagnostic::warning(text, span).with_hint(
-            "guarda el valor en el modelo y cámbialo en `update`; si no se ve en pantalla, crea la caja en `init()` y úsala en `effect`",
-        ));
+        let place = place.map_or(String::new(), |p| format!(" en '{}'", p));
+        self.checker.diags.push(Diagnostic::warning(format!("{} lleva una caja `Ref`{}", whose, place), span).with_hint(hint));
     }
 
     /// Un `Result` que nadie lee esconde un fallo.
@@ -4005,6 +4004,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let from_std = self.checker.std_files.contains(&gdecl.span.file_id);
                 let run = if from_std && source_name(&name) == "app_run_fx" { self.checker.run_with_parts() } else { None };
                 let target = run.unwrap_or(&name).to_string();
+                // El estado `S` de `app_part<P, S, G>`.
+                let part_state = if from_std && source_name(&name) == "app_part" { final_type_args.get(1).cloned() } else { None };
                 if let Some(sig) = self.checker.instantiate_func(&target, final_type_args, span) {
                     if typed_args.len() != sig.params.len() {
                         let hint = hints::usage(source_name(&name), sig.params.len());
@@ -4024,9 +4025,16 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             self.checker.argument_error(&name, &sig.params, i, &ta.ty, args[i].span);
                         }
                     }
-                    let std = |span: Span| self.checker.std_files.contains(&span.file_id);
-                    if matches!(source_name(&name), "app_run" | "app_run_fx") && std(gdecl.span) && !std(span) {
-                        self.warn_ref_in_model(&typed_args, args.get(1).map_or(span, |a| a.span));
+                    let from_user = !self.checker.std_files.contains(&span.file_id);
+                    let is_run = from_std && matches!(source_name(&name), "app_run" | "app_run_fx");
+                    let place = |i: usize| args.get(i).map_or(span, |a| a.span);
+                    if is_run && from_user {
+                        if let Some(model) = typed_args.get(1) {
+                            self.warn_ref_in_model(&model.ty, false, place(1));
+                        }
+                    }
+                    if let Some(state) = part_state.filter(|_| from_user) {
+                        self.warn_ref_in_model(&state, true, place(0));
                     }
                     return TypedExpr {
                         kind: TypedExprKind::Call {
