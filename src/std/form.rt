@@ -560,11 +560,11 @@ fn form_attrs(f: Form, name: str, extra: [Attr], lock: str) -> [Attr] {
 }
 
 fn form_wire(f: Form, name: str, node: VNode, send: fn(FormMsg)) -> VNode {
-    ui_on_blur(VNode {
-        ..node,
-        value: form_value(f, name),
-        on_input: Some(|v: str| send(FormMsg::Set(name, v))),
-        }, || send(FormMsg::Leave(name)))
+    let shown = VNode { ..node, value: form_value(f, name) }
+    let set = |v: str| send(FormMsg::Set(name, v))
+    // Una lista avisa con `change`: las herramientas de prueba de Chrome y Edge no envían `input`.
+    let wired = if node.tag == "select" { ui_on_change(shown, set) } else { VNode { ..shown, on_input: Some(set) } }
+    ui_on_blur(wired, || send(FormMsg::Leave(name)))
 }
 
 // Error del campo o aviso de que se comprueba. Con `rule_api` puede cambiar cuando la persona ya
