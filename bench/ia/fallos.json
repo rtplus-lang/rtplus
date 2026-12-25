@@ -1,5 +1,5 @@
 [
-  {"nombre": "suma y asigna", "codigo": "fn f() -> int {\n    let mut x = 1\n    x += 1\n    x\n}"},
+  {"nombre": "incremento", "codigo": "fn f() -> int {\n    let mut x = 1\n    x++\n    x\n}"},
   {"nombre": "rango", "codigo": "fn f() -> int {\n    let mut s = 0\n    for i in 0..=10 {\n        s = s + i\n    }\n    s\n}"},
   {"nombre": "método", "codigo": "fn f() -> int {\n    let xs = [1]\n    xs.push(2)\n    xs.len()\n}"},
   {"nombre": "cambia un campo", "codigo": "struct P { x: int }\nfn f() -> int {\n    let mut p = P { x: 1 }\n    p.x = 2\n    p.x\n}"},

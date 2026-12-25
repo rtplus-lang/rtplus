@@ -146,7 +146,8 @@ bool tree_sitter_rtplus_external_scanner_scan(void *payload, TSLexer *lexer, con
     case '-':
       if (valid[INFIX_MINUS]) {
         accept(lexer, INFIX_MINUS);
-        return lexer->lookahead != '>';
+        // Ni `->` ni `-=` son una resta.
+        return lexer->lookahead != '>' && lexer->lookahead != '=';
       }
       break;
     case ';':

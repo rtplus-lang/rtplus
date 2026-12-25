@@ -263,7 +263,14 @@ module.exports = grammar({
     tuple_pattern: ($) => seq('(', commaList(choice($.identifier, $.wildcard)), ')'),
 
     assignment_statement: ($) =>
-      prec(PREC.statement, seq(field('name', $.identifier), '=', field('value', $._expression))),
+      prec(
+        PREC.statement,
+        seq(
+          field('name', $.identifier),
+          field('operator', choice('=', '+=', '-=', '*=', '/=', '%=')),
+          field('value', $._expression),
+        ),
+      ),
 
     while_statement: ($) =>
       seq('while', field('condition', $._expression), field('body', $.block)),

@@ -92,7 +92,7 @@ fn split_gap(gap: &str) -> (Vec<Comment<'_>>, &str) {
 /// Espacio entre dos tokens de la misma línea.
 fn spacing(prev: &str, next: &str, had_space: bool) -> &'static str {
     const BINARY: &[&str] = &[
-        "=", "==", "!=", "=>", "->", "+", "*", "/", "%", "<=", ">=", "|>", "&", "^", "and", "or",
+        "=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "=>", "->", "+", "*", "/", "%", "<=", ">=", "|>", "&", "^", "and", "or",
         "as",
     ];
     if matches!(next, "," | ";" | ")" | "]" | ":") || matches!(prev, "(" | "[") {
@@ -190,7 +190,7 @@ fn layout(src: &str, tokens: &[Token]) -> String {
             }
             p.newline(newlines > 1);
             let continuation = matches!(tok, "|>" | "." | "+" | "*" | "/" | "and" | "or")
-                || matches!(prev, "=" | "+" | "->" | "|>" | "and" | "or");
+                || matches!(prev, "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+" | "->" | "|>" | "and" | "or");
             p.indent(usize::from(continuation));
             p.out.push_str(tok);
         } else {

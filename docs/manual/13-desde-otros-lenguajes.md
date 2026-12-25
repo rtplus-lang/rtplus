@@ -69,7 +69,7 @@ Dos diferencias. RT+ necesita saber qué es un pedido, así que lo declaras una 
 | Función | `function f(a) { }` | `function f($a) { }` | `def f(a):` | `fn f(a: int) -> int { }` |
 | Función anónima | `(x) => x * 2` | `fn($x) => $x * 2` | `lambda x: x * 2` | `\|x\| x * 2` |
 | Devolver | `return x` | `return $x;` | `return x` | `x` en la última línea, o `return x` |
-| Sumar a una variable | `x += 1` | `$x += 1;` | `x += 1` | `x = x + 1` |
+| Sumar a una variable | `x += 1` | `$x += 1;` | `x += 1` | `x += 1`, con `let mut` |
 | Comentario | `//` | `//` o `#` | `#` | `//` |
 
 ### Condiciones y bucles

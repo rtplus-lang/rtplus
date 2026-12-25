@@ -2849,7 +2849,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     span: *span,
                 })
             }
-            Stmt::Assign { name, value, span } => {
+            Stmt::Assign { name, op, value, span } => {
                 if let Some(local) = self.lookup_local(name) {
                     if !local.mutable {
                         self.checker.diags.error_with_hint(
@@ -2862,7 +2862,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             },
                         );
                     }
-                    let val_expr = self.check_expr(value, Some(&local.ty));
+                    let val_expr = self.check_assigned(name, *op, value, &local.ty);
                     if !types_compatible(&local.ty, &val_expr.ty) {
                         self.checker.diags.error(
                             format!(
@@ -2887,7 +2887,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             format!("declárala como 'mut {}: ...' en el nivel superior", name),
                         );
                     }
-                    let val_expr = self.check_expr(value, Some(&glob.ty));
+                    let val_expr = self.check_assigned(name, *op, value, &glob.ty);
                     if !types_compatible(&glob.ty, &val_expr.ty) {
                         self.checker.diags.error(
                             format!(
@@ -2910,7 +2910,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         *span,
                         format!("la primera vez se escribe `let mut {} = ...`", name),
                     );
-                    let val_expr = self.check_expr(value, None);
+                    // En `x += y`, `x` ya tiene su error.
+                    let val_expr = self.check_expr(assigned_operand(*op, value), None);
                     TypedStmt::Expr(val_expr)
                 }
             }
@@ -5517,6 +5518,27 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         }
     }
 
+    /// Lo que se guarda en `name`, de tipo `ty`. `+=` y los demás solo valen con números.
+    fn check_assigned(&mut self, name: &str, op: Option<BinaryOp>, value: &Expr, ty: &Type) -> TypedExpr {
+        let Some(sign) = op.and_then(BinaryOp::arithmetic_sign) else {
+            return self.check_expr(value, Some(ty));
+        };
+        if ty.is_numeric() || matches!(ty, Type::Unknown | Type::Never) {
+            return self.check_expr(value, Some(ty));
+        }
+        let name = source_name(name);
+        let hint = match ty {
+            Type::Str if sign == '+' => format!("para unir textos escribe `{0} = {0} + ...`; en un bucle, guárdalos en una lista y usa `str_concat`", name),
+            Type::List(_) if sign == '+' => format!("para unir dos listas escribe `{0} = list_concat({0}, ...)`, de `std/list`", name),
+            Type::Option(_) => "puede faltar: léelo antes con `match`".to_string(),
+            _ => format!("escribe el valor nuevo entero: `{} = ...`", name),
+        };
+        let text = format!("`{}=` solo funciona con números, y '{}' es de tipo '{}'", sign, name, self.checker.type_label(ty));
+        self.checker.diags.error_with_hint(text, value.span, hint);
+        let operand = self.check_expr(assigned_operand(op, value), None);
+        TypedExpr { ty: Type::Unknown, ..operand }
+    }
+
     fn check_binary(
         &mut self,
         op: BinaryOp,
@@ -5990,6 +6012,14 @@ fn collect_free_vars_block(
     }
     if let Some(t) = &block.tail {
         collect_free_vars(t, &inner, out);
+    }
+}
+
+/// Lo escrito a la derecha del signo: `y` en `x = y` y en `x += y`.
+fn assigned_operand(op: Option<BinaryOp>, value: &Expr) -> &Expr {
+    match &value.kind {
+        ExprKind::Binary(_, _, operand) if op.is_some() => operand,
+        _ => value,
     }
 }
 

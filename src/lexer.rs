@@ -1,3 +1,4 @@
+use crate::ast::BinaryOp;
 use crate::diagnostic::{Diagnostic, Diagnostics};
 use crate::span::Span;
 
@@ -92,6 +93,8 @@ pub enum TokenKind {
     Star,       // *
     Slash,      // /
     Percent,    // %
+    /// `+=`, `-=`, `*=`, `/=` y `%=`
+    AssignOp(BinaryOp),
     Amp,        // &
     Bar,        // |
     Caret,      // ^
@@ -178,6 +181,15 @@ impl<'a> Lexer<'a> {
         while self.peek_char().is_some_and(is_ident_continue) {
             self.advance_char();
         }
+    }
+
+    /// Consume un `=` pegado al signo anterior, como en `+=`.
+    fn eat_eq(&mut self) -> bool {
+        let found = self.peek() == Some(b'=');
+        if found {
+            self.advance_ascii();
+        }
+        found
     }
 
     fn advance_ascii(&mut self) -> u8 {
@@ -347,19 +359,23 @@ impl<'a> Lexer<'a> {
                 }
                 b'+' => {
                     self.advance_ascii();
-                    self.push_token(TokenKind::Plus, start, line, col);
+                    let kind = if self.eat_eq() { TokenKind::AssignOp(BinaryOp::Add) } else { TokenKind::Plus };
+                    self.push_token(kind, start, line, col);
                 }
                 b'*' => {
                     self.advance_ascii();
-                    self.push_token(TokenKind::Star, start, line, col);
+                    let kind = if self.eat_eq() { TokenKind::AssignOp(BinaryOp::Mul) } else { TokenKind::Star };
+                    self.push_token(kind, start, line, col);
                 }
                 b'/' => {
                     self.advance_ascii();
-                    self.push_token(TokenKind::Slash, start, line, col);
+                    let kind = if self.eat_eq() { TokenKind::AssignOp(BinaryOp::Div) } else { TokenKind::Slash };
+                    self.push_token(kind, start, line, col);
                 }
                 b'%' => {
                     self.advance_ascii();
-                    self.push_token(TokenKind::Percent, start, line, col);
+                    let kind = if self.eat_eq() { TokenKind::AssignOp(BinaryOp::Mod) } else { TokenKind::Percent };
+                    self.push_token(kind, start, line, col);
                 }
                 b'&' => {
                     self.advance_ascii();
@@ -374,6 +390,8 @@ impl<'a> Lexer<'a> {
                     if self.peek() == Some(b'>') {
                         self.advance_ascii();
                         self.push_token(TokenKind::Arrow, start, line, col);
+                    } else if self.eat_eq() {
+                        self.push_token(TokenKind::AssignOp(BinaryOp::Sub), start, line, col);
                     } else {
                         self.push_token(TokenKind::Minus, start, line, col);
                     }

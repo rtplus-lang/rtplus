@@ -22,7 +22,8 @@ Cuando salgan varios, **arregla el primero y vuelve a compilar**. Un error de es
 
 | Escribiste | Mensaje | Escribe |
 |---|---|---|
-| `x += 1` | se esperaba una expresión | `x = x + 1` |
+| `x++` | se esperaba una expresión | `x += 1` |
+| `texto += "a"` | `+=` solo funciona con números | `texto = texto + "a"` |
 | `!listo && activo` | carácter inesperado '!' | `not listo and activo` |
 | `a ? 1 : 2` | carácter inesperado '?' | `if a { 1 } else { 2 }` |
 | `'hola'` | carácter inesperado ''' | `"hola"` |
