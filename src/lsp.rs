@@ -42,14 +42,17 @@ pub fn run_stdio_lsp() {
     let mut docs: HashMap<String, String> = HashMap::new();
 
     while let Some(msg) = read_lsp_message(&mut reader) {
-        let id = extract_json_field(&msg, "id");
-        let method = extract_json_string(&msg, "method").unwrap_or_default();
+        let Some(root) = parse_json(&msg) else {
+            continue;
+        };
+        let id = root.get_deep("id").and_then(JsonVal::raw_scalar);
+        let method = root.str_deep("method").unwrap_or_default().to_string();
 
         if method == "exit" {
             break;
         }
         let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            dispatch_lsp_message(&method, &msg, id.as_deref(), &mut docs, &mut writer);
+            dispatch_lsp_message(&method, &root, id.as_deref(), &mut docs, &mut writer);
         }));
         if handled.is_err() {
             if let Some(req_id) = id {
@@ -65,7 +68,7 @@ pub fn run_stdio_lsp() {
 
 fn dispatch_lsp_message(
     method: &str,
-    msg: &str,
+    msg: &JsonVal,
     id: Option<&str>,
     docs: &mut HashMap<String, String>,
     writer: &mut impl Write,
@@ -87,8 +90,10 @@ fn dispatch_lsp_message(
             }
         }
         "textDocument/didOpen" | "textDocument/didChange" => {
-            if let Some(uri) = extract_json_string(msg, "uri") {
-                if let Some(text) = extract_json_string(msg, "text") {
+            if let Some(uri) = msg.str_deep("uri") {
+                if let Some(text) = msg.str_deep("text") {
+                    let uri = uri.to_string();
+                    let text = text.to_string();
                     let diags_json = compute_diagnostics_json(&uri, &text);
                     docs.insert(uri.clone(), text);
                     let notif = format!(
@@ -313,17 +318,17 @@ fn line_end(src: &str, at: usize) -> usize {
     if src[..end].ends_with('\r') { end - 1 } else { end }
 }
 
-fn handle_code_action(msg: &str, docs: &HashMap<String, String>) -> String {
+fn handle_code_action(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
     let asked = || {
-        let uri = extract_json_string(msg, "uri")?;
-        let src = docs.get(&uri)?;
-        let range = &msg[msg.find("\"range\"")?..];
-        Some((uri, src, extract_position(range, "start")?, extract_position(range, "end")?))
+        let uri = msg.str_deep("uri")?;
+        let src = docs.get(uri)?;
+        let range = msg.get_deep("range")?;
+        Some((uri, src, range.pos_deep("start")?, range.pos_deep("end")?))
     };
     let Some((uri, src, from, to)) = asked() else {
         return "[]".to_string();
     };
-    let (_, _, diags) = analyze_doc(&uri, src);
+    let (_, _, diags) = analyze_doc(uri, src);
     let actions: Vec<String> = diags
         .items()
         .iter()
@@ -739,20 +744,20 @@ fn is_std(sources: &[SourceFile], span: Span) -> bool {
     sources.get(span.file_id as usize).is_some_and(|s| s.name.starts_with("std/"))
 }
 
-fn handle_hover(msg: &str, docs: &HashMap<String, String>) -> String {
-    let Some(uri) = extract_json_string(msg, "uri") else {
+fn handle_hover(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
+    let Some(uri) = msg.str_deep("uri") else {
         return "null".to_string();
     };
-    let Some(src) = docs.get(&uri) else {
+    let Some(src) = docs.get(uri) else {
         return "null".to_string();
     };
-    let Some((line, ch)) = extract_position(msg, "position") else {
+    let Some((line, ch)) = msg.pos_deep("position") else {
         return "null".to_string();
     };
     let Some((prefix, word)) = word_at_position(src, line, ch) else {
         return "null".to_string();
     };
-    let (prog, sources, _) = analyze_doc(&uri, src);
+    let (prog, sources, _) = analyze_doc(uri, src);
     let index = build_symbol_index(&prog);
     let locals = find_enclosing_locals(&prog, src, line, ch);
     let (code, about) = match resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) {
@@ -773,20 +778,20 @@ fn handle_hover(msg: &str, docs: &HashMap<String, String>) -> String {
     )
 }
 
-fn handle_definition(msg: &str, docs: &HashMap<String, String>) -> String {
-    let Some(uri) = extract_json_string(msg, "uri") else {
+fn handle_definition(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
+    let Some(uri) = msg.str_deep("uri") else {
         return "null".to_string();
     };
-    let Some(src) = docs.get(&uri) else {
+    let Some(src) = docs.get(uri) else {
         return "null".to_string();
     };
-    let Some((line, ch)) = extract_position(msg, "position") else {
+    let Some((line, ch)) = msg.pos_deep("position") else {
         return "null".to_string();
     };
     let Some((prefix, word)) = word_at_position(src, line, ch) else {
         return "null".to_string();
     };
-    let (prog, sources, _) = analyze_doc(&uri, src);
+    let (prog, sources, _) = analyze_doc(uri, src);
     let index = build_symbol_index(&prog);
     let locals = find_enclosing_locals(&prog, src, line, ch);
     let Some(sym) = resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) else {
@@ -798,7 +803,7 @@ fn handle_definition(msg: &str, docs: &HashMap<String, String>) -> String {
     }
     let (target_uri, text) = match sources.get(sym.span.file_id as usize) {
         Some(sf) if sym.span.file_id != 0 => (path_to_uri(Path::new(&sf.name)), &sf.src),
-        _ => (uri.clone(), src),
+        _ => (uri.to_string(), src),
     };
     format!(
         "{{\"uri\":{},\"range\":{}}}",
@@ -807,17 +812,17 @@ fn handle_definition(msg: &str, docs: &HashMap<String, String>) -> String {
     )
 }
 
-fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
-    let Some(uri) = extract_json_string(msg, "uri") else {
+fn handle_completion(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
+    let Some(uri) = msg.str_deep("uri") else {
         return "[]".to_string();
     };
-    let Some(src) = docs.get(&uri) else {
+    let Some(src) = docs.get(uri) else {
         return "[]".to_string();
     };
-    let Some((line, ch)) = extract_position(msg, "position") else {
+    let Some((line, ch)) = msg.pos_deep("position") else {
         return "[]".to_string();
     };
-    let (prog, sources, _) = analyze_doc(&uri, src);
+    let (prog, sources, _) = analyze_doc(uri, src);
     let index = build_symbol_index(&prog);
     let locals = find_enclosing_locals(&prog, src, line, ch);
     let offered = |sym: &SymbolInfo| {
@@ -907,11 +912,11 @@ fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
     format!("[{}]", items.join(","))
 }
 
-fn handle_formatting(msg: &str, docs: &HashMap<String, String>) -> String {
-    let Some(uri) = extract_json_string(msg, "uri") else {
+fn handle_formatting(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
+    let Some(uri) = msg.str_deep("uri") else {
         return "[]".to_string();
     };
-    let Some(src) = docs.get(&uri) else {
+    let Some(src) = docs.get(uri) else {
         return "[]".to_string();
     };
     let mut diags = Diagnostics::new();
@@ -931,12 +936,249 @@ fn handle_formatting(msg: &str, docs: &HashMap<String, String>) -> String {
     )
 }
 
-fn extract_position(json: &str, key: &str) -> Option<(u32, u32)> {
-    let idx = json.find(&format!("\"{}\"", key))?;
-    let sub = &json[idx..];
-    let line = extract_json_field(sub, "line")?.parse::<u32>().ok()?;
-    let ch = extract_json_field(sub, "character")?.parse::<u32>().ok()?;
-    Some((line, ch))
+enum JsonVal {
+    Null,
+    Bool(bool),
+    Num(String),
+    Str(String),
+    Arr(Vec<JsonVal>),
+    Obj(Vec<(String, JsonVal)>),
+}
+
+impl JsonVal {
+    fn get(&self, key: &str) -> Option<&JsonVal> {
+        match self {
+            JsonVal::Obj(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    fn get_deep(&self, key: &str) -> Option<&JsonVal> {
+        match self {
+            JsonVal::Obj(entries) => {
+                if let Some((_, v)) = entries.iter().find(|(k, _)| k == key) {
+                    return Some(v);
+                }
+                entries.iter().find_map(|(_, v)| v.get_deep(key))
+            }
+            JsonVal::Arr(items) => items.iter().find_map(|v| v.get_deep(key)),
+            _ => None,
+        }
+    }
+
+    fn str_deep(&self, key: &str) -> Option<&str> {
+        match self.get_deep(key)? {
+            JsonVal::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn u32(&self) -> Option<u32> {
+        match self {
+            JsonVal::Num(n) => n.parse::<u32>().ok(),
+            _ => None,
+        }
+    }
+
+    fn pos_deep(&self, key: &str) -> Option<(u32, u32)> {
+        let obj = self.get_deep(key)?;
+        Some((obj.get("line")?.u32()?, obj.get("character")?.u32()?))
+    }
+
+    fn raw_scalar(&self) -> Option<String> {
+        match self {
+            JsonVal::Str(s) => Some(json_str(s)),
+            JsonVal::Num(n) => Some(n.clone()),
+            JsonVal::Bool(true) => Some("true".to_string()),
+            JsonVal::Bool(false) => Some("false".to_string()),
+            JsonVal::Null => Some("null".to_string()),
+            _ => None,
+        }
+    }
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    depth: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_val(&mut self) -> Option<JsonVal> {
+        const MAX_JSON_DEPTH: usize = 128;
+        if self.depth >= MAX_JSON_DEPTH {
+            return None;
+        }
+        self.skip_ws();
+        let b = *self.bytes.get(self.pos)?;
+        match b {
+            b'"' => self.parse_str().map(JsonVal::Str),
+            b'{' => self.parse_obj(),
+            b'[' => self.parse_arr(),
+            b't' if self.bytes[self.pos..].starts_with(b"true") => {
+                self.pos += 4;
+                Some(JsonVal::Bool(true))
+            }
+            b'f' if self.bytes[self.pos..].starts_with(b"false") => {
+                self.pos += 5;
+                Some(JsonVal::Bool(false))
+            }
+            b'n' if self.bytes[self.pos..].starts_with(b"null") => {
+                self.pos += 4;
+                Some(JsonVal::Null)
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = self.pos;
+                if self.bytes[self.pos] == b'-' {
+                    self.pos += 1;
+                }
+                while self.pos < self.bytes.len()
+                    && matches!(self.bytes[self.pos], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+                {
+                    self.pos += 1;
+                }
+                std::str::from_utf8(&self.bytes[start..self.pos])
+                    .ok()
+                    .map(|s| JsonVal::Num(s.to_string()))
+            }
+            _ => None,
+        }
+    }
+
+    fn parse_str(&mut self) -> Option<String> {
+        if *self.bytes.get(self.pos)? != b'"' {
+            return None;
+        }
+        self.pos += 1;
+        let rest = std::str::from_utf8(&self.bytes[self.pos..]).ok()?;
+        let mut out = String::new();
+        let mut chars = rest.char_indices();
+        while let Some((idx, c)) = chars.next() {
+            if c == '"' {
+                self.pos += idx + 1;
+                return Some(out);
+            }
+            if c == '\\' {
+                let (_, esc) = chars.next()?;
+                match esc {
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'b' => out.push('\u{8}'),
+                    'f' => out.push('\u{c}'),
+                    'u' => {
+                        let first = read_hex_u16(&mut chars)?;
+                        let mut units = vec![first];
+                        if (0xD800..0xDC00).contains(&first) {
+                            let mut ahead = chars.clone();
+                            if ahead.next().map(|x| x.1) == Some('\\') && ahead.next().map(|x| x.1) == Some('u') {
+                                chars.next();
+                                chars.next();
+                                units.push(read_hex_u16(&mut chars)?);
+                            }
+                        }
+                        out.push_str(&String::from_utf16_lossy(&units));
+                    }
+                    other => out.push(other),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        None
+    }
+
+    fn parse_arr(&mut self) -> Option<JsonVal> {
+        self.pos += 1; // '['
+        self.depth += 1;
+        let mut items = Vec::new();
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&b']') {
+            self.pos += 1;
+            self.depth -= 1;
+            return Some(JsonVal::Arr(items));
+        }
+        loop {
+            items.push(self.parse_val()?);
+            self.skip_ws();
+            match *self.bytes.get(self.pos)? {
+                b',' => self.pos += 1,
+                b']' => {
+                    self.pos += 1;
+                    self.depth -= 1;
+                    return Some(JsonVal::Arr(items));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_obj(&mut self) -> Option<JsonVal> {
+        self.pos += 1; // '{'
+        self.depth += 1;
+        let mut entries = Vec::new();
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&b'}') {
+            self.pos += 1;
+            self.depth -= 1;
+            return Some(JsonVal::Obj(entries));
+        }
+        loop {
+            self.skip_ws();
+            let k = self.parse_str()?;
+            self.skip_ws();
+            if *self.bytes.get(self.pos)? != b':' {
+                return None;
+            }
+            self.pos += 1;
+            let v = self.parse_val()?;
+            entries.push((k, v));
+            self.skip_ws();
+            match *self.bytes.get(self.pos)? {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    self.depth -= 1;
+                    return Some(JsonVal::Obj(entries));
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+fn read_hex_u16(chars: &mut std::str::CharIndices<'_>) -> Option<u16> {
+    let mut hex = String::with_capacity(4);
+    for _ in 0..4 {
+        hex.push(chars.next()?.1);
+    }
+    u16::from_str_radix(&hex, 16).ok()
+}
+
+fn parse_json(input: &str) -> Option<JsonVal> {
+    let mut p = JsonParser { bytes: input.as_bytes(), pos: 0, depth: 0 };
+    p.parse_val()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_parser_ignores_keys_inside_string_values() {
+        let msg = r#"{"jsonrpc":"2.0","id":7,"method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///real.rt"},"contentChanges":[{"text":"\"uri\": \"file:///falso.rt\", \"line\": 99"}]}}"#;
+        let val = parse_json(msg).unwrap();
+        assert_eq!(val.get_deep("id").and_then(JsonVal::raw_scalar).as_deref(), Some("7"));
+        assert_eq!(val.str_deep("uri"), Some("file:///real.rt"));
+        assert_eq!(val.str_deep("method"), Some("textDocument/didChange"));
+        assert!(val.pos_deep("position").is_none());
+    }
 }
 
 fn read_lsp_message(reader: &mut impl BufRead) -> Option<String> {
@@ -988,66 +1230,4 @@ fn json_str(s: &str) -> String {
     out
 }
 
-fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\"", key);
-    let idx = json.find(&needle)?;
-    let rest = &json[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
-    if !after.starts_with('"') {
-        return None;
-    }
-    let mut out = String::new();
-    let mut chars = after[1..].chars();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            return Some(out);
-        }
-        if c == '\\' {
-            match chars.next()? {
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'u' => {
-                    let mut unit = || {
-                        let hex: String = chars.by_ref().take(4).collect();
-                        u16::from_str_radix(&hex, 16).ok()
-                    };
-                    let mut units = vec![unit()?];
-                    // Fuera del plano básico van dos `\uXXXX` seguidos.
-                    if (0xD800..0xDC00).contains(&units[0]) {
-                        let mut ahead = chars.clone();
-                        if ahead.next() == Some('\\') && ahead.next() == Some('u') {
-                            chars.nth(1);
-                            let hex: String = chars.by_ref().take(4).collect();
-                            units.push(u16::from_str_radix(&hex, 16).ok()?);
-                        }
-                    }
-                    out.push_str(&String::from_utf16_lossy(&units));
-                }
-                other => out.push(other),
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    None
-}
 
-fn extract_json_field(json: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\"", key);
-    let idx = json.find(&needle)?;
-    let rest = &json[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
-    if after.starts_with('"') {
-        extract_json_string(json, key).map(|s| json_str(&s))
-    } else {
-        let end = after
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-            .unwrap_or(after.len());
-        Some(after[..end].to_string())
-    }
-}
