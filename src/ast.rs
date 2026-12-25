@@ -175,8 +175,10 @@ pub enum Stmt {
         init: Expr,
         span: Span,
     },
+    /// `name = value`. Con `op`, el programa dice `name op= x` y `value` ya es `name op x`.
     Assign {
         name: String,
+        op: Option<BinaryOp>,
         value: Expr,
         span: Span,
     },
@@ -228,6 +230,20 @@ pub enum BinaryOp {
     Shr,
     And,
     Or,
+}
+
+impl BinaryOp {
+    /// El signo de los que admiten la forma `x op= y`.
+    pub fn arithmetic_sign(self) -> Option<char> {
+        Some(match self {
+            BinaryOp::Add => '+',
+            BinaryOp::Sub => '-',
+            BinaryOp::Mul => '*',
+            BinaryOp::Div => '/',
+            BinaryOp::Mod => '%',
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

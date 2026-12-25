@@ -7146,8 +7146,8 @@ fn e2e_ai_bank_solutions_pass_their_tests() {
 #[test]
 fn e2e_common_mistakes_say_how_to_fix_them() {
     let cases = [
-        ("let mut x = 1\n    x += 1", "no hay `+=`: escribe `x = x + ...`"),
-        ("let mut x = 1\n    x++", "no hay `++`: escribe `x = x + 1`"),
+        ("let mut x = 1\n    x++", "no hay `++`: escribe `x += 1`"),
+        ("let mut x = 1\n    x--", "no hay `--`: escribe `x -= 1`"),
         ("for i in 0..=10 { push(xs, i) }", "para llegar a `b`, escribe `a..b + 1`"),
         ("xs.push(2)", "`list_add(xs, valor)`"),
         ("let n = xs.len()", "usa `len(xs)`"),
@@ -8279,4 +8279,229 @@ fn e2e_warns_about_a_ref_in_the_model() {
     // Un `app_run` del programa no es el de `std/app`.
     let own = "module m\nimport \"std/ref\"\nfn app_run<T>(_s: str, _m: T) {}\nexport fn init() { app_run(\"\", ref_new(1)) }\n";
     assert_eq!(all_warnings(own), "");
+}
+
+/// `x += y` es `x = x + y`: con las mismas reglas, las mismas comprobaciones y el mismo código.
+#[test]
+fn e2e_compound_assignment_is_the_long_form() {
+    let short = r#"module cuentas
+
+mut total: int = 0
+mut veces: int = 0
+
+fn siguiente() -> int {
+    veces += 1
+    veces
+}
+
+export fn enteros(n: int) -> int {
+    let mut x = n
+    x += 5
+    x -= 2
+    x *= 1 + 2
+    x /= 4
+    x %= 7
+    x
+}
+export fn largos(n: i64) -> i64 {
+    let mut x = n
+    x += 3000000000
+    x *= 2
+    x -= 1
+    x /= 3
+    x %= 1000
+    x
+}
+export fn decimales(n: float) -> float {
+    let mut x = n
+    x += 1.5
+    x -= 0.5
+    x *= 1.0 + 1.0
+    x /= 4.0
+    x
+}
+export fn global(n: int) -> int {
+    total += n
+    total *= 2
+    total
+}
+export fn una_vez() -> int {
+    let mut x = 10
+    x += siguiente()
+    x -= siguiente()
+    x * 100 + veces
+}
+export fn negativos() -> int {
+    let mut x = 5
+    x -= -1
+    x += -3
+    for i in 0..3 { x += i; x -= 1 }
+    let x = x
+    x
+}
+export fn sumar(a: int, b: int) -> int {
+    let mut x = a
+    x += b
+    x
+}
+export fn dividir(a: int, b: int) -> int {
+    let mut x = a
+    x /= b
+    x
+}
+export fn resto(a: int, b: int) -> int {
+    let mut x = a
+    x %= b
+    x
+}
+// Con una lista, el módulo también comprueba las divisiones.
+export fn elemento(i: int) -> int { [1, 2][i] }
+
+test "cuentas" {
+    assert(enteros(10) == 2, "39 / 4 % 7")
+    assert(largos(0 as i64) == (999 as i64), "5999999999 / 3 % 1000")
+    assert(decimales(2.0) == 1.5, "3.0 * 2.0 / 4.0")
+    assert(global(3) == 6 and global(1) == 14, "la global")
+    assert(una_vez() == 902, "10 + 1 - 2, con dos llamadas")
+    assert(negativos() == 3, "5 + 1 - 3 + 3 - 3")
+}
+"#;
+    // La forma larga, con paréntesis donde hay una cuenta a la derecha.
+    let mut long = String::new();
+    for line in short.lines() {
+        let mut line = line.to_string();
+        for sign in ["+", "-", "*", "/", "%"] {
+            let mark = format!(" {sign}= ");
+            while let Some(at) = line.find(&mark) {
+                let start = line[..at].rfind(|c: char| !c.is_alphanumeric() && c != '_').map_or(0, |i| i + 1);
+                let name = line[start..at].to_string();
+                let from = at + mark.len();
+                let to = line[from..].find([';', '}']).map_or(line.len(), |i| from + i);
+                let value = line[from..to].trim().to_string();
+                line.replace_range(start..to, &format!("{name} = {name} {sign} ({value})"));
+            }
+        }
+        long.push_str(&line);
+        long.push('\n');
+    }
+    assert!(!long.contains("+=") && long.contains("x = x * (1 + 2)"), "{long}");
+
+    let dir = temp_dir("compuesta");
+    let path = dir.join("cuentas.rt");
+    fs::write(&path, short).unwrap();
+    for (ok, text) in rtplus_test_both(&path) {
+        assert!(ok, "{text}");
+    }
+    let build = |src: &str, release: bool, wasm_gc: bool| {
+        let mut options = CompileOptions { release, ..CompileOptions::default() };
+        if wasm_gc {
+            options.target = Target::WasmGc;
+        }
+        rtplus::compile_source_with_options("cuentas.rt", src, &options).map(|out| out.wasm_bytes).unwrap()
+    };
+    assert!(build(short, true, false) == build(&long, true, false), "el .wasm publicado es el mismo");
+    assert!(build(short, false, true) == build(&long, false, true), "y el de wasm-gc");
+
+    // Las mismas comprobaciones al ejecutar, con su línea.
+    for release in [false, true] {
+        let options = CompileOptions { release, ..CompileOptions::default() };
+        let out = rtplus::compile_source_with_options("cuentas.rt", short, &options).unwrap();
+        fs::write(dir.join("cuentas.wasm"), &out.wasm_bytes).unwrap();
+        fs::write(dir.join("cuentas.mjs"), &out.js_bridge).unwrap();
+        let script = format!(
+            r#"
+import fs from "node:fs";
+const {{ loadRtModule }} = await import({mjs:?});
+{helper}const e = decoded((await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})))).exports);
+for (const f of [() => e.sumar(2147483647, 1), () => e.dividir(1, 0), () => e.resto(1, 0)]) {{
+  try {{ console.log("siguió", f()); }} catch (err) {{ console.log(err.message); }}
+}}
+"#,
+            mjs = dir.join("cuentas.mjs").to_string_lossy(),
+            wasm = dir.join("cuentas.wasm").to_string_lossy(),
+            helper = decoded_exports(&dir, &out),
+        );
+        let text = run_node(&script);
+        let lines: Vec<&str> = text.lines().collect();
+        for (line, at, why) in [(0, "cuentas.rt:58:5", "no cabe"), (1, "cuentas.rt:63:5", "cero"), (2, "cuentas.rt:68:5", "cero")] {
+            assert!(lines[line].contains(at) && lines[line].contains(why), "release {release}: {text}");
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_compound_assignment_errors_format_and_editor() {
+    let compile = |body: &str| {
+        let src = format!(
+            "module m\nconst C: int = 1\nstruct P {{ x: int }}\nexport fn f(a: int, p: P, xs: [int]) {{\n    let q = 1\n    let mut n = 1\n    let mut d = 1.5\n    let mut s = \"a\"\n    let mut l = [1]\n    let mut b = true\n    let mut o: Option<int> = None\n    {body}\n}}\n"
+        );
+        rtplus::compile_source_with_options("m.rt", &src, &CompileOptions::default()).map(|_| ()).map_err(|e| e.to_string())
+    };
+    for (body, at, message, note) in [
+        ("q += 1", 5, "no se puede reasignar la variable inmutable 'q'", "declárala como 'let mut q = ...'"),
+        ("a += 1", 5, "no se puede reasignar la variable inmutable 'a'", "declárala como 'let mut a = ...'"),
+        ("C += 1", 5, "no se puede reasignar la constante global 'C'", "declárala como 'mut C: ...'"),
+        ("z += 1", 5, "variable 'z' no declarada", "`let mut z = ...`"),
+        ("let g = || { n += 1 }", 18, "no se puede reasignar la variable inmutable 'n'", "std/ref"),
+        ("s += \"b\"", 5, "`+=` solo funciona con números, y 's' es de tipo 'str'", "escribe `s = s + ...`"),
+        ("s += 1", 5, "`+=` solo funciona con números, y 's' es de tipo 'str'", "escribe `s = s + ...`"),
+        ("l += [2]", 5, "`+=` solo funciona con números, y 'l' es de tipo '[int]'", "`l = list_concat(l, ...)`"),
+        ("b *= true", 5, "`*=` solo funciona con números, y 'b' es de tipo 'bool'", "`b = ...`"),
+        ("o += 1", 5, "`+=` solo funciona con números, y 'o' es de tipo 'Option<int>'", "léelo antes con `match`"),
+        ("n += 1.5", 5, "operandos de tipos distintos: 'int' y 'float'", "`valor as int`"),
+        ("d -= 1", 5, "operandos de tipos distintos: 'float' y 'int'", "`valor as float`"),
+        ("p.x += 1", 9, "se esperaba una expresión", "`p = Tipo { ..p, x: p.x + ... }`"),
+        ("xs[0] *= 2", 11, "se esperaba una expresión", "`list_set(lista, i, lista[i] * ...)`"),
+        ("let y = n += 1", 15, "se esperaba una expresión", "`n += ...` no da un valor"),
+        ("match a { 1 => n += 1, _ => {} }", 22, "patrón inválido en 'match'", "va entre llaves"),
+        ("n--", 1, "se esperaba una expresión", "no hay `--`: escribe `n -= 1`"),
+    ] {
+        let text = compile(body).expect_err(body);
+        let line = if body == "n--" { 13 } else { 12 };
+        assert!(text.contains(&format!("m.rt:{line}:{at}: error: {message}")), "{body}:\n{text}");
+        assert!(text.lines().any(|l| l.starts_with("nota: ") && l.contains(note)), "{body}:\n{text}");
+    }
+    assert!(compile("n /= 0").unwrap_err().contains("división entre cero"));
+    assert!(compile("d %= 2.0").unwrap_err().contains("inválido para tipo 'float'"));
+    // Un solo error por nombre sin declarar.
+    assert_eq!(compile("z += 1").unwrap_err().matches("error:").count(), 1);
+
+    // Mismos avisos que la forma larga, también con el modo estricto.
+    let warnings = |line: &str| {
+        let src = format!("module m\nmut g: int = 0\nexport fn f() {{\n    {line}\n}}\n");
+        let mut diags = rtplus::diagnostic::Diagnostics::new();
+        let (program, sources) = rtplus::loader::load_program_from_str("m.rt", &src, None, &mut diags);
+        rtplus::sema::check(&program, &mut diags);
+        diags.make_strict();
+        assert!(diags.has_errors(), "el modo estricto lo rechaza");
+        diags.render_all_files(&sources).lines().filter(|l| l.contains("m.rt:") || l.starts_with("nota")).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(warnings("g += 1"), warnings("g = g + 1"));
+
+    // Formato: un espacio a cada lado, sin perder comentarios ni saltos.
+    let raw = "module m\nexport fn f() -> int {\nlet mut n=1\nn+=1 // uno\nn-=-1\nn  *=  2;n/=2\n/* dos */ n%=5\nn +=\n// tres\n2\nn\n}\n";
+    let want = "module m\nexport fn f() -> int {\n    let mut n = 1\n    n += 1 // uno\n    n -= -1\n    n *= 2; n /= 2\n    /* dos */ n %= 5\n    n +=\n    // tres\n        2\n    n\n}\n";
+    assert_eq!(rtplus::format_source("m.rt", raw).unwrap(), want);
+    assert_eq!(rtplus::format_source("m.rt", want).unwrap(), want);
+
+    // El editor conoce la variable a los dos lados.
+    let uri = "file:///no/existe/m.rt";
+    let text = "module m\nexport fn f(paso: int) -> int {\n    let mut n = 1\n    n += paso\n    n\n}\n";
+    for (character, want) in [(4, "let mut n"), (9, "param paso: int")] {
+        let ask = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":3,"character":{character}}}}}}}"#
+        );
+        let out = lsp_session(uri, text, &[ask]);
+        assert!(out.contains("\"diagnostics\":[]") && out.contains(want), "{out}");
+    }
+
+    // `migrate` cambia los nombres anteriores también a la derecha.
+    let dir = temp_dir("compuesta_migrate");
+    let path = dir.join("app.rt");
+    fs::write(&path, "module app\nexport fn f(x: float) -> float {\n    let mut d = 1.0\n    d += abs_f64(x)\n    d\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["migrate", "app.rt", "--write"]).current_dir(&dir).output().unwrap();
+    assert!(out.status.success());
+    assert!(fs::read_to_string(&path).unwrap().contains("    d += math_abs(x)\n"));
+    let _ = fs::remove_dir_all(&dir);
 }

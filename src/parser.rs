@@ -861,7 +861,7 @@ impl<'a> Parser<'a> {
                         self.synchronize_stmt();
                     }
                 }
-                TokenKind::Ident(_) if matches!(self.peek_next().kind, TokenKind::Eq) => {
+                TokenKind::Ident(_) if matches!(self.peek_next().kind, TokenKind::Eq | TokenKind::AssignOp(_)) => {
                     if let Some(s) = self.parse_assign() {
                         stmts.push(s);
                     } else {
@@ -946,15 +946,23 @@ impl<'a> Parser<'a> {
 
     fn parse_assign(&mut self) -> Option<Stmt> {
         let (name, start) = self.expect_ident("el nombre de la variable")?;
-        self.expect_token(&TokenKind::Eq, "=");
-        let value = self.parse_expr()?;
-        let end = value.span;
+        let op = match self.current().kind {
+            TokenKind::AssignOp(op) => Some(op),
+            _ => None,
+        };
+        if op.is_some() {
+            self.advance();
+        } else {
+            self.expect_token(&TokenKind::Eq, "=");
+        }
+        let mut value = self.parse_expr()?;
+        let span = start.merge(value.span);
+        if let Some(op) = op {
+            let current = Expr { kind: ExprKind::Var(name.clone()), span: start };
+            value = Expr { kind: ExprKind::Binary(op, Box::new(current), Box::new(value)), span };
+        }
         self.eat(&TokenKind::Semi);
-        Some(Stmt::Assign {
-            name,
-            value,
-            span: start.merge(end),
-        })
+        Some(Stmt::Assign { name, op, value, span })
     }
 
     fn parse_while(&mut self) -> Option<Stmt> {
@@ -1547,6 +1555,11 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// ¿Van pegados los `n` tokens anteriores?
+    fn touching(&self, n: usize) -> bool {
+        self.tokens[self.pos - n..self.pos].windows(2).all(|t| t[0].span.end == t[1].span.start)
+    }
+
     /// «Se esperaba una expresión», con la forma de RT+ si parece sintaxis de otro lenguaje.
     fn expression_error(&mut self) {
         use TokenKind as T;
@@ -1556,17 +1569,22 @@ impl<'a> Parser<'a> {
             _ => "x",
         };
         let hint = match (before(1), &self.current().kind) {
-            (Some(op @ (T::Plus | T::Minus | T::Star | T::Slash | T::Percent)), T::Eq) => {
-                let op = match op {
-                    T::Plus => '+',
-                    T::Minus => '-',
-                    T::Star => '*',
-                    T::Slash => '/',
-                    _ => '%',
-                };
-                Some(format!("no hay `{0}=`: escribe `{1} = {1} {0} ...`", op, name(2)))
+            (Some(T::Ident(field)), T::AssignOp(op)) if before(2) == Some(&T::Dot) => {
+                let sign = op.arithmetic_sign().unwrap_or('+');
+                Some(format!("un campo no se cambia: crea otro valor con `{0} = Tipo {{ ..{0}, {1}: {0}.{1} {2} ... }}`", name(3), field, sign))
             }
-            (Some(T::Plus), T::Plus) => Some(format!("no hay `++`: escribe `{0} = {0} + 1`", name(2))),
+            (Some(T::RBracket), T::AssignOp(op)) => {
+                let sign = op.arithmetic_sign().unwrap_or('+');
+                Some(format!("una posición no se cambia así: usa `list_set(lista, i, lista[i] {} ...)`, de `std/list`, que devuelve una lista nueva", sign))
+            }
+            (_, T::AssignOp(op)) => {
+                let sign = op.arithmetic_sign().unwrap_or('+');
+                Some(format!("`{1} {0}= ...` no da un valor: escríbelo en su propia línea, con el nombre de una variable delante", sign, name(1)))
+            }
+            (Some(T::Plus), T::Plus) => Some(format!("no hay `++`: escribe `{} += 1`", name(2))),
+            (Some(T::Minus), _) if before(2) == Some(&T::Minus) && matches!(before(3), Some(T::Ident(_))) && self.touching(2) => {
+                Some(format!("no hay `--`: escribe `{} -= 1`", name(3)))
+            }
             (Some(T::Ident(field)), T::Eq) if before(2) == Some(&T::Dot) => {
                 Some(format!("un campo no se cambia: crea otro valor con `{0} = Tipo {{ ..{0}, {1}: ... }}`", name(3), field))
             }
@@ -1989,7 +2007,11 @@ impl<'a> Parser<'a> {
                 })
             }
             _ => {
-                self.diags.error("patrón inválido en 'match'", tok.span);
+                let mut diag = Diagnostic::error("patrón inválido en 'match'", tok.span);
+                if matches!(tok.kind, TokenKind::Eq | TokenKind::AssignOp(_)) {
+                    diag.hint = Some("un brazo que cambia una variable va entre llaves: `=> { total = ... }`".into());
+                }
+                self.diags.push(diag);
                 None
             }
         }

@@ -223,7 +223,7 @@ test "if, for y while" {
 
 `for` recorre una lista o cuenta: `for i in a..b` va de `a` a `b - 1`. Si `b` no es mayor que `a`, no da ninguna vuelta. Los dos extremos son `int` y se calculan una sola vez, antes de empezar. `a..b` solo se puede escribir ahí. Para lo demás está `while`.
 
-`suma` y `n` cambian, pero solo dentro de su función: es el uso normal de `let mut`. Para transformar, filtrar o sumar una lista, prefiere las [funciones de lista](#listas-y-funciones-anónimas).
+`suma` y `n` cambian, pero solo dentro de su función: es el uso normal de `let mut`. Con números hay una forma corta: `suma += i` es `suma = suma + i`, y también están `-=`, `*=`, `/=` y `%=`. Ocupa su propia línea, porque no da un valor. Para transformar, filtrar o sumar una lista, prefiere las [funciones de lista](#listas-y-funciones-anónimas).
 
 ## Agrupar datos: `struct`
 
@@ -683,6 +683,6 @@ test "muestra lo que recibe" {
 
 ## Qué no tiene RT+
 
-`null`, clases, herencia, métodos, excepciones, parámetros por defecto, `+=`, `++`, `? :`, `async`/`await` y conversiones automáticas. Para cada uno hay otra forma: está en [Si vienes de otro lenguaje](13-desde-otros-lenguajes.md).
+`null`, clases, herencia, métodos, excepciones, parámetros por defecto, `++`, `? :`, `async`/`await` y conversiones automáticas. Para cada uno hay otra forma: está en [Si vienes de otro lenguaje](13-desde-otros-lenguajes.md).
 
 Siguiente: [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md), o practica antes con los [ejercicios](15-ejercicios.md)

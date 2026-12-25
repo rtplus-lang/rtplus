@@ -11,6 +11,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 - Comentarios: `// ...` y `/* ... */` anidados.
 - Palabras reservadas: `module`, `import`, `export`, `fn`, `struct`, `enum`, `match`, `const`, `mut`, `let`, `if`, `else`, `while`, `break`, `return`, `and`, `or`, `not`, `as`, `assert`, `panic`, `true`, `false`.
 - Operadores y delimitadores nuevos en v0.2: `[`, `]`, `=>`, `..`, `::`, `|>`, `->`.
+- Asignación compuesta: `+=`, `-=`, `*=`, `/=`, `%=`. El signo y el `=` van juntos.
 
 ---
 
@@ -50,6 +51,7 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 ## 4. Memoria Dinámica, Cadenas, Command Buffer y Depuración
 
 - **Bucles**: `while cond { ... }`, `for item in lista { ... }` y `for i in a..b { ... }`, con `break` y `continue`. En el último, `a` y `b` son `int`, se evalúan una vez, en ese orden, e `i` va de `a` a `b - 1`. `a..b` no es un valor: solo existe en `for`.
+- **Asignación**: `x = v` cambia una variable `let mut` o una global `mut`. `x += v`, `-=`, `*=`, `/=` y `%=` equivalen a `x = x + (v)` y sus variantes, con las mismas comprobaciones y el mismo código, solo si `x` es un número. Son instrucciones: no dan un valor. No se asignan campos ni posiciones de una lista.
 - **Arenas (`pay-as-you-go`)**: `arena_mark()`, `arena_reset()`, doble arena (`arena_use_temp()`, `arena_use_main()`, `arena_reset_temp()`, `arena_used()`, `arena_temp_used()`), crecimiento automático vía `memory.grow`.
 - **Recolector (target `wasm`)**: marca y barrido conservador, sin mover bloques. Lo inicia el puente en una microtarea, cuando no hay ninguna función WASM a medias, si lo reservado desde la última limpieza supera `max(4 MB, 2 × memoria viva)`. En un módulo sin callbacks lo inicia además, sin esperar, al acabar la llamada más externa a `mod.exports`.
   - **Raíces**: datos estáticos, globales, callbacks de eventos del DOM, temporizadores, `http`, `router`, `ws` y `requestAnimationFrame`; resultados de `writeStr`; valores del montón que devuelve `mod.exports` o que recibe un `import` del usuario.

@@ -109,7 +109,7 @@ fn primeros(n: int) -> [int] {
 ```
 
 - Tipos: `int` (32 bits), `i64`, `float`, `bool`, `str`, `[T]`, `(A, B)`, `Option<T>`, `Result<T, E>` y `fn(A) -> B`. Los números no se convierten solos: `n as float`. Un literal `i64` se escribe `0 as i64`.
-- Operadores: `+ - * / %`, `== != < <= > >=`, `and`, `or`, `not`, `|>`. `==` compara el contenido.
+- Operadores: `+ - * / %` (con números, `n += 1`), `== != < <= > >=`, `and`, `or`, `not`, `|>`. `==` compara el contenido.
 - Texto: `"Hola ${nombre}"` admite cualquier número o `bool`. `str_len` y `str_slice` cuentan bytes.
 - `if` y `match` dan un valor. `match` cubre todos los casos, con `_` para el resto y `A | B` para varios.
 - Una lista vacía necesita tipo: `let xs: [int] = []`.
@@ -131,7 +131,7 @@ Si un aviso dice que un nombre es anterior, usa el que indica; `rtplus migrate -
 
 ## No existe
 
-`+=`, `++`, `!`, `&&`, `||`, `?`, `null`, clases, métodos (`xs.len()`), excepciones, `var`, comillas simples, parámetros por defecto ni rangos fuera de `for`. El error del compilador dice qué escribir en su lugar.
+`++`, `!`, `&&`, `||`, `?`, `null`, clases, métodos (`xs.len()`), excepciones, `var`, comillas simples, parámetros por defecto ni rangos fuera de `for`. El error del compilador dice qué escribir en su lugar.
 
 ## Probar
 
