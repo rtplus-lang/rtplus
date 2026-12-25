@@ -490,6 +490,22 @@ fn emit_grow(c: &mut Vec<u8>, trap: Option<u32>) {
     c.extend_from_slice(&[0x0B, 0x0B]);
 }
 
+/// Valida `size` (no nulo, no negativo ni > 0x7FFF_FFF8) y lo redondea a múltiplo de 8.
+fn emit_align_alloc_size(c: &mut Vec<u8>, trap: Option<u32>) {
+    // if (size as u32) > 0x7FFF_FFF8 { out_of_memory }
+    c.push(0x20);
+    c.push(0x00);
+    c.push(0x41);
+    write_i32(c, 0x7FFF_FFF8_u32 as i32);
+    c.extend_from_slice(&[0x4B, 0x04, 0x40]); // i32.gt_u, if void
+    c.extend(out_of_memory(trap));
+    c.push(0x0B);
+    // if size == 0 { size = 1 }
+    c.extend_from_slice(&[0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x21, 0x00, 0x0B]);
+    // size = (size + 7) & -8
+    c.extend_from_slice(&[0x20, 0x00, 0x41, 0x07, 0x6A, 0x41, 0x78, 0x71, 0x21, 0x00]);
+}
+
 /// Emite el cuerpo de `__rt_alloc(size: i32) -> i32`.
 pub fn body_alloc(heap_global: u32, trap: Option<u32>) -> Vec<u8> {
     // locals: 0=size, 1=ptr, 2=new_end, 3=cur_bytes, 4=pages
@@ -498,8 +514,7 @@ pub fn body_alloc(heap_global: u32, trap: Option<u32>) -> Vec<u8> {
     write_u32(&mut c, 4);
     c.push(0x7F); // 4 locals i32
 
-    // size = (size + 7) & -8
-    c.extend_from_slice(&[0x20, 0x00, 0x41, 0x07, 0x6A, 0x41, 0x78, 0x71, 0x21, 0x00]);
+    emit_align_alloc_size(&mut c, trap);
     // ptr = global.get heap_global
     c.push(0x23);
     write_u32(&mut c, heap_global);
@@ -516,7 +531,7 @@ pub fn body_alloc(heap_global: u32, trap: Option<u32>) -> Vec<u8> {
 }
 
 /// Emite el cuerpo de `__rt_str_concat(a: i32, b: i32) -> i32`.
-pub fn body_str_concat(fn_alloc: u32, fn_memcpy: u32) -> Vec<u8> {
+pub fn body_str_concat(fn_alloc: u32, fn_memcpy: u32, trap: Option<u32>) -> Vec<u8> {
     // params: 0=a, 1=b; locals: 2=la, 3=lb, 4=ptr
     let mut c = Vec::new();
     write_u32(&mut c, 1);
@@ -525,6 +540,17 @@ pub fn body_str_concat(fn_alloc: u32, fn_memcpy: u32) -> Vec<u8> {
     // la = i32.load(a), lb = i32.load(b)
     c.extend_from_slice(&[0x20, 0x00, 0x28, 0x02, 0x00, 0x21, 0x02]);
     c.extend_from_slice(&[0x20, 0x01, 0x28, 0x02, 0x00, 0x21, 0x03]);
+    // Evitar overflow en 4 + la + lb: la > 0x7FFF_FFFB || lb > 0x7FFF_FFFB - la
+    c.extend_from_slice(&[0x20, 0x02, 0x41]);
+    write_i32(&mut c, 0x7FFF_FFFB_u32 as i32);
+    c.extend_from_slice(&[0x4B, 0x04, 0x40]);
+    c.extend(out_of_memory(trap));
+    c.push(0x0B);
+    c.extend_from_slice(&[0x20, 0x03, 0x41]);
+    write_i32(&mut c, 0x7FFF_FFFB_u32 as i32);
+    c.extend_from_slice(&[0x20, 0x02, 0x6B, 0x4B, 0x04, 0x40]);
+    c.extend(out_of_memory(trap));
+    c.push(0x0B);
     // ptr = alloc(4 + la + lb)
     c.extend_from_slice(&[0x41, 0x04, 0x20, 0x02, 0x6A, 0x20, 0x03, 0x6A, 0x10]);
     write_u32(&mut c, fn_alloc);
@@ -641,7 +667,7 @@ pub fn body_int_to_str(fn_alloc: u32) -> Vec<u8> {
 }
 
 /// Emite `__rt_list_push_4(list_ptr: i32, val: i32)` o `__rt_list_push_8(list_ptr: i32, val: i64)`.
-pub fn body_list_push(elem_bytes: u32, fn_alloc: u32, fn_memcpy: u32) -> Vec<u8> {
+pub fn body_list_push(elem_bytes: u32, fn_alloc: u32, fn_memcpy: u32, trap: Option<u32>) -> Vec<u8> {
     // params: 0=list, 1=val; locals: 2=len, 3=cap, 4=data, 5=new_cap, 6=new_data
     let mut c = Vec::new();
     write_u32(&mut c, 1);
@@ -654,6 +680,13 @@ pub fn body_list_push(elem_bytes: u32, fn_alloc: u32, fn_memcpy: u32) -> Vec<u8>
 
     // if len == cap { grow 2x }
     c.extend_from_slice(&[0x20, 0x02, 0x20, 0x03, 0x46, 0x04, 0x40]);
+    // Evitar overflow en cap * 2 * elem_bytes
+    let max_half_cap = (0x7FFF_FFFF_u32 / (2 * elem_bytes)) as i32;
+    c.extend_from_slice(&[0x20, 0x03, 0x41]);
+    write_i32(&mut c, max_half_cap);
+    c.extend_from_slice(&[0x4B, 0x04, 0x40]); // i32.gt_u, if void
+    c.extend(out_of_memory(trap));
+    c.push(0x0B);
     // new_cap = if cap == 0 { 4 } else { cap * 2 }
     c.extend_from_slice(&[
         0x20, 0x03, 0x45, 0x04, 0x7F, 0x41, 0x04, 0x05, 0x20, 0x03, 0x41, 0x02, 0x6C, 0x0B, 0x21,
@@ -1011,8 +1044,7 @@ pub fn body_alloc_dual(
     write_u32(&mut c, 4);
     c.push(0x7F);
 
-    // size = (size + 7) & -8
-    c.extend_from_slice(&[0x20, 0x00, 0x41, 0x07, 0x6A, 0x41, 0x78, 0x71, 0x21, 0x00]);
+    emit_align_alloc_size(&mut c, trap);
 
     // if global.get(mode_global) == 1
     c.push(0x23);
@@ -1022,13 +1054,15 @@ pub fn body_alloc_dual(
     c.push(0x23);
     write_u32(&mut c, temp_global);
     c.extend_from_slice(&[0x21, 0x01, 0x20, 0x01, 0x20, 0x00, 0x6A, 0x21, 0x02]);
-    // if new_end <= temp_limit { global.set temp_global = new_end; return ptr }
+    // if new_end >= ptr && new_end <= temp_limit { global.set temp_global = new_end; return ptr }
+    c.extend_from_slice(&[0x20, 0x02, 0x20, 0x01, 0x4F, 0x04, 0x40]); // i32.ge_u, if void
     c.extend_from_slice(&[0x20, 0x02, 0x41]);
     write_i32(&mut c, temp_limit as i32);
     c.extend_from_slice(&[0x4D, 0x04, 0x40]); // i32.le_u
     c.extend_from_slice(&[0x20, 0x02, 0x24]);
     write_u32(&mut c, temp_global);
     c.extend_from_slice(&[0x20, 0x01, 0x0F, 0x0B]);
+    c.push(0x0B); // end if new_end >= ptr
     c.push(0x0B); // end if mode
 
     // Arena principal con memory.grow

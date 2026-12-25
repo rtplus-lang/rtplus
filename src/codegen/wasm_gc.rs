@@ -1080,6 +1080,7 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         runtime_bodies.push(body_str_concat(
             layout.fn_alloc.unwrap(),
             layout.fn_memcpy.unwrap(),
+            None,
         ));
     }
     if needs.str_eq {
