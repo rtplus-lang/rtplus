@@ -12,7 +12,7 @@ use crate::hints;
 use crate::lexer;
 use crate::lint;
 use crate::parser;
-use crate::project::{find_project_root, project_root_from};
+use crate::project::{find_project_root, project_root_from, ProjectConfig};
 use crate::sema::Intrinsic;
 use crate::span::{SourceFile, Span};
 
@@ -1762,10 +1762,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/report" => STD_REPORT_SRC,
         "std/ref" => STD_REF_SRC,
         PART_MODULE => STD_PART_SRC,
-        // La hoja de estilos va dentro del módulo como un texto.
-        "std/kit" => KIT.get_or_init(|| {
-            STD_KIT_SRC.replace("KIT_CSS", &format!("{:?}", STD_KIT_CSS.replace('\n', " ")))
-        }),
+        "std/kit" => KIT.get_or_init(|| kit_source("")),
         "std/math" => STD_MATH_SRC,
         "std/time" => STD_TIME_SRC,
         "std/ws" => STD_WS_SRC,
@@ -1774,6 +1771,11 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/json" => STD_JSON_SRC,
         _ => return None,
     })
+}
+
+/// `std/kit` con su hoja de estilos dentro, como un texto, y detrás la del tema elegido.
+fn kit_source(theme: &str) -> String {
+    STD_KIT_SRC.replace("KIT_CSS", &format!("{:?}", STD_KIT_CSS.replace('\n', " ") + theme))
 }
 
 /// Clases que `std/kit` tenía sin el prefijo `rt-`.
@@ -2033,6 +2035,11 @@ impl<'a> Loader<'a> {
     }
 
     fn load_import(&mut self, path: &str, base_dir: Option<&Path>, span: Span) -> Option<usize> {
+        if path == "std/kit" {
+            if let Some(theme) = self.theme() {
+                return Some(self.load_virtual(path, &kit_source(&theme)));
+            }
+        }
         if let Some(std_src) = std_source(path) {
             return Some(self.load_virtual(path, std_src));
         }
@@ -2043,6 +2050,12 @@ impl<'a> Loader<'a> {
                 None
             }
         }
+    }
+
+    /// CSS del tema que elige `rt.toml`. Si el archivo tiene errores, ya los explican los comandos.
+    fn theme(&self) -> Option<String> {
+        let (config, _) = ProjectConfig::load(self.root.as_ref()?).ok()??;
+        crate::themes::embedded(&config.css_theme?).ok()
     }
 
     /// Archivo real de un `import`, sin enlaces simbólicos, o el error y cómo arreglarlo. Un

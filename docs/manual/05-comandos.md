@@ -56,6 +56,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[security] allow`, `csp`, `csp_add` | Sin permisos, `"report"`, nada | [Seguridad](#seguridad) | |
 | `[js] nombre` | Ninguno | [Archivo de JavaScript](17-bibliotecas-de-javascript.md) con las funciones de `import nombre...` | |
 | `[css] ignore` | `[]` | [Clases sin CSS](#clases-sin-css) de las que no se avisa | |
+| `[css] theme` | Ninguno | [Tema del kit](11-css-y-rtplus.md#temas): `"light"`, `"dark"`, `"corporate"` o `"bootstrap"` | |
 | `[package] name`, `version`, `template` | | Solo informan | |
 
 Manda la línea de comandos, después `rt.toml` y después el valor por defecto. Si repites una opción en el comando, vale la última. `js`, `dts` y `source_map` solo cambian `build`; `rtplus dev` genera siempre lo que necesita la página.
@@ -334,6 +335,15 @@ Muestra en la terminal lo que hace falta para escribir RT+: el lenguaje y una ap
 ```bash
 rtplus guide          # el lenguaje
 rtplus guide table    # las funciones y los tipos de std/table
+```
+
+## `rtplus theme`
+
+Lista los [temas del kit](11-css-y-rtplus.md#temas), o muestra el CSS de uno para hacer el tuyo a partir de él.
+
+```bash
+rtplus theme                      # los nombres
+rtplus theme light > tema.css     # el CSS de uno
 ```
 
 ## `rtplus error`

@@ -13,7 +13,7 @@
 .envios-back { display: inline-block; margin-top: .5rem; }
 .envios-facts { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1.25rem; }
 .envios-facts dt { font-weight: 600; } .envios-facts dd { margin: 0; }
-.envios-contact { border: 1px solid var(--rt-line); border-radius: 6px; margin: 0 0 1rem; }
+.envios-contact { border: 1px solid var(--rt-line); border-radius: var(--rt-control-radius); margin: 0 0 1rem; }
 form > .rt-btn { margin-bottom: 1rem; }
 .envios-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 0 1rem; }
 .envios-invoice { margin-bottom: 1rem; } .envios-invoice + .rt-btn { margin-bottom: 1rem; }

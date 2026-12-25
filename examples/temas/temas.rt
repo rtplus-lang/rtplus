@@ -1,0 +1,169 @@
+module temas
+
+import "std/app"
+import "std/file"
+import "std/form"
+import "std/kit"
+import "std/table"
+import "std/test"
+
+// Todos los componentes del kit en una página, para ver un tema entero. El tema está en
+// rt.toml: aquí no hay colores ni medidas.
+
+// --- Datos ---
+
+struct Envio { guia: str, destino: str, estado: str, kilos: int }
+
+struct Modelo { claro: str, pestana: str, tabla: TableState, form: Form, dialogo: bool }
+
+enum Msg {
+    Claro(str),
+    Pestana(str),
+    Tabla(TableMsg),
+    Campo(FormMsg),
+    Revisar,
+    Dialogo(bool),
+}
+
+fn envios() -> [Envio] {
+    [
+        Envio { guia: "MX-1041", destino: "Puebla", estado: "Entregado", kilos: 12 },
+        Envio { guia: "MX-1042", destino: "Mérida", estado: "En camino", kilos: 3 },
+        Envio { guia: "MX-1043", destino: "Tijuana", estado: "Retrasado", kilos: 27 },
+        Envio { guia: "MX-1044", destino: "Oaxaca", estado: "Devuelto", kilos: 8 },
+        Envio { guia: "MX-1045", destino: "León", estado: "Entregado", kilos: 5 },
+    ]
+}
+
+fn reglas() -> [FormRule] {
+    [rule_required("nombre", "Escribe el nombre"), rule_required("correo", "Escribe el correo")]
+}
+
+fn inicio() -> Modelo {
+    Modelo {
+        claro: "",
+        pestana: "tabla",
+        tabla: TableState { ..table_state("guia", false, 4), selected: ["MX-1042"] },
+        form: form_new("cliente", [form_field("nombre", "Ana Ruiz"), form_field("correo", ""), form_field("ciudad", "puebla"), form_field("notas", ""), form_field("avisos", "true")]),
+        dialogo: false,
+    }
+}
+
+// --- Cambios ---
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Claro(x) => Modelo { ..m, claro: x },
+        Msg::Pestana(x) => Modelo { ..m, pestana: x },
+        Msg::Tabla(x) => Modelo { ..m, tabla: table_update(m.tabla, x) },
+        Msg::Campo(x) => Modelo { ..m, form: form_update(m.form, reglas(), x) },
+        Msg::Revisar => Modelo { ..m, form: form_submit(m.form, reglas()) },
+        Msg::Dialogo(x) => Modelo { ..m, dialogo: x },
+    }
+}
+
+// --- Pantalla ---
+
+fn tono(estado: str) -> Tone {
+    match estado {
+        "Entregado" => Tone::Good,
+        "Retrasado" => Tone::Warn,
+        "Devuelto" => Tone::Bad,
+        _ => Tone::Info,
+    }
+}
+
+fn tabla() -> Table<Envio> {
+    Table {
+        id: "envios",
+        caption: "Envíos",
+        columns: [
+            table_col("guia", "Guía", |e| ui_leaf("span", "", e.guia), |a, b| a.guia < b.guia),
+            table_col("destino", "Destino", |e| ui_leaf("span", "", e.destino), |a, b| a.destino < b.destino),
+            table_col("estado", "Estado", |e| kit_badge(tono(e.estado), e.estado), |a, b| a.estado < b.estado),
+            TableColumn { ..table_col("kilos", "Kilos", |e| ui_leaf("span", "", "${e.kilos}"), |a, b| a.kilos < b.kilos), cls: "rt-number" },
+        ],
+        row_key: |e| e.guia,
+        row_name: |e| e.guia,
+        selectable: true,
+        labels: table_labels_es(),
+    }
+}
+
+fn ver_formulario(m: Modelo, send: fn(Msg)) -> VNode {
+    let campo = |x: FormMsg| send(Msg::Campo(x))
+    let ciudades = [FormOption { value: "puebla", label: "Puebla" }, FormOption { value: "merida", label: "Mérida" }]
+    form_view(m.form, "", || send(Msg::Revisar), [
+        form_input(m.form, "nombre", "Nombre", [], campo),
+        form_input(m.form, "correo", "Correo", [ui_attr("type", "email")], campo),
+        form_select(m.form, "ciudad", "Ciudad", ciudades, campo),
+        form_area(m.form, "notas", "Notas", [], campo),
+        form_checkbox(m.form, "avisos", "Recibir avisos", campo),
+        file_input("guia-pdf", "Guía en PDF", ".pdf", false, |_archivos| {}),
+        kit_submit("Revisar", false),
+    ])
+}
+
+fn ver_avisos(send: fn(Msg)) -> VNode {
+    ui_el("div", "", [
+        kit_notice(Tone::Info, "Hay una versión nueva."),
+        kit_notice(Tone::Good, "El envío se guardó."),
+        kit_notice(Tone::Warn, "Quedan dos guías por imprimir."),
+        kit_notice(Tone::Bad, "No se pudo guardar."),
+        kit_failed("No hay conexión.", "Reintentar", || {}),
+        kit_progress("Progreso", 60),
+        kit_empty("Sin facturas", "Aparecerán aquí al crear la primera.", [kit_button(Kind::Primary, "Crear factura", || send(Msg::Dialogo(true)))]),
+    ])
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let t = tabla()
+    let panel = match m.pestana {
+        "tabla" => table_view(t, m.tabla, table_local(t, m.tabla, envios(), |_e, _q| true), |x| send(Msg::Tabla(x))),
+        "formulario" => ver_formulario(m, send),
+        _ => ver_avisos(send),
+    }
+    let pestanas = [Tab { key: "tabla", label: "Tabla" }, Tab { key: "formulario", label: "Formulario" }, Tab { key: "avisos", label: "Avisos" }]
+    let mut partes = [
+        kit_title("Temas del kit"),
+        ui_el("p", "", [ui_leaf("span", "", "El tema se elige en rt.toml. "), ui_link("", "/", "Volver al inicio", || {})]),
+        kit_card("Botones", [
+            ui_el("div", "rt-buttons", [
+                kit_button(Kind::Primary, "Claro", || send(Msg::Claro("light"))),
+                kit_button(Kind::Plain, "Oscuro", || send(Msg::Claro("dark"))),
+                kit_button(Kind::Danger, "Borrar", || send(Msg::Dialogo(true))),
+            ]),
+        ]),
+        kit_card("Componentes", [kit_tabs("partes", "Partes", pestanas, m.pestana, |x| send(Msg::Pestana(x)), panel)]),
+    ]
+    if m.dialogo {
+        push(partes, kit_confirm("borrar", "¿Borrar el envío?", "No se puede deshacer.", "Sí, borrar", || send(Msg::Dialogo(false)), "Conservar", || send(Msg::Dialogo(false))))
+    }
+    ui_el("main", "", partes)
+}
+
+fn effect(m: Modelo, msg: Msg, _send: fn(Msg)) {
+    match msg {
+        Msg::Claro(_) => kit_theme(m.claro),
+        _ => {},
+    }
+}
+
+export fn init() {
+    kit_start()
+    let _send = app_run_fx("#app", inicio(), update, view, effect)
+}
+
+// --- Pruebas ---
+
+test "enseña cada parte" {
+    init()
+    assert(test_count(".rt-badge") == 4, "una página de la tabla")
+    test_click("Formulario")
+    test_click("Revisar")
+    assert(test_text("#cliente-correo-error") == "Escribe el correo", "error")
+    test_click("Avisos")
+    assert(test_count(".rt-notice") == 4, "avisos")
+    test_click("Borrar")
+    assert(test_count("#borrar") == 1, "diálogo")
+}

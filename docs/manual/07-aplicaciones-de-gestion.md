@@ -743,6 +743,7 @@ test "cambia de pestaña" {
 
 - Los estilos cubren también `std/form`, `std/table` y `std/file`, y dan formato a `body`, `main` y los enlaces.
 - Tu CSS normal gana al del kit, salvo lo que se oculta al imprimir. Las clases del kit empiezan por `rt-`; [CSS y RT+](11-css-y-rtplus.md) explica cuáles puedes usar y cómo nombrar las tuyas.
+- `theme`, en la sección `[css]` de `rt.toml`, elige [un tema hecho](11-css-y-rtplus.md#temas).
 - Para cambiar colores usa sus variables, como `--rt-accent`, `--rt-bg` o `--rt-panel`. Si cambias un color, cambia también el del tema oscuro, en `:root[data-theme="dark"]`.
 
 ## std/file

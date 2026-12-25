@@ -23,6 +23,7 @@ pub mod project;
 pub mod security;
 pub mod sema;
 pub mod span;
+pub mod themes;
 
 use std::cell::Cell;
 use std::path::Path;

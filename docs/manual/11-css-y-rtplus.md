@@ -117,18 +117,69 @@ Usa primero las funciones `kit_*`. Cuando necesites el aspecto en un elemento tu
 | `rt-number` | Cifras alineadas a la derecha en una tabla. Va en `cls` de `TableColumn` |
 | `rt-no-print` | No sale al imprimir |
 
-Tu CSS normal gana a las reglas del kit, que van en `@layer rt`. La excepción es la impresión: el kit oculta los botones, la navegación y `rt-no-print` con `!important`, y dentro de una capa eso gana incluso a tu `!important`.
+Tu CSS normal gana a las reglas del kit y de los temas, que van en `@layer rt`. La excepción es la impresión: el kit oculta los botones, la navegación y `rt-no-print` con `!important`, y dentro de una capa eso gana incluso a tu `!important`.
 
 ## Temas
 
-Da tus colores a las variables del kit en un solo sitio, para claro y oscuro, y usa `var(--rt-…)` en el resto del CSS en vez de colores sueltos:
+Un tema cambia el aspecto de todo el kit sin tocar los `.rt`. Hay cuatro hechos:
+
+| Tema | Aspecto |
+|---|---|
+| `light` | El normal del kit |
+| `dark` | Oscuro desde el principio |
+| `corporate` | Sobrio y compacto, para pantallas con muchos datos |
+| `bootstrap` | Imita a Bootstrap 5: colores, botones, tablas, pestañas y formularios |
+
+Elige uno en `rt.toml` y reinicia `rtplus dev`:
+
+```toml
+[css]
+theme = "bootstrap"
+```
+
+- `kit_start()` lo aplica junto con los estilos del kit. Sin `theme`, el programa no lleva ninguno. Con él, crece menos de 5 KB.
+- Todos tienen colores claros y oscuros. `kit_theme("dark")`, `"light"` y `"auto"` funcionan igual que sin tema.
+- Tu CSS sigue ganando al tema. Al imprimir se usan los colores claros del kit.
+- `bootstrap` no contiene Bootstrap: sus clases, como `col-md-6`, no existen. Los enlaces son algo más oscuros que los suyos, y el borde de los campos y el foco se ven más, para que se lean bien.
+
+[`examples/temas`](../../examples/temas/temas.rt) enseña todos los componentes en una página. Cambia el tema en su `rt.toml` para compararlos.
+
+### Hacer tu tema
+
+Si solo quieres otros colores, basta con dos reglas en tu CSS, una para claro y otra para oscuro. Usa `var(--rt-…)` en el resto en vez de colores sueltos:
 
 ```css
 :root { --rt-accent: #7a1f5c; --rt-on-accent: #fff; }
 :root[data-theme="dark"] { --rt-accent: #f0a6d6; --rt-on-accent: #2b0a20; }
 ```
 
-La lista completa está al principio de [`kit.css`](../../src/std/kit.css).
+Para cambiar más cosas, parte de un tema completo. `rtplus theme` muestra su CSS, y `light` trae todas las variables con su valor normal:
+
+```bash
+rtplus theme light > tema.css
+```
+
+Edita `tema.css` y enlázalo en `index.html`, sin `theme` en `rt.toml`:
+
+```html
+<link rel="stylesheet" href="/tema.css" />
+```
+
+| Variables | Qué cambian |
+|---|---|
+| `--rt-ink`, `--rt-soft` | Texto normal y secundario |
+| `--rt-bg`, `--rt-panel` | Fondo de la página y de tarjetas, tablas y campos |
+| `--rt-line`, `--rt-edge` | Líneas de separación y bordes de botones y campos |
+| `--rt-accent`, `--rt-on-accent` | Color principal y el texto que va encima |
+| `--rt-pick`, `--rt-focus` | Fila marcada y borde del foco |
+| `--rt-bad`, `--rt-good`, `--rt-warn`, `--rt-info` | Texto de cada tono. Con `-bg` al final, su fondo |
+| `--rt-font`, `--rt-font-size` | Letra y su tamaño |
+| `--rt-radius`, `--rt-control-radius`, `--rt-dialog-radius` | Esquinas de tarjetas y tablas, de botones y campos, y de diálogos |
+| `--rt-control-pad`, `--rt-input-pad`, `--rt-cell-pad`, `--rt-card-pad` | Espacio interior de botones, campos, celdas y tarjetas |
+
+- Conserva las líneas `@layer` del archivo. Ponen el tema por encima del kit y por debajo de tu CSS, sin importar qué se carga antes.
+- Si cambias un color en claro, cámbialo también en oscuro.
+- Comprueba que el texto se lee: 4,5 de contraste con su fondo, y 3 en los bordes de los campos y el foco. Las herramientas del navegador lo miden al elegir un color.
 
 ## Valores calculados
 

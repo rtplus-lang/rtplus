@@ -5715,7 +5715,8 @@ fn e2e_kit_classes_have_a_prefix_and_old_names_warn() {
     let root = env!("CARGO_MANIFEST_DIR");
     let css = fs::read_to_string(format!("{root}/src/std/kit.css")).unwrap();
     let mut classes = 0;
-    for part in css.split('.').skip(1) {
+    // La primera línea es la de la capa, `rt.kit`.
+    for part in css.split_once('\n').unwrap().1.split('.').skip(1) {
         if part.starts_with(|c: char| c.is_ascii_alphabetic()) {
             assert!(part.starts_with("rt-"), "clase sin prefijo: .{}", part.split('{').next().unwrap());
             classes += 1;
@@ -8661,5 +8662,142 @@ fn e2e_compound_assignment_errors_format_and_editor() {
     let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["migrate", "app.rt", "--write"]).current_dir(&dir).output().unwrap();
     assert!(out.status.success());
     assert!(fs::read_to_string(&path).unwrap().contains("    d += math_abs(x)\n"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Variables de la regla que empieza por `selector {`, si está.
+fn css_vars(css: &str, selector: &str) -> std::collections::BTreeMap<String, String> {
+    css.split(&format!("\n{selector} {{"))
+        .skip(1)
+        .flat_map(|rule| rule.split('}').next().unwrap().split(';'))
+        .filter_map(|line| line.trim().split_once(": "))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Contraste entre dos colores `#rgb` o `#rrggbb`, como lo mide WCAG.
+fn contrast(a: &str, b: &str) -> f64 {
+    let light = |color: &str| {
+        let hex = color.strip_prefix('#').unwrap_or_else(|| panic!("color {color}"));
+        let hex = if hex.len() == 3 { hex.chars().flat_map(|c| [c, c]).collect() } else { hex.to_string() };
+        let part = |i: usize| {
+            let v = u8::from_str_radix(&hex[i..i + 2], 16).unwrap() as f64 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(0) + 0.7152 * part(2) + 0.0722 * part(4)
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Los temas solo usan lo que es del kit, van en su capa y se leen bien en claro y en oscuro.
+#[test]
+fn e2e_themes_are_readable_and_only_touch_the_kit() {
+    let kit = include_str!("../src/std/kit.css");
+    let (light, dark) = (css_vars(kit, ":root"), css_vars(kit, ":root[data-theme=\"dark\"]"));
+    assert!(light.len() > 25 && dark.len() > 15 && kit.starts_with("@layer rt.kit {\n"));
+    let light_theme = rtplus::themes::css("light").unwrap();
+    assert_eq!(css_vars(light_theme, ":root"), light, "light es el aspecto normal del kit");
+    assert_eq!(css_vars(light_theme, ":root[data-theme=\"dark\"]"), dark);
+    let dark_theme = css_vars(rtplus::themes::css("dark").unwrap(), ":root:not([data-theme=\"light\"])");
+    assert_eq!(dark_theme, dark, "dark son los colores oscuros del kit");
+
+    for (name, _, css) in rtplus::themes::THEMES {
+        assert!(css.contains("*/\n@layer rt.kit, rt.theme;\n@layer rt.theme {\n"), "{name}: capas");
+        assert_eq!(css.matches("@layer").count(), 2, "{name}");
+        assert_eq!(css.matches('{').count(), css.matches('}').count(), "{name}: llaves");
+        assert!(!css.contains("url(") && !css.contains("@import") && !css.contains("!important"), "{name}");
+        // Al imprimir no se aplican los colores: están todos detrás de `@media screen`.
+        let (always, screen) = css.split_once("@media screen {").unwrap();
+        assert!(!always.split_once("@layer rt.theme {").unwrap().1.contains('#'), "{name}: color al imprimir");
+        for class in screen.split('.').skip(1).filter(|p| p.starts_with(|c: char| c.is_ascii_alphabetic())) {
+            let class = class.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap();
+            assert!(kit.contains(&format!(".{class}")), "{name}: .{class} no es del kit");
+        }
+
+        let (own, own_dark) = (css_vars(css, ":root"), css_vars(css, ":root[data-theme=\"dark\"]"));
+        for var in own.keys().chain(own_dark.keys()) {
+            assert!(light.contains_key(var), "{name}: {var} no es del kit");
+        }
+        // Un color cambiado solo en claro quedaría también en oscuro.
+        for var in own.iter().filter(|(_, value)| value.starts_with('#')).map(|(var, _)| var) {
+            assert!(own_dark.contains_key(var), "{name}: falta {var} en oscuro");
+        }
+        let mut day = light.clone();
+        day.extend(own.clone());
+        let mut night = light.clone();
+        night.extend(dark.clone());
+        night.extend(own);
+        night.extend(own_dark);
+        for (mode, vars) in [("claro", day), ("oscuro", night)] {
+            let check = |front: &str, back: &str, least: f64| {
+                let found = contrast(&vars[front], &vars[back]);
+                assert!(found >= least, "{name} {mode}: {front} sobre {back} tiene {found:.2} de contraste");
+            };
+            for back in ["--rt-bg", "--rt-panel", "--rt-pick"] {
+                for front in ["--rt-ink", "--rt-soft", "--rt-accent", "--rt-bad"] {
+                    check(front, back, 4.5);
+                }
+            }
+            for front in ["--rt-edge", "--rt-focus"] {
+                check(front, "--rt-panel", 3.0);
+                check(front, "--rt-bg", 3.0);
+            }
+            check("--rt-on-accent", "--rt-accent", 4.5);
+            for tone in ["bad", "good", "warn", "info"] {
+                check(&format!("--rt-{tone}"), &format!("--rt-{tone}-bg"), 4.5);
+            }
+        }
+        // Un color fijo de fondo lleva al lado el de su texto.
+        for rule in screen.split('{').filter_map(|r| r.split_once('}')).map(|(rule, _)| rule) {
+            let value = |key: &str| rule.split(';').find_map(|d| d.trim().strip_prefix(key)?.strip_prefix(": "));
+            if let Some(back) = value("background").filter(|b| b.starts_with('#')) {
+                let front = value("color").unwrap_or_else(|| panic!("{name}: falta el color en {rule}"));
+                assert!(contrast(front, back) >= 4.5, "{name}: {rule}");
+            }
+        }
+    }
+}
+
+/// `[css] theme` mete el tema en el programa, en todos los comandos; sin él no ocupa nada.
+#[test]
+fn e2e_theme_in_rt_toml_reaches_the_program() {
+    let dir = temp_dir("tema");
+    let app = dir.join("app.rt");
+    fs::write(&app, "module app\nimport \"std/kit\"\nexport fn init() { kit_start() }\ntest \"t\" { init() }\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+    };
+    let mut sizes = Vec::new();
+    for (toml, inside) in [("", false), ("[css]\ntheme = \"bootstrap\"\n", true)] {
+        fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"app.rt\"\n{toml}")).unwrap();
+        let (ok, text) = run(&["build", "app.rt", "--js"]);
+        assert!(ok, "{text}");
+        let wasm = fs::read(dir.join("dist/app.wasm")).unwrap();
+        let css = String::from_utf8_lossy(&wasm).into_owned();
+        assert!(css.contains("@layer rt.kit {"));
+        assert_eq!(css.contains("@layer rt.kit, rt.theme; @layer rt.theme {"), inside);
+        assert_eq!(css.contains("#6c757d"), inside);
+        assert!(!css.contains("Imita el aspecto"), "sin comentarios");
+        sizes.push(wasm.len());
+        let (ok, text) = run(&["test", "app.rt"]);
+        assert!(ok, "{text}");
+    }
+    assert!(sizes[1] > sizes[0]);
+
+    for (name, want) in [("bootstrpa", "rt.toml:4: no existe el tema 'bootstrpa': ¿querías decir 'bootstrap'?"), ("azul", "usa light, dark, corporate, bootstrap")] {
+        fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"app.rt\"\n[css]\ntheme = \"{name}\"\n")).unwrap();
+        let (ok, text) = run(&["check", "app.rt"]);
+        assert!(!ok && text.contains(want), "{text}");
+    }
+
+    let (ok, text) = run(&["theme"]);
+    assert!(ok && rtplus::themes::THEMES.iter().all(|(name, _, _)| text.contains(name)), "{text}");
+    let (ok, text) = run(&["theme", "corporate"]);
+    assert!(ok);
+    assert_eq!(text, rtplus::themes::css("corporate").unwrap());
+    let (ok, text) = run(&["theme", "azul"]);
+    assert!(!ok && text.contains("no existe el tema 'azul'"), "{text}");
     let _ = fs::remove_dir_all(&dir);
 }

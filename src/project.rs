@@ -86,6 +86,8 @@ pub struct ProjectConfig {
     pub security: SecurityConfig,
     /// Clases de las que no se avisa aunque no tengan CSS. Un `*` al final vale por el resto.
     pub css_ignore: Vec<String>,
+    /// Tema del kit, de los de `themes.rs`.
+    pub css_theme: Option<String>,
     /// `[js]`: nombre del módulo y su archivo, desde la carpeta del proyecto.
     pub js_files: Vec<(String, String)>,
 }
@@ -111,6 +113,7 @@ impl Default for ProjectConfig {
             strict: false,
             security: SecurityConfig::default(),
             css_ignore: Vec::new(),
+            css_theme: None,
             js_files: Vec::new(),
         }
     }
@@ -124,7 +127,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
     ("security", &["allow", "csp", "csp_add"]),
-    ("css", &["ignore"]),
+    ("css", &["ignore", "theme"]),
     ("js", &[]),
 ];
 
@@ -209,6 +212,11 @@ impl ProjectConfig {
                     .and_then(|v| v.strip_suffix(']'))
                     .ok_or("ignore debe ser una lista de clases, como [\"mi-clase\"]")?;
                 self.css_ignore = manifest::split_items(list).into_iter().map(manifest::text).collect::<Result<_, _>>()?;
+            }
+            ("css", "theme") => {
+                let name = text()?;
+                crate::themes::css(&name)?;
+                self.css_theme = Some(name);
             }
             _ => return Err(manifest::unknown(section, key, KNOWN_KEYS)),
         }
