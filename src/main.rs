@@ -690,7 +690,7 @@ fn run() {
                         let start_path = base_dir.join(format!("{}.start.js", stem));
                         if out.start_fn.is_some() || start_path.exists() {
                             let wasm_dir = parent_of(&wasm_path).unwrap_or_else(|| PathBuf::from("."));
-                            let same_dir = fs::canonicalize(wasm_dir).ok() == fs::canonicalize(&base_dir).ok();
+                            let same_dir = rtplus::paths::canonical(wasm_dir).ok() == rtplus::paths::canonical(&base_dir).ok();
                             match wasm_path.file_name().and_then(|f| f.to_str()).filter(|_| same_dir) {
                                 Some(wasm_file) => {
                                     let version = release.then(|| content_version(&[&out.wasm_bytes, out.js_bridge.as_bytes()]));

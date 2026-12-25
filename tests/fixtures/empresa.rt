@@ -221,3 +221,15 @@ test "pantalla" {
     test_click("Nuevo") assert(test_value("Nombre") == "Ana", "caso 99")
 }
 test "vuelta segura" { assert(route_back("/acceso?volver=%2F%09%2Fmalo.com", "/ini") == "/ini", "tab") }
+
+// ChromeDriver y EdgeDriver no envían `input` al elegir una opción, solo `change`.
+test "una lista de opciones avisa con change" {
+    let f = form_new("g", [form_field("tipo", "")])
+    let campo = form_select(f, "tipo", "Tipo", [FormOption { value: "a", label: "A" }], |_x| {})
+    let lista = list_filter(campo.children, |n| n.tag == "select")
+    assert(len(lista) == 1, "hay una lista")
+    match lista[0].events {
+        Some(es) => assert(list_any(es, |e| e.spec == "change"), "con change"),
+        None => assert(false, "sin eventos"),
+    }
+}

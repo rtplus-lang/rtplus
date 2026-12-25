@@ -129,7 +129,7 @@ fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions, config: &Project
 fn find_serve_root(entry_file: &Path) -> PathBuf {
     if let (Some(project_root), Ok(full)) = (
         crate::project::find_project_root(entry_file),
-        fs::canonicalize(entry_file),
+        crate::paths::canonical(entry_file),
     ) {
         return full
             .ancestors()
@@ -153,7 +153,7 @@ type Snapshot = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
 fn outside_sources(entry: &Path, root: &Path) -> Vec<PathBuf> {
     let mut diags = crate::diagnostic::Diagnostics::new();
     let (_, sources) = crate::loader::load_program_from_file(entry, &mut diags);
-    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = crate::paths::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     sources
         .into_iter()
         .map(|s| PathBuf::from(s.name))
@@ -163,7 +163,7 @@ fn outside_sources(entry: &Path, root: &Path) -> Vec<PathBuf> {
 
 fn watch_snapshot(root: &Path, out_dir: &Path, entry: &Path, outside: &[PathBuf]) -> Snapshot {
     let mut snap = Snapshot::new();
-    let skip = fs::canonicalize(out_dir).ok();
+    let skip = crate::paths::canonical(out_dir).ok();
     collect_watched(root, skip.as_deref(), &mut snap);
     for p in outside {
         if let Ok(meta) = fs::metadata(p) {
@@ -174,8 +174,8 @@ fn watch_snapshot(root: &Path, out_dir: &Path, entry: &Path, outside: &[PathBuf]
     if let Some(stem) = entry.file_stem().and_then(|s| s.to_str()) {
         for ext in ["mjs", "start.js", "wasm.map"] {
             let made = out_dir.join(format!("{}.{}", stem, ext));
-            let made = fs::canonicalize(&made).unwrap_or(made);
-            snap.retain(|p, _| p.file_name() != made.file_name() || fs::canonicalize(p).ok().as_ref() != Some(&made));
+            let made = crate::paths::canonical(&made).unwrap_or(made);
+            snap.retain(|p, _| p.file_name() != made.file_name() || crate::paths::canonical(p).ok().as_ref() != Some(&made));
         }
     }
     snap
@@ -192,7 +192,7 @@ fn collect_watched(dir: &Path, skip: Option<&Path>, snap: &mut Snapshot) {
             let name = ent.file_name();
             let name = name.to_string_lossy();
             let ignored = name.starts_with('.') || matches!(&*name, "target" | "node_modules");
-            if !ignored && (skip.is_none() || fs::canonicalize(&p).ok().as_deref() != skip) {
+            if !ignored && (skip.is_none() || crate::paths::canonical(&p).ok().as_deref() != skip) {
                 collect_watched(&p, skip, snap);
             }
         } else if p.extension().is_some_and(|e| e == "rt") || is_watched_asset(&p) {
@@ -281,7 +281,7 @@ fn resolve_file(root: &Path, url_path: &str) -> Option<PathBuf> {
 /// Un enlace simbólico no sirve lo que está fuera del proyecto: la página de un proyecto ajeno
 /// podría leerlo y enviarlo. Tampoco se sirve lo oculto (`.env`, `.git`), salvo `.well-known`.
 fn can_serve(root: &Path, target: &Path) -> bool {
-    let (Ok(root), Ok(file)) = (fs::canonicalize(root), fs::canonicalize(target)) else {
+    let (Ok(root), Ok(file)) = (crate::paths::canonical(root), crate::paths::canonical(target)) else {
         return false;
     };
     let project = crate::project::project_root_from(&root);

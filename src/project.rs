@@ -228,8 +228,8 @@ impl ProjectConfig {
     pub fn entry_path(&self, dir: &Path) -> Result<PathBuf, String> {
         let path = dir.join(&self.entry);
         let fail = |why: &str| Err(format!("{}: la entrada '{}' {}", dir.join("rt.toml").display(), self.entry, why));
-        let root = fs::canonicalize(if dir.as_os_str().is_empty() { Path::new(".") } else { dir });
-        match (fs::canonicalize(&path), root) {
+        let root = crate::paths::canonical(if dir.as_os_str().is_empty() { Path::new(".") } else { dir });
+        match (crate::paths::canonical(&path), root) {
             (Ok(file), Ok(root)) if !file.starts_with(&root) => fail("está fuera de la carpeta del proyecto"),
             (Ok(file), _) if file.is_file() => Ok(path),
             _ => fail("no existe o no es un archivo: corrige entry en [build]"),
@@ -239,7 +239,7 @@ impl ProjectConfig {
     /// Archivos de `[js]` que usa el programa, vistos desde `out_dir`, que ya existe. El error dice
     /// por qué no puede arrancar solo.
     pub fn js_for(&self, dir: &Path, out_dir: &Path, foreign: &[String]) -> Result<Vec<JsFile>, String> {
-        let real = |p: &Path| fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p }).map_err(|e| format!("{}: {}", p.display(), e));
+        let real = |p: &Path| crate::paths::canonical(if p.as_os_str().is_empty() { Path::new(".") } else { p }).map_err(|e| format!("{}: {}", p.display(), e));
         foreign
             .iter()
             .map(|module| {
@@ -249,7 +249,7 @@ impl ProjectConfig {
                     ));
                 };
                 let fail = |why: &str| format!("el archivo '{file}' de [js] en rt.toml {why}");
-                let path = match fs::canonicalize(dir.join(file)) {
+                let path = match crate::paths::canonical(dir.join(file)) {
                     Ok(path) if !path.starts_with(real(dir)?) => return Err(fail("está fuera de la carpeta del proyecto")),
                     Ok(path) if path.is_file() => path,
                     _ => return Err(fail("no existe")),
@@ -306,7 +306,7 @@ impl ProjectConfig {
         let Some(root) = find_project_root(entry) else {
             return Ok(None);
         };
-        let cwd = std::env::current_dir().and_then(fs::canonicalize).ok();
+        let cwd = std::env::current_dir().and_then(crate::paths::canonical).ok();
         let root = if cwd.as_ref() == Some(&root) { PathBuf::new() } else { root };
         Ok(Self::load(&root)?.map(|(cfg, _)| (cfg, root)))
     }
@@ -319,12 +319,12 @@ pub fn options_for(entry: &Path) -> Result<CompileOptions, String> {
 
 /// Raíz del proyecto (directorio con `rt.toml`) más cercana que contiene `entry`.
 pub fn find_project_root(entry: &Path) -> Option<PathBuf> {
-    project_root_from(fs::canonicalize(entry).ok()?.parent()?)
+    project_root_from(crate::paths::canonical(entry).ok()?.parent()?)
 }
 
 /// Raíz del proyecto que contiene la carpeta `dir`, o que es ella misma.
 pub fn project_root_from(dir: &Path) -> Option<PathBuf> {
-    fs::canonicalize(dir)
+    crate::paths::canonical(dir)
         .ok()?
         .ancestors()
         .find(|d| d.join("rt.toml").is_file())
@@ -764,7 +764,7 @@ fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) ->
     let runner_js = format!(
         "const STUB = new Proxy({{}}, {{ get: () => () => 0 }});\nconst WASM = {:?}, BRIDGE = {:?}, TESTS = [{}], OTHER = {{ {} }};\n{}{}",
         tmp_wasm.to_string_lossy(),
-        format!("file://{}", tmp_mjs.to_string_lossy()),
+        crate::paths::to_url(&tmp_mjs),
         exports.join(","),
         extra_mods,
         TEST_DOM,
