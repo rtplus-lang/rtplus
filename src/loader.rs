@@ -1705,10 +1705,6 @@ const STD_COMBO_SRC: &str = include_str!("std/combo.rt");
 const STD_KIT_SRC: &str = include_str!("std/kit.rt");
 const STD_KIT_CSS: &str = include_str!("std/kit.css");
 
-/// Componentes con estado propio. No está en `STD_MODULES`: es interno, y un programa que lo
-/// importa recibe un aviso.
-const PART_MODULE: &str = "std/part";
-
 /// Módulos de `std`, con los más usados primero.
 pub const STD_MODULES: &[&str] = &[
     "std/app",
@@ -1728,6 +1724,7 @@ pub const STD_MODULES: &[&str] = &[
     "std/math",
     "std/time",
     "std/ref",
+    "std/part",
     "std/map",
     "std/auth",
     "std/decimal",
@@ -1770,7 +1767,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/task" => STD_TASK_SRC,
         "std/report" => STD_REPORT_SRC,
         "std/ref" => STD_REF_SRC,
-        PART_MODULE => STD_PART_SRC,
+        "std/part" => STD_PART_SRC,
         "std/kit" => KIT.get_or_init(|| kit_source("")),
         "std/math" => STD_MATH_SRC,
         "std/time" => STD_TIME_SRC,
@@ -2012,10 +2009,6 @@ impl<'a> Loader<'a> {
                 continue;
             };
             let target = self.load_import(path, base_dir, *span);
-            if path == PART_MODULE && !name.starts_with("std/") {
-                let text = format!("{} es interno y puede cambiar sin avisar", PART_MODULE);
-                self.diags.push(Diagnostic::warning(text, *span).with_hint("guarda el estado en el modelo de la app"));
-            }
             if let (Some(name), Some(target)) = (alias, target) {
                 let clash = imports.iter().any(|i| {
                     i.alias.as_ref() == Some(name) && i.target.is_some_and(|t| t != target)

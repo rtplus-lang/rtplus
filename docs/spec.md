@@ -100,9 +100,9 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 
 `M` es el modelo y `G` el mensaje. Cada `send(msg)` llama a `update`, dibuja con `view` y después ejecuta `effect` con el modelo nuevo. El modelo nuevo se guarda solo después de dibujarlo: si `update`, `view` o el dibujo fallan, se conservan el modelo y la pantalla anteriores, y el error sigue su curso. El dibujo va dentro de `rt.app_try(draw, undo)`; `undo` vacía la raíz y vuelve a dibujar el modelo anterior. Si falla el evento `input` o `change` de un campo, el puente le devuelve el último valor aceptado. El runtime guarda el estado, así que la app no necesita globales `mut`. La inmutabilidad del modelo es una convención: el compilador todavía permite `push` o `set_at` sobre sus listas.
 
-### Componentes con estado propio: `std/part` (interno)
+### Componentes con estado propio: `std/part`
 
-`import "std/part"` da un aviso: solo está para probar el diseño, no lo explica el manual y puede cambiar. `app_part<P, S, G>(part: Part<P, S, G>, key: str, props: P) -> VNode` pone en la vista un componente con su `init`, `update`, `view`, `effect` y `stop`.
+`app_part<P, S, G>(part: Part<P, S, G>, key: str, props: P) -> VNode` pone en la vista un componente con su `init`, `update`, `view`, `effect` y `stop`.
 
 - **Identidad**: el dueño (la app u otro componente), `name` y `key`. Dos iguales en un mismo dibujo detienen el programa antes de tocar la pantalla, y la consola dice el nombre y la clave. Si los tipos cambian, es otro componente.
 - **Dibujo**: `app_part` deja una marca en la vista y `app_run_parts`, que sustituye a `app_run_fx`, la cambia por lo que dibuja el componente antes de `ui_render`. Un mensaje a un componente vuelve a dibujar toda la app.
