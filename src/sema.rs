@@ -584,6 +584,8 @@ pub fn check_with_tests(
             .clone()
             .unwrap_or_else(|| "main".to_string()),
         module_aliases: program.module_aliases.clone(),
+        std_files: program.std_files.clone(),
+        std_structs: HashSet::new(),
         struct_map: HashMap::new(),
         structs: Vec::new(),
         enum_map: HashMap::new(),
@@ -632,6 +634,9 @@ pub fn check_with_tests(
                 }
                 let id = checker.structs.len() as u32;
                 checker.struct_map.insert(s.name.clone(), id);
+                if program.std_files.contains(&s.span.file_id) {
+                    checker.std_structs.insert(id);
+                }
                 checker.structs.push(StructLayout {
                     name: s.name.clone(),
                     label: source_name(&s.name).to_string(),
@@ -850,6 +855,9 @@ pub fn check_with_tests(
 struct Checker<'a> {
     module_name: String,
     module_aliases: HashMap<u32, HashMap<String, HashMap<String, (bool, String)>>>,
+    std_files: HashSet<u32>,
+    /// Los que declara `std`, por su posición en `structs`.
+    std_structs: HashSet<u32>,
     struct_map: HashMap<String, u32>,
     structs: Vec<StructLayout>,
     enum_map: HashMap<String, u32>,
@@ -1350,6 +1358,9 @@ impl<'a> Checker<'a> {
             return None;
         }
         let id = self.structs.len() as u32;
+        if self.std_files.contains(&decl.span.file_id) {
+            self.std_structs.insert(id);
+        }
         let mangled = format!("{}__{}", name, mangle_types(&args));
         let label = self.generic_label(&name, &args);
         self.mono_struct_cache.insert(key, id);
@@ -2200,6 +2211,40 @@ impl Checker<'_> {
         matches!(ty, Type::Struct(id) if self.structs[*id as usize].fields.first().is_some_and(|f| f.0 == "__rt_ref"))
     }
 
+    /// Dónde lleva `ty` una caja `Ref`: `Some(None)` si es ella misma o va suelta en una lista,
+    /// `Some(Some("Doc.vistas"))` si está en un campo. No cuenta las que `std` guarda para sí,
+    /// como la de `Form`.
+    fn find_ref(&self, ty: &Type, seen: &mut Vec<Type>) -> Option<Option<String>> {
+        if self.is_ref(ty) {
+            return Some(None);
+        }
+        if seen.contains(ty) {
+            return None;
+        }
+        seen.push(ty.clone());
+        match ty {
+            Type::List(i) | Type::Option(i) => self.find_ref(i, seen),
+            Type::Result(o, e) => self.find_ref(o, seen).or_else(|| self.find_ref(e, seen)),
+            Type::Tuple(es) => es.iter().find_map(|e| self.find_ref(e, seen)),
+            Type::Struct(id) => {
+                let own = !self.std_structs.contains(id);
+                let layout = &self.structs[*id as usize];
+                layout.fields.iter().filter(|(_, t, _)| own || !self.is_ref(t)).find_map(|(field, t, _)| {
+                    let inner = self.find_ref(t, seen)?;
+                    Some(inner.or_else(|| Some(format!("{}.{}", layout.label, field))))
+                })
+            }
+            Type::Enum(id) => {
+                let layout = &self.enums[*id as usize];
+                layout.variants.iter().find_map(|v| {
+                    let inner = v.fields.iter().find_map(|(t, _)| self.find_ref(t, seen))?;
+                    Some(inner.or_else(|| Some(format!("{}::{}", layout.label, v.name))))
+                })
+            }
+            _ => None,
+        }
+    }
+
     fn contains_fn(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
         // Dos cajas se comparan sin mirar dentro.
         if self.is_ref(ty) || seen.contains(ty) {
@@ -2625,6 +2670,20 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
 
     fn check_block(&mut self, block: &Block) -> TypedBlock {
         self.check_block_with_expected(block, None)
+    }
+
+    /// `app_run(selector, modelo, ...)` con una caja `Ref` en el modelo: `update` puede cambiarla
+    /// sin crear otro modelo, y `std/app` no recupera lo que había si la vista falla.
+    fn warn_ref_in_model(&mut self, args: &[TypedExpr], span: Span) {
+        let Some(model) = args.get(1) else { return };
+        let Some(place) = self.checker.find_ref(&model.ty, &mut Vec::new()) else { return };
+        let text = match place {
+            Some(place) => format!("el modelo de la app lleva una caja `Ref` en '{}'", place),
+            None => "el modelo de la app lleva una caja `Ref`".to_string(),
+        };
+        self.checker.diags.push(Diagnostic::warning(text, span).with_hint(
+            "guarda el valor en el modelo y cámbialo en `update`; si no se ve en pantalla, crea la caja en `init()` y úsala en `effect`",
+        ));
     }
 
     /// Un `Result` que nadie lee esconde un fallo.
@@ -3937,6 +3996,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         if !types_compatible(exp, &ta.ty) {
                             self.checker.argument_error(&name, &sig.params, i, &ta.ty, args[i].span);
                         }
+                    }
+                    let std = |span: Span| self.checker.std_files.contains(&span.file_id);
+                    if matches!(source_name(&name), "app_run" | "app_run_fx") && std(gdecl.span) && !std(span) {
+                        self.warn_ref_in_model(&typed_args, args.get(1).map_or(span, |a| a.span));
                     }
                     return TypedExpr {
                         kind: TypedExprKind::Call {

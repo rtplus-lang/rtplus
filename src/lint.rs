@@ -2,8 +2,8 @@
 //! se pierden.
 //!
 //! No conoce los tipos: mira de dónde sale cada lista dentro de su función, y qué hace cada función
-//! con las que recibe: devolverlas, meterlas en su resultado o guardarlas fuera. No sabe qué hace
-//! una función que llega en una variable, así que no ve todos los casos.
+//! con las que recibe: devolverlas, meterlas en su resultado o guardarlas fuera. De una función que
+//! llega en una variable solo sabe el tipo escrito, así que no ve todos los casos.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -71,6 +71,48 @@ struct Returned {
     inside: BTreeSet<usize>,
     /// Posición de los que guarda en algo que sigue ahí al terminar.
     kept: BTreeSet<usize>,
+    /// Como `inside` y `kept`, pero por una función desconocida: puede que sí o puede que no.
+    maybe_inside: BTreeSet<usize>,
+    maybe_kept: BTreeSet<usize>,
+}
+
+/// Por qué el valor de una variable lleva dentro la lista de otra.
+#[derive(Clone, Copy, PartialEq)]
+enum Via {
+    /// La lleva dentro.
+    Data,
+    /// Es una función anónima que la usa.
+    Closure,
+    /// Lo devolvió una función desconocida que recibió la lista.
+    Unknown,
+}
+
+/// Una variable que lleva una función.
+#[derive(Clone)]
+enum Func {
+    /// Se sabe qué hace con lo que recibe.
+    Known(Returned),
+    /// Llegó de fuera: solo se sabe qué da.
+    Unknown(Reply),
+}
+
+/// Lo que da una función desconocida.
+#[derive(Clone, Copy, PartialEq)]
+enum Reply {
+    /// Nada: si recibe una lista, será para guardarla o enseñarla.
+    Nothing,
+    /// Algo que puede llevar una lista dentro.
+    Data,
+    /// Un número, un texto o un tipo que no se conoce: no se avisa.
+    Other,
+}
+
+/// Dónde se guardó también el valor de una variable.
+#[derive(Clone, Copy)]
+struct Spot {
+    line: u32,
+    /// Lo recibió una función desconocida, que puede haberlo guardado.
+    maybe: bool,
 }
 
 /// El valor de `holder` lleva dentro la lista de otra variable, `list`.
@@ -79,8 +121,7 @@ struct Link {
     list: usize,
     holder: usize,
     line: u32,
-    /// `holder` es una función anónima que usa la lista.
-    closure: bool,
+    via: Via,
     /// Deja de valer si una de las dos variables cambia de valor.
     live: bool,
 }
@@ -96,7 +137,7 @@ struct Pending {
 /// Lo que anotó una rama y sigue valiendo después.
 #[derive(Default)]
 struct Kept {
-    stored: Vec<(usize, u32)>,
+    stored: Vec<(usize, Spot)>,
     links: Vec<Link>,
     pending: Vec<Pending>,
 }
@@ -122,6 +163,7 @@ struct Local {
     depth: usize,
     /// Posición, si es un parámetro que aún vale lo que recibió.
     param: Option<usize>,
+    func: Option<Func>,
 }
 
 struct Lint<'a> {
@@ -132,10 +174,14 @@ struct Lint<'a> {
     scopes: Vec<HashMap<String, Local>>,
     depth: usize,
     loops: usize,
-    /// Por variable, la línea donde su valor se guardó también en otro sitio.
-    stored: Vec<Option<u32>>,
+    /// Funciones anónimas que se miran aparte, una dentro de otra.
+    nested: usize,
+    /// Tipos genéricos de la función que se está mirando.
+    generics: &'a [String],
+    /// Por variable, dónde se guardó también su valor.
+    stored: Vec<Option<Spot>>,
     /// Valores anteriores de `stored`, para deshacer lo que hizo una rama.
-    undo: Vec<(usize, Option<u32>)>,
+    undo: Vec<(usize, Option<Spot>)>,
     links: Vec<Link>,
     pending: Vec<Pending>,
     /// `id` del último de `pending`.
@@ -167,6 +213,7 @@ pub fn check(sources: &[Source]) -> Vec<Diagnostic> {
             for item in &source.prog.items {
                 if let TopLevel::Func(f) = item {
                     let mut lint = Lint::new(sources, file, &returned);
+                    lint.generics = &f.type_params;
                     lint.function(&f.params, |l| l.body(&f.body, false));
                     if lint.result != Returned::default() {
                         next[file].insert(f.name.as_str(), lint.result);
@@ -198,8 +245,14 @@ fn check_file(sources: &[Source], file: usize, returned: &[HashMap<&str, Returne
     }
     for item in items {
         match item {
-            TopLevel::Func(f) => lint.function(&f.params, |l| l.body(&f.body, f.ret == TypeName::Void)),
-            TopLevel::Test(t) => lint.function(&[], |l| l.body(&t.body, true)),
+            TopLevel::Func(f) => {
+                lint.generics = &f.type_params;
+                lint.function(&f.params, |l| l.body(&f.body, f.ret == TypeName::Void));
+            }
+            TopLevel::Test(t) => {
+                lint.generics = &[];
+                lint.function(&[], |l| l.body(&t.body, true));
+            }
             _ => {}
         }
     }
@@ -220,6 +273,8 @@ impl<'a> Lint<'a> {
             scopes: Vec::new(),
             depth: 0,
             loops: 0,
+            nested: 0,
+            generics: &[],
             stored: Vec::new(),
             undo: Vec::new(),
             links: Vec::new(),
@@ -250,8 +305,10 @@ impl<'a> Lint<'a> {
         self.scoped(|l| {
             for (i, p) in params.iter().enumerate() {
                 l.declare(&p.name, Origin::Shared, None);
+                let func = l.typed_func(&p.ty);
                 if let Some(local) = l.lookup_mut(&p.name) {
                     local.param = Some(i);
+                    local.func = func;
                 }
             }
             body(l);
@@ -268,7 +325,7 @@ impl<'a> Lint<'a> {
         let (id, depth) = (self.stored.len(), self.depth);
         self.stored.push(None);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), Local { id, origin, immutable, depth, param: None });
+            scope.insert(name.to_string(), Local { id, origin, immutable, depth, param: None, func: None });
         }
     }
 
@@ -305,12 +362,82 @@ impl<'a> Lint<'a> {
     }
 
     /// Lo que devuelve la función a la que se llama, si es del programa o de `std`.
-    fn returned_by(&self, callee: &Expr) -> Option<&'a Returned> {
+    fn returned_by(&self, callee: &Expr) -> Option<&Returned> {
         match self.called(callee) {
             // Con una caja, compartir es la intención.
             Called::Known(file, "ref_get") if self.sources[file].label == "std/ref" => None,
             Called::Known(file, name) => self.returned[file].get(name),
-            Called::Other(_) => None,
+            Called::Other(_) => match self.local_func(callee) {
+                Some(Func::Known(r)) => Some(r),
+                _ => None,
+            },
+        }
+    }
+
+    /// La función que lleva la variable `callee`, si es una.
+    fn local_func(&self, callee: &Expr) -> Option<&Func> {
+        match &callee.kind {
+            ExprKind::Var(name) => self.lookup(name)?.func.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Lo que da `callee`, si es una función desconocida.
+    fn unknown_reply(&self, callee: &Expr) -> Option<Reply> {
+        match self.local_func(callee) {
+            Some(Func::Unknown(reply)) => Some(*reply),
+            _ => None,
+        }
+    }
+
+    fn typed_func(&self, ty: &TypeName) -> Option<Func> {
+        match ty {
+            TypeName::Fn { ret, .. } => Some(Func::Unknown(self.reply(ret))),
+            _ => None,
+        }
+    }
+
+    fn reply(&self, ret: &TypeName) -> Reply {
+        let any = |tys: &[&TypeName]| {
+            if tys.iter().any(|t| self.reply(t) == Reply::Data) { Reply::Data } else { Reply::Other }
+        };
+        match ret {
+            TypeName::Void => Reply::Nothing,
+            TypeName::Named(name) if self.generics.contains(name) => Reply::Other,
+            TypeName::Named(_) | TypeName::Generic(..) | TypeName::List(_) | TypeName::Fn { .. } => Reply::Data,
+            TypeName::Option(t) => any(&[t]),
+            TypeName::Result(a, b) => any(&[a, b]),
+            TypeName::Tuple(ts) => any(&ts.iter().collect::<Vec<_>>()),
+            _ => Reply::Other,
+        }
+    }
+
+    /// La función que da `e`, para la variable que la va a llevar.
+    fn func_of(&self, e: &Expr) -> Option<Func> {
+        match &e.kind {
+            ExprKind::Lambda { params, body, .. } if self.nested < 3 => {
+                let mut inner = Lint::new(self.sources, self.file, self.returned);
+                inner.nested = self.nested + 1;
+                inner.generics = self.generics;
+                inner.function(params, |l| {
+                    l.expr(body);
+                    l.returns(body);
+                });
+                Some(Func::Known(inner.result))
+            }
+            ExprKind::Var(name) if self.lookup(name).is_some() => self.local_func(e).cloned(),
+            ExprKind::Var(_) | ExprKind::FieldAccess { .. } => match self.called(e) {
+                Called::Known(file, name) => Some(Func::Known(self.returned[file].get(name).cloned().unwrap_or_default())),
+                Called::Other(_) => None,
+            },
+            ExprKind::Call { callee, .. } => match self.called(callee) {
+                Called::Known(file, name) => self.sources[file].prog.items.iter().find_map(|item| match item {
+                    TopLevel::Func(f) if f.name == name => self.typed_func(&f.ret),
+                    _ => None,
+                }),
+                Called::Other(_) => None,
+            },
+            _ => None,
         }
     }
 
@@ -332,16 +459,16 @@ impl<'a> Lint<'a> {
         }
     }
 
-    /// Variables que son el valor de `e` o van dentro de él, y si las usa una función anónima.
-    fn holds(&self, e: &Expr, out: &mut Vec<(usize, bool)>) {
+    /// Variables que son el valor de `e` o van dentro de él, y cómo.
+    fn holds(&self, e: &Expr, out: &mut Vec<(usize, Via)>) {
         let mut same = Vec::new();
         self.names(e, &mut same);
-        out.extend(same.iter().filter_map(|n| Some((self.lookup(n)?.id, false))));
+        out.extend(same.iter().filter_map(|n| Some((self.lookup(n)?.id, Via::Data))));
         self.inside(e, out);
     }
 
     /// Variables que van dentro del valor de `e`.
-    fn inside(&self, e: &Expr, out: &mut Vec<(usize, bool)>) {
+    fn inside(&self, e: &Expr, out: &mut Vec<(usize, Via)>) {
         match &e.kind {
             ExprKind::Var(name) => self.inside_local(name, out),
             ExprKind::TupleLit(es) | ExprKind::ListLit(es) | ExprKind::EnumLit { args: es, .. } => {
@@ -360,6 +487,9 @@ impl<'a> Lint<'a> {
                 if let Some(r) = self.returned_by(callee) {
                     r.params.iter().filter_map(|&i| args.get(i)).for_each(|a| self.inside(a, out));
                     r.inside.iter().filter_map(|&i| args.get(i)).for_each(|a| self.holds(a, out));
+                    r.maybe_inside.iter().filter_map(|&i| args.get(i)).for_each(|a| self.maybe_holds(a, out));
+                } else if self.unknown_reply(callee) == Some(Reply::Data) {
+                    args.iter().for_each(|a| self.maybe_holds(a, out));
                 }
             }
             ExprKind::Lambda { params, body, .. } => {
@@ -367,7 +497,7 @@ impl<'a> Lint<'a> {
                 sema::collect_free_vars(body, &params.iter().map(|p| p.name.clone()).collect(), &mut used);
                 for name in &used {
                     if let Some(local) = self.lookup(name) {
-                        out.push((local.id, true));
+                        out.push((local.id, Via::Closure));
                         self.inside_local(name, out);
                     }
                 }
@@ -376,19 +506,26 @@ impl<'a> Lint<'a> {
         }
     }
 
-    fn inside_local(&self, name: &str, out: &mut Vec<(usize, bool)>) {
+    /// Como `holds`, cuando `e` se dio a una función desconocida.
+    fn maybe_holds(&self, e: &Expr, out: &mut Vec<(usize, Via)>) {
+        let mut ids = Vec::new();
+        self.holds(e, &mut ids);
+        out.extend(ids.into_iter().map(|(id, _)| (id, Via::Unknown)));
+    }
+
+    fn inside_local(&self, name: &str, out: &mut Vec<(usize, Via)>) {
         if let Some(id) = self.lookup(name).map(|l| l.id) {
-            out.extend(self.links.iter().filter(|l| l.live && l.holder == id).map(|l| (l.list, l.closure)));
+            out.extend(self.links.iter().filter(|l| l.live && l.holder == id).map(|l| (l.list, l.via)));
         }
     }
 
     /// Anota que la variable `holder` lleva dentro esas listas desde `line`.
-    fn link(&mut self, holder: &str, lists: &[(usize, bool)], line: u32) {
+    fn link(&mut self, holder: &str, lists: &[(usize, Via)], line: u32) {
         let Some(holder) = self.lookup(holder).map(|l| l.id) else { return };
-        for &(list, closure) in lists {
+        for &(list, via) in lists {
             let known = self.links.iter().any(|l| l.live && l.list == list && l.holder == holder);
             if list != holder && !known {
-                self.links.push(Link { list, holder, line, closure, live: true });
+                self.links.push(Link { list, holder, line, via, live: true });
             }
         }
     }
@@ -414,8 +551,18 @@ impl<'a> Lint<'a> {
     fn store(&mut self, e: &Expr) {
         let mut ids = Vec::new();
         self.holds(e, &mut ids);
+        for (id, via) in ids {
+            self.set_stored(id, Some(Spot { line: e.span.line, maybe: via == Via::Unknown }));
+        }
+    }
+
+    /// Anota que `e` se dio a una función desconocida, que puede haberlo guardado.
+    fn offer(&mut self, e: &Expr) {
+        let mut ids = Vec::new();
+        self.holds(e, &mut ids);
+        self.result.maybe_kept.extend(self.params_in(&ids, |_| true));
         for (id, _) in ids {
-            self.set_stored(id, Some(e.span.line));
+            self.set_stored(id, Some(Spot { line: e.span.line, maybe: true }));
         }
     }
 
@@ -423,27 +570,28 @@ impl<'a> Lint<'a> {
     fn keep(&mut self, e: &Expr) {
         let mut ids = Vec::new();
         self.holds(e, &mut ids);
-        self.result.kept.extend(self.params_in(&ids));
+        self.result.kept.extend(self.params_in(&ids, |via| via != Via::Unknown));
+        self.result.maybe_kept.extend(self.params_in(&ids, |via| via == Via::Unknown));
     }
 
     /// Posición de las variables de `ids` que son parámetros de la función.
-    fn params_in(&self, ids: &[(usize, bool)]) -> Vec<usize> {
+    fn params_in(&self, ids: &[(usize, Via)], keep: impl Fn(Via) -> bool) -> Vec<usize> {
         let locals = self.scopes.iter().flat_map(|s| s.values());
-        locals.filter(|l| l.depth == 0 && ids.iter().any(|(id, _)| *id == l.id)).filter_map(|l| l.param).collect()
+        locals.filter(|l| l.depth == 0 && ids.iter().any(|&(id, via)| id == l.id && keep(via))).filter_map(|l| l.param).collect()
     }
 
     /// Anota que esas variables tienen el mismo valor que otra.
     fn store_same(&mut self, names: &[&str], line: u32) {
         for name in names {
             if let Some(id) = self.lookup(name).map(|l| l.id) {
-                self.set_stored(id, Some(line));
+                self.set_stored(id, Some(Spot { line, maybe: false }));
             }
         }
     }
 
-    fn set_stored(&mut self, id: usize, line: Option<u32>) {
+    fn set_stored(&mut self, id: usize, spot: Option<Spot>) {
         self.undo.push((id, self.stored[id]));
-        self.stored[id] = line;
+        self.stored[id] = spot;
     }
 
     /// Mira una rama y deshace lo que anotó. Devuelve lo que sigue guardado si el programa
@@ -465,8 +613,8 @@ impl<'a> Lint<'a> {
             kept.pending = pending;
         }
         while self.undo.len() > start {
-            if let Some((id, line)) = self.undo.pop() {
-                self.stored[id] = line;
+            if let Some((id, spot)) = self.undo.pop() {
+                self.stored[id] = spot;
             }
         }
         kept
@@ -474,8 +622,8 @@ impl<'a> Lint<'a> {
 
     fn join(&mut self, branches: Vec<Kept>) {
         for kept in branches {
-            for (id, line) in kept.stored {
-                self.set_stored(id, Some(line));
+            for (id, spot) in kept.stored {
+                self.set_stored(id, Some(spot));
             }
             self.links.extend(kept.links);
             self.pending.extend(kept.pending);
@@ -500,7 +648,8 @@ impl<'a> Lint<'a> {
         }
         let mut ids = Vec::new();
         self.inside(e, &mut ids);
-        self.result.inside.extend(self.params_in(&ids));
+        self.result.inside.extend(self.params_in(&ids, |via| via != Via::Unknown));
+        self.result.maybe_inside.extend(self.params_in(&ids, |via| via == Via::Unknown));
         // Un campo o un elemento, en cualquiera de las ramas.
         self.result.shared |= self.takes_part(e);
     }
@@ -718,7 +867,7 @@ impl<'a> Lint<'a> {
 
     fn stmt(&mut self, stmt: &Stmt) {
         match stmt {
-            Stmt::Let { name, mutable, init, span, .. } => {
+            Stmt::Let { name, mutable, ty, init, span } => {
                 self.expr(init);
                 let origin = self.origin(init);
                 let mut same = Vec::new();
@@ -727,11 +876,16 @@ impl<'a> Lint<'a> {
                 let same = same.iter().any(|n| self.lookup(n).is_some());
                 let mut ids = Vec::new();
                 self.inside(init, &mut ids);
+                let func = ty.as_ref().and_then(|t| self.typed_func(t)).filter(|_| !matches!(init.kind, ExprKind::Lambda { .. }));
+                let func = func.or_else(|| self.func_of(init));
                 self.declare(name, origin, (!mutable).then_some(*span));
+                if let Some(local) = self.lookup_mut(name) {
+                    local.func = func;
+                }
                 self.link(name, &ids, init.span.line);
                 // Los dos nombres son la misma lista.
                 if let Some(id) = self.lookup(name).map(|l| l.id).filter(|_| same) {
-                    self.set_stored(id, Some(span.line));
+                    self.set_stored(id, Some(Spot { line: span.line, maybe: false }));
                 }
             }
             Stmt::LetTuple { names, init, .. } => {
@@ -752,7 +906,7 @@ impl<'a> Lint<'a> {
                     self.declare(name, origin, None);
                     self.link(name, &ids, init.span.line);
                     if let Some(id) = self.lookup(name).map(|l| l.id).filter(|_| same) {
-                        self.set_stored(id, Some(init.span.line));
+                        self.set_stored(id, Some(Spot { line: init.span.line, maybe: false }));
                     }
                 }
             }
@@ -782,13 +936,15 @@ impl<'a> Lint<'a> {
                         self.keep(value);
                     }
                 }
+                let func = self.func_of(value);
                 if let Some(local) = self.lookup_mut(name) {
+                    local.func = func;
                     if origin != Origin::Own {
                         local.origin = origin;
                     }
                     local.param = None;
                     let id = local.id;
-                    self.set_stored(id, same.then_some(value.span.line));
+                    self.set_stored(id, same.then_some(Spot { line: value.span.line, maybe: false }));
                 }
             }
             Stmt::While { cond, body, .. } => {
@@ -905,11 +1061,13 @@ impl<'a> Lint<'a> {
                     rest.iter().for_each(|a| self.store(a));
                 } else if let Called::Known(file, name) = self.called(callee) {
                     let returned = self.returned;
-                    let kept = returned[file].get(name).into_iter().flat_map(|r| &r.kept);
-                    for a in kept.filter_map(|&i| args.get(i)) {
-                        self.store(a);
-                        self.keep(a);
+                    if let Some(r) = returned[file].get(name) {
+                        self.give(r, args);
                     }
+                } else if let Some(Func::Known(r)) = self.local_func(callee).cloned() {
+                    self.give(&r, args);
+                } else if self.unknown_reply(callee) == Some(Reply::Nothing) {
+                    args.iter().for_each(|a| self.offer(a));
                 }
             }
             ExprKind::StructLit { spread, fields, .. } => {
@@ -952,6 +1110,15 @@ impl<'a> Lint<'a> {
             }
             ExprKind::Block(b) => self.block(b),
         }
+    }
+
+    /// Anota lo que guarda la función a la que se dan `args`.
+    fn give(&mut self, r: &Returned, args: &[Expr]) {
+        for a in r.kept.iter().filter_map(|&i| args.get(i)) {
+            self.store(a);
+            self.keep(a);
+        }
+        r.maybe_kept.iter().filter_map(|&i| args.get(i)).for_each(|a| self.offer(a));
     }
 
     /// `list` lleva ahora dentro `values`.
@@ -1038,10 +1205,14 @@ impl<'a> Lint<'a> {
         let depth = self.depth;
         if let ExprKind::Var(name) = &list.kind {
             if let Some(id) = self.lookup(name).filter(|l| l.origin == Origin::Own && l.depth == depth).map(|l| l.id) {
-                if let Some(line) = self.stored[id] {
+                if let Some(Spot { line, maybe }) = self.stored[id] {
                     if self.reported.insert(id) {
-                        let text =
-                            format!("'{function}' cambia {the} {kind} '{name}', que está en dos sitios desde la línea {line}");
+                        let place = if maybe {
+                            format!("que puede haber guardado la función llamada en la línea {line}")
+                        } else {
+                            format!("que está en dos sitios desde la línea {line}")
+                        };
+                        let text = format!("'{function}' cambia {the} {kind} '{name}', {place}");
                         self.out.push(Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share)));
                     }
                 } else if let Some(at) = self.lookup_mut(name).and_then(|l| l.immutable.take()) {
@@ -1059,9 +1230,12 @@ impl<'a> Lint<'a> {
                 }
                 let links: Vec<Link> = self.links.iter().filter(|l| l.live && l.list == id).copied().collect();
                 for link in links {
-                    let place = if link.closure { "que usa la función anónima" } else { "que está en dos sitios desde" };
-                    let of = if link.closure { "de " } else { "" };
-                    let text = format!("'{function}' cambia {the} {kind} '{name}', {place} {of}la línea {}", link.line);
+                    let place = match link.via {
+                        Via::Data => "que está en dos sitios desde",
+                        Via::Closure => "que usa la función anónima de",
+                        Via::Unknown => "que puede haber guardado la función llamada en",
+                    };
+                    let text = format!("'{function}' cambia {the} {kind} '{name}', {place} la línea {}", link.line);
                     let warning = Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share));
                     self.pending_ids += 1;
                     self.pending.push(Pending { id: self.pending_ids, link, warning });

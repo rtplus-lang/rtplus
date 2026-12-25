@@ -500,6 +500,7 @@ impl<'a> Parser<'a> {
             module_name,
             items,
             module_aliases: HashMap::new(),
+            std_files: HashSet::new(),
         }
     }
 

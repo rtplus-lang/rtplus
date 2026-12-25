@@ -2156,6 +2156,8 @@ impl<'a> Loader<'a> {
             }
         }
 
+        let std_files = (0..modules.len()).filter(|&id| modules[id].is_std()).map(|id| id as u32).collect();
+
         let mut merge = Merge {
             renames,
             emitted: HashSet::new(),
@@ -2170,6 +2172,7 @@ impl<'a> Loader<'a> {
                 module_name,
                 items: merge.items,
                 module_aliases,
+                std_files,
             },
             self.sources,
         )

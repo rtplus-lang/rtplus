@@ -8132,3 +8132,86 @@ fn e2e_warns_about_lists_kept_by_a_call_or_a_lambda() {
         assert_eq!(out(code), "", "{}", code);
     }
 }
+
+#[test]
+fn e2e_warns_about_lists_given_to_an_unknown_function() {
+    let head = "module m\nimport \"std/list\"\nstruct M { xs: [int], n: int }\nenum Msg { Lista([int]), Nada }\n\
+        fn guarda(xs: [int]) -> M { M { xs: xs, n: 0 } }\n\
+        fn largo(xs: [int]) -> int { len(xs) }\n\
+        fn pasa(f: fn([int]), xs: [int]) { f(xs) }\n\
+        fn crea(f: fn([int]) -> M, xs: [int]) -> M { f(xs) }\n\
+        fn aplica<A, B>(f: fn(A) -> B, x: A) -> B { f(x) }\n\
+        fn emisor() -> fn([int]) { |_xs| {} }\n";
+    assert_warns(head, "que puede haber guardado la función llamada en la línea 11", &[
+        // Lo que devuelve puede llevar la lista dentro.
+        "fn f(g: fn([int]) -> M) -> int { let mut xs = [1] let m = g(xs) push(xs, 2) len(m.xs) }",
+        "fn f(g: fn([int]) -> [[int]]) -> int { let mut xs = [1] let m = g(xs) set_at(xs, 0, 2) len(m) }",
+        "fn f(g: fn([int]) -> Option<M>) -> bool { let mut xs = [1] let m = g(xs) push(xs, 2) m == None }",
+        "fn f(g: fn([int]) -> M) -> int { let mut xs = [1] let h = g let m = h(xs) push(xs, 2) m.n }",
+        "fn f(g: fn([int]) -> M) -> int { let mut xs = [1] let m = crea(g, xs) push(xs, 2) m.n }",
+        // No devuelve nada: si recibe la lista es para usarla fuera.
+        "fn f(send: fn(Msg)) { let mut xs = [1] send(Msg::Lista(xs)) push(xs, 2) }",
+        "fn f(send: fn([int])) { let mut xs = [1] for i in 0..3 { push(xs, i) send(xs) } }",
+        "fn f(g: fn([int])) { let mut xs = [1] pasa(g, xs) push(xs, 2) }",
+        "fn f() { let mut xs = [1] let g = emisor() g(xs) push(xs, 2) }",
+        "fn f() { let mut xs = [1] let g: fn([int]) = emisor() g(xs) push(xs, 2) }",
+    ]);
+    // De estas se sabe qué hacen.
+    assert_warns(head, "que está en dos sitios desde la línea 11", &[
+        "fn f() -> int { let mut xs = [1] let g = guarda let m = g(xs) push(xs, 2) m.n }",
+        "fn f() -> int { let mut xs = [1] let g = |ys: [int]| M { xs: ys, n: 1 } let m = g(xs) push(xs, 2) m.n }",
+    ]);
+    for code in [
+        "fn f(send: fn(Msg)) { let mut xs = [1] push(xs, 2) send(Msg::Lista(xs)) }",
+        "fn f(send: fn([int])) { let mut xs = [1] send(list_add(xs, 3)) push(xs, 2) }",
+        "fn f(send: fn([int])) { let mut xs = [1] for i in 0..3 { push(xs, i) send(xs) xs = [] } }",
+        "fn f(send: fn(int)) { let mut xs = [1] send(len(xs)) push(xs, 2) }",
+        "fn f(g: fn([int]) -> M) -> int { let mut xs = [1] let m = g(xs) let n = m.n push(xs, 2) n }",
+        "fn f(g: fn([int]) -> int) -> int { let mut xs = [1] let n = g(xs) push(xs, 2) n }",
+        "fn f(g: fn([int]) -> Result<int, str>) -> bool { let mut xs = [1] let n = g(xs) push(xs, 2) n == Ok(1) }",
+        "fn f() -> int { let mut xs = [1] let g = largo let n = g(xs) push(xs, 2) n }",
+        "fn f() -> int { let mut xs = [1] let g = |ys: [int]| len(ys) let n = g(xs) push(xs, 2) n }",
+        "fn f() -> int { let mut xs = [1] let n = aplica(largo, xs) push(xs, 2) n }",
+        "fn f() -> [int] { let mut xs = [3, 1] let menor = |a: int, b: int| a < b let ys = list_sort(xs, menor) push(xs, 2) ys }",
+    ] {
+        assert_eq!(all_warnings(&format!("{}{}\n", head, code)), "", "{}", code);
+    }
+}
+
+#[test]
+fn e2e_warns_about_a_ref_in_the_model() {
+    let program = |types: &str, init: &str| {
+        format!(
+            "module m\nimport \"std/app\"\nimport \"std/form\"\nimport \"std/ref\"\nenum Msg {{ Nada }}\n{types}\n\
+             fn update(m: M, _g: Msg) -> M {{ m }}\n\
+             fn view(_m: M, _s: fn(Msg)) -> VNode {{ ui_leaf(\"p\", \"\", \"\") }}\n\
+             fn efecto(_m: M, _g: Msg, _s: fn(Msg)) {{}}\n\
+             export fn init() {{\n{init}\n}}\n"
+        )
+    };
+    let run = "app_run(\"#app\", M { c: ref_new(1) }, update, view)";
+    for (types, init, place) in [
+        ("struct M { c: Ref<int> }", run, " en 'M.c'"),
+        ("struct M { c: Ref<int> }", "app_run_fx(\"#app\", M { c: ref_new(1) }, update, view, efecto)", " en 'M.c'"),
+        ("struct M { c: Ref<int> }", "let m = M { c: ref_new(1) }\nlet _s = app_run(\"#app\", m, update, view)", " en 'M.c'"),
+        ("struct D { v: Ref<int> }\nstruct M { c: [D] }", "app_run(\"#app\", M { c: [] }, update, view)", " en 'D.v'"),
+        ("struct M { c: Option<[Ref<int>]> }", "app_run(\"#app\", M { c: None }, update, view)", " en 'M.c'"),
+        ("enum P { Vacia, Con(Ref<int>) }\nstruct M { c: P }", "app_run(\"#app\", M { c: P::Vacia }, update, view)", " en 'P::Con'"),
+        ("struct Caja<T> { v: T }\nstruct M { c: Caja<Ref<int>> }", "app_run(\"#app\", M { c: Caja { v: ref_new(1) } }, update, view)", ".v'"),
+    ] {
+        let out = all_warnings(&program(types, init));
+        assert!(out.lines().count() == 1 && out.contains("el modelo de la app lleva una caja `Ref`") && out.contains(place), "{}\n{}", types, out);
+    }
+    for (types, init) in [
+        // La caja de `Form` es de `std`, que la usa solo en `form_effect`.
+        ("struct M { c: Form }", "app_run(\"#app\", M { c: form_new(\"f\", []) }, update, view)"),
+        // Fuera del modelo es lo recomendado.
+        ("struct M { c: int }", "let veces = ref_new(0)\napp_run_fx(\"#app\", M { c: 1 }, update, view, |_m, _g, _s| ref_set(veces, 1))"),
+        ("struct M { c: int, sig: Option<M> }", "app_run(\"#app\", M { c: 1, sig: None }, update, view)"),
+    ] {
+        assert_eq!(all_warnings(&program(types, init)), "", "{}", types);
+    }
+    // Un `app_run` del programa no es el de `std/app`.
+    let own = "module m\nimport \"std/ref\"\nfn app_run<T>(_s: str, _m: T) {}\nexport fn init() { app_run(\"\", ref_new(1)) }\n";
+    assert_eq!(all_warnings(own), "");
+}
