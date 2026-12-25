@@ -64,12 +64,15 @@ class El {
   focus() {
     const old = document.activeElement;
     if (old === this || !this.focusable || !this.isConnected || !reachable(this)) return;
-    document.activeElement = this;
-    if (old !== document.body) {
-      if (old.typed) { old.typed = false; old.fire("change"); }
-      old.fire("blur", {}, false);
-    }
+    old.leave(this);
     if (document.activeElement === this) this.fire("focus", {}, false);
+  }
+  // Deja el foco y lo pasa a `next`.
+  leave(next) {
+    document.activeElement = next;
+    if (this === document.body) return;
+    if (this.typed) { this.typed = false; this.fire("change"); }
+    this.fire("blur", {}, false);
   }
   showModal() {
     this.open = true;
@@ -160,9 +163,27 @@ const usable = (target) => {
   if (!reachable(e)) throw new Error(`«${target}» está detrás de un diálogo abierto`);
   return e;
 };
+// Con el ratón. El foco se mueve al pulsar, antes del clic: a lo pulsado o a lo que lo contiene, y
+// si nada admite el foco, el campo que lo tenía lo pierde. Si al perderlo la página quita lo
+// pulsado, no hay clic.
+const mouse = (e) => {
+  if (e.closest((x) => x.disabled)) return;
+  if (e.fire("mousedown")) {
+    const to = e.closest((x) => x.focusable), old = document.activeElement;
+    if (to) to.focus(); else if (old !== document.body) old.leave(document.body);
+  }
+  settle();
+  if (!e.isConnected) return;
+  e.fire("mouseup");
+  activate(e);
+};
+// Con el teclado.
 const press = (e) => {
   if (e.closest((x) => x.disabled)) return;
   e.focus();
+  activate(e);
+};
+const activate = (e) => {
   const box = e.localName === "input" && (e.type === "checkbox" || e.type === "radio"), was = e.checked;
   if (box) e.checked = e.type === "radio" || !was;
   if (!e.fire("click")) { if (box) e.checked = was; return; }
@@ -203,7 +224,7 @@ const keyDown = (e, key) => {
   }
 };
 const page = {
-  test_click(t) { press(usable(readStr(t))); settle(); },
+  test_click(t) { mouse(usable(readStr(t))); settle(); },
   test_type(t, s) {
     const name = readStr(t), text = readStr(s), e = usable(name);
     if (!["input", "textarea", "select"].includes(e.localName) || e.type === "checkbox" || e.disabled || e.hasAttribute("readonly")) throw new Error(`no se puede escribir en «${name}»`);

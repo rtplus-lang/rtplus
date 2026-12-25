@@ -1110,6 +1110,8 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         // Un día de más en cada extremo: la zona puede cambiarlo de año.
         ("fmt_day", "fmt_day(ms, z) { const o = { timeZone: readStr(mem(), z) || undefined, year: \"numeric\", month: \"2-digit\", day: \"2-digit\" }; if (!(ms > -62135510400000 && ms < 253402214400000)) return writeStr(getInstance(), \"\"); const p = {}; for (const { type, value } of fmt(\"DateTimeFormat\", \"en-US\", o).formatToParts(ms)) p[type] = value; return writeStr(getInstance(), `${p.year.padStart(4, \"0\")}-${p.month}-${p.day}`); }"),
         ("fmt_date", "fmt_date(ms, d, t, l, z) { const m = mem(), o = { dateStyle: readStr(m, d), timeStyle: readStr(m, t) || undefined, timeZone: readStr(m, z) || undefined }; return writeStr(getInstance(), Number.isNaN(ms) ? \"\" : fmt(\"DateTimeFormat\", readStr(m, l), o).format(ms)); }"),
+        ("page_reveal", "page_reveal(id) { doc?.getElementById(readStr(mem(), id))?.scrollIntoView?.({ block: \"nearest\" }); }"),
+        ("page_part_repeated", "page_part_repeated(n, k) { con?.error(`rt+: hay más de un componente '${readStr(mem(), n)}' con la clave '${readStr(mem(), k)}' en el mismo sitio`); }"),
         ("page_title", "page_title(t) { if (doc) doc.title = readStr(mem(), t); }"),
         ("page_warn", "page_warn(on) { const w = env.window ?? globalThis.window; if (w) w.onbeforeunload = on ? (ev) => { ev.preventDefault(); return \"\"; } : null; }"),
         ("dom_focus", "dom_focus(id) { const k = readStr(mem(), id); (env.queueMicrotask ?? queueMicrotask)(() => doc?.getElementById(k)?.focus()); }"),

@@ -413,6 +413,12 @@ pub fn ui_stop(node: VNode) -> VNode {
     ui_event(node, "click", 2, |_v: str| {})
 }
 
+// Al pulsar `node` con el ratón, el foco se queda donde estaba. El clic funciona igual. Es para lo
+// que acompaña a un campo mientras se escribe, como una lista de sugerencias.
+pub fn ui_keep_focus(node: VNode) -> VNode {
+    ui_event(node, "mousedown", 1, |_v: str| {})
+}
+
 // Diálogo modal nativo: el navegador retiene el foco dentro y, al cerrarlo, lo devuelve a
 // donde estaba. Está abierto mientras forme parte de la vista. `on_close` se llama con Escape.
 pub fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
@@ -1695,6 +1701,7 @@ const STD_TASK_SRC: &str = include_str!("std/task.rt");
 const STD_REPORT_SRC: &str = include_str!("std/report.rt");
 const STD_REF_SRC: &str = include_str!("std/ref.rt");
 const STD_PART_SRC: &str = include_str!("std/part.rt");
+const STD_COMBO_SRC: &str = include_str!("std/combo.rt");
 const STD_KIT_SRC: &str = include_str!("std/kit.rt");
 const STD_KIT_CSS: &str = include_str!("std/kit.css");
 
@@ -1714,6 +1721,7 @@ pub const STD_MODULES: &[&str] = &[
     "std/router",
     "std/form",
     "std/table",
+    "std/combo",
     "std/kit",
     "std/format",
     "std/date",
@@ -1754,6 +1762,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/auth" => STD_AUTH_SRC,
         "std/form" => STD_FORM_SRC,
         "std/table" => STD_TABLE_SRC,
+        "std/combo" => STD_COMBO_SRC,
         "std/decimal" => STD_DECIMAL_SRC,
         "std/i18n" => STD_I18N_SRC,
         "std/csv" => STD_CSV_SRC,

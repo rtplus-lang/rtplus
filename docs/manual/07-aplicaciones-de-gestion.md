@@ -380,6 +380,91 @@ Cada control lleva su etiqueta y su error, unidos para los lectores de pantalla.
 
 Una regla para `contactos.*.correo` vale para todas las filas.
 
+## std/combo
+
+Un campo que busca mientras se escribe y deja elegir de una lista. Úsalo en lugar de `form_select` cuando hay muchas opciones o están en un servidor.
+
+| Función | Resultado |
+|---|---|
+| `combo_view(c: Combo) -> VNode` | El campo, con su etiqueta, su lista y su error |
+| `combo_field(f: Form, name, label, text, source: ComboSource, send: fn(FormMsg)) -> Combo` | Un campo de `std/form`, que guarda el valor de la opción. `text` es el texto del valor que ya tenía, o `""` |
+| `combo_new(id, label, value, source, on_select: fn(Option<FormOption>)) -> Combo` | Un campo suelto. `on_select` recibe lo elegido, o `None` si se borró el texto |
+| `combo_labels_es() -> ComboLabels`, `combo_labels_en()` | Los avisos de la lista |
+
+`ComboSource::Options(lista)` busca en opciones que ya tienes, sin distinguir mayúsculas ni acentos. `ComboSource::Remote` las pide a tu API:
+
+```rust
+module elegir_cliente
+
+import "std/api"
+import "std/app"
+import "std/combo"
+import "std/form"
+import "std/kit"
+import "std/list"
+import "std/router"
+import "std/test"
+
+json struct Cliente { id: int, nombre: str }
+
+json struct Clientes { filas: [Cliente] }
+
+enum Msg { Campo(FormMsg) }
+
+fn reglas() -> [FormRule] {
+    [rule_required("cliente", "Elige un cliente")]
+}
+
+fn update(f: Form, msg: Msg) -> Form {
+    match msg { Msg::Campo(x) => form_update(f, reglas(), x) }
+}
+
+// De la respuesta a las opciones: el valor que se guarda y el texto que se ve.
+fn opciones(j: Json) -> Result<[FormOption], str> {
+    match clientes_from_json(j) {
+        Ok(c) => Ok(list_map(c.filas, |x| FormOption { value: "${x.id}", label: x.nombre })),
+        Err(e) => Err(e),
+    }
+}
+
+fn view(f: Form, send: fn(Msg)) -> VNode {
+    let clientes = ComboSource::Remote(ComboRemote {
+        api: api_new("/api"),
+        path: |texto| "/clientes?q=" + url_encode(texto),
+        read: opciones,
+    })
+    ui_el("main", "", [
+        kit_title("Pedido"),
+        combo_view(combo_field(f, "cliente", "Cliente", "", clientes, |x| send(Msg::Campo(x)))),
+    ])
+}
+
+export fn init() {
+    kit_start()
+    app_run("#app", form_new("pedido", [form_field("cliente", "")]), update, view)
+}
+
+test "elegir un cliente" {
+    test_http("GET", "/api/clientes?q=ana", 200, "{\"filas\":[{\"id\":7,\"nombre\":\"Ana Ruiz\"}]}")
+    init()
+    test_type("Cliente", "ana")
+    test_wait(300)
+    test_wait(0)
+    assert(test_text("li") == "Ana Ruiz", "resultado")
+    test_key("Cliente", "Enter")
+    assert(test_value("Cliente") == "Ana Ruiz" and test_count("li") == 0, "elegido")
+}
+```
+
+- **Lo elegido es tuyo**: está en tu formulario o en tu modelo, y el campo lo muestra. El texto a medias y la lista abierta los guarda el propio componente, así que no necesitas mensajes para ellos. Se reconoce por su `id`, que debe ser único en la página.
+- **Con valores que ya estaban guardados**, pasa su texto en `text`. Con `ComboSource::Remote` no hay otra forma de saberlo, y sin él se vería el valor. Lo mismo si el campo puede desaparecer y volver, por ejemplo en unas pestañas: guarda también el texto de lo elegido, que llega en `on_select`.
+- **Teclado**: las flechas abren la lista y la recorren, Enter elige y Escape la cierra. Con la lista cerrada, Enter envía el formulario y Escape cierra el diálogo.
+- **Al salir sin elegir** se descarta el texto a medias, salvo que sea igual que una opción. Si se borró, `on_select` recibe `None`.
+- **Con un servidor** espera 250 ms desde la última tecla y cancela la búsqueda anterior. Se pide con `""` al abrir la lista sin escribir: devuelve las primeras.
+- Se ven 50 opciones como mucho, y un aviso dice que hay más.
+- Cambia `placeholder`, `labels`, `hint` u `on_leave` con `..`: `combo_view(Combo { ..combo_field(...), labels: combo_labels_en() })`.
+- No funciona con `--target wasm-gc`.
+
 ## std/table
 
 | Función | Efecto |

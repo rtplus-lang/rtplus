@@ -1,4 +1,5 @@
 import "std/app"
+import rt.page_part_repeated(name: str, key: str)
 
 // Componente con estado propio, atado a una clave. Módulo interno: puede cambiar sin avisar.
 //
@@ -56,7 +57,7 @@ fn part_expand<P, S, G>(part: Part<P, S, G>, key: str, props: P) {
     }
     clear_list(found)
     if cell.seen[0] == host.turn[0] {
-        part_repeated()
+        part_repeated(part.name, key)
     }
     set_at(cell.seen, 0, host.turn[0])
     let state = if host.changing[0] == cell.id { cell.draft[0] } else { cell.state[0] }
@@ -102,7 +103,7 @@ fn part_open(host: AppHost, owner: int, name: str, key: str) {
     }
     for p in host.next[0] {
         if part_is(p, owner, name, key) {
-            part_repeated()
+            part_repeated(name, key)
         }
     }
 }
@@ -111,7 +112,9 @@ fn part_is(p: AppPart, owner: int, name: str, key: str) -> bool {
     p.owner == owner and p.key == key and p.name == name
 }
 
-fn part_repeated() {
+// `panic` solo admite un texto fijo: cuál es la clave va antes, a la consola.
+fn part_repeated(name: str, key: str) {
+    page_part_repeated(name, key)
     panic("dos componentes con el mismo nombre tienen la misma clave")
 }
 
@@ -126,10 +129,11 @@ fn part_step<P, S, G>(cell: PartCell<P, S, G>, host: AppHost, msg: G) {
     push(cell.draft, next)
     set_at(host.pending, 0, cell.id)
     let draw = host.draw[0]
-    draw()
-    clear_list(cell.draft)
-    let effect = cell.part[0].effect
-    effect(cell.props[0], cell.state[0], msg, |m: G| part_step<P, S, G>(cell, host, m))
+    draw(|| {
+        clear_list(cell.draft)
+        let effect = cell.part[0].effect
+        effect(cell.props[0], cell.state[0], msg, |m: G| part_step<P, S, G>(cell, host, m))
+    })
 }
 
 // Etiqueta del nodo que deja `app_part` en la vista. `app_expand` lo cambia por lo que
@@ -162,7 +166,8 @@ struct AppHost {
     // Los que están en pantalla y los del dibujo en curso.
     live: [[AppPart]],
     next: [[AppPart]],
-    draw: [fn()],
+    // Dibuja la app con el modelo que tiene, y después llama a lo que recibe.
+    draw: [fn(fn())],
 }
 
 // Cambia cada componente por lo que dibuja. `None` si no hay ninguno: así no se copia nada.
@@ -214,8 +219,9 @@ fn app_expanded(host: AppHost, node: VNode) -> VNode {
     }
 }
 
-// El dibujo está en pantalla: guarda los estados y cierra los componentes que ya no aparecen.
-fn app_commit(host: AppHost) {
+// El dibujo está en pantalla: guarda los estados, cierra los componentes que ya no aparecen y
+// llama a `then`, que es el efecto del mensaje.
+fn app_commit(host: AppHost, then: fn()) {
     let before = host.live[0]
     let now = host.next[0]
     set_at(host.live, 0, now)
@@ -238,9 +244,21 @@ fn app_commit(host: AppHost) {
         let close = p.close
         close()
     }
-    for p in gone {
-        let stop = p.stop
-        stop()
+    app_stop(gone, [0], then)
+}
+
+// Si un `stop` falla, su error se ve, pero los demás y `then` se ejecutan igual: el mensaje ya se
+// mostró. `at` avanza antes de cada llamada, para no repetir ninguna.
+fn app_stop(gone: [AppPart], at: [int], then: fn()) {
+    let rest = || app_stop(gone, at, then)
+    while at[0] < len(gone) {
+        let p = gone[at[0]]
+        set_at(at, 0, at[0] + 1)
+        app_try(p.stop, rest, rest)
+    }
+    if at[0] == len(gone) {
+        set_at(at, 0, at[0] + 1)
+        then()
     }
 }
 
@@ -263,7 +281,7 @@ fn app_run_parts<M, G>(
     effect: fn(M, G, fn(G)),
 ) -> fn(G) {
     let none: Option<MountedNode> = None
-    let host = AppHost { last_id: [0], turn: [0], owner: [0], pending: [0], changing: [0], live: [[]], next: [[]], draw: [|| {}] }
+    let host = AppHost { last_id: [0], turn: [0], owner: [0], pending: [0], changing: [0], live: [[]], next: [[]], draw: [|_then: fn()| {}] }
     let rt_app = AppRt<M, G> {
         root: dom_query(selector),
         model: [init],
@@ -280,22 +298,21 @@ fn app_run_parts<M, G>(
             app_expanded(host, view(m, send))
         },
         effect: |m: M, msg: G, send: fn(G)| {
-            app_commit(host)
-            effect(m, msg, send)
+            app_commit(host, || effect(m, msg, send))
         },
     }
     let send = |m: G| app_step<M, G>(rt_app, m)
-    let draw = || {
+    let draw = |then: fn()| {
         app_draw<M, G>(rt_app, rt_app.model[0], send)
-        app_commit(host)
+        app_commit(host, then)
     }
-    set_at(host.draw, 0, || {
+    set_at(host.draw, 0, |then: fn()| {
         match rt_app.mounted[0] {
             None => app_clear(rt_app.root),
             Some(_) => {},
         }
-        draw()
+        draw(then)
     })
-    draw()
+    draw(|| {})
     send
 }

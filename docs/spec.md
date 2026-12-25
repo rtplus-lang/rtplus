@@ -104,10 +104,10 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 
 `import "std/part"` da un aviso: solo está para probar el diseño, no lo explica el manual y puede cambiar. `app_part<P, S, G>(part: Part<P, S, G>, key: str, props: P) -> VNode` pone en la vista un componente con su `init`, `update`, `view`, `effect` y `stop`.
 
-- **Identidad**: el dueño (la app u otro componente), `name` y `key`. Dos iguales en un mismo dibujo detienen el programa antes de tocar la pantalla. Si los tipos cambian, es otro componente.
+- **Identidad**: el dueño (la app u otro componente), `name` y `key`. Dos iguales en un mismo dibujo detienen el programa antes de tocar la pantalla, y la consola dice el nombre y la clave. Si los tipos cambian, es otro componente.
 - **Dibujo**: `app_part` deja una marca en la vista y `app_run_parts`, que sustituye a `app_run_fx`, la cambia por lo que dibuja el componente antes de `ui_render`. Un mensaje a un componente vuelve a dibujar toda la app.
-- **Estados**: se guardan a la vez que el modelo, cuando el dibujo ya está en pantalla. Un fallo los conserva a todos.
-- **Cierre**: un componente que ya no aparece recibe `stop(estado)` después del dibujo y antes de `effect`. Los mensajes que le lleguen más tarde se ignoran.
+- **Estados**: se guardan a la vez que el modelo, cuando el dibujo ya está en pantalla. Un fallo los conserva a todos. El compilador avisa si el estado lleva una caja `Ref`; en los `props` sí puede ir.
+- **Cierre**: un componente que ya no aparece recibe `stop(estado)` después del dibujo y antes de `effect`. Los mensajes que le lleguen más tarde se ignoran. Si un `stop` falla, los demás y `effect` se ejecutan igual, y después sale el primer error.
 - **Límites**: el nodo no admite atributos ni eventos, solo `ui_keyed`. No funciona en `wasm-gc`.
 
 ## Ámbito de nombres
@@ -271,6 +271,7 @@ Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen
   - Tipos admitidos: `int`, `i64`, `float`, `bool`, `str`, `Json`, listas, `Option` y otros tipos `json`. No admite genéricos, tuplas, funciones ni variantes con datos.
   - Al leer, un `Option` ausente o `null` es `None`, lo que sobra se ignora y lo que falta es un error con su ruta: `clientes[2].id: falta`. Al escribir, `None` es `null`.
 - **Módulos nuevos**: `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file` y `std/report`. `std/auth` añade `auth_can`, `route_need` y `route_allowed`; `std/form`, `form_lock` y `form_locked`; `std/api`, `api_decode` y `api_stop`; `std/table`, `table_labels_en`; `std/format`, `format_relative` y `format_size`.
+- **`std/combo`**: `combo_view` es un componente con estado propio (`std/part`), así que una app que lo usa lleva `app_run_parts`. Con `wasm-gc` es un error. Usa el import `page_reveal(id)`, que desplaza lo justo para que se vea un elemento.
 - **`FormField`** tiene un campo más, `locked: bool`.
 - **`std/form`** añade `rule_api`, `form_effect`, `form_checking` y `form_busy`. `FormMsg` tiene una variante más, `Checked(str, str)`; `FormField`, los campos `remote` y `checking`; `Form`, `waiting`, `checks`, `calls` y `checking_label`; `FormRule`, `remote`. Un `match` sobre `FormMsg` sin `_` debe añadir la variante, y estos tipos se crean con `form_new`, `form_field` y las funciones `rule*`.
 - **Imports `rt` nuevos**: `file_upload`, `file_text`, `file_url`, `file_release`, `file_save`, `page_style`, `page_theme`, `page_print`, `page_langs`, `page_set_lang`, `page_report`, `page_report_note`, `fmt_decimal`, `fmt_plural` y `fmt_relative`. Los que no se usan no llegan al `.wasm`.
