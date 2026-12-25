@@ -132,7 +132,7 @@ La carpeta [examples](examples/) contiene aplicaciones completas. La más amplia
 
 | Área | Módulos |
 |---|---|
-| Aplicación e interfaz | `std/app`, `std/ui`, `std/kit`, `std/router` |
+| Aplicación e interfaz | `std/app`, `std/ui`, `std/part`, `std/kit`, `std/router` |
 | Aplicaciones empresariales | `std/api`, `std/auth`, `std/form`, `std/combo`, `std/table`, `std/report` |
 | Formatos e idiomas | `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
 | Datos | `std/list`, `std/text`, `std/map`, `std/math`, `std/ref` |

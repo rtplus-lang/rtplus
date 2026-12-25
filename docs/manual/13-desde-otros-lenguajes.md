@@ -152,7 +152,7 @@ Las funciones `list_*` están en `std/list` y siempre devuelven otra lista. La f
 - **No hay `async` ni promesas.** Una petición recibe la función que se llama al terminar, y esa función envía un mensaje. El resto de la aplicación sigue mientras tanto.
 - **Una función anónima no puede cambiar una variable de fuera.** Recibe una copia. Devuelve el valor nuevo o usa `list_fold`.
 - **Un `if` da un valor**, así que no hace falta `? :`.
-- **Los componentes son funciones** que devuelven un `VNode`. No tienen estado propio: lo reciben del modelo.
+- **Los componentes son funciones** que devuelven un `VNode`. Reciben los datos del modelo. No hay clases ni *hooks*: si uno necesita guardar algo que solo le importa a él, como un texto a medias, usa [`std/part`](07-aplicaciones-de-gestion.md#stdpart).
 
 La espera de una respuesta, paso a paso, está en el [ejercicio 9](15-ejercicios.md#9-pedir-datos-al-servidor).
 
