@@ -28,7 +28,7 @@ Cuando salgan varios, **arregla el primero y vuelve a compilar**. Un error de es
 | `'hola'` | carácter inesperado ''' | `"hola"` |
 | `if n = 1 { }` | se esperaba '{' | `if n == 1 { }` |
 | `n === 1` | se esperaba una expresión | `n == 1` |
-| `elif` | se esperaba una expresión | `else if` |
+| `elif` | identificador no definido 'elif', o se esperaba una expresión si detrás hay un `else` | `else if` |
 | `var x = 1` | dentro de una función las variables empiezan por 'let' | `let x = 1` |
 | `function f()`, `def f():` | se esperaba una declaración de nivel superior | `fn f() { }` |
 | `fn f(a)` | se esperaba ':' | `fn f(a: int)` |
