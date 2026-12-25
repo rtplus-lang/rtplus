@@ -45,61 +45,83 @@ pub struct RuntimeNeeds {
     pub gc_calls: bool,
 }
 
+/// Metadatos de un import `rt.<field>` compartidos entre análisis de runtime y puente JS.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RtImportMeta {
+    pub invoke_void: bool,
+    pub invoke_i32: bool,
+    pub invoke_str: bool,
+    pub alloc_str_export: bool,
+    pub arena: bool,
+    /// Si JavaScript retiene un callback tras volver de la llamada WASM.
+    pub retains_cb: bool,
+}
+
+pub fn rt_import_meta(field: &str) -> RtImportMeta {
+    let mut m = RtImportMeta::default();
+    match field {
+        "dom_on_click_fn" | "dom_set_click_fn" | "dom_set_submit_fn" | "app_try" => {
+            m.invoke_void = true;
+            m.retains_cb = field == "dom_on_click_fn";
+        }
+        "timer_timeout" | "time_set_timeout" | "time_set_interval" | "raf_request" => {
+            m.invoke_void = true;
+            m.retains_cb = true;
+        }
+        "http_get" | "http_request" | "ws_connect" => {
+            m.invoke_void = true;
+            m.invoke_str = true;
+            m.invoke_i32 = true;
+            m.alloc_str_export = true;
+            m.arena = true;
+            m.retains_cb = true;
+        }
+        "storage_get" | "dom_get_value" | "router_get_hash" | "router_get_path"
+        | "time_format_iso" | "test_sent_body" | "test_path" | "test_text" | "test_value"
+        | "test_attr" | "test_focused" | "test_saved_file" | "page_langs" | "file_url" => {
+            m.alloc_str_export = true;
+            m.arena = true;
+        }
+        "dom_set_input_fn" | "dom_set_event_fn" | "dom_set_keydown_fn" => {
+            m.invoke_str = true;
+            m.alloc_str_export = true;
+            m.arena = true;
+        }
+        "http_exchange" | "http_start" | "file_text" | "page_report" | "router_on_change"
+        | "router_on_popstate" => {
+            m.invoke_str = true;
+            m.alloc_str_export = true;
+            m.arena = true;
+            m.retains_cb = true;
+        }
+        "file_upload" | "task_start" | "task_start_file" => {
+            m.invoke_i32 = true;
+            m.invoke_str = true;
+            m.alloc_str_export = true;
+            m.arena = true;
+            m.retains_cb = true;
+        }
+        f if f.starts_with("text_") || f.starts_with("fmt_") => {
+            m.alloc_str_export = true;
+            m.arena = true;
+        }
+        _ => {}
+    }
+    m
+}
+
 impl RuntimeNeeds {
     pub fn analyze(module: &TypedModule) -> Self {
         let mut needs = Self::default();
 
         for imp in &module.imports {
             if imp.module == "rt" {
-                match imp.field.as_str() {
-                    "dom_on_click_fn"
-                    | "dom_set_click_fn"
-                    | "dom_set_submit_fn"
-                    | "timer_timeout"
-                    | "time_set_timeout"
-                    | "time_set_interval"
-                    | "app_try"
-                    | "raf_request" => {
-                        needs.invoke_void = true;
-                    }
-                    "http_get" | "http_request" | "ws_connect" => {
-                        needs.invoke_void = true;
-                        needs.invoke_str = true;
-                        needs.invoke_i32 = true;
-                        needs.alloc_str_export = true;
-                        needs.arena = true;
-                    }
-                    "storage_get" | "dom_get_value" | "router_get_hash" | "router_get_path"
-                    | "time_format_iso" | "test_sent_body" | "test_path" | "test_text" | "test_value"
-                    | "test_attr" | "test_focused" | "test_saved_file" | "page_langs" | "file_url" => {
-                        needs.alloc_str_export = true;
-                        needs.arena = true;
-                    }
-                    "dom_set_input_fn"
-                    | "dom_set_event_fn"
-                    | "http_exchange"
-                    | "http_start"
-                    | "file_text"
-                    | "page_report"
-                    | "dom_set_keydown_fn"
-                    | "router_on_change"
-                    | "router_on_popstate" => {
-                        needs.invoke_str = true;
-                        needs.alloc_str_export = true;
-                        needs.arena = true;
-                    }
-                    "file_upload" | "task_start" | "task_start_file" => {
-                        needs.invoke_i32 = true;
-                        needs.invoke_str = true;
-                        needs.alloc_str_export = true;
-                        needs.arena = true;
-                    }
-                    f if f.starts_with("text_") || f.starts_with("fmt_") => {
-                        needs.alloc_str_export = true;
-                        needs.arena = true;
-                    }
-                    _ => {}
-                }
+                let meta = rt_import_meta(&imp.field);
+                needs.invoke_void |= meta.invoke_void;
+                needs.invoke_i32 |= meta.invoke_i32;
+                needs.invoke_str |= meta.invoke_str;
+                needs.alloc_str_export |= meta.alloc_str_export;
+                needs.arena |= meta.arena;
             }
         }
 
