@@ -98,6 +98,28 @@ pub const STD_MODULES: &[&str] = &[
     "std/test",
 ];
 
+/// Cachea los tokens ya lexados de cada módulo de `std` (sin tema dinámico) para evitar
+/// re-tokenizar la biblioteca estándar en cada pulsación de `rtplus lsp` o compilación.
+fn cached_std_tokens(name: &str, src: &str) -> Option<Vec<lexer::Token>> {
+    static CACHE: OnceLock<HashMap<&'static str, Vec<lexer::Token>>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| {
+        let mut out = HashMap::new();
+        let mut diags = Diagnostics::new();
+        for &m in STD_MODULES {
+            if let Some(s) = std_source(m) {
+                out.insert(m, lexer::tokenize_with_file(s, 0, &mut diags));
+            }
+        }
+        out
+    });
+    let expected = std_source(name)?;
+    if std::ptr::eq(src.as_ptr(), expected.as_ptr()) && src.len() == expected.len() {
+        map.get(name).cloned()
+    } else {
+        None
+    }
+}
+
 /// Código fuente de un módulo de `std`.
 pub fn std_source(path: &str) -> Option<&'static str> {
     static KIT: OnceLock<String> = OnceLock::new();
@@ -356,7 +378,14 @@ impl<'a> Loader<'a> {
         let id = self.sources.len();
         self.sources.push(SourceFile::new(name, src));
         self.modules.push(None);
-        let tokens = lexer::tokenize_with_file(src, id as u32, self.diags);
+        let tokens = if let Some(mut cached) = cached_std_tokens(name, src) {
+            for t in &mut cached {
+                t.span.file_id = id as u32;
+            }
+            cached
+        } else {
+            lexer::tokenize_with_file(src, id as u32, self.diags)
+        };
         let prog = parser::parse(&tokens, self.diags);
         if !name.starts_with("std/") {
             self.written_classes.extend(written_classes(&tokens));
