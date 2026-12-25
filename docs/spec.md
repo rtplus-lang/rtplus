@@ -104,10 +104,10 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 
 `import "std/part"` da un aviso: solo está para probar el diseño, no lo explica el manual y puede cambiar. `app_part<P, S, G>(part: Part<P, S, G>, key: str, props: P) -> VNode` pone en la vista un componente con su `init`, `update`, `view`, `effect` y `stop`.
 
-- **Identidad**: el dueño (la app u otro componente), `name` y `key`. Dos iguales en un mismo dibujo detienen el programa antes de tocar la pantalla. Si los tipos cambian, es otro componente.
+- **Identidad**: el dueño (la app u otro componente), `name` y `key`. Dos iguales en un mismo dibujo detienen el programa antes de tocar la pantalla, y la consola dice el nombre y la clave. Si los tipos cambian, es otro componente.
 - **Dibujo**: `app_part` deja una marca en la vista y `app_run_parts`, que sustituye a `app_run_fx`, la cambia por lo que dibuja el componente antes de `ui_render`. Un mensaje a un componente vuelve a dibujar toda la app.
-- **Estados**: se guardan a la vez que el modelo, cuando el dibujo ya está en pantalla. Un fallo los conserva a todos.
-- **Cierre**: un componente que ya no aparece recibe `stop(estado)` después del dibujo y antes de `effect`. Los mensajes que le lleguen más tarde se ignoran.
+- **Estados**: se guardan a la vez que el modelo, cuando el dibujo ya está en pantalla. Un fallo los conserva a todos. El compilador avisa si el estado lleva una caja `Ref`; en los `props` sí puede ir.
+- **Cierre**: un componente que ya no aparece recibe `stop(estado)` después del dibujo y antes de `effect`. Los mensajes que le lleguen más tarde se ignoran. Si un `stop` falla, los demás y `effect` se ejecutan igual, y después sale el primer error.
 - **Límites**: el nodo no admite atributos ni eventos, solo `ui_keyed`. No funciona en `wasm-gc`.
 
 ## Ámbito de nombres
