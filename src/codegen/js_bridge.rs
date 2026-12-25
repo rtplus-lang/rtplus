@@ -13,11 +13,14 @@ const GC_BRIDGE: &str = r#"  if (env.extraImports?.rt) gc = null;
   const live = getInstance, held = new Set(), CBS = ["__rtClickCb", "__rtInputCb", "__rtKeyCb", "__rtSubCb"];
   const hold = (...ps) => { held.add(ps); return ps; };
   const forget = (e) => { if (e) for (const k of CBS) if (e[k]) e[k] = null; };
-  let queued = false;
-  if (gc) getInstance = () => {
-    if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect?.(); }); }
-    return live();
-  };
+  let queued = false, wasmDepth = 0;
+  if (gc) {
+    gc.wrap = (raw) => Object.fromEntries(Object.entries(raw).map(([k, f]) => [k, typeof f !== "function" ? f : (...a) => { wasmDepth++; try { return f(...a); } finally { wasmDepth--; } }]));
+    getInstance = () => {
+      if (!queued) { queued = true; queueMicrotask(() => { queued = false; gc.collect?.(); }); }
+      return live();
+    };
+  }
 "#;
 
 /// El navegador solo compila mientras descarga si el servidor dice que es `application/wasm`.
@@ -347,7 +350,7 @@ const APP_TRY: &str = r#"const x = getInstance().exports, from = handles.length;
       try { x.__rt_invoke_void(draw); } catch (e) {
         drop();
         try { x.__rt_invoke_void(undo); } catch (e2) {
-          if (e2.rtMemory) { drop(); @Hagain@(env.queueMicrotask ?? queueMicrotask)(() => { @C@@F@getInstance().exports.__rt_invoke_void(again); }); }
+          if (e2.rtMemory) { drop(); {{H:again}}(env.queueMicrotask ?? queueMicrotask)(() => { {{C}}{{F}}getInstance().exports.__rt_invoke_void(again); }); }
         }
         throw e;
       }"#;
@@ -442,7 +445,7 @@ const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
     if (tasks.get(t.key) === t) tasks.delete(t.key);
     if (t.worker) { t.worker.terminate(); t.worker = null; running--; }
     else if (waiting.includes(t)) waiting.splice(waiting.indexOf(t), 1);
-    @T@taskNext();
+    {{T}}taskNext();
     return true;
   };
   const taskFail = (t, kind, line, col, cause) => { if (taskDrop(t)) { const i = getInstance(); i.exports.__rt_invoke_str(t.fail, writeStr(i, `${kind}\n${line}\n${col}\n${cause}`)); } };
@@ -452,7 +455,7 @@ const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
     // Aquí no hay ninguna función a medias: si no cabe, se limpia la memoria y se repite.
     try { p = writeBytes(i, bytes); } catch (e) {
       if (!e.rtMemory) throw e;
-      @C@try { p = writeBytes(i, bytes); } catch (e2) { if (!e2.rtMemory) throw e2; @C@return taskFail(t, "memory", 0, 0, ""); }
+      {{C}}try { p = writeBytes(i, bytes); } catch (e2) { if (!e2.rtMemory) throw e2; {{C}}return taskFail(t, "memory", 0, 0, ""); }
     }
     taskDrop(t);
     i.exports.__rt_invoke_str(t.ok, p);
@@ -477,7 +480,7 @@ const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
   const taskNext = () => { while (running < TASK_MAX && waiting.length) taskOpen(waiting.shift()); };
   const taskPut = (key, job, prog, ok, fail) => {
     if (tasks.has(key)) taskDrop(tasks.get(key));
-    @Hprog, ok, fail@const t = { key, job, prog, ok, fail, worker: null, over: false@K@ };
+    {{H:prog, ok, fail}}const t = { key, job, prog, ok, fail, worker: null, over: false{{K}} };
     tasks.set(key, t);
     waiting.push(t);
     taskNext();
@@ -659,15 +662,18 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     let gc_calls = gc && needs.gc_calls;
 
     // Con recolector, las funciones que JavaScript guarda para después son raíces.
-    // `@Hx@` las anota, `@F@` y `@T@` las sueltan, `@K@` pasa la anotación a `timers`
-    // y `@D@` olvida los eventos de un elemento que ya no está.
+    // `{{H:x}}` las anota, `{{F}}` y `{{T}}` las sueltan, `{{K}}` pasa la anotación a `timers`
+    // y `{{D}}` olvida los eventos de un elemento que ya no está.
     let hold = |src: &str| -> String {
         let mut out = String::new();
         let mut rest = src;
-        while let Some(at) = rest.find('@') {
+        while let Some(at) = rest.find("{{") {
             out.push_str(&rest[..at]);
-            let len = rest[at + 1..].find('@').expect("marca sin cerrar") + 2;
-            let mark = &rest[at + 1..at + len - 1];
+            let Some(close) = rest[at + 2..].find("}}") else {
+                out.push_str(&rest[at..]);
+                return out;
+            };
+            let mark = &rest[at + 2..at + 2 + close];
             if gc {
                 out.push_str(&match mark {
                     "F" => "held.delete(k); ".to_string(),
@@ -675,10 +681,11 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
                     "K" => ", k".to_string(),
                     "C" => "gc?.collect(); ".to_string(),
                     "D" => "forget(handles[h]); ".to_string(),
-                    fns => format!("const k = hold({}); ", &fns[1..]),
+                    _ if mark.starts_with("H:") => format!("const k = hold({}); ", &mark[2..]),
+                    _ => format!("{{{{{mark}}}}}"),
                 });
             }
-            rest = &rest[at + len..];
+            rest = &rest[at + 2 + close + 2..];
         }
         out + rest
     };
@@ -764,7 +771,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if gc {
         out.push_str(&format!(
-            "  if (gc) gc.collect = () => {{\n    const x = live()?.exports;\n    if (!x?.__rt_gc_due()) return;\n    x.__rt_gc_begin();\n    for (const p of gc.pins) x.__rt_gc_mark(p);\n    for (const ps of held) for (const p of ps) x.__rt_gc_mark(p);\n{}    x.__rt_gc_end();\n  }};\n",
+            "  if (gc) gc.collect = () => {{\n    if (wasmDepth > 0) {{ if (!queued) {{ queued = true; queueMicrotask(() => {{ queued = false; gc.collect?.(); }}); }} return; }}\n    const x = live()?.exports;\n    if (!x?.__rt_gc_due()) return;\n    x.__rt_gc_begin();\n    for (const p of gc.pins) x.__rt_gc_mark(p);\n    for (const ps of held) for (const p of ps) x.__rt_gc_mark(p);\n{}    x.__rt_gc_end();\n  }};\n",
             if uses_handles {
                 "    for (const e of handles) if (e) { for (const k of CBS) if (e[k]) x.__rt_gc_mark(e[k]); for (const s of e.__rtEv ?? []) if (s.cb) x.__rt_gc_mark(s.cb); }\n"
             } else {
@@ -782,7 +789,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if used.contains("http_get") || used.contains("http_request") {
         // Solo un fallo de red llama a `errCb(0)`; un fallo dentro de `okCb` sigue su curso.
         out.push_str(&hold(
-            "  const httpDone = async (go, okCb, errCb) => { @HokCb, errCb@let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } @F@const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };\n",
+            "  const httpDone = async (go, okCb, errCb) => { {{H:okCb, errCb}}let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } {{F}}const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };\n",
         ));
     }
 
@@ -793,7 +800,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if used.contains("http_exchange") {
         // Entrega `código\ncabeceras\n\ncuerpo`; `0` si no hubo respuesta completa.
         out.push_str(&hold(
-            "  const httpAll = async (go, cb) => { @Hcb@let raw; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = \"0\\n\\n\\n\"; } @F@const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
+            "  const httpAll = async (go, cb) => { {{H:cb}}let raw; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = \"0\\n\\n\\n\"; } {{F}}const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
         ));
     }
     if used.contains("http_start") || used.contains("file_upload") {
@@ -808,7 +815,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if used.contains("http_start") {
         // Como `http_exchange`, con límite de tiempo (`-1`) y sin aviso si se cancela.
         out.push_str(&hold(
-            "  const httpStart = async (id, ac, ms, go, cb) => { @Hcb@let raw, late = false; const t = ms > 0 ? setTimeout(() => { late = true; ac.abort(); }, ms) : 0; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = late ? \"-1\\n\\n\\n\" : \"0\\n\\n\\n\"; } clearTimeout(t); @F@if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
+            "  const httpStart = async (id, ac, ms, go, cb) => { {{H:cb}}let raw, late = false; const t = ms > 0 ? setTimeout(() => { late = true; ac.abort(); }, ms) : 0; try { const r = await go(); let h = \"\"; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\\n`; }); raw = `${r.status}\\n${h || \"\\n\"}\\n${await r.text()}`; } catch { raw = late ? \"-1\\n\\n\\n\" : \"0\\n\\n\\n\"; } clearTimeout(t); {{F}}if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };\n",
         ));
     }
     if used.iter().any(|f| f.starts_with("fmt_")) {
@@ -893,14 +900,14 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("dom_remove") {
         out.push_str(&hold(if uses_events {
-            "    dom_remove(h) { still(() => { const e = handles[h]; if (e?.open && e.localName === \"dialog\") e.close(); e?.remove?.(); }); for (const s of handles[h]?.__rtEv ?? []) s.cb = null; @D@handles[h] = null; },\n"
+            "    dom_remove(h) { still(() => { const e = handles[h]; if (e?.open && e.localName === \"dialog\") e.close(); e?.remove?.(); }); for (const s of handles[h]?.__rtEv ?? []) s.cb = null; {{D}}handles[h] = null; },\n"
         } else {
-            "    dom_remove(h) { handles[h]?.remove?.(); @D@handles[h] = null; },\n"
+            "    dom_remove(h) { handles[h]?.remove?.(); {{D}}handles[h] = null; },\n"
         }));
     }
     if used.contains("dom_on_click_fn") {
         out.push_str(&hold(
-            "    dom_on_click_fn(h, cb) { @Hcb@handles[h]?.addEventListener(\"click\", () => getInstance()?.exports?.__rt_invoke_void(cb)); },\n",
+            "    dom_on_click_fn(h, cb) { {{H:cb}}handles[h]?.addEventListener(\"click\", () => getInstance()?.exports?.__rt_invoke_void(cb)); },\n",
         ));
     }
     if used.contains("dom_set_click_fn") {
@@ -961,7 +968,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("router_on_change") {
         out.push_str(&hold(
-            "    router_on_change(cb) { @Hcb@const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"hashchange\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? \"\")); }); },\n",
+            "    router_on_change(cb) { {{H:cb}}const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"hashchange\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? \"\")); }); },\n",
         ));
     }
     if used.contains("router_get_path") {
@@ -972,7 +979,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("router_on_popstate") {
         out.push_str(&hold(
-            "    router_on_popstate(cb) { @Hcb@const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"popstate\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? \"/\") + (l?.search ?? \"\"))); }); },\n",
+            "    router_on_popstate(cb) { {{H:cb}}const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"popstate\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? \"/\") + (l?.search ?? \"\"))); }); },\n",
         ));
     }
     if used.contains("dom_flush") {
@@ -1057,17 +1064,17 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if used.contains("file_upload") {
         // `fetch` no informa del progreso de un envío.
         out.push_str(&hold(
-            "    file_upload(mPtr, uPtr, hPtr, fid, fPtr, xPtr, ms, prog, cb) { const m = mem(), id = nextReq++, x = new XMLHttpRequest(), form = new FormData(), f = files.get(fid), headers = JSON.parse(readStr(m, hPtr) || \"{}\"); for (const [k, v] of Object.entries(JSON.parse(readStr(m, xPtr) || \"{}\"))) form.append(k, String(v)); if (f) form.append(readStr(m, fPtr), f, f.name); @Hprog, cb@const end = (raw) => { @F@if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); }; reqs.set(id, x); x.open(readStr(m, mPtr), readStr(m, uPtr)); for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); x.timeout = ms; let last = -1; x.upload.onprogress = (e) => { const p = e.total ? Math.floor(e.loaded * 100 / e.total) : 0; if (p !== last && reqs.has(id)) { last = p; getInstance().exports.__rt_invoke_i32(prog, p); } }; x.onload = () => { const h = x.getAllResponseHeaders().replace(/\\r/g, \"\"); end(`${x.status}\\n${h || \"\\n\"}\\n${x.responseText}`); }; x.onerror = x.onabort = () => end(\"0\\n\\n\\n\"); x.ontimeout = () => end(\"-1\\n\\n\\n\"); if (f) x.send(form); else setTimeout(() => end(\"0\\n\\n\\n\"), 0); return id; },\n",
+            "    file_upload(mPtr, uPtr, hPtr, fid, fPtr, xPtr, ms, prog, cb) { const m = mem(), id = nextReq++, x = new XMLHttpRequest(), form = new FormData(), f = files.get(fid), headers = JSON.parse(readStr(m, hPtr) || \"{}\"); for (const [k, v] of Object.entries(JSON.parse(readStr(m, xPtr) || \"{}\"))) form.append(k, String(v)); if (f) form.append(readStr(m, fPtr), f, f.name); {{H:prog, cb}}const end = (raw) => { {{F}}if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); }; reqs.set(id, x); x.open(readStr(m, mPtr), readStr(m, uPtr)); for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); x.timeout = ms; let last = -1; x.upload.onprogress = (e) => { const p = e.total ? Math.floor(e.loaded * 100 / e.total) : 0; if (p !== last && reqs.has(id)) { last = p; getInstance().exports.__rt_invoke_i32(prog, p); } }; x.onload = () => { const h = x.getAllResponseHeaders().replace(/\\r/g, \"\"); end(`${x.status}\\n${h || \"\\n\"}\\n${x.responseText}`); }; x.onerror = x.onabort = () => end(\"0\\n\\n\\n\"); x.ontimeout = () => end(\"-1\\n\\n\\n\"); if (f) x.send(form); else setTimeout(() => end(\"0\\n\\n\\n\"), 0); return id; },\n",
         ));
     }
     if used.contains("file_text") {
         out.push_str(&hold(
-            "    file_text(id, cb) { @Hcb@const done = (t) => { @F@const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, t)); }; (files.get(id)?.text() ?? Promise.resolve(\"\")).catch(() => \"\").then(done); },\n",
+            "    file_text(id, cb) { {{H:cb}}const done = (t) => { {{F}}const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, t)); }; (files.get(id)?.text() ?? Promise.resolve(\"\")).catch(() => \"\").then(done); },\n",
         ));
     }
     if used.contains("page_report") {
         out.push_str(&hold(
-            "    page_report(uPtr, vPtr, cb) { @Hcb@const m = mem(), url = readStr(m, uPtr), version = readStr(m, vPtr), w = env.window ?? globalThis.window, seen = new Set(); let busy = false; note = (message) => { if (seen.size >= 10 || seen.has(message)) return false; seen.add(message); const l = env.location ?? globalThis.location; (env.fetch ?? globalThis.fetch)(url, { method: \"POST\", keepalive: true, headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ message: message.slice(0, 500), path: l?.pathname ?? \"\", version, agent: globalThis.navigator?.userAgent ?? \"\", time: new Date().toISOString() }) }).catch(() => {}); return true; }; const fail = (e) => { const text = String(e?.message ?? e); if (!note(text) || busy) return; setTimeout(() => { busy = true; try { const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, text)); } finally { busy = false; } }, 0); }; w?.addEventListener?.(\"error\", (e) => fail(e.error ?? e.message)); w?.addEventListener?.(\"unhandledrejection\", (e) => fail(e.reason)); },\n",
+            "    page_report(uPtr, vPtr, cb) { {{H:cb}}const m = mem(), url = readStr(m, uPtr), version = readStr(m, vPtr), w = env.window ?? globalThis.window, seen = new Set(); let busy = false; note = (message) => { if (seen.size >= 10 || seen.has(message)) return false; seen.add(message); const l = env.location ?? globalThis.location; (env.fetch ?? globalThis.fetch)(url, { method: \"POST\", keepalive: true, headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ message: message.slice(0, 500), path: l?.pathname ?? \"\", version, agent: globalThis.navigator?.userAgent ?? \"\", time: new Date().toISOString() }) }).catch(() => {}); return true; }; const fail = (e) => { const text = String(e?.message ?? e); if (!note(text) || busy) return; setTimeout(() => { busy = true; try { const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, text)); } finally { busy = false; } }, 0); }; w?.addEventListener?.(\"error\", (e) => fail(e.error ?? e.message)); w?.addEventListener?.(\"unhandledrejection\", (e) => fail(e.reason)); },\n",
         ));
     }
     if uses_tasks {
@@ -1145,12 +1152,12 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("timer_timeout") {
         out.push_str(&hold(
-            "    timer_timeout(ms, cb) { @Hcb@setTimeout(() => { @F@getInstance()?.exports?.__rt_invoke_void(cb); }, ms); },\n",
+            "    timer_timeout(ms, cb) { {{H:cb}}setTimeout(() => { {{F}}getInstance()?.exports?.__rt_invoke_void(cb); }, ms); },\n",
         ));
     }
     if used.contains("raf_request") {
         out.push_str(&hold(
-            "    raf_request(cb) { @Hcb@requestAnimationFrame(() => { @F@getInstance()?.exports?.__rt_invoke_void(cb); }); },\n",
+            "    raf_request(cb) { {{H:cb}}requestAnimationFrame(() => { {{F}}getInstance()?.exports?.__rt_invoke_void(cb); }); },\n",
         ));
     }
     if used.contains("console_log") {
@@ -1197,22 +1204,22 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("time_set_timeout") {
         out.push_str(&hold(
-            "    time_set_timeout(ms, cb) { @Hcb@const st = env.setTimeout ?? globalThis.setTimeout; const id = nextTimerId++; const raw = st(() => { timers.delete(id); @F@getInstance()?.exports?.__rt_invoke_void(cb); }, ms); timers.set(id, { kind: 0, raw@K@ }); return id; },\n",
+            "    time_set_timeout(ms, cb) { {{H:cb}}const st = env.setTimeout ?? globalThis.setTimeout; const id = nextTimerId++; const raw = st(() => { timers.delete(id); {{F}}getInstance()?.exports?.__rt_invoke_void(cb); }, ms); timers.set(id, { kind: 0, raw{{K}} }); return id; },\n",
         ));
     }
     if used.contains("time_set_interval") {
         out.push_str(&hold(
-            "    time_set_interval(ms, cb) { @Hcb@const si = env.setInterval ?? globalThis.setInterval; const id = nextTimerId++; const raw = si(() => { getInstance()?.exports?.__rt_invoke_void(cb); }, ms); timers.set(id, { kind: 1, raw@K@ }); return id; },\n",
+            "    time_set_interval(ms, cb) { {{H:cb}}const si = env.setInterval ?? globalThis.setInterval; const id = nextTimerId++; const raw = si(() => { getInstance()?.exports?.__rt_invoke_void(cb); }, ms); timers.set(id, { kind: 1, raw{{K}} }); return id; },\n",
         ));
     }
     if used.contains("time_clear_timer") {
         out.push_str(&hold(
-            "    time_clear_timer(id) { const t = timers.get(id); if (!t) return; timers.delete(id); @T@if (t.kind === 0) (env.clearTimeout ?? globalThis.clearTimeout)(t.raw); else (env.clearInterval ?? globalThis.clearInterval)(t.raw); },\n",
+            "    time_clear_timer(id) { const t = timers.get(id); if (!t) return; timers.delete(id); {{T}}if (t.kind === 0) (env.clearTimeout ?? globalThis.clearTimeout)(t.raw); else (env.clearInterval ?? globalThis.clearInterval)(t.raw); },\n",
         ));
     }
     if used.contains("ws_connect") {
         out.push_str(&hold(
-            "    ws_connect(urlPtr, onOpen, onMsg, onClose) { const WS = env.WebSocket ?? globalThis.WebSocket; if (!WS) return 0; const ws = new WS(readStr(mem(), urlPtr)); const h = reg(ws); @HonOpen, onMsg, onClose@ws.onopen = () => getInstance()?.exports?.__rt_invoke_void(onOpen); ws.onmessage = (ev) => { const i = getInstance(); i?.exports?.__rt_invoke_str(onMsg, writeStr(i, String(ev?.data ?? \"\"))); }; ws.onclose = (ev) => { @F@getInstance()?.exports?.__rt_invoke_i32(onClose, ev?.code ?? 1000); }; return h; },\n",
+            "    ws_connect(urlPtr, onOpen, onMsg, onClose) { const WS = env.WebSocket ?? globalThis.WebSocket; if (!WS) return 0; const ws = new WS(readStr(mem(), urlPtr)); const h = reg(ws); {{H:onOpen, onMsg, onClose}}ws.onopen = () => getInstance()?.exports?.__rt_invoke_void(onOpen); ws.onmessage = (ev) => { const i = getInstance(); i?.exports?.__rt_invoke_str(onMsg, writeStr(i, String(ev?.data ?? \"\"))); }; ws.onclose = (ev) => { {{F}}getInstance()?.exports?.__rt_invoke_i32(onClose, ev?.code ?? 1000); }; return h; },\n",
         ));
     }
     if used.contains("ws_send") {
@@ -1310,7 +1317,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     ? await WebAssembly.instantiate(src, imports)
     : await download(src, imports);
   instance = res.instance;
-  @GUARD@@TASKS@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+  @GUARD@@PIN@@TASKS@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
 }
 "#
     } else {
@@ -1327,7 +1334,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     res = await download(src, imports);
   }
   instance = res.instance;
-  @GUARD@@TASKS@@PIN@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
+  @GUARD@@PIN@@TASKS@return { instance, exports@EXP@, memory: instance.exports.memory, readStr: (p) => readStr(instance.exports.memory, p)@WS@ };
 }
 "#
     };
@@ -1360,7 +1367,14 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     } else {
         String::new()
     };
-    let (live, pin, exports) = if gc_calls { ("live", track, "") } else { (live, pin, exports) };
+    let (live, pin, exports) = if gc_calls {
+        ("live", track, "")
+    } else if gc {
+        let wrap = format!("live = {{ exports: gc.wrap({live}.exports) }};\n  {pin}");
+        ("live", wrap, if pinned_exports.is_empty() { ": live.exports" } else { "" })
+    } else {
+        (live, pin, exports)
+    };
     let loader = if gc_calls {
         loader.replace("return { instance, exports", "return { get instance() { gc.collect = null; return instance; }, exports")
     } else {
@@ -1376,7 +1390,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
                     _ => "",
                 },
             )
-            .replace("@SAFE@", match (deep, gc_calls) {
+            .replace("@SAFE@", match (deep, gc || gc_calls) {
                 (true, true) => ", safe = null, live = null",
                 (true, false) => ", safe = null",
                 (false, true) => ", live = null",
