@@ -7260,8 +7260,13 @@ fn e2e_guide_is_short_and_its_examples_work() {
     assert!(table.contains("table_update(s: TableState, msg: TableMsg) -> TableState\n    Aplica un clic."), "{}", table);
     assert_eq!(rtplus::guide::text(Some("std/table")).unwrap(), table);
     assert!(rtplus::guide::text(Some("nada")).unwrap_err().contains("table"));
+    // La tabla de nombres anteriores cita funciones que ya explica otra fila.
+    assert!(rtplus::guide::text(Some("time")).unwrap().contains("time_perf_ms() -> float\n    Reloj preciso"));
     for module in rtplus::loader::STD_MODULES {
         assert!(rtplus::guide::text(Some(module)).unwrap().lines().count() > 2, "{}", module);
+        // La guía corta los nombra todos, menos el de pruebas, que está en su ejemplo.
+        let name = module.trim_start_matches("std/");
+        assert!(guide.contains(&format!("`{}`", name)) || guide.contains(module), "{}", module);
     }
 }
 
