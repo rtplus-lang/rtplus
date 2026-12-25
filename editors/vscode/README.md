@@ -36,7 +36,7 @@ Para no dar formato al guardar, en los ajustes de VS Code:
 - Los errores que están dentro de un archivo importado salen en su `import`, o en la primera línea si lo importa otro archivo. Sus avisos solo salen al abrirlo.
 - No se puede ir a la definición de los módulos `std/*`: van dentro del compilador.
 - Un archivo con errores de sintaxis no se formatea.
-- El autocompletado de campos necesita el tipo escrito: `let p: Punto = ...`.
+- El autocompletado de campos necesita el tipo escrito: `let p: Punto = ...` o `|p: Punto| ...`.
 
 ## Probar los cambios
 
