@@ -465,6 +465,7 @@ pub fn emit_with_options(
         runtime_bodies.push(body_str_concat(
             layout.fn_alloc.unwrap(),
             layout.fn_memcpy.unwrap(),
+            layout.trap_import_idx,
         ));
     }
     if needs.str_eq {
@@ -534,6 +535,7 @@ pub fn emit_with_options(
             4,
             layout.fn_alloc.unwrap(),
             layout.fn_memcpy.unwrap(),
+            layout.trap_import_idx,
         ));
     }
     if needs.list_push_8 {
@@ -542,6 +544,7 @@ pub fn emit_with_options(
             8,
             layout.fn_alloc.unwrap(),
             layout.fn_memcpy.unwrap(),
+            layout.trap_import_idx,
         ));
     }
     if needs.cmd_buf {
