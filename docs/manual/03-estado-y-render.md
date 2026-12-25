@@ -43,7 +43,7 @@ La [referencia](04-referencia-std.md#stdapp) explica cada función y qué ocurre
 
 ## Reglas prácticas
 
-**Todo lo que cambia va en el modelo.** Si la pantalla no se actualiza, casi siempre es porque el dato está en otro sitio, o porque `update` cambió una lista en vez de devolver otra.
+**Todo lo que cambia va en el modelo.** Si la pantalla no se actualiza, casi siempre es porque el dato está en otro sitio, o porque `update` cambió una lista en vez de devolver otra. La excepción son los detalles de una pieza que nadie más necesita, como si un menú está abierto: pueden ir en un [componente con estado propio](07-aplicaciones-de-gestion.md#stdpart).
 
 **Guarda en el modelo lo que se escribe en un campo**, con un mensaje en cada cambio. El [paso 2 del tutorial](02-tutorial-lista-de-tareas.md#paso-2-añadir-tareas) lo muestra.
 

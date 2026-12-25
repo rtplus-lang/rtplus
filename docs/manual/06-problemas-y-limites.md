@@ -102,6 +102,8 @@ No avisa si la función devuelve un número, un texto o un `bool`, ni si su tipo
 
 `update` tiene que devolver un modelo nuevo, y `ref_set` cambia el que ya había. Guarda el valor en el modelo, sin caja: `veces: int` en vez de `veces: Ref<int>`. Si no se ve en pantalla, crea la caja en `init()` y úsala en `effect`.
 
+«El estado del componente lleva una caja `Ref`» es lo mismo en un componente de [`std/part`](07-aplicaciones-de-gestion.md#stdpart). Si no se ve en pantalla, crea la caja fuera y pásala en los `props`.
+
 ### Aviso «se pierde el resultado»
 
 - **«si falla, no se sabrá»**: la función devuelve un `Result` y nadie lo lee. Léelo con `match`. Si de verdad no importa, escribe `let _guardado = guardar()`.
@@ -161,6 +163,12 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 **La pantalla no cambia.** El dato no está en el modelo, o `update` cambia una lista en vez de devolver otra. Si usas `ui_render` sin `std/app`, falta llamarlo después de cambiar el estado.
 
 **El campo de texto no se vacía.** Falta un mensaje que guarde en el modelo lo que se escribe. RT+ compara con la vista anterior, no con lo que hay en el campo.
+
+**«hay más de un componente 'nota' con la clave '7' en el mismo sitio».** Dos componentes de [`std/part`](07-aplicaciones-de-gestion.md#stdpart) con el mismo nombre tienen la misma clave, y el programa se detiene. En una lista, usa el `id` de cada fila. Con [`std/combo`](07-aplicaciones-de-gestion.md#stdcombo), la clave es su `id`.
+
+**«un componente no admite atributos ni eventos».** Se los pusiste a lo que devuelve `app_part`. Mételo dentro de otro elemento y pónselos a ese.
+
+**Una prueba dejó de pasar al pulsar algo que no es un botón.** `test_click` mueve el foco como un navegador: el campo que lo tenía lo pierde antes del clic. Si al salir quitas lo que se iba a pulsar, el clic se pierde, y en el navegador también. Usa [`ui_keep_focus`](04-referencia-std.md#otros-eventos).
 
 **La página muestra todo dos veces.** Usas `prerender` sin vaciar el contenedor. Mira [`rtplus prerender`](05-comandos.md#rtplus-prerender).
 
@@ -269,6 +277,8 @@ Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores
 Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas y estructuras. Los textos creados mientras la aplicación corre siguen ocupando memoria: los mismos 6000 clics con 1000 filas ocuparon 184 MB. Si la aplicación va a estar abierta muchas horas, usa el modo normal.
 
 Es el modo más reciente. Con la versión actual del código, los ejemplos del repositorio son válidos y la aplicación del tutorial funciona en Chrome. Si lo usas, prueba tu aplicación completa en ese modo. Hace falta un navegador con WebAssembly GC.
+
+`std/part` y `std/combo` no funcionan en este modo: el compilador da un error.
 
 ### JSON y números
 

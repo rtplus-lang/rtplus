@@ -35,7 +35,8 @@ Las palabras que usa este manual, explicadas sin dar por sabido ninguna otra.
 
 | Palabra | Qué es |
 |---|---|
-| **Clave** | Un texto único y estable que identifica una fila. Se pone con `ui_keyed` |
+| **Clave** | Un texto único y estable que identifica una fila, con `ui_keyed`, o un componente con estado propio, con `app_part` |
+| **Componente** | Una función que devuelve un `VNode`. Con [`std/part`](07-aplicaciones-de-gestion.md#stdpart) puede guardar su propio estado |
 | **`effect`** | La función donde van los efectos en `app_run_fx`. Se llama después de dibujar |
 | **Estado** | Todos los datos que pueden cambiar mientras se usa la aplicación |
 | **Mensaje** | Un valor que dice qué ha pasado: `Msg::Borrar(7)` |
