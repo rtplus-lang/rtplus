@@ -1,0 +1,301 @@
+import "std/app"
+
+// Componente con estado propio, atado a una clave. Módulo interno: puede cambiar sin avisar.
+//
+// Una instancia se reconoce por su dueño, `name` y su clave. Su estado se conserva mientras siga
+// en la vista, y siempre recibe los `props` del último dibujo.
+pub struct Part<P, S, G> {
+    name: str,
+    init: fn(P) -> S,
+    update: fn(P, S, G) -> S,
+    view: fn(P, S, fn(G)) -> VNode,
+    // Después de dibujar, con el estado nuevo.
+    effect: fn(P, S, G, fn(G)),
+    // Al desaparecer de la vista: cancela aquí peticiones y temporizadores.
+    stop: fn(S),
+}
+
+// Una instancia. Las listas de un elemento son celdas mutables, que solo cambian cuando el
+// dibujo ya está en pantalla.
+struct PartCell<P, S, G> {
+    id: int,
+    // Último dibujo en el que apareció, para detectar una clave repetida.
+    seen: [int],
+    dead: [bool],
+    part: [Part<P, S, G>],
+    props: [P],
+    state: [S],
+    // Estado que todavía no se ha podido mostrar.
+    draft: [S],
+}
+
+pub fn part_new<P, S, G>(name: str, init: fn(P) -> S, update: fn(P, S, G) -> S, view: fn(P, S, fn(G)) -> VNode) -> Part<P, S, G> {
+    Part<P, S, G> {
+        name: name, init: init, update: update, view: view,
+        effect: |_p: P, _s: S, _g: G, _send: fn(G)| {}, stop: |_s: S| {},
+    }
+}
+
+// `key` debe ser única entre los componentes con el mismo nombre de un mismo dueño.
+pub fn app_part<P, S, G>(part: Part<P, S, G>, key: str, props: P) -> VNode {
+    ui_event(ui_leaf(PART_TAG, "", ""), "", 0, |_v: str| part_expand<P, S, G>(part, key, props))
+}
+
+// Busca la instancia, o la crea, y deja en `app_slot<VNode>` lo que dibuja.
+fn part_expand<P, S, G>(part: Part<P, S, G>, key: str, props: P) {
+    let host = app_slot<AppHost>()[0]
+    let owner = host.owner[0]
+    // Cada tipo tiene su lista: si la instancia anterior era de otros tipos, aquí no llega.
+    let found = app_slot<PartCell<P, S, G>>()
+    clear_list(found)
+    part_open(host, owner, part.name, key)
+    let cell = if len(found) > 0 { found[0] } else {
+        set_at(host.last_id, 0, host.last_id[0] + 1)
+        let init = part.init
+        PartCell<P, S, G> { id: host.last_id[0], seen: [0], dead: [false], part: [part], props: [props], state: [init(props)], draft: [] }
+    }
+    clear_list(found)
+    if cell.seen[0] == host.turn[0] {
+        part_repeated()
+    }
+    set_at(cell.seen, 0, host.turn[0])
+    let state = if host.changing[0] == cell.id { cell.draft[0] } else { cell.state[0] }
+    push(host.next[0], AppPart {
+        id: cell.id, owner: owner, name: part.name, key: key,
+        open: || push(app_slot<PartCell<P, S, G>>(), cell),
+        commit: || {
+            set_at(cell.part, 0, part)
+            set_at(cell.props, 0, props)
+            set_at(cell.state, 0, state)
+        },
+        close: || set_at(cell.dead, 0, true),
+        stop: || {
+            let stop = cell.part[0].stop
+            stop(cell.state[0])
+        },
+    })
+    let view = part.view
+    let tree = view(props, state, |m: G| part_step<P, S, G>(cell, host, m))
+    set_at(host.owner, 0, cell.id)
+    let full = app_expanded(host, tree)
+    set_at(host.owner, 0, owner)
+    // La clave del nodo es la instancia: si empieza otra, sus elementos también son nuevos.
+    push(app_slot<VNode>(), ui_keyed("rt-part ${cell.id}", full))
+}
+
+// Pide a la instancia que se ponga en la lista de su tipo.
+fn part_open(host: AppHost, owner: int, name: str, key: str) {
+    let live = host.live[0]
+    // Lo normal es que ocupe el mismo puesto que en el dibujo anterior.
+    let at = len(host.next[0])
+    if at < len(live) and part_is(live[at], owner, name, key) {
+        let open = live[at].open
+        open()
+        return
+    }
+    for p in live {
+        if part_is(p, owner, name, key) {
+            let open = p.open
+            open()
+            return
+        }
+    }
+    for p in host.next[0] {
+        if part_is(p, owner, name, key) {
+            part_repeated()
+        }
+    }
+}
+
+fn part_is(p: AppPart, owner: int, name: str, key: str) -> bool {
+    p.owner == owner and p.key == key and p.name == name
+}
+
+fn part_repeated() {
+    panic("dos componentes con el mismo nombre tienen la misma clave")
+}
+
+fn part_step<P, S, G>(cell: PartCell<P, S, G>, host: AppHost, msg: G) {
+    // Una respuesta o un temporizador pueden llegar cuando ya no está.
+    if cell.dead[0] {
+        return
+    }
+    let update = cell.part[0].update
+    let next = update(cell.props[0], cell.state[0], msg)
+    clear_list(cell.draft)
+    push(cell.draft, next)
+    set_at(host.pending, 0, cell.id)
+    let draw = host.draw[0]
+    draw()
+    clear_list(cell.draft)
+    let effect = cell.part[0].effect
+    effect(cell.props[0], cell.state[0], msg, |m: G| part_step<P, S, G>(cell, host, m))
+}
+
+// Etiqueta del nodo que deja `app_part` en la vista. `app_expand` lo cambia por lo que
+// dibuja el componente, así que nunca llega a la página.
+const PART_TAG: str = "rt-part"
+
+// Un componente vivo, sin sus tipos: solo se le puede llamar.
+struct AppPart {
+    id: int,
+    owner: int,
+    name: str,
+    key: str,
+    open: fn(),
+    commit: fn(),
+    close: fn(),
+    stop: fn(),
+}
+
+// Los componentes de una app. Las listas de un elemento son celdas mutables.
+struct AppHost {
+    last_id: [int],
+    // Número de dibujo.
+    turn: [int],
+    // Componente dentro del que se está dibujando; 0 es la app.
+    owner: [int],
+    // Componente que ha recibido un mensaje y espera a dibujarse. 0 si no hay.
+    pending: [int],
+    // El mismo, durante el dibujo: se muestra con su estado nuevo.
+    changing: [int],
+    // Los que están en pantalla y los del dibujo en curso.
+    live: [[AppPart]],
+    next: [[AppPart]],
+    draw: [fn()],
+}
+
+// Cambia cada componente por lo que dibuja. `None` si no hay ninguno: así no se copia nada.
+fn app_expand(host: AppHost, node: VNode) -> Option<VNode> {
+    if node.tag == PART_TAG {
+        // `ui_keyed` no estorba; lo demás se perdería sin avisar.
+        let events = match node.events { Some(list) => list, None => [] }
+        if len(events) != 1 or node.cls != "" or len(node.attrs) > 0 or len(node.children) > 0 {
+            panic("un componente no admite atributos ni eventos: ponlo dentro de otro elemento")
+        }
+        let hosts = app_slot<AppHost>()
+        clear_list(hosts)
+        push(hosts, host)
+        let out = app_slot<VNode>()
+        clear_list(out)
+        let expand = events[0].cb
+        expand("")
+        let tree = out[0]
+        clear_list(out)
+        return Some(tree)
+    }
+    let out: [VNode] = []
+    let mut i = 0
+    for c in node.children {
+        match app_expand(host, c) {
+            Some(tree) => {
+                while len(out) < i {
+                    push(out, node.children[len(out)])
+                }
+                push(out, tree)
+            },
+            None => {},
+        }
+        i = i + 1
+    }
+    if len(out) == 0 {
+        return None
+    }
+    while len(out) < i {
+        push(out, node.children[len(out)])
+    }
+    Some(VNode { ..node, children: out })
+}
+
+fn app_expanded(host: AppHost, node: VNode) -> VNode {
+    match app_expand(host, node) {
+        Some(tree) => tree,
+        None => node,
+    }
+}
+
+// El dibujo está en pantalla: guarda los estados y cierra los componentes que ya no aparecen.
+fn app_commit(host: AppHost) {
+    let before = host.live[0]
+    let now = host.next[0]
+    set_at(host.live, 0, now)
+    let mut gone: [AppPart] = []
+    let mut at = 0
+    for p in before {
+        // Casi siempre siguen en el mismo orden; si no, se busca.
+        if at < len(now) and now[at].id == p.id {
+            at = at + 1
+        } else if not app_has_part(now, p.id) {
+            push(gone, p)
+        }
+    }
+    for p in now {
+        let commit = p.commit
+        commit()
+    }
+    // Primero todos: el `stop` de uno no puede enviar mensajes a otro que también se va.
+    for p in gone {
+        let close = p.close
+        close()
+    }
+    for p in gone {
+        let stop = p.stop
+        stop()
+    }
+}
+
+fn app_has_part(parts: [AppPart], id: int) -> bool {
+    for p in parts {
+        if p.id == id {
+            return true
+        }
+    }
+    false
+}
+
+// El compilador la usa en lugar de `app_run_fx` si el programa carga este módulo. El estado de cada uno se guarda a la vez que el modelo,
+// después de dibujar, y por eso un fallo los conserva a todos.
+fn app_run_parts<M, G>(
+    selector: str,
+    init: M,
+    update: fn(M, G) -> M,
+    view: fn(M, fn(G)) -> VNode,
+    effect: fn(M, G, fn(G)),
+) -> fn(G) {
+    let none: Option<MountedNode> = None
+    let host = AppHost { last_id: [0], turn: [0], owner: [0], pending: [0], changing: [0], live: [[]], next: [[]], draw: [|| {}] }
+    let rt_app = AppRt<M, G> {
+        root: dom_query(selector),
+        model: [init],
+        mounted: [none],
+        update: update,
+        view: |m: M, send: fn(G)| {
+            let empty: [AppPart] = []
+            set_at(host.turn, 0, host.turn[0] + 1)
+            set_at(host.owner, 0, 0)
+            set_at(host.next, 0, empty)
+            // Vale para un solo dibujo: si falla, el de `app_restore` usa los estados guardados.
+            set_at(host.changing, 0, host.pending[0])
+            set_at(host.pending, 0, 0)
+            app_expanded(host, view(m, send))
+        },
+        effect: |m: M, msg: G, send: fn(G)| {
+            app_commit(host)
+            effect(m, msg, send)
+        },
+    }
+    let send = |m: G| app_step<M, G>(rt_app, m)
+    let draw = || {
+        app_draw<M, G>(rt_app, rt_app.model[0], send)
+        app_commit(host)
+    }
+    set_at(host.draw, 0, || {
+        match rt_app.mounted[0] {
+            None => app_clear(rt_app.root),
+            Some(_) => {},
+        }
+        draw()
+    })
+    draw()
+    send
+}

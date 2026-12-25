@@ -100,6 +100,16 @@ Es multiparadigma, con preferencia por la programación funcional: datos que no 
 
 `M` es el modelo y `G` el mensaje. Cada `send(msg)` llama a `update`, dibuja con `view` y después ejecuta `effect` con el modelo nuevo. El modelo nuevo se guarda solo después de dibujarlo: si `update`, `view` o el dibujo fallan, se conservan el modelo y la pantalla anteriores, y el error sigue su curso. El dibujo va dentro de `rt.app_try(draw, undo)`; `undo` vacía la raíz y vuelve a dibujar el modelo anterior. Si falla el evento `input` o `change` de un campo, el puente le devuelve el último valor aceptado. El runtime guarda el estado, así que la app no necesita globales `mut`. La inmutabilidad del modelo es una convención: el compilador todavía permite `push` o `set_at` sobre sus listas.
 
+### Componentes con estado propio: `std/part` (interno)
+
+`import "std/part"` da un aviso: solo está para probar el diseño, no lo explica el manual y puede cambiar. `app_part<P, S, G>(part: Part<P, S, G>, key: str, props: P) -> VNode` pone en la vista un componente con su `init`, `update`, `view`, `effect` y `stop`.
+
+- **Identidad**: el dueño (la app u otro componente), `name` y `key`. Dos iguales en un mismo dibujo detienen el programa antes de tocar la pantalla. Si los tipos cambian, es otro componente.
+- **Dibujo**: `app_part` deja una marca en la vista y `app_run_parts`, que sustituye a `app_run_fx`, la cambia por lo que dibuja el componente antes de `ui_render`. Un mensaje a un componente vuelve a dibujar toda la app.
+- **Estados**: se guardan a la vez que el modelo, cuando el dibujo ya está en pantalla. Un fallo los conserva a todos.
+- **Cierre**: un componente que ya no aparece recibe `stop(estado)` después del dibujo y antes de `effect`. Los mensajes que le lleguen más tarde se ignoran.
+- **Límites**: el nodo no admite atributos ni eventos, solo `ui_keyed`. No funciona en `wasm-gc`.
+
 ## Ámbito de nombres
 
 Un nombre local (parámetro, `let`, variable de `for`, patrón de `match` o parámetro de lambda) oculta al símbolo global o del módulo con el mismo nombre, y a un alias de `import`. Excepción al llamar: si la local no es una función, `nombre(...)` llama a la función global, así que `let len = len(xs)` sigue permitiendo `len(ys)`.

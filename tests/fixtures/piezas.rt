@@ -1,0 +1,212 @@
+module piezas
+
+import "std/api"
+import "std/app"
+import "std/list"
+import "std/part"
+import "std/ref"
+import "std/test"
+import "std/text"
+import "std/time"
+
+// --- Una caja con contador, texto y una petición ---
+
+struct Props { titulo: str, al_elegir: fn(str), cerradas: Ref<[str]> }
+struct Caja { n: int, texto: str, pedido: ApiLatest }
+enum CajaMsg { Mas, Texto(str), Elegir, Pedir, Llega(bool), Luego }
+
+fn caja_update(_p: Props, s: Caja, msg: CajaMsg) -> Caja {
+    match msg {
+        CajaMsg::Mas => Caja { ..s, n: s.n + 1 },
+        CajaMsg::Texto(t) => Caja { ..s, texto: t },
+        CajaMsg::Llega(ok) => Caja { ..s, texto: if ok { "llegó" } else { "falló" } },
+        CajaMsg::Elegir | CajaMsg::Pedir | CajaMsg::Luego => s,
+    }
+}
+
+fn caja_effect(p: Props, s: Caja, msg: CajaMsg, send: fn(CajaMsg)) {
+    match msg {
+        CajaMsg::Elegir => {
+            let elegir = p.al_elegir
+            elegir("${p.titulo}:${s.n}")
+            // El padre puede haber quitado ya esta caja: no debe pasar nada.
+            send(CajaMsg::Mas)
+        },
+        CajaMsg::Pedir => api_replace(s.pedido, api_get(Api { ..api_new(""), retries: 0 }, "/x", |r| send(CajaMsg::Llega(match r { Ok(_) => true, Err(_) => false })))),
+        CajaMsg::Luego => {
+            let _t = time_set_timeout(100, || send(CajaMsg::Mas))
+        },
+        _ => {},
+    }
+}
+
+fn caja_view(p: Props, s: Caja, send: fn(CajaMsg)) -> VNode {
+    ui_el("section", "", [
+        ui_leaf("h2", "", "${p.titulo} ${s.n}"),
+        ui_input("caja", "Texto ${p.titulo}", s.texto, |t| send(CajaMsg::Texto(t)), |_k| {}),
+        ui_btn("", "Más ${p.titulo}", || send(CajaMsg::Mas)),
+        ui_btn("", "Elegir ${p.titulo}", || send(CajaMsg::Elegir)),
+        ui_btn("", "Pedir ${p.titulo}", || send(CajaMsg::Pedir)),
+        ui_btn("", "Luego ${p.titulo}", || send(CajaMsg::Luego)),
+    ])
+}
+
+fn caja(clave: str, p: Props) -> VNode {
+    let inicio = |_p: Props| Caja { n: 0, texto: "", pedido: api_latest() }
+    app_part(Part {
+        ..part_new("caja", inicio, caja_update, caja_view),
+        effect: caja_effect,
+        stop: |s: Caja| {
+            api_stop(s.pedido)
+            ref_update(p.cerradas, |xs| list_add(xs, "${s.n}"))
+        },
+    }, clave, p)
+}
+
+// --- Una lista de cajas ---
+
+struct Modelo { ids: [str], elegido: str, sufijo: str }
+enum Msg { Elegido(str, str), Vuelta, Sufijo(str), Poner([str]) }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Elegido(id, v) => Modelo { ..m, elegido: v, ids: list_filter(m.ids, |x| x != id) },
+        Msg::Vuelta => Modelo { ..m, ids: list_reverse(m.ids) },
+        Msg::Sufijo(s) => Modelo { ..m, sufijo: s },
+        Msg::Poner(ids) => Modelo { ..m, ids: ids },
+    }
+}
+
+fn arranca(ids: [str], cerradas: Ref<[str]>) -> fn(Msg) {
+    let view = |m: Modelo, send: fn(Msg)| ui_el("main", "", [
+        ui_leaf("p", "elegido", m.elegido),
+        ui_el("div", "lista", list_map(m.ids, |id| caja(id, Props {
+            titulo: id + m.sufijo, al_elegir: |v| send(Msg::Elegido(id, v)), cerradas: cerradas,
+        }))),
+    ])
+    app_run("#app", Modelo { ids: ids, elegido: "", sufijo: "" }, update, view)
+}
+
+fn sin_cerrar() -> Ref<[str]> {
+    ref_new<[str]>([])
+}
+
+fn cerradas_son(r: Ref<[str]>, texto: str) -> bool {
+    str_join(ref_get(r), ",") == texto
+}
+
+test "cada clave tiene su estado, y una clave que vuelve empieza de cero" {
+    let r = sin_cerrar()
+    let send = arranca(["a", "b"], r)
+    test_click("Más a")
+    test_click("Más a")
+    test_click("Más b")
+    assert(test_text("h2") == "a 2" and test_count("rt-part") == 0, "sin elementos de más")
+    send(Msg::Poner(["b"]))
+    assert(test_text("h2") == "b 1" and cerradas_son(r, "2"), "se cierra solo la que falta")
+    send(Msg::Poner(["a", "b"]))
+    assert(test_text("h2") == "a 0" and cerradas_son(r, "2"), "empieza de cero")
+}
+
+test "recibe los props nuevos sin perder estado, texto ni foco" {
+    let send = arranca(["a", "b"], sin_cerrar())
+    test_click("Más a")
+    test_type("Texto a", "hola")
+    send(Msg::Sufijo("!"))
+    assert(test_text("h2") == "a! 1" and test_value(".caja") == "hola" and test_focused() == "Texto a!", "conserva")
+    test_click("Elegir a!")
+    assert(test_text(".elegido") == "a!:1", "el efecto usa los props nuevos")
+}
+
+test "reordenar conserva el estado y no cierra nada" {
+    let r = sin_cerrar()
+    let send = arranca(["a", "b", "c"], r)
+    test_click("Más a")
+    send(Msg::Vuelta)
+    assert(test_text("h2") == "c 0" and cerradas_son(r, ""), "orden nuevo")
+    send(Msg::Poner(["a"]))
+    assert(test_text("h2") == "a 1", "conserva")
+}
+
+test "el efecto de un componente hace que el padre lo quite" {
+    let r = sin_cerrar()
+    let _send = arranca(["a", "b"], r)
+    test_click("Más a")
+    test_click("Elegir a")
+    assert(test_text(".elegido") == "a:1" and test_count("section") == 1 and cerradas_son(r, "1"), "se cierra una vez")
+    test_click("Más b")
+    assert(test_text("h2") == "b 1", "el otro sigue")
+}
+
+test "lo que llega después de quitarlo se ignora" {
+    let r = sin_cerrar()
+    let send = arranca(["a", "b"], r)
+    test_http_after(50, "GET", "/x", 200, "{}")
+    test_click("Pedir a")
+    test_click("Luego a")
+    test_wait(10)
+    send(Msg::Poner(["b"]))
+    test_wait(1000)
+    assert(test_text("h2") == "b 0" and cerradas_son(r, "0"), "sin cambios")
+    test_click("Pedir b")
+    test_wait(1000)
+    assert(test_value("Texto b") == "llegó", "la petición de otro sí llega")
+}
+
+// --- Componentes dentro de componentes ---
+
+struct GrupoProps { nombre: str, cerradas: Ref<[str]> }
+
+fn grupo(clave: str, ids: [str], cerradas: Ref<[str]>) -> VNode {
+    let view = |p: GrupoProps, xs: [str], send: fn(str)| ui_el("article", "", list_map(xs, |x| caja(x, Props {
+        titulo: p.nombre + x, al_elegir: |_v| send(x), cerradas: p.cerradas,
+    })))
+    let quitar = |_p: GrupoProps, xs: [str], id: str| list_filter(xs, |x| x != id)
+    app_part(Part {
+        ..part_new("grupo", |_p: GrupoProps| ids, quitar, view),
+        stop: |_xs: [str]| ref_update(cerradas, |xs| list_add(xs, "grupo")),
+    }, clave, GrupoProps { nombre: clave, cerradas: cerradas })
+}
+
+test "la clave solo es única dentro de su dueño, y al quitar el dueño se cierran los de dentro" {
+    let r = sin_cerrar()
+    let send = app_run("#app", true, |_m: bool, ver: bool| ver, |ver: bool, _s: fn(bool)| {
+        ui_el("div", "", if ver { [grupo("X", ["1", "2"], r), grupo("Y", ["1"], r)] } else { [] })
+    })
+    test_click("Más X1")
+    test_click("Más X1")
+    test_click("Más Y1")
+    assert(test_text("h2") == "X1 2" and test_count("section") == 3, "estados separados")
+    test_click("Elegir X1")
+    assert(test_count("section") == 2 and test_text("h2") == "X2 0" and cerradas_son(r, "2"), "su dueño lo quita")
+    send(false)
+    assert(test_count("section") == 0 and len(ref_get(r)) == 5, "se cierran todos")
+}
+
+// --- Mismo nombre y clave, otros tipos ---
+
+fn numero() -> VNode {
+    app_part(part_new("p", |_p: int| 7, |_p: int, s: int, _g: int| s + 1, |_p: int, s: int, send: fn(int)| ui_btn("p", "${s}", || send(1))), "k", 1)
+}
+
+fn texto() -> VNode {
+    app_part(part_new("p", |_p: str| "x", |_p: str, s: str, _g: int| s + "x", |_p: str, s: str, send: fn(int)| ui_btn("p", s, || send(1))), "k", "")
+}
+
+test "con otros tipos es otro componente" {
+    let send = app_run("#app", true, |_m: bool, g: bool| g, |m: bool, _s: fn(bool)| ui_el("div", "", [ui_keyed("fila", if m { numero() } else { texto() })]))
+    test_click("7")
+    assert(test_text(".p") == "8", "número")
+    send(false)
+    assert(test_text(".p") == "x", "texto")
+    test_click("x")
+    send(true)
+    assert(test_text(".p") == "7", "de cero")
+}
+
+test "dos apps en la misma página no comparten componentes" {
+    let _a = app_run("#a", 0, |m: int, _g: int| m, |_m: int, _s: fn(int)| ui_el("div", "", [numero()]))
+    let _b = app_run("#b", 0, |m: int, _g: int| m, |_m: int, _s: fn(int)| ui_el("div", "", [numero()]))
+    test_click("#a .p")
+    assert(test_text("#a .p") == "8" and test_text("#b .p") == "7", "cada una lo suyo")
+}

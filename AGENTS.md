@@ -51,7 +51,7 @@ archivo.rt (y sus imports)
 | `src/json_derive.rs` | Conversiones de `json struct` y `json enum`: escribe código RT+ y lo devuelve como tokens con el `Span` del campo |
 | `src/std/kit.css` | Estilos de `std/kit`, en `@layer rt`. `loader.rs` los pone en lugar de `KIT_CSS` |
 | `src/css.rs` | Clases de los `.css` del proyecto, para avisar de las que no tienen estilo. Ante la duda da la clase por buena |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/storage`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/storage`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task`. `std/part` es interno: se puede importar, con un aviso, pero no está en `STD_MODULES` |
 | `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
 | `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, teclado, diálogos y selectores sencillos |
 | `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
@@ -99,8 +99,8 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (141 pruebas) ejecutada en Node.js / V8 |
-| `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref`, `breve` (rangos y funciones anónimas sin tipos) y `fechas` (`std/date`) |
+| `tests/e2e_wasm.rs` | Suite E2E (144 pruebas) ejecutada en Node.js / V8 |
+| `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref`, `breve` (rangos y funciones anónimas sin tipos), `fechas` (`std/date`) y `piezas` (`std/part`) |
 
 ---
 
@@ -223,6 +223,8 @@ archivo.rt (y sus imports)
 
 58. **Rutas en Windows**: usa `paths::canonical` y nunca `fs::canonicalize`, que ahí añade `\\?\` y haría distintas dos rutas del mismo archivo. Una dirección `file://` se escribe con `paths::to_url`. En las pruebas, compara rutas con `slashes`. `.gitattributes` fija los saltos de línea porque el compilador lleva dentro partes del repositorio.
 59. **Listas de opciones**: `form_wire` escucha `change` en un `select`, no `input`: ChromeDriver y EdgeDriver solo envían el primero.
+60. **Componentes de `std/part`**: `app_expand` los cambia por nodos normales antes de `ui_render`; el reconciliador no sabe de ellos y así debe seguir, porque `app_restore` vuelve a montar toda la página y reiniciaría los estados. Los estados solo se guardan en `app_commit`, con el dibujo ya en pantalla. `sema.rs` llama a `app_run_parts` en lugar de `app_run_fx` si el programa carga el módulo, para que las demás apps no lleven nada de esto.
+61. **`app_slot<T>()`**: solo lo ve `std`. Da una lista estática por cada tipo concreto y sirve para reencontrar una instancia sin convertir tipos. Vacíala antes y después de usarla: un fallo a medias puede dejar algo dentro. No uses el número de una función para saber su tipo, porque `shrink.rs` une las idénticas.
 
 ---
 
@@ -232,7 +234,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 21 unitarias + 141 E2E en Node.js / V8
+# Suite completa: 22 unitarias + 144 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+
