@@ -3509,4 +3509,18 @@ mod tests {
         );
         assert!(diags.has_errors());
     }
+
+    #[test]
+    fn sema_hints_for_semicolon_return_and_deep_nesting() {
+        let (_, diags) = check_src("fn f() -> int { let x = 1; x + 1; }");
+        assert!(diags.has_errors());
+        assert!(
+            diags.items().iter().filter_map(|d| d.hint.as_deref()).any(|h| h.contains("`;`")),
+            "{:?}",
+            diags.items()
+        );
+
+        let deep = format!("fn f() -> int {{ {}0{} }}", "(".repeat(2500), ")".repeat(2500));
+        assert!(crate::check_source("deep.rt", &deep).is_ok());
+    }
 }

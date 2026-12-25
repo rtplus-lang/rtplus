@@ -101,30 +101,34 @@ pub fn lex_source(name: &str, src: &str) -> Result<Vec<Token>, String> {
 }
 
 pub fn parse_source(name: &str, src: &str) -> Result<Program, String> {
-    let file = SourceFile::new(name, src);
-    let mut diags = Diagnostics::new();
-    let tokens = lexer::tokenize(src, &mut diags);
-    let prog = parser::parse(&tokens, &mut diags);
-    if diags.has_errors() {
-        Err(diags.render_all(&file))
-    } else {
-        Ok(prog)
-    }
+    with_deep_stack(|| {
+        let file = SourceFile::new(name, src);
+        let mut diags = Diagnostics::new();
+        let tokens = lexer::tokenize(src, &mut diags);
+        let prog = parser::parse(&tokens, &mut diags);
+        if diags.has_errors() {
+            Err(diags.render_all(&file))
+        } else {
+            Ok(prog)
+        }
+    })
 }
 
 pub fn check_source(name: &str, src: &str) -> Result<TypedModule, String> {
-    let file = SourceFile::new(name, src);
-    let mut diags = Diagnostics::new();
-    let (prog, _) = loader::load_program_from_str(name, src, None, &mut diags);
-    if diags.has_errors() {
-        return Err(diags.render_all(&file));
-    }
-    let tmod = sema::check(&prog, &mut diags);
-    if diags.has_errors() {
-        Err(diags.render_all(&file))
-    } else {
-        Ok(tmod)
-    }
+    with_deep_stack(|| {
+        let file = SourceFile::new(name, src);
+        let mut diags = Diagnostics::new();
+        let (prog, _) = loader::load_program_from_str(name, src, None, &mut diags);
+        if diags.has_errors() {
+            return Err(diags.render_all(&file));
+        }
+        let tmod = sema::check(&prog, &mut diags);
+        if diags.has_errors() {
+            Err(diags.render_all(&file))
+        } else {
+            Ok(tmod)
+        }
+    })
 }
 
 pub fn format_source(name: &str, src: &str) -> Result<String, String> {

@@ -712,6 +712,10 @@ const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
 "#;
 
 fn run_file_tests(file: &Path, opts: &TestOptions, summary: &mut TestSummary) -> Result<(), String> {
+    crate::with_deep_stack(|| run_file_tests_inner(file, opts, summary))
+}
+
+fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSummary) -> Result<(), String> {
     let mut diags = Diagnostics::new();
     let (prog, sources) = loader::load_program_from_file(file, &mut diags);
     if diags.has_errors() {

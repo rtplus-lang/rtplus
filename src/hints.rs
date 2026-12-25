@@ -244,6 +244,12 @@ fn other_languages(name: &str) -> Option<&'static str> {
             ("panic", "usa `assert(condición, \"mensaje\")`, o devuelve `Err(...)`"),
             ("throw", "no hay excepciones: devuelve `Result<T, E>` con `Err(...)`"),
             ("try", "no hay excepciones: una función que puede fallar devuelve `Result<T, E>`, que se lee con `match`"),
+            ("async", "no hay `async`/`await`: usa callbacks en `api_get` o `std/task`"),
+            ("await", "no hay `async`/`await`: usa callbacks en `api_get` o `std/task`"),
+            ("Promise", "no hay promesas: usa callbacks en `api_get` o `std/task`"),
+            ("setTimeout", "usa `time_set_timeout(ms, f)`, de `std/time`"),
+            ("useState", "el estado vive en `Model` y cambia en `update` (`std/app`)"),
+            ("stringify", "usa `json_encode` o `json struct`, de `std/json`"),
         ])
     });
     known.get(name).copied()

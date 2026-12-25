@@ -822,6 +822,19 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
+            if stmts.is_empty()
+                && tail.is_none()
+                && matches!(self.current().kind, TokenKind::Ident(_))
+                && matches!(self.peek_next().kind, TokenKind::Colon)
+            {
+                self.diags.error_with_hint(
+                    "un bloque no es un objeto literal",
+                    self.current().span,
+                    "para crear un struct escribe su nombre delante: `MiStruct { campo: valor }`",
+                );
+                self.synchronize_stmt();
+                continue;
+            }
             match self.current().kind {
                 TokenKind::KwLet => {
                     if let Some(s) = self.parse_let() {
@@ -1596,7 +1609,7 @@ impl<'a> Parser<'a> {
                 Some("para una copia con un elemento más usa `list_add(lista, valor)`, y para unir dos, `list_concat(a, b)`, de `std/list`".into())
             }
             (_, T::DotDot) => Some("`a..b` solo se escribe en un bucle: `for i in 0..n`".into()),
-            (_, T::KwFn) => Some("una función anónima se escribe `|x| x + 1`".into()),
+            (_, T::KwFn) | (_, T::FatArrow) => Some("una función anónima se escribe `|x| x + 1`".into()),
             _ => None,
         };
         let mut diag = Diagnostic::error("se esperaba una expresión", self.current().span);
@@ -2140,5 +2153,26 @@ mod tests {
              }",
         );
         assert_eq!(prog.items.len(), 3);
+    }
+
+    #[test]
+    fn parse_hints_for_frontend_mistakes() {
+        let cases = [
+            ("fn f() { let x = a && b }", "and"),
+            ("fn f() { let g = |x: int| => x }", "|x|"),
+            ("fn f() { let o = { a: 1 } }", "MiStruct"),
+        ];
+        for (src, expected_hint) in cases {
+            let mut diags = Diagnostics::new();
+            let toks = tokenize(src, &mut diags);
+            let _ = parse(&toks, &mut diags);
+            assert!(diags.has_errors(), "faltó error en: {src}");
+            let has_hint = diags
+                .items()
+                .iter()
+                .filter_map(|d| d.hint.as_deref())
+                .any(|h| h.contains(expected_hint));
+            assert!(has_hint, "faltó pista '{expected_hint}' en {src}: {:?}", diags.items());
+        }
     }
 }

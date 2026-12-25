@@ -7995,6 +7995,9 @@ fn write_manual_programs(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for chapter in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/manual")).unwrap() {
         let chapter = chapter.unwrap().path();
+        if chapter.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
         let text = fs::read_to_string(&chapter).unwrap();
         let out = dir.join(chapter.file_stem().unwrap());
         fs::create_dir_all(&out).unwrap();
@@ -8959,5 +8962,66 @@ fn e2e_theme_in_rt_toml_reaches_the_program() {
     assert_eq!(text, rtplus::themes::css("corporate").unwrap());
     let (ok, text) = run(&["theme", "azul"]);
     assert!(!ok && text.contains("no existe el tema 'azul'"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_wasm_alloc_guards_oom_and_wrap_around() {
+    let dir = temp_dir("alloc_oom");
+    let app = dir.join("oom.rt");
+    fs::write(
+        &app,
+        "module oom\n\
+         import \"std/list\"\n\
+         export fn blow_list() -> int {\n\
+           let mut xs: [int] = []\n\
+           for i in 0..100000 {\n\
+             xs = list_add(xs, i)\n\
+           }\n\
+           len(xs)\n\
+         }\n\
+         export fn blow_str() -> int {\n\
+           let mut s = \"aaaaaaaaaa\"\n\
+           for i in 0..30 {\n\
+             s = s + s\n\
+           }\n\
+           str_len(s)\n\
+         }\n",
+    )
+    .unwrap();
+    let opts = rtplus::CompileOptions {
+        max_memory: 1,
+        ..rtplus::CompileOptions::default()
+    };
+    let out = rtplus::compile_file_with_options(&app, &opts).unwrap();
+    let wasm_path = dir.join("oom.wasm");
+    fs::write(&wasm_path, &out.wasm_bytes).unwrap();
+    let check_js = format!(
+        "const fs = require('fs');\n\
+         const bytes = fs.readFileSync({:?});\n\
+         (async () => {{\n\
+           if (!WebAssembly.validate(bytes)) {{ await WebAssembly.compile(bytes); throw new Error('WASM inválido'); }}\n\
+           let trapped = 0;\n\
+           const rt = {{\n\
+             __rt_trap: (m) => {{ if (m === -2) trapped++; }},\n\
+           }};\n\
+           const mod = await WebAssembly.compile(bytes);\n\
+           for (const fnName of ['blow_list', 'blow_str']) {{\n\
+             const inst = await WebAssembly.instantiate(mod, {{ rt }});\n\
+             let failed = false;\n\
+             try {{ inst.exports[fnName](); }} catch (_) {{ failed = true; }}\n\
+             if (!failed) throw new Error(fnName + ' debía detenerse por OOM');\n\
+           }}\n\
+           if (trapped < 2) throw new Error('faltó aviso OOM (-2): ' + trapped);\n\
+         }})().catch(e => {{ console.error(e); process.exit(1); }});",
+        wasm_path.to_string_lossy()
+    );
+    let out_node = Command::new("node").arg("-e").arg(&check_js).output().unwrap();
+    assert!(
+        out_node.status.success(),
+        "node stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&out_node.stderr),
+        String::from_utf8_lossy(&out_node.stdout)
+    );
     let _ = fs::remove_dir_all(&dir);
 }

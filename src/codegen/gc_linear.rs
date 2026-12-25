@@ -134,6 +134,7 @@ pub fn out_of_memory(trap: Option<u32>) -> Vec<u8> {
 pub fn body_ensure(g: GcLayout) -> Vec<u8> {
     // local 1 = páginas necesarias
     let mut a = Asm::new(1);
+    a.get(0).eqz().if_().op(0x0F).end();
     a.get(0).num(1).sub().num(16).op(0x76).num(1).add().tee(1);
     a.op(0x3F).op(0x00).gt().if_();
     a.get(1).op(0x3F).op(0x00).sub().op(0x40).op(0x00);
@@ -146,6 +147,9 @@ pub fn body_ensure(g: GcLayout) -> Vec<u8> {
 pub fn body_alloc(g: GcLayout, fn_ensure: u32) -> Vec<u8> {
     let (size, p, q) = (0, 1, 2);
     let mut a = Asm::new(2);
+    // Evitar overflow en (size + 15) & -8 o size == 0
+    a.get(size).num(0x7FFF_FFF0_u32 as i32).gt().if_().out_of_memory(g).end();
+    a.get(size).eqz().if_().num(1).set(size).end();
     // size = redondeo a 8 + cabecera
     a.get(size).num(15).add().num(-8).op(0x71).set(size);
     a.gget(g.fresh()).get(size).add().gset(g.fresh());
@@ -217,6 +221,7 @@ pub fn body_begin(g: GcLayout, fn_ensure: u32, fn_mark: u32, roots: &[u32], stat
     a.gget(g.top).tee(q).gset(g.bitmap());
     a.get(q).gget(g.top).num(g.start).sub().num(6).op(0x76).add();
     a.num(15).add().num(-8).op(0x71).tee(i).gset(g.stack());
+    a.get(i).gget(g.top).lt().if_().out_of_memory(g).end();
     a.get(i).call(fn_ensure);
     a.zero(q, i, g.bulk_memory);
     // Un bit por bloque usado; n los cuenta para saber cuánta pila hace falta.
@@ -231,7 +236,10 @@ pub fn body_begin(g: GcLayout, fn_ensure: u32, fn_mark: u32, roots: &[u32], stat
     a.end();
     a.get(q).get(q).load(0).add().set(q).br(0);
     a.end().end();
-    a.gget(g.stack()).get(n).num(2).op(0x74).add().call(fn_ensure);
+    a.get(n).num(0x3FFF_FFFF_u32 as i32).gt().if_().out_of_memory(g).end();
+    a.gget(g.stack()).get(n).num(2).op(0x74).add().set(i);
+    a.get(i).gget(g.stack()).lt().if_().out_of_memory(g).end();
+    a.get(i).call(fn_ensure);
     for &r in roots {
         a.gget(r).call(fn_mark);
     }
