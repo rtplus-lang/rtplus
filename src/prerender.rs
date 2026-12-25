@@ -49,7 +49,7 @@ pub fn prerender_file(path: &Path, opts: &PrerenderOptions) -> Result<String, St
         Some((p, s)) => (p.to_string(), format!("?{}", s)),
         None => (opts.route.clone(), String::new()),
     };
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = crate::paths::to_url(&mjs_path);
 
     let runner_js = format!(
         r##"

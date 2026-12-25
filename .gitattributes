@@ -1,0 +1,2 @@
+# Los mismos bytes en todos los sistemas: el compilador lleva dentro textos y código de estos archivos.
+* text=auto eol=lf

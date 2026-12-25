@@ -86,7 +86,7 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
 fn could_be_strict(path: &Path) -> bool {
     let Some(root) = path.is_dir().then(|| project_root_from(path)).flatten() else { return false };
     let Ok(Some((config, _))) = ProjectConfig::load(&root) else { return false };
-    let whole = match (fs::canonicalize(root.join(&config.entry)), fs::canonicalize(path)) {
+    let whole = match (crate::paths::canonical(root.join(&config.entry)), crate::paths::canonical(path)) {
         (Ok(entry), Ok(path)) => entry.starts_with(path),
         _ => false,
     };

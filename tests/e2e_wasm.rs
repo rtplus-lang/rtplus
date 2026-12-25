@@ -15,14 +15,43 @@ fn temp_dir(tag: &str) -> PathBuf {
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("rtplus_e2e_{}_{}", tag, nanos));
     fs::create_dir_all(&dir).unwrap();
-    dir
+    // La carpeta temporal es un enlace en macOS, y en Windows puede llevar un nombre abreviado.
+    rtplus::paths::canonical(&dir).unwrap()
+}
+
+/// Rutas con `/`, como se comparan en las pruebas, también en Windows.
+fn slashes(text: &str) -> String {
+    if cfg!(windows) { text.replace('\\', "/") } else { text.to_string() }
+}
+
+/// En Windows, `import` no acepta `C:\...`: hace falta una dirección `file://`.
+fn importable(script: &str) -> String {
+    if !cfg!(windows) {
+        return script.to_string();
+    }
+    let mut out = script.to_string();
+    for start in ["from \"", "import(\""] {
+        let mut parts = out.split(start);
+        let mut next = parts.next().unwrap_or("").to_string();
+        for part in parts {
+            next.push_str(start);
+            match part.split_once('"') {
+                Some((path, rest)) if path.get(1..3) == Some(":\\") => {
+                    next.push_str(&format!("file:///{}\"{}", path.replace("\\\\", "/"), rest));
+                }
+                _ => next.push_str(part),
+            }
+        }
+        out = next;
+    }
+    out
 }
 
 fn run_node(script: &str) -> String {
     let output = Command::new("node")
         .arg("--input-type=module")
         .arg("-e")
-        .arg(script)
+        .arg(importable(script))
         .output()
         .expect("node debe estar disponible en PATH");
 
@@ -196,7 +225,7 @@ fn e2e_counter_web_bridge_with_mock_dom() {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r#"
 import assert from "node:assert/strict";
@@ -385,7 +414,7 @@ fn e2e_tasks_multifile_command_buffer_and_closure_click() {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r##"
 import assert from "node:assert/strict";
@@ -476,7 +505,7 @@ export fn check_positive(n: int) -> int {
     fs::write(&wasm_path, &dbg.wasm_bytes).unwrap();
     fs::write(&mjs_path, &dbg.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r#"
 import assert from "node:assert/strict";
@@ -637,7 +666,7 @@ export fn test_str_utils() -> int {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r#"
 import assert from "node:assert/strict";
@@ -714,7 +743,7 @@ export fn test_bad_json() -> int {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r#"
 import assert from "node:assert/strict";
@@ -780,7 +809,7 @@ export fn next_step() {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r##"
 import assert from "node:assert/strict";
@@ -849,7 +878,7 @@ fn e2e_studio_standalone_spa_in_v8() {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r##"
 import assert from "node:assert/strict";
@@ -1001,7 +1030,7 @@ export fn test_map() -> int {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r#"
 import assert from "node:assert/strict";
@@ -1064,7 +1093,7 @@ export fn get_last_resp() -> str {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r#"
 import assert from "node:assert/strict";
@@ -1162,7 +1191,7 @@ export fn get_submitted() -> int {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r##"
 import assert from "node:assert/strict";
@@ -1228,7 +1257,7 @@ fn e2e_v04_shop_spa_in_v8() {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r##"
 import assert from "node:assert/strict";
@@ -1814,7 +1843,7 @@ export fn step2() {
     fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
     fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-    let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+    let mjs_url = rtplus::paths::to_url(&mjs_path);
     let script = format!(
         r##"
 import assert from "node:assert/strict";
@@ -1958,7 +1987,7 @@ export fn get_ws_events() -> str {
         fs::write(&wasm_path, &compiled.wasm_bytes).unwrap();
         fs::write(&mjs_path, &compiled.js_bridge).unwrap();
 
-        let mjs_url = format!("file://{}", mjs_path.to_string_lossy());
+        let mjs_url = rtplus::paths::to_url(&mjs_path);
         let script = format!(
             r#"
 import assert from "node:assert/strict";
@@ -2015,8 +2044,8 @@ fn e2e_v07_lsp_hover_definition_completion_and_formatting() {
     let main_src = "module main\nimport \"./lib.rt\" as lib\nexport fn run() -> int {\n    let v = lib.doble(21)\n    lib.\n    v\n}\n";
     fs::write(&main_path, main_src).unwrap();
 
-    let main_uri = format!("file://{}", fs::canonicalize(&main_path).unwrap().to_string_lossy());
-    let lib_uri = format!("file://{}", fs::canonicalize(&lib_path).unwrap().to_string_lossy());
+    let main_uri = rtplus::paths::to_url(&main_path);
+    let lib_uri = rtplus::paths::to_url(&lib_path);
 
     let msg_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#.to_string();
     let msg_open = format!(
@@ -2286,7 +2315,7 @@ main.kids[2].fire("click");
 assert.equal(cuenta(), "Cuenta: 2");
 console.log("ok");
 "#,
-        start = format!("file://{}", proj.join("dist/main.start.js").display())
+        start = rtplus::paths::to_url(&proj.join("dist/main.start.js"))
     );
     assert_eq!(run_node(&script), "ok");
     drop(server);
@@ -2839,7 +2868,7 @@ class El {
 }
 const store = new Map();
 const mount = async (mjs, wasm) => {
-  const { loadRtModule } = await import(mjs);
+  const { loadRtModule } = await import((await import("node:url")).pathToFileURL(mjs).href);
   const root = new El("root");
   const mod = await loadRtModule(new Uint8Array(fs.readFileSync(wasm)), {
     document: { querySelector: () => root, createElement: (t) => new El(t) },
@@ -4493,12 +4522,7 @@ export fn init() {
 
     // El editor manda las rutas con los espacios y tildes codificados.
     fs::write(dir.join("otro.rt"), "module otro\nfn ayuda() -> int { 1 }\n").unwrap();
-    let encoded: String = dir
-        .to_str()
-        .unwrap()
-        .bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"/_-.".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) })
-        .collect();
+    let encoded = rtplus::paths::to_url(&dir);
     let mut child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
         .arg("lsp")
         .stdin(Stdio::piped())
@@ -4507,8 +4531,8 @@ export fn init() {
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     for msg in [
-        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file://{}/n.rt","languageId":"rt","version":1,"text":"import \"./otro.rt\"\nfn t() -> int {{ ayuda() }}\n"}}}}}}"#, encoded),
-        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"textDocument/definition","params":{{"textDocument":{{"uri":"file://{}/n.rt"}},"position":{{"line":1,"character":18}}}}}}"#, encoded),
+        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}/n.rt","languageId":"rt","version":1,"text":"import \"./otro.rt\"\nfn t() -> int {{ ayuda() }}\n"}}}}}}"#, encoded),
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"textDocument/definition","params":{{"textDocument":{{"uri":"{}/n.rt"}},"position":{{"line":1,"character":18}}}}}}"#, encoded),
         r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string(),
     ] {
         write!(input, "Content-Length: {}\r\n\r\n{}", msg.len(), msg).unwrap();
@@ -4516,7 +4540,7 @@ export fn init() {
     drop(input);
     let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
     assert!(out.contains("\"diagnostics\":[]"), "{}", out);
-    assert!(out.contains(&format!("file://{}/otro.rt", encoded)), "{}", out);
+    assert!(out.contains(&format!("{}/otro.rt", encoded)), "{}", out);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -6798,7 +6822,7 @@ fn usa() -> int { let _a = id(1) let _b = id("a") let _c = id(1.5) id(2) }
     let mut input = child.stdin.take().unwrap();
     let text = "import \\\"./util.rt\\\" as u\\nfn t() -> int { u.secreta(1) + noexiste(2) }\\n";
     for msg in [
-        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file://{}/n.rt","languageId":"rt","version":1,"text":"{}"}}}}}}"#, dir.display(), text),
+        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}/n.rt","languageId":"rt","version":1,"text":"{}"}}}}}}"#, rtplus::paths::to_url(&dir), text),
         r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string(),
     ] {
         write!(input, "Content-Length: {}\r\n\r\n{}", msg.len(), msg).unwrap();
@@ -7066,7 +7090,7 @@ fn e2e_toml_mistakes_are_errors() {
 
     // El editor también lo dice.
     fs::write(dir.join("rt.toml"), "[build]\nsimdd = true\n").unwrap();
-    let uri = format!("file://{}", fs::canonicalize(dir.join("m.rt")).unwrap().display());
+    let uri = rtplus::paths::to_url(&dir.join("m.rt"));
     let out = lsp_session(&uri, "module m\nexport fn f() -> int { 1 }\n", &[]);
     assert!(out.contains("rt.toml:2: clave desconocida 'simdd'"), "{}", out);
     let _ = fs::remove_dir_all(&base);
@@ -7084,7 +7108,7 @@ fn e2e_toml_chooses_what_build_writes() {
     let run = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+        slashes(&format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     };
     let toml = |lines: &str| fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"m.rt\"\n{}", lines)).unwrap();
     let files = |sub: &str| {
@@ -7531,7 +7555,7 @@ fn e2e_strict_mode_turns_warnings_into_errors() {
     expect(&["--no-strict", "--strict"], true);
 
     // El editor lo muestra como error, también lo del archivo importado.
-    let uri = format!("file://{}/m.rt", dir.display());
+    let uri = rtplus::paths::to_url(&dir.join("m.rt"));
     let out = lsp_session(&uri, main, &[]);
     assert!(out.contains("\"severity\":1") && out.contains("otro.rt:2: 'push' cambia una lista"), "{}", out);
     toml("");
@@ -7609,7 +7633,7 @@ fn e2e_migrate_adds_mut_and_lists_the_rest() {
     let run = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("migrate").args(args).current_dir(&dir).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-        (out.status.success(), text.into_owned())
+        (out.status.success(), slashes(&text))
     };
 
     let (ok, text) = run(&["."]);
@@ -7768,7 +7792,7 @@ fn lsp_session(uri: &str, text: &str, requests: &[String]) -> String {
 #[test]
 fn e2e_lsp_reports_positions_as_editors_count_them() {
     let dir = temp_dir("lsp_posiciones");
-    let uri = format!("file://{}/m.rt", dir.display());
+    let uri = rtplus::paths::to_url(&dir.join("m.rt"));
     let range = |a: (u32, u32), b: (u32, u32)| {
         format!(
             r#""range":{{"start":{{"line":{},"character":{}}},"end":{{"line":{},"character":{}}}}}"#,
