@@ -207,7 +207,7 @@ fn emit_wasm(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnos
     let out = codegen::wasm_binary::emit_with_options(module, options);
     for &(func, locals) in &out.too_many_locals {
         let f = &module.funcs[func];
-        let name = if f.is_closure_fn { "una función anónima".to_string() } else { format!("la función '{}'", sema::display_name(&f.name)) };
+        let name = if f.is_closure_fn { "una función anónima".to_string() } else { format!("la función '{}'", f.label) };
         diags.error_with_hint(
             format!("{} tiene {} variables, contando sus parámetros y las que añade el compilador; el máximo es {}", name, locals, MAX_LOCALS),
             f.span,

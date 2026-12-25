@@ -737,7 +737,10 @@ fn resolve_symbol<'a>(
     if let Some(loc) = locals.get(word) {
         return Some(loc);
     }
-    index.get(word)
+    index
+        .values()
+        .find(|s| s.span.file_id == 0 && s.display_name == word)
+        .or_else(|| index.get(word))
 }
 
 fn is_std(sources: &[SourceFile], span: Span) -> bool {
@@ -891,10 +894,10 @@ fn handle_completion(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
     }
     for (name, sym) in &index {
         // Un nombre cambiado es de un módulo que solo se importa con alias: se escribe `alias.nombre`.
-        if *name == sym.display_name && !name.contains("__") && offered(sym) {
+        if (sym.span.file_id == 0 || *name == sym.display_name) && offered(sym) {
             items.push(format!(
                 "{{\"label\":{},\"kind\":{},\"detail\":{}}}",
-                json_str(name),
+                json_str(&sym.display_name),
                 sym.kind,
                 json_str(&sym.signature)
             ));

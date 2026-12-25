@@ -3146,8 +3146,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
 
         let lambda_idx = self.checker.extra_base_idx + self.checker.extra_funcs.len() as u32;
         let slot = self.checker.extra_funcs.len();
+        let lname = format!("__rt_lambda_{}", lambda_idx);
         self.checker.extra_funcs.push(TypedFunc {
-            name: format!("__rt_lambda_{}", lambda_idx),
+            name: lname.clone(),
+            label: lname.clone(),
             span,
             param_names: Vec::new(),
             params: Vec::new(),
@@ -3204,7 +3206,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
 
         let closure_env_types: Vec<Type> = captures.iter().map(|(_, _, ty, _)| ty.clone()).collect();
         self.checker.extra_funcs[slot] = TypedFunc {
-            name: format!("__rt_lambda_{}", lambda_idx),
+            name: lname.clone(),
+            label: lname,
             span,
             param_names: lambda_param_names,
             params: lambda_params,

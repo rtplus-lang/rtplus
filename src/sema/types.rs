@@ -355,6 +355,8 @@ pub struct TypedGlobal {
 #[derive(Debug, Clone)]
 pub struct TypedFunc {
     pub name: String,
+    /// Nombre escrito en el código fuente, sin prefijos de archivo ni tipos genéricos.
+    pub label: String,
     /// Dónde está escrita; línea 0 si la añade el compilador.
     pub span: Span,
     pub param_names: Vec<String>,
