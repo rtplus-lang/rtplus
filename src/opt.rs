@@ -14,7 +14,11 @@ pub struct OptimizeStats {
 }
 
 /// `linear`: el destino es `wasm`. En `wasm-gc`, de los imports `rt` depende qué se exporta.
-pub fn optimize_module(module: &mut TypedModule, run_dce: bool, linear: bool) -> OptimizeStats {
+pub fn optimize_module(
+    module: &mut TypedModule,
+    run_dce: bool,
+    prune_rt_import: impl Fn(&str) -> bool,
+) -> OptimizeStats {
     let funcs_before = module.funcs.len();
     let mut folded_exprs = 0usize;
 
@@ -39,7 +43,7 @@ pub fn optimize_module(module: &mut TypedModule, run_dce: bool, linear: bool) ->
     }
 
     if run_dce {
-        eliminate_dead_code(module, linear);
+        eliminate_dead_code(module, prune_rt_import);
     }
 
     OptimizeStats {
@@ -312,13 +316,7 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
     count
 }
 
-/// Imports que la biblioteca estándar declara para quien los necesite.
-fn is_optional_import(field: &str) -> bool {
-    ["test_", "text_", "fmt_", "page_", "file_", "task_"].iter().any(|p| field.starts_with(p))
-        || matches!(field, "app_try" | "router_replace" | "http_start" | "http_abort" | "dom_focus")
-}
-
-fn eliminate_dead_code(module: &mut TypedModule, linear: bool) {
+fn eliminate_dead_code(module: &mut TypedModule, prune_rt_import: impl Fn(&str) -> bool) {
     let imp_count = module.imports.len() as u32;
     let mut live_funcs: HashSet<u32> = HashSet::new();
     let mut queue: VecDeque<u32> = VecDeque::new();
@@ -356,7 +354,7 @@ fn eliminate_dead_code(module: &mut TypedModule, linear: bool) {
     let mut kept = Vec::new();
     for (i, imp) in std::mem::take(&mut module.imports).into_iter().enumerate() {
         let i = i as u32;
-        let optional = imp.module == "rt" && (linear || is_optional_import(&imp.field));
+        let optional = imp.module == "rt" && prune_rt_import(&imp.field);
         if !optional || live_funcs.contains(&i) {
             remap.insert(i, kept.len() as u32);
             kept.push(imp);

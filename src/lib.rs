@@ -38,7 +38,7 @@ use diagnostic::Diagnostics;
 use lexer::Token;
 use opt::OptimizeStats;
 use sema::TypedModule;
-use span::{SourceFile, Span};
+use span::SourceFile;
 
 /// Ejecuta `f` con pila de sobra para programas muy anidados: el parser admite miles de
 /// niveles y cada fase recorre el árbol de forma recursiva. La memoria solo se ocupa
@@ -176,12 +176,11 @@ pub fn compile_file_with_options(
 
 /// Rechaza lo que solo sabe hacer el target `wasm`.
 pub fn check_target(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnostics) {
-    let target = options.target;
+    if options.target == Target::WasmGc {
+        codegen::wasm_gc::check_module(module, options, diags);
+        return;
+    }
     for imp in module.imports.iter().filter(|i| options.js_modules.contains(&i.module)) {
-        if target == Target::WasmGc {
-            diags.error("la sección [js] de rt.toml no funciona con --target wasm-gc: usa el target normal, wasm", imp.span);
-            continue;
-        }
         let kind = codegen::js_bridge::js_kind;
         let bad = match imp.params.iter().position(|p| kind(p).is_none()) {
             Some(i) => format!("el parámetro {} de", i + 1),
@@ -193,12 +192,6 @@ pub fn check_target(module: &TypedModule, options: &CompileOptions, diags: &mut 
             imp.span,
             "usa int, i64, float, bool, str, o una función sin resultado y con un int, bool o str como mucho. Lo demás, envíalo como texto JSON",
         );
-    }
-    if target == Target::WasmGc && module.parts {
-        diags.error("std/part no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
-    }
-    if target == Target::WasmGc && module.imports.iter().any(|i| i.module == "rt" && i.field == "task_result") {
-        diags.error("std/task no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
     }
 }
 
@@ -236,7 +229,9 @@ fn compile_loaded(
 
     tmod.files = span::display_names(&sources);
     tmod.js_modules = options.js_modules.clone();
-    let opt_stats = opt::optimize_module(&mut tmod, options.dce, options.target == Target::Wasm);
+    let opt_stats = opt::optimize_module(&mut tmod, options.dce, |field| {
+        options.target == Target::Wasm || codegen::wasm_gc::is_optional_import(field)
+    });
     let needs = RuntimeNeeds::analyze(&tmod);
     // La versión para publicar no lleva los textos de `assert` y `panic`.
     if !options.release {
