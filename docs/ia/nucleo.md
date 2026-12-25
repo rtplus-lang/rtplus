@@ -1,15 +1,17 @@
 # RT+ en una página
 
-RT+ compila a WebAssembly y hace interfaces web. Es un lenguaje funcional con tipos: los datos no cambian, se crean otros. Para ver las funciones de un módulo ejecuta `rtplus guide table` (o `ui`, `list`, `form`, `api`...).
+RT+ compila a WebAssembly y hace interfaces web. Es un lenguaje funcional con tipos: los datos no cambian, se crean otros. Para ver las funciones de un módulo ejecuta `rtplus guide table`, con el nombre de la lista de «Módulos».
 
 ## Seis reglas
 
 1. El estado de la app vive en el modelo de `std/app`. No uses variables globales `mut`.
 2. `update` devuelve un modelo nuevo: `Modelo { ..m, texto: t }`. Un campo no se cambia.
-3. Las listas se tratan como valores: `list_add(xs, v)`, `list_map(xs, f)`. `push` cambia la lista de todos los que la tienen, así que úsalo solo con una lista que creaste con `let mut` en esa misma función y que aún no guardaste en otro sitio. El compilador avisa si no, y con `strict = true` en `rt.toml` es un error.
+3. Las listas se tratan como valores: `list_add(xs, v)`, `list_map(xs, f)`. `push` cambia la lista de todos los que la tienen, así que úsalo solo con una lista que creaste con `let mut` en esa misma función y que aún no guardaste ni diste a otra función. En un `std/map`, usa `map_with` y `map_without`.
 4. `let` no cambia. `let mut` es solo para contadores y acumuladores dentro de una función.
-5. Lo que puede faltar es `Option<T>` y lo que puede fallar es `Result<T, E>`. Se leen con `match`.
-6. La red, el almacenamiento y la dirección se tocan en `effect`, no en `update` ni en `view`.
+5. Lo que puede faltar es `Option<T>` y lo que puede fallar es `Result<T, E>`. Se leen con `match`. No dejes un `Result` sin leer.
+6. La red, el almacenamiento y la dirección se tocan en `effect`, no en `update` ni en `view`. Una caja `Ref`, de `std/ref`, tampoco va en el modelo: créala en `init` y úsala en `effect`.
+
+El compilador avisa si no las cumples, salvo lo de la red, el almacenamiento y la dirección, que no lo vigila. Los proyectos de `rtplus new` llevan `strict = true` en `rt.toml`, y ahí un aviso es un error.
 
 ## Una app completa
 
@@ -118,9 +120,18 @@ fn primeros(n: int) -> [int] {
 - Módulos: `import "std/list"`, `import "./otro.rt"`. En el otro archivo, lo que se comparte lleva `pub`.
 - JavaScript: `import mapa.pintar(id: str, al_elegir: fn(str))`, con `mapa = "js/mapa.js"` en la sección `[js]` de `rt.toml` y `export function pintar` en ese archivo. Pasan `int`, `i64`, `float`, `bool`, `str` y funciones sin resultado; lo demás, como JSON.
 
+## Módulos
+
+- Pantalla: `app`, `ui`, `kit` (piezas con estilo), `form`, `table`, `router`, `i18n`, `canvas`.
+- Datos: `list`, `map`, `text`, `json`, `format` (fechas y dinero), `decimal`, `math`, `time`, `date` (sumar y contar días), `csv`.
+- Fuera de la app: `api` (servidor), `auth` (sesión), `storage` (navegador), `file`, `ws`, `task` (cálculo largo sin parar la pantalla), `report` (fallos).
+- Casos especiales: `ref`, `dom`, `http`. Para lo normal usa `app` y `api`.
+
+Si un aviso dice que un nombre es anterior, usa el que indica; `rtplus migrate --write` cambia los que puede.
+
 ## No existe
 
-`+=`, `++`, `!`, `&&`, `||`, `?`, `null`, clases, métodos (`xs.len()`), excepciones, `var`, comillas simples ni parámetros por defecto. El error del compilador dice qué escribir en su lugar.
+`+=`, `++`, `!`, `&&`, `||`, `?`, `null`, clases, métodos (`xs.len()`), excepciones, `var`, comillas simples, parámetros por defecto ni rangos fuera de `for`. El error del compilador dice qué escribir en su lugar.
 
 ## Probar
 

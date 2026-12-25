@@ -139,6 +139,7 @@ Guarda la sesión en una cookie `HttpOnly` que ponga tu servidor. JavaScript no 
 | `session_open<U>(api, path, body, decode, on_done: fn(Result<U, ApiError>))` | Entra con POST. `Expired` significa datos incorrectos |
 | `session_close(api, path, on_done: fn(Result<Json, ApiError>))` | Sale con DELETE |
 | `session_user<U>(s: Session<U>) -> Option<U>` | El usuario, si lo hay |
+| `auth_can(grants: [str], wanted: str) -> bool` | ¿Está el permiso en la lista? `envios.*` vale por todos los de envíos, y `*` por todos |
 
 Ocultar un botón a quien no tiene permiso es una ayuda, no una protección. El servidor debe comprobarlo siempre, igual que los datos de cada formulario.
 
@@ -336,7 +337,7 @@ fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
 
 | Función | Efecto |
 |---|---|
-| `rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule` | La regla |
+| `rule_api(field: str, msg: str, path: str, ok: fn(Json) -> bool) -> FormRule` | Regla que pregunta al servidor en `path`. `ok` lee la respuesta y dice si vale |
 | `form_effect(f, rules, api: Api, send: fn(FormMsg), submit: fn())` | Pide lo que falta y cancela lo que ya no sirve. `submit` repite el mensaje de enviar |
 | `form_checking(f, name: str) -> bool` | ¿Espera ese campo una respuesta? |
 
