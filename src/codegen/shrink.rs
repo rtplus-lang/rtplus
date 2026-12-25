@@ -347,8 +347,9 @@ impl Set {
 }
 
 /// Recorre el código de atrás adelante. `visit` recibe cada posición y los locales que se leen
-/// después. Devuelve los que se leen sin haberlos escrito antes.
-fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -> Set {
+/// después. Devuelve los que se leen sin haberlos escrito antes, o `None` si la estructura no
+/// cuadra.
+fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -> Option<Set> {
     // A dónde lleva cada salto (el `loop` o el `end`), y el `end` de cada `if` y `else`.
     let mut goes = vec![0usize; code.len()];
     let mut open: Vec<usize> = Vec::new();
@@ -359,16 +360,16 @@ fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -
                 open.push(i);
                 waiting.push(if matches!(instr.op, Op::If(_)) { vec![i] } else { Vec::new() });
             }
-            Op::Else => waiting.last_mut().unwrap().push(i),
+            Op::Else => waiting.last_mut()?.push(i),
             Op::Br(d) | Op::BrIf(d) => {
-                let depth = open.len() - *d as usize;
-                match depth.checked_sub(1).map(|k| open[k]) {
+                let depth = open.len().checked_sub(*d as usize)?;
+                match depth.checked_sub(1).and_then(|k| open.get(k).copied()) {
                     Some(start) if matches!(code[start].op, Op::Loop(_)) => goes[i] = start,
-                    _ => waiting[depth].push(i),
+                    _ => waiting.get_mut(depth)?.push(i),
                 }
             }
             Op::End => {
-                for w in waiting.pop().unwrap() {
+                for w in waiting.pop()? {
                     goes[w] = i;
                 }
                 open.pop();
@@ -397,12 +398,12 @@ fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -
                     after_else.push(None);
                 }
                 Op::Else => {
-                    *after_else.last_mut().unwrap() = Some(live);
-                    live = at[&goes[i]].clone();
+                    *after_else.last_mut()? = Some(live);
+                    live = at.get(&goes[i])?.clone();
                 }
                 Op::If(_) => {
-                    let other = after_else.pop().unwrap();
-                    live.join(other.as_ref().unwrap_or(&at[&goes[i]]));
+                    let other = after_else.pop()?;
+                    live.join(other.as_ref().unwrap_or(at.get(&goes[i])?));
                 }
                 Op::Block(_) => {
                     after_else.pop();
@@ -421,7 +422,7 @@ fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -
             }
         }
         if settled {
-            return live;
+            return Some(live);
         }
         settled = !changed;
     }
@@ -468,13 +469,17 @@ fn remove_unreachable(code: &mut Vec<Instr>) {
 /// Un valor que nadie lee después no se guarda.
 fn remove_dead_writes(code: &mut Vec<Instr>, locals: usize) {
     let mut dead = Vec::new();
-    liveness(code, locals, |i, live| {
+    if liveness(code, locals, |i, live| {
         if let Op::Set(x) | Op::Tee(x) = code[i].op {
             if !live.has(x) {
                 dead.push(i);
             }
         }
-    });
+    })
+    .is_none()
+    {
+        return;
+    }
     // `dead` va de atrás adelante, así que quitar uno no mueve los que faltan.
     for i in dead {
         match code[i].op {
@@ -528,21 +533,30 @@ fn share_locals(f: &mut Func) {
     let mut uses = vec![0u32; n];
     let mut copies: Vec<(u32, u32)> = Vec::new();
     let code = &f.code;
-    let unwritten = liveness(code, n, |i, live| match code[i].op {
-        Op::Get(x) => uses[x as usize] += 1,
-        Op::Set(x) | Op::Tee(x) => {
-            uses[x as usize] += 1;
-            let mut others = live.clone();
-            others.remove(x);
-            // Tras `x = y` valen lo mismo: pueden compartir sitio mientras no cambie ninguna.
-            if let Some(Op::Get(y)) = i.checked_sub(1).map(|p| &code[p].op) {
-                others.remove(*y);
-                copies.push((x, *y));
+    let Some(unwritten) = liveness(code, n, |i, live| match code[i].op {
+        Op::Get(x) => {
+            if (x as usize) < n {
+                uses[x as usize] += 1;
             }
-            clash[x as usize].join(&others);
+        }
+        Op::Set(x) | Op::Tee(x) => {
+            let xu = x as usize;
+            if xu < n {
+                uses[xu] += 1;
+                let mut others = live.clone();
+                others.remove(x);
+                // Tras `x = y` valen lo mismo: pueden compartir sitio mientras no cambie ninguna.
+                if let Some(Op::Get(y)) = i.checked_sub(1).map(|p| &code[p].op) {
+                    others.remove(*y);
+                    copies.push((x, *y));
+                }
+                clash[xu].join(&others);
+            }
         }
         _ => {}
-    });
+    }) else {
+        return;
+    };
     // Un parámetro llega con su valor, y un local que se lee sin escribirlo tiene que valer 0.
     for x in unwritten.iter().filter(|&x| x as usize >= params) {
         (0..params as u32).for_each(|p| clash[x as usize].add(p));
@@ -600,10 +614,30 @@ fn share_locals(f: &mut Func) {
     for (k, &s) in sorted.iter().enumerate() {
         number[s] = (params + k) as u32;
     }
+    if f.code.iter().any(|i| matches!(i.op, Op::Get(x) | Op::Set(x) | Op::Tee(x) if slot_of.get(x as usize).and_then(|s| *s).is_none())) {
+        return;
+    }
     f.locals = sorted.iter().map(|&s| slots[s].ty).collect();
     for i in &mut f.code {
         if let Op::Get(x) | Op::Set(x) | Op::Tee(x) = &mut i.op {
-            *x = number[slot_of[*x as usize].unwrap()];
+            if let Some(Some(slot)) = slot_of.get(*x as usize) {
+                *x = number[*slot];
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn liveness_ignores_malformed_control_flow_without_panic() {
+        let bad = vec![
+            Instr { op: Op::Br(5), at: 0 },
+            Instr { op: Op::Else, at: 0 },
+            Instr { op: Op::End, at: 0 },
+        ];
+        assert!(liveness(&bad, 1, |_, _| {}).is_none());
     }
 }

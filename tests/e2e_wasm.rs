@@ -7995,6 +7995,9 @@ fn write_manual_programs(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for chapter in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/manual")).unwrap() {
         let chapter = chapter.unwrap().path();
+        if chapter.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
         let text = fs::read_to_string(&chapter).unwrap();
         let out = dir.join(chapter.file_stem().unwrap());
         fs::create_dir_all(&out).unwrap();

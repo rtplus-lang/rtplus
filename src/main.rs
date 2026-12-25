@@ -281,7 +281,33 @@ fn remove_public_map(path: &Path) {
     }
 }
 
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::env::var_os("RUST_BACKTRACE").is_some() {
+            default_hook(info);
+            return;
+        }
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            *s
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.as_str()
+        } else {
+            "fallo inesperado"
+        };
+        let loc = info
+            .location()
+            .map(|l| format!(" ({}:{})", l.file(), l.line()))
+            .unwrap_or_default();
+        eprintln!(
+            "error interno del compilador rtplus {}{}: {}\nPor favor reporta este fallo con el fragmento mínimo que lo produce.",
+            VERSION, loc, msg
+        );
+    }));
+}
+
 fn main() {
+    install_panic_hook();
     rtplus::with_deep_stack(run);
 }
 
@@ -520,8 +546,13 @@ fn run() {
                 release: true,
                 ..compile_options
             };
-            let rel_out = rtplus::compile_file_with_options(Path::new(input_path), &rel_opts)
-                .expect("release build");
+            let rel_out = match rtplus::compile_file_with_options(Path::new(input_path), &rel_opts) {
+                Ok(o) => o,
+                Err(e) => {
+                    eprint!("{}", e);
+                    process::exit(1);
+                }
+            };
 
             println!("=== rt+ stats: {} ===", debug_out.module_name);
             println!(

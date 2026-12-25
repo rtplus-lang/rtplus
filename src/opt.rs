@@ -746,6 +746,9 @@ fn inline_in_expr(
             if fidx != caller_idx {
                 if let Some(callee) = candidates.get(&fidx) {
                     if args.len() == callee.params.len() {
+                        let Some(tail_ref) = callee.body.tail.as_ref() else {
+                            return count;
+                        };
                         let base = caller_param_len + caller_locals.len() as u32;
                         for (pty, pname) in callee.params.iter().zip(&callee.param_names) {
                             caller_locals.push(pty.clone());
@@ -764,7 +767,7 @@ fn inline_in_expr(
                                 span,
                             });
                         }
-                        let mut inlined_tail = *callee.body.tail.as_ref().unwrap().clone();
+                        let mut inlined_tail = *tail_ref.clone();
                         shift_expr_locals(&mut inlined_tail, base);
                         // Una función `void` descarta el valor de su última expresión.
                         let tail = if callee.ret == Type::Void {

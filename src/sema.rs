@@ -1809,7 +1809,12 @@ impl<'a> Checker<'a> {
             fctx.warn_lost_tail(&body, &f.body);
         }
         if ret_type != Type::Void && !types_compatible(&ret_type, &body.ty) {
-            fctx.checker.diags.error(
+            let hint = if body.ty == Type::Void && !f.body.stmts.is_empty() {
+                Some("la última expresión sin `;` es el valor de retorno, o usa `return`".into())
+            } else {
+                fctx.checker.conversion_hint(&ret_type, &body.ty)
+            };
+            fctx.checker.error_maybe_hint(
                 format!(
                     "el cuerpo de la función '{}' devuelve '{}', pero se esperaba '{}'",
                     source_name(&f.name),
@@ -1817,6 +1822,7 @@ impl<'a> Checker<'a> {
                     fctx.checker.type_label(&ret_type)
                 ),
                 f.body.span,
+                hint,
             );
         }
 
@@ -2171,6 +2177,17 @@ impl Checker<'_> {
             }
             (Type::Fn { ret, .. }, Type::Fn { ret: got, .. }) if **ret == Type::Void && **got != Type::Void => {
                 Some("no debe devolver nada: encierra el cuerpo en `{ ... }` y acaba en `;`".into())
+            }
+            (Type::Struct(_), Type::List(inner))
+                if self.type_label(want) == "VNode" && self.type_label(inner) == "VNode" =>
+            {
+                Some("envuelve la lista en `ui_div([], hijos)` o `ui_frag(hijos)`".into())
+            }
+            (Type::Fn { ret, .. }, Type::Fn { ret: got, .. })
+                if self.type_label(ret) == "VNode"
+                    && matches!(&**got, Type::List(inner) if self.type_label(inner) == "VNode") =>
+            {
+                Some("la vista debe devolver un solo `VNode`: envuelve la lista en `ui_div([], hijos)` o `ui_frag(hijos)`".into())
             }
             _ => None,
         }
@@ -6135,5 +6152,19 @@ mod tests {
              fn c(x: Color) -> int { match x { Color::Red => 1, Color::Green => 2 } }",
         );
         assert!(diags.has_errors());
+    }
+
+    #[test]
+    fn sema_hints_for_semicolon_return_and_deep_nesting() {
+        let (_, diags) = check_src("fn f() -> int { let x = 1; x + 1; }");
+        assert!(diags.has_errors());
+        assert!(
+            diags.items().iter().filter_map(|d| d.hint.as_deref()).any(|h| h.contains("`;`")),
+            "{:?}",
+            diags.items()
+        );
+
+        let deep = format!("fn f() -> int {{ {}0{} }}", "(".repeat(2500), ")".repeat(2500));
+        assert!(crate::check_source("deep.rt", &deep).is_ok());
     }
 }
