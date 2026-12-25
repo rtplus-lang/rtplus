@@ -1,0 +1,576 @@
+import "std/dom"
+
+pub struct Attr {
+    name: str,
+    val: str,
+}
+
+// `spec` es el nombre del evento y, si solo interesan unas teclas, cada una detrás de un
+// salto de línea. `flags` suma 1 (cancela la acción del navegador), 2 (no sigue hacia los
+// elementos de fuera), 4 (navegación de `ui_link`), 8 (casilla de `ui_checkbox`), 16 (abre el diálogo modal) y 32 (filas visibles de `table_view`).
+pub struct UiEvent {
+    spec: str,
+    flags: int,
+    cb: fn(str),
+}
+
+pub struct VNode {
+    tag: str,
+    key: str,
+    cls: str,
+    text: str,
+    value: str,
+    attrs: [Attr],
+    children: [VNode],
+    on_click: Option<fn()>,
+    on_input: Option<fn(str)>,
+    on_keydown: Option<fn(str)>,
+    on_submit: Option<fn()>,
+    events: Option<[UiEvent]>,
+}
+
+pub struct MountedNode {
+    handle: int,
+    tag: str,
+    key: str,
+    cls: str,
+    text: str,
+    value: str,
+    attrs: [Attr],
+    children: [MountedNode],
+    has_click: bool,
+    has_input: bool,
+    has_keydown: bool,
+    has_submit: bool,
+    events: int,
+}
+
+pub fn ui_attr(name: str, val: str) -> Attr {
+    Attr { name: name, val: val }
+}
+
+// Entrega un valor al CSS en una variable: `ui_var(nodo, "--gastos-avance", "40%")`.
+pub fn ui_var(node: VNode, name: str, val: str) -> VNode {
+    if not str_starts_with(name, "--") {
+        panic("el nombre de ui_var debe empezar por --")
+    }
+    let attrs: [Attr] = []
+    for a in node.attrs {
+        if a.name != name {
+            push(attrs, a)
+        }
+    }
+    push(attrs, ui_attr(name, val))
+    VNode { ..node, attrs: attrs }
+}
+
+pub fn ui_el(tag: str, cls: str, children: [VNode]) -> VNode {
+    let ea: [Attr] = []
+    VNode {
+        tag: tag, key: "", cls: cls, text: "", value: "",
+        attrs: ea, children: children,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None, events: None,
+    }
+}
+
+pub fn ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode {
+    VNode {
+        tag: tag, key: "", cls: cls, text: "", value: "",
+        attrs: attrs, children: children,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None, events: None,
+    }
+}
+
+pub fn ui_leaf(tag: str, cls: str, text: str) -> VNode {
+    let ea: [Attr] = []
+    let ec: [VNode] = []
+    VNode {
+        tag: tag, key: "", cls: cls, text: text, value: "",
+        attrs: ea, children: ec,
+        on_click: None, on_input: None, on_keydown: None, on_submit: None, events: None,
+    }
+}
+
+pub fn ui_btn(cls: str, text: str, cb: fn()) -> VNode {
+    let ea: [Attr] = []
+    let ec: [VNode] = []
+    VNode {
+        tag: "button", key: "", cls: cls, text: text, value: "",
+        attrs: ea, children: ec,
+        on_click: Some(cb), on_input: None, on_keydown: None, on_submit: None, events: None,
+    }
+}
+
+pub fn ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydown: fn(str)) -> VNode {
+    let attrs = [
+        Attr { name: "type", val: "text" },
+        Attr { name: "placeholder", val: placeholder },
+    ]
+    let ec: [VNode] = []
+    VNode {
+        tag: "input", key: "", cls: cls, text: "", value: value,
+        attrs: attrs, children: ec,
+        on_click: None, on_input: Some(on_input), on_keydown: Some(on_keydown), on_submit: None, events: None,
+    }
+}
+
+pub fn ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode {
+    let ea: [Attr] = []
+    VNode {
+        tag: "form", key: "", cls: cls, text: "", value: "",
+        attrs: ea, children: children,
+        on_click: None, on_input: None, on_keydown: None, on_submit: Some(on_submit), events: None,
+    }
+}
+
+// En un clic normal a otra página del mismo sitio llama a `on_click` en vez de recargar.
+pub fn ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode {
+    ui_event(VNode { ..ui_leaf("a", cls, text), attrs: [ui_attr("href", href)] }, "click", 4, |_v: str| on_click())
+}
+
+// La casilla muestra siempre `checked`, aunque el modelo no acepte el clic.
+pub fn ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode {
+    let attrs = [ui_attr("type", "checkbox")]
+    if checked {
+        push(attrs, ui_attr("checked", ""))
+    }
+    ui_event(ui_el_attrs("input", cls, attrs, []), "change", 8, |v: str| on_check(v == "true"))
+}
+
+fn ui_event(node: VNode, spec: str, flags: int, cb: fn(str)) -> VNode {
+    let events: [UiEvent] = []
+    match node.events {
+        Some(before) => {
+            for e in before {
+                push(events, e)
+            }
+        },
+        None => {},
+    }
+    push(events, UiEvent { spec: spec, flags: flags, cb: cb })
+    VNode { ..node, events: Some(events) }
+}
+
+pub fn ui_on(node: VNode, event: str, cb: fn(str)) -> VNode {
+    ui_event(node, event, 0, cb)
+}
+
+pub fn ui_on_change(node: VNode, cb: fn(str)) -> VNode {
+    ui_event(node, "change", 0, cb)
+}
+
+pub fn ui_on_check(node: VNode, cb: fn(bool)) -> VNode {
+    ui_event(node, "change", 0, |v: str| cb(v == "true"))
+}
+
+pub fn ui_on_focus(node: VNode, cb: fn()) -> VNode {
+    ui_event(node, "focus", 0, |_v: str| cb())
+}
+
+pub fn ui_on_blur(node: VNode, cb: fn()) -> VNode {
+    ui_event(node, "blur", 0, |_v: str| cb())
+}
+
+pub fn ui_on_scroll(node: VNode, cb: fn(int)) -> VNode {
+    ui_event(node, "scroll", 0, |v: str| {
+        match str_to_int(v) {
+            Some(top) => cb(top),
+            None => {},
+        }
+    })
+}
+
+// Atiende solo esas teclas y evita lo que haría con ellas el navegador.
+pub fn ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode {
+    let mut spec = "keydown"
+    for k in keys {
+        spec = spec + "\n" + k
+    }
+    ui_event(node, spec, 1, cb)
+}
+
+// Los clics de `node` no llegan a los elementos que lo contienen.
+pub fn ui_stop(node: VNode) -> VNode {
+    ui_event(node, "click", 2, |_v: str| {})
+}
+
+// Al pulsar `node` con el ratón, el foco se queda donde estaba. El clic funciona igual. Es para lo
+// que acompaña a un campo mientras se escribe, como una lista de sugerencias.
+pub fn ui_keep_focus(node: VNode) -> VNode {
+    ui_event(node, "mousedown", 1, |_v: str| {})
+}
+
+// Diálogo modal nativo: el navegador retiene el foco dentro y, al cerrarlo, lo devuelve a
+// donde estaba. Está abierto mientras forme parte de la vista. `on_close` se llama con Escape.
+pub fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
+    let head = VNode { ..ui_leaf("h2", "rt-dialog-title", title), attrs: [ui_attr("id", id + "-title")] }
+    let body = [head]
+    for c in children {
+        push(body, c)
+    }
+    let attrs = [ui_attr("id", id), ui_attr("aria-labelledby", id + "-title")]
+    let node = ui_event(ui_el_attrs("dialog", "rt-dialog", attrs, body), "cancel", 17, |_v: str| on_close())
+    // El navegador puede cerrarlo sin preguntar si se pulsa Escape dos veces.
+    ui_keyed(id, ui_event(node, "close", 0, |_v: str| on_close()))
+}
+
+pub fn ui_keyed(key: str, node: VNode) -> VNode {
+    VNode { ..node, key: key }
+}
+
+fn ui_find_attr(attrs: [Attr], name: str) -> Option<str> {
+    for a in attrs {
+        if a.name == name {
+            return Some(a.val)
+        }
+    }
+    None
+}
+
+// Conecta los eventos de `node`, quita los que ya no tiene y anota cuáles quedan.
+fn ui_mounted(h: int, node: VNode, children: [MountedNode], old: Option<MountedNode>) -> MountedNode {
+    let (had_click, had_input, had_keydown, had_submit, had_events) = match old {
+        Some(o) => (o.has_click, o.has_input, o.has_keydown, o.has_submit, o.events),
+        None => (false, false, false, false, 0),
+    }
+    let has_click = match node.on_click {
+        Some(cb) => {
+            dom_set_click_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_click and not has_click {
+        dom_clear_fn(h, 0)
+    }
+    let has_input = match node.on_input {
+        Some(cb) => {
+            dom_set_input_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_input and not has_input {
+        dom_clear_fn(h, 1)
+    }
+    let has_keydown = match node.on_keydown {
+        Some(cb) => {
+            dom_set_keydown_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_keydown and not has_keydown {
+        dom_clear_fn(h, 2)
+    }
+    let has_submit = match node.on_submit {
+        Some(cb) => {
+            dom_set_submit_fn(h, cb)
+            true
+        },
+        None => false,
+    }
+    if had_submit and not has_submit {
+        dom_clear_fn(h, 3)
+    }
+    let mut events = 0
+    match node.events {
+        Some(list) => {
+            for e in list {
+                dom_set_event_fn(h, events, e.spec, e.flags, e.cb)
+                events = events + 1
+            }
+        },
+        None => {},
+    }
+    if had_events > events {
+        dom_clear_events(h, events)
+    }
+    MountedNode {
+        handle: h,
+        tag: node.tag,
+        key: node.key,
+        cls: node.cls,
+        text: node.text,
+        value: node.value,
+        attrs: node.attrs,
+        children: children,
+        has_click: has_click,
+        has_input: has_input,
+        has_keydown: has_keydown,
+        has_submit: has_submit,
+        events: events,
+    }
+}
+
+// Si las opciones de un `select` cambian, hay que volver a aplicarle su valor.
+fn ui_same_options(old: [MountedNode], next: [VNode]) -> bool {
+    if len(old) != len(next) {
+        return false
+    }
+    let mut i = 0
+    while i < len(old) {
+        let o = old[i]
+        let n = next[i]
+        if o.key != n.key or o.text != n.text or o.attrs != n.attrs {
+            return false
+        }
+        if not ui_same_options(o.children, n.children) {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+fn ui_mount_before(parent: int, node: VNode, ref_handle: int) -> MountedNode {
+    let h = dom_create_in(parent, node.tag)
+    if ref_handle != 0 {
+        dom_insert_before(parent, h, ref_handle)
+    } else {
+        dom_append(parent, h)
+    }
+    if node.cls != "" {
+        cmd_set_attr(h, "class", node.cls)
+    }
+    for a in node.attrs {
+        cmd_set_attr(h, a.name, a.val)
+    }
+    if len(node.children) == 0 and node.text != "" {
+        cmd_set_text(h, node.text)
+    }
+    let mounted_children: [MountedNode] = []
+    for child in node.children {
+        push(mounted_children, ui_mount_before(h, child, 0))
+    }
+    // Después de los hijos: un `select` necesita tener ya sus opciones.
+    if node.value != "" {
+        cmd_set_prop_value(h, node.value)
+    }
+    ui_mounted(h, node, mounted_children, None)
+}
+
+pub fn ui_mount(parent: int, node: VNode) -> MountedNode {
+    ui_mount_before(parent, node, 0)
+}
+
+fn ui_unmount(node: MountedNode) {
+    for child in node.children {
+        ui_unmount(child)
+    }
+    dom_remove(node.handle)
+}
+
+fn ui_same_key(old: MountedNode, next: VNode) -> bool {
+    old.key == next.key and old.tag == next.tag
+}
+
+fn ui_key_hash(key: str) -> int {
+    let mut h = 7
+    let mut i = 0
+    while i < str_len(key) {
+        h = (h * 31 + str_byte(key, i)) % 1000003
+        i = i + 1
+    }
+    h
+}
+
+// Tabla de claves: devuelve el primer hijo de cada casilla y deja en `chain` el
+// siguiente de cada hijo, en el orden de la lista. `-1` es el final.
+fn ui_index_keys(nodes: [MountedNode], chain: [int]) -> [int] {
+    let heads: [int] = []
+    let size = len(nodes) * 2 + 1
+    let mut i = 0
+    while i < size {
+        push(heads, -1)
+        i = i + 1
+    }
+    for _n in nodes {
+        push(chain, -1)
+    }
+    i = len(nodes)
+    while i > 0 {
+        i = i - 1
+        let b = ui_key_hash(nodes[i].key) % size
+        set_at(chain, i, heads[b])
+        set_at(heads, b, i)
+    }
+    heads
+}
+
+fn ui_patch_same(old: MountedNode, next: VNode) -> MountedNode {
+    let h = old.handle
+    if old.cls != next.cls {
+        if next.cls == "" {
+            cmd_remove_attr(h, "class")
+        } else {
+            cmd_set_attr(h, "class", next.cls)
+        }
+    }
+    for old_a in old.attrs {
+        match ui_find_attr(next.attrs, old_a.name) {
+            Some(_) => {},
+            None => cmd_remove_attr(h, old_a.name),
+        }
+    }
+    for next_a in next.attrs {
+        let changed = match ui_find_attr(old.attrs, next_a.name) {
+            Some(ov) => ov != next_a.val,
+            None => true,
+        }
+        if changed {
+            cmd_set_attr(h, next_a.name, next_a.val)
+        }
+    }
+    // El texto de un elemento con hijos no se muestra.
+    let old_text = if len(old.children) == 0 { old.text } else { "" }
+    let next_text = if len(next.children) == 0 { next.text } else { "" }
+    if old_text != next_text {
+        cmd_set_text(h, next_text)
+        if len(next.children) > 0 {
+            // El borrado tiene que llegar antes que los hijos nuevos.
+            cmd_flush()
+        }
+    }
+
+    let mut has_keys = false
+    for oc in old.children {
+        if oc.key != "" {
+            has_keys = true
+            break
+        }
+    }
+    if not has_keys {
+        for nc in next.children {
+            if nc.key != "" {
+                has_keys = true
+                break
+            }
+        }
+    }
+
+    let old_len = len(old.children)
+    let next_len = len(next.children)
+    let patched: [MountedNode] = []
+
+    if not has_keys {
+        let min_len = if old_len < next_len { old_len } else { next_len }
+        let mut i = 0
+        while i < min_len {
+            push(patched, ui_patch(h, old.children[i], next.children[i]))
+            i = i + 1
+        }
+        while i < next_len {
+            push(patched, ui_mount_before(h, next.children[i], 0))
+            i = i + 1
+        }
+        let mut j = next_len
+        while j < old_len {
+            ui_unmount(old.children[j])
+            j = j + 1
+        }
+    } else {
+        let used: [bool] = []
+        let mut u = 0
+        while u < old_len {
+            push(used, false)
+            u = u + 1
+        }
+        let match_idx: [int] = []
+        // Lo normal es que casi todo siga en orden: se prueba el primer hijo libre y,
+        // si no es, se busca por clave en un índice que solo se crea si hace falta.
+        let mut low = 0
+        let mut heads: [int] = []
+        let chain: [int] = []
+        let mut ni = 0
+        while ni < next_len {
+            let nc = next.children[ni]
+            while low < old_len and used[low] {
+                low = low + 1
+            }
+            let mut found = -1
+            if low < old_len {
+                if ui_same_key(old.children[low], nc) {
+                    found = low
+                } else {
+                    if len(heads) == 0 {
+                        heads = ui_index_keys(old.children, chain)
+                    }
+                    let mut oi = heads[ui_key_hash(nc.key) % len(heads)]
+                    while oi >= 0 {
+                        if not used[oi] and ui_same_key(old.children[oi], nc) {
+                            found = oi
+                            break
+                        }
+                        oi = chain[oi]
+                    }
+                }
+            }
+            if found >= 0 {
+                set_at(used, found, true)
+            }
+            push(match_idx, found)
+            ni = ni + 1
+        }
+        let mut oi = 0
+        while oi < old_len {
+            if not used[oi] {
+                ui_unmount(old.children[oi])
+            }
+            oi = oi + 1
+        }
+        let rev_patched: [MountedNode] = []
+        let mut next_ref = 0
+        // Los hijos que ya están en orden no se tocan: mover un nodo le quita el foco.
+        let mut last_kept = old_len
+        let mut rk = next_len
+        while rk > 0 {
+            rk = rk - 1
+            let mi = match_idx[rk]
+            let m = if mi >= 0 {
+                let p = ui_patch_same(old.children[mi], next.children[rk])
+                if mi < last_kept {
+                    last_kept = mi
+                } else {
+                    dom_insert_before(h, p.handle, next_ref)
+                }
+                p
+            } else {
+                ui_mount_before(h, next.children[rk], next_ref)
+            }
+            push(rev_patched, m)
+            next_ref = m.handle
+        }
+        let mut fk = len(rev_patched)
+        while fk > 0 {
+            fk = fk - 1
+            push(patched, rev_patched[fk])
+        }
+    }
+
+    let reset_select = next.tag == "select" and next.value != "" and not ui_same_options(old.children, next.children)
+    if old.value != next.value or reset_select {
+        cmd_set_prop_value(h, next.value)
+    }
+    ui_mounted(h, next, patched, Some(old))
+}
+
+pub fn ui_patch(parent: int, old: MountedNode, next: VNode) -> MountedNode {
+    if old.tag != next.tag or old.key != next.key {
+        // El nuevo ocupa el sitio del anterior.
+        let m = ui_mount_before(parent, next, old.handle)
+        ui_unmount(old)
+        return m
+    }
+    ui_patch_same(old, next)
+}
+
+pub fn ui_render(root_handle: int, prev: Option<MountedNode>, next: VNode) -> MountedNode {
+    cmd_begin()
+    let mounted = match prev {
+        Some(old) => ui_patch(root_handle, old, next),
+        None => ui_mount(root_handle, next),
+    }
+    cmd_flush()
+    mounted
+}

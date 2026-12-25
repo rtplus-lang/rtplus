@@ -1,0 +1,24 @@
+pub const PI: float = 3.141592653589793
+pub const TAU: float = 6.283185307179586
+pub const E: float = 2.718281828459045
+
+pub import rt.math_sin(x: float) -> float
+pub import rt.math_cos(x: float) -> float
+pub import rt.math_tan(x: float) -> float
+pub import rt.math_atan2(y: float, x: float) -> float
+pub import rt.math_pow(a: float, b: float) -> float
+pub import rt.math_log(x: float) -> float
+pub import rt.math_exp(x: float) -> float
+pub import rt.math_random() -> float
+
+pub fn math_abs(x: float) -> float { abs_f64(x) }
+pub fn math_sqrt(x: float) -> float { sqrt_f64(x) }
+pub fn math_floor(x: float) -> float { floor_f64(x) }
+pub fn math_ceil(x: float) -> float { ceil_f64(x) }
+pub fn math_round(x: float) -> float { round_f64(x) }
+pub fn math_trunc(x: float) -> float { trunc_f64(x) }
+pub fn math_min(a: float, b: float) -> float { min_f64(a, b) }
+pub fn math_max(a: float, b: float) -> float { max_f64(a, b) }
+pub fn math_clamp(x: float, lo: float, hi: float) -> float {
+    min_f64(max_f64(x, lo), hi)
+}

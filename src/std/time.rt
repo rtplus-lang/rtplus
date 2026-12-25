@@ -1,0 +1,10 @@
+pub import rt.time_now_ms() -> float
+pub import rt.perf_now() -> float
+pub import rt.time_format_iso(ms: float) -> str
+pub import rt.time_set_timeout(ms: int, cb: fn()) -> int
+pub import rt.time_set_interval(ms: int, cb: fn()) -> int
+pub import rt.time_clear_timer(id: int)
+pub import rt.raf_request(cb: fn())
+
+// `perf_now` es su nombre anterior.
+pub fn time_perf_ms() -> float { perf_now() }

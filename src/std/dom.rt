@@ -1,0 +1,27 @@
+pub import rt.dom_query(selector: str) -> int
+pub import rt.dom_create(tag: str) -> int
+pub import rt.dom_create_in(parent: int, tag: str) -> int
+pub import rt.dom_append(parent: int, child: int)
+pub import rt.dom_insert_before(parent: int, child: int, ref_child: int)
+pub import rt.dom_remove(handle: int)
+pub import rt.dom_set_text(id: str, text: str)
+pub import rt.dom_set_int(id: str, val: int)
+pub import rt.dom_set_float(id: str, val: float)
+pub import rt.dom_set_html(id: str, html: str)
+pub import rt.dom_add_class(id: str, cls: str)
+pub import rt.dom_remove_class(id: str, cls: str)
+pub import rt.dom_on_click(id: str, handler: str)
+pub import rt.dom_on_click_fn(handle: int, cb: fn())
+pub import rt.dom_set_click_fn(handle: int, cb: fn())
+pub import rt.dom_set_input_fn(handle: int, cb: fn(str))
+pub import rt.dom_set_keydown_fn(handle: int, cb: fn(str))
+pub import rt.dom_set_submit_fn(handle: int, cb: fn())
+pub import rt.dom_clear_fn(handle: int, kind: int)
+pub import rt.dom_set_event_fn(handle: int, slot: int, spec: str, flags: int, cb: fn(str))
+pub import rt.dom_clear_events(handle: int, from: int)
+pub import rt.dom_get_value(handle: int) -> str
+pub import rt.dom_focus(id: str)
+pub import rt.page_title(title: str)
+pub import rt.dom_set_value(handle: int, val: str)
+pub import rt.dom_on_input(id: str, handler: str)
+import rt.dom_flush(ptr: int, len: int)
