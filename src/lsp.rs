@@ -45,77 +45,100 @@ pub fn run_stdio_lsp() {
         let id = extract_json_field(&msg, "id");
         let method = extract_json_string(&msg, "method").unwrap_or_default();
 
-        match method.as_str() {
-            "initialize" => {
-                if let Some(req_id) = id {
-                    let resp = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\"]}},\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}}}}}}",
-                        req_id
+        if method == "exit" {
+            break;
+        }
+        let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            dispatch_lsp_message(&method, &msg, id.as_deref(), &mut docs, &mut writer);
+        }));
+        if handled.is_err() {
+            if let Some(req_id) = id {
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32603,\"message\":\"error interno en rtplus lsp\"}}}}",
+                    req_id
+                );
+                write_lsp_message(&mut writer, &resp);
+            }
+        }
+    }
+}
+
+fn dispatch_lsp_message(
+    method: &str,
+    msg: &str,
+    id: Option<&str>,
+    docs: &mut HashMap<String, String>,
+    writer: &mut impl Write,
+) {
+    match method {
+        "initialize" => {
+            if let Some(req_id) = id {
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\"]}},\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}}}}}}",
+                    req_id
+                );
+                write_lsp_message(writer, &resp);
+            }
+        }
+        "shutdown" => {
+            if let Some(req_id) = id {
+                let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", req_id);
+                write_lsp_message(writer, &resp);
+            }
+        }
+        "textDocument/didOpen" | "textDocument/didChange" => {
+            if let Some(uri) = extract_json_string(msg, "uri") {
+                if let Some(text) = extract_json_string(msg, "text") {
+                    let diags_json = compute_diagnostics_json(&uri, &text);
+                    docs.insert(uri.clone(), text);
+                    let notif = format!(
+                        "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{},\"diagnostics\":[{}]}}}}",
+                        json_str(&uri),
+                        diags_json
                     );
-                    write_lsp_message(&mut writer, &resp);
+                    write_lsp_message(writer, &notif);
                 }
             }
-            "shutdown" => {
-                if let Some(req_id) = id {
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", req_id);
-                    write_lsp_message(&mut writer, &resp);
-                }
+        }
+        "textDocument/hover" => {
+            if let Some(req_id) = id {
+                let result = handle_hover(msg, docs);
+                let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
+                write_lsp_message(writer, &resp);
             }
-            "exit" => break,
-            "textDocument/didOpen" | "textDocument/didChange" => {
-                if let Some(uri) = extract_json_string(&msg, "uri") {
-                    if let Some(text) = extract_json_string(&msg, "text") {
-                        let diags_json = compute_diagnostics_json(&uri, &text);
-                        docs.insert(uri.clone(), text);
-                        let notif = format!(
-                            "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{},\"diagnostics\":[{}]}}}}",
-                            json_str(&uri),
-                            diags_json
-                        );
-                        write_lsp_message(&mut writer, &notif);
-                    }
-                }
+        }
+        "textDocument/definition" => {
+            if let Some(req_id) = id {
+                let result = handle_definition(msg, docs);
+                let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
+                write_lsp_message(writer, &resp);
             }
-            "textDocument/hover" => {
-                if let Some(req_id) = id {
-                    let result = handle_hover(&msg, &docs);
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
-                    write_lsp_message(&mut writer, &resp);
-                }
+        }
+        "textDocument/completion" => {
+            if let Some(req_id) = id {
+                let result = handle_completion(msg, docs);
+                let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
+                write_lsp_message(writer, &resp);
             }
-            "textDocument/definition" => {
-                if let Some(req_id) = id {
-                    let result = handle_definition(&msg, &docs);
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
-                    write_lsp_message(&mut writer, &resp);
-                }
+        }
+        "textDocument/codeAction" => {
+            if let Some(req_id) = id {
+                let result = handle_code_action(msg, docs);
+                let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
+                write_lsp_message(writer, &resp);
             }
-            "textDocument/completion" => {
-                if let Some(req_id) = id {
-                    let result = handle_completion(&msg, &docs);
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
-                    write_lsp_message(&mut writer, &resp);
-                }
+        }
+        "textDocument/formatting" => {
+            if let Some(req_id) = id {
+                let result = handle_formatting(msg, docs);
+                let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
+                write_lsp_message(writer, &resp);
             }
-            "textDocument/codeAction" => {
-                if let Some(req_id) = id {
-                    let result = handle_code_action(&msg, &docs);
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
-                    write_lsp_message(&mut writer, &resp);
-                }
-            }
-            "textDocument/formatting" => {
-                if let Some(req_id) = id {
-                    let result = handle_formatting(&msg, &docs);
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}", req_id, result);
-                    write_lsp_message(&mut writer, &resp);
-                }
-            }
-            _ => {
-                if let Some(req_id) = id {
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", req_id);
-                    write_lsp_message(&mut writer, &resp);
-                }
+        }
+        _ => {
+            if let Some(req_id) = id {
+                let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", req_id);
+                write_lsp_message(writer, &resp);
             }
         }
     }
@@ -131,34 +154,36 @@ fn path_to_uri(path: &Path) -> String {
 }
 
 fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) {
-    let mut diags = Diagnostics::new();
-    let path_opt = uri_to_path(uri);
-    // Los importados llevan su ruta real: sin ella, los errores darían un rodeo por `../..`.
-    let real = |p: &PathBuf| Some(paths::canonical(p.parent()?).ok()?.join(p.file_name()?));
-    let name = path_opt
-        .as_ref()
-        .map(|p| real(p).unwrap_or_else(|| p.clone()).to_string_lossy().to_string())
-        .unwrap_or_else(|| uri.to_string());
-    let base_dir = path_opt
-        .as_ref()
-        .and_then(|p| p.parent())
-        .filter(|p| !p.as_os_str().is_empty());
-    let (prog, sources) = loader::load_program_from_str(&name, src, base_dir, &mut diags);
-    if !diags.has_errors() {
-        let (tmod, _) = sema::check_with_tests(&prog, true, &mut diags);
-        match path_opt.as_deref().map_or_else(|| Ok(Default::default()), project::options_for) {
-            Ok(options) => {
-                security::check_permissions(&tmod, &options, &mut diags);
-                crate::check_target(&tmod, &options, &mut diags);
-                if options.strict {
-                    diags.make_strict();
+    crate::with_deep_stack(|| {
+        let mut diags = Diagnostics::new();
+        let path_opt = uri_to_path(uri);
+        // Los importados llevan su ruta real: sin ella, los errores darían un rodeo por `../..`.
+        let real = |p: &PathBuf| Some(paths::canonical(p.parent()?).ok()?.join(p.file_name()?));
+        let name = path_opt
+            .as_ref()
+            .map(|p| real(p).unwrap_or_else(|| p.clone()).to_string_lossy().to_string())
+            .unwrap_or_else(|| uri.to_string());
+        let base_dir = path_opt
+            .as_ref()
+            .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty());
+        let (prog, sources) = loader::load_program_from_str(&name, src, base_dir, &mut diags);
+        if !diags.has_errors() {
+            let (tmod, _) = sema::check_with_tests(&prog, true, &mut diags);
+            match path_opt.as_deref().map_or_else(|| Ok(Default::default()), project::options_for) {
+                Ok(options) => {
+                    security::check_permissions(&tmod, &options, &mut diags);
+                    crate::check_target(&tmod, &options, &mut diags);
+                    if options.strict {
+                        diags.make_strict();
+                    }
                 }
+                // Sin las opciones, los permisos que falten no serían errores del programa.
+                Err(e) => diags.error(e, Span::default()),
             }
-            // Sin las opciones, los permisos que falten no serían errores del programa.
-            Err(e) => diags.error(e, Span::default()),
         }
-    }
-    (prog, sources, diags)
+        (prog, sources, diags)
+    })
 }
 
 /// Línea y columna de un byte de `src`, desde 0. LSP cuenta las columnas en unidades UTF-16.
@@ -930,7 +955,8 @@ fn read_lsp_message(reader: &mut impl BufRead) -> Option<String> {
             content_len = rest.trim().parse().unwrap_or(0);
         }
     }
-    if content_len == 0 {
+    const MAX_LSP_BYTES: usize = 32 * 1024 * 1024;
+    if content_len == 0 || content_len > MAX_LSP_BYTES {
         return None;
     }
     let mut buf = vec![0u8; content_len];

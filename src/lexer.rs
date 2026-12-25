@@ -409,6 +409,14 @@ impl<'a> Lexer<'a> {
                     self.advance_ascii();
                     if self.peek() == Some(b'=') {
                         self.advance_ascii();
+                        if self.peek() == Some(b'=') {
+                            self.advance_ascii();
+                            self.diags.error_with_hint(
+                                "operador inválido '==='",
+                                self.span(start, line, col),
+                                "usa `==` (no hay `===`)",
+                            );
+                        }
                         self.push_token(TokenKind::EqEq, start, line, col);
                     } else if self.peek() == Some(b'>') {
                         self.advance_ascii();
@@ -421,6 +429,14 @@ impl<'a> Lexer<'a> {
                     self.advance_ascii();
                     if self.peek() == Some(b'=') {
                         self.advance_ascii();
+                        if self.peek() == Some(b'=') {
+                            self.advance_ascii();
+                            self.diags.error_with_hint(
+                                "operador inválido '!=='",
+                                self.span(start, line, col),
+                                "usa `!=` (no hay `!==`)",
+                            );
+                        }
                         self.push_token(TokenKind::NotEq, start, line, col);
                     } else {
                         self.diags.error_with_hint(
@@ -921,5 +937,17 @@ mod tests {
         let mut diags = Diagnostics::new();
         let _ = tokenize(src, &mut diags);
         assert!(diags.has_errors());
+    }
+
+    #[test]
+    fn lex_hints_for_triple_equality() {
+        let src = "let a = 1 === 1\nlet b = 1 !== 2";
+        let mut diags = Diagnostics::new();
+        let toks = tokenize(src, &mut diags);
+        assert_eq!(diags.error_count(), 2);
+        assert!(diags.items()[0].hint.as_deref().unwrap_or("").contains("=="));
+        assert!(diags.items()[1].hint.as_deref().unwrap_or("").contains("!="));
+        assert!(toks.iter().any(|t| t.kind == TokenKind::EqEq));
+        assert!(toks.iter().any(|t| t.kind == TokenKind::NotEq));
     }
 }
