@@ -424,3 +424,96 @@ fn f(año: int) {
             (field_initializer
               (field_identifier)
               (identifier))))))))
+
+==================
+Rangos en for
+==================
+
+fn f() {
+    for i in 0..n { i }
+    for j in x.0..len(xs) - 1 {}
+    for k in 1.5..-2 {}
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (for_statement
+        (identifier)
+        (range
+          (integer)
+          (identifier))
+        (block
+          (expression_statement
+            (identifier))))
+      (for_statement
+        (identifier)
+        (range
+          (field_expression
+            (identifier)
+            (tuple_index))
+          (binary_expression
+            (call_expression
+              (identifier)
+              (arguments
+                (identifier)))
+            (integer)))
+        (block))
+      (for_statement
+        (identifier)
+        (range
+          (float)
+          (unary_expression
+            (integer)))
+        (block)))))
+
+==================
+Funciones anónimas sin tipos
+==================
+
+fn f() {
+    xs |> map(|x| x + 1)
+    g(|a, b: int| a | b, || 1)
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (binary_expression
+          (identifier)
+          (call_expression
+            (identifier)
+            (arguments
+              (lambda
+                (lambda_parameters
+                  (parameter
+                    (identifier)))
+                (binary_expression
+                  (identifier)
+                  (integer)))))))
+      (expression_statement
+        (call_expression
+          (identifier)
+          (arguments
+            (lambda
+              (lambda_parameters
+                (parameter
+                  (identifier))
+                (parameter
+                  (identifier)
+                  (primitive_type)))
+              (binary_expression
+                (identifier)
+                (identifier)))
+            (lambda
+              (lambda_parameters)
+              (integer))))))))
