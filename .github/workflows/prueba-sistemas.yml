@@ -1,0 +1,49 @@
+# Temporal: comprueba RT+ en Windows y macOS. Solo se ejecuta en esta rama.
+name: Prueba de sistemas
+on:
+  push:
+    branches: [prueba-windows-macos]
+permissions:
+  contents: read
+concurrency:
+  group: sistemas-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  prueba:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+        parte: [compilador, navegadores]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+      - name: Pruebas del compilador
+        if: matrix.parte == 'compilador'
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cargo build --all-targets --locked
+          cargo test --locked --no-fail-fast || malo=1
+          cargo run --locked -- test examples/ || malo=1
+          exit ${malo:-0}
+      - name: Navegadores
+        if: matrix.parte == 'navegadores'
+        run: |
+          cargo build --locked
+          if [ "$RUNNER_OS" = macOS ]; then sudo safaridriver --enable; lista="safari firefox"; else lista="edge firefox"; fi
+          for n in $lista; do node .prueba/navegador.mjs $n target/debug/rtplus || malo=1; done
+          exit ${malo:-0}
