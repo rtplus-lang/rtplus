@@ -11,6 +11,7 @@ use crate::hints;
 use crate::lexer::{self, TokenKind};
 use crate::loader;
 use crate::parser;
+use crate::paths;
 use crate::project;
 use crate::security;
 use crate::sema::{self, Intrinsic};
@@ -122,28 +123,21 @@ pub fn run_stdio_lsp() {
 
 fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let raw = uri.strip_prefix("file://")?;
-    Some(PathBuf::from(percent_decode(raw)?))
+    Some(paths::from_url(&percent_decode(raw)?))
 }
 
 fn path_to_uri(path: &Path) -> String {
-    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut uri = String::from("file://");
-    for b in canon.to_string_lossy().bytes() {
-        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-            uri.push(b as char);
-        } else {
-            uri.push_str(&format!("%{:02X}", b));
-        }
-    }
-    uri
+    paths::to_url(&paths::canonical(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
 fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) {
     let mut diags = Diagnostics::new();
     let path_opt = uri_to_path(uri);
+    // Los importados llevan su ruta real: sin ella, los errores darían un rodeo por `../..`.
+    let real = |p: &PathBuf| Some(paths::canonical(p.parent()?).ok()?.join(p.file_name()?));
     let name = path_opt
         .as_ref()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| real(p).unwrap_or_else(|| p.clone()).to_string_lossy().to_string())
         .unwrap_or_else(|| uri.to_string());
     let base_dir = path_opt
         .as_ref()
@@ -197,10 +191,10 @@ fn range_json(src: &str, start: usize, end: usize) -> String {
 /// `import` del documento que trae directamente el archivo `target`.
 fn import_of(uri: &str, src: &str, target: &str) -> Option<Span> {
     let dir = uri_to_path(uri)?.parent()?.to_path_buf();
-    let target = std::fs::canonicalize(target).ok()?;
+    let target = paths::canonical(target).ok()?;
     file_imports(src)
         .into_iter()
-        .find(|(path, _, _)| std::fs::canonicalize(dir.join(path)).is_ok_and(|p| p == target))
+        .find(|(path, _, _)| paths::canonical(dir.join(path)).is_ok_and(|p| p == target))
         .map(|(_, _, span)| span)
 }
 

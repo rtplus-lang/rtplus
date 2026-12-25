@@ -21,7 +21,7 @@ impl ProjectStyles {
     /// Los estilos del proyecto que contiene `dir`. `None` si no hay nada con qué comparar: sin
     /// `rt.toml`, sin ningún `.css` o si falta el CSS que genera Tailwind.
     pub fn find(dir: &Path) -> Option<Self> {
-        let dir = fs::canonicalize(dir).ok()?;
+        let dir = crate::paths::canonical(dir).ok()?;
         let root = dir.ancestors().find(|d| d.join("rt.toml").is_file())?;
         // Un `rt.toml` con errores ya lo explican los comandos.
         let ignore = ProjectConfig::load(root).ok()??.0.css_ignore;

@@ -17,6 +17,7 @@ pub mod migrate;
 pub mod opt;
 pub mod json_derive;
 pub mod parser;
+pub mod paths;
 pub mod prerender;
 pub mod project;
 pub mod security;

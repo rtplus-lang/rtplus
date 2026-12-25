@@ -1872,7 +1872,7 @@ pub fn load_program_from_file(
     diags: &mut Diagnostics,
 ) -> (Program, Vec<SourceFile>) {
     let mut loader = Loader::new(diags);
-    let canonical = fs::canonicalize(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
+    let canonical = crate::paths::canonical(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
     loader.root = find_project_root(&canonical);
     loader.load_file(&canonical, Span::dummy());
     loader.finish()
@@ -2066,7 +2066,7 @@ impl<'a> Loader<'a> {
             target.set_extension("rt");
         }
         // Si no existe, `load_file` lo explica.
-        let Ok(file) = fs::canonicalize(&target) else {
+        let Ok(file) = crate::paths::canonical(&target) else {
             return Ok(target);
         };
         if self.root.as_ref().is_some_and(|root| !file.starts_with(root)) {
