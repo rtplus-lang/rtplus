@@ -1,0 +1,552 @@
+import rt.text_float(x: float) -> str
+import rt.text_to_float(s: str) -> float
+
+pub struct JsonEntry {
+    key: str,
+    val: Json,
+}
+
+pub enum Json {
+    Null,
+    Bool(bool),
+    Num(int),
+    Big(i64),
+    Float(float),
+    Str(str),
+    Arr([Json]),
+    Obj([JsonEntry]),
+}
+
+struct JsonRes {
+    ok: bool,
+    val: Json,
+    pos: int,
+    err: str,
+}
+
+fn json_hex_digit(n: int) -> str {
+    char_to_str(if n < 10 { 48 + n } else { 87 + n })
+}
+
+// Valor de las 4 cifras hexadecimales que empiezan en `pos`, o -1.
+fn json_hex4(s: str, pos: int) -> int {
+    if pos + 4 > str_len(s) {
+        return -1
+    }
+    let mut v = 0
+    let mut i = pos
+    while i < pos + 4 {
+        let b = str_byte(s, i)
+        let mut d = -1
+        if b >= 48 and b <= 57 {
+            d = b - 48
+        } else if b >= 97 and b <= 102 {
+            d = b - 87
+        } else if b >= 65 and b <= 70 {
+            d = b - 55
+        }
+        if d < 0 {
+            return -1
+        }
+        v = v * 16 + d
+        i = i + 1
+    }
+    v
+}
+
+fn json_write_str(s: str, out: [str]) {
+    let n = str_len(s)
+    push(out, "\"")
+    // Lo que no necesita escape se copia por tramos: `from` es donde empieza el actual.
+    let mut from = 0
+    let mut i = 0
+    while i < n {
+        let b = str_byte(s, i)
+        if b < 32 or b == 34 or b == 92 {
+            push(out, str_slice(s, from, i))
+            push(out, if b == 34 { "\\\"" }
+                else if b == 92 { "\\\\" }
+                else if b == 10 { "\\n" }
+                else if b == 9 { "\\t" }
+                else if b == 13 { "\\r" }
+                else { "\\u00" + json_hex_digit(b / 16) + json_hex_digit(b % 16) })
+            from = i + 1
+        }
+        i = i + 1
+    }
+    push(out, if from == 0 { s } else { str_slice(s, from, n) })
+    push(out, "\"")
+}
+
+pub fn json_stringify(j: Json) -> str {
+    let out: [str] = []
+    json_write(j, out)
+    str_concat(out)
+}
+
+// Añade a `out` los trozos del texto. Unirlos al final evita copiar lo ya escrito en cada paso.
+fn json_write(j: Json, out: [str]) {
+    match j {
+        Json::Null => push(out, "null"),
+        Json::Bool(b) => push(out, if b { "true" } else { "false" }),
+        Json::Num(n) => push(out, int_to_str(n)),
+        Json::Big(n) => push(out, "${n}"),
+        // JSON no tiene NaN ni infinitos: se escriben como `null`, igual que en JavaScript.
+        Json::Float(x) => push(out, if x - x == 0.0 { text_float(x) } else { "null" }),
+        Json::Str(s) => json_write_str(s, out),
+        Json::Arr(xs) => {
+            push(out, "[")
+            let mut i = 0
+            while i < len(xs) {
+                if i > 0 { push(out, ",") }
+                json_write(xs[i], out)
+                i = i + 1
+            }
+            push(out, "]")
+        },
+        Json::Obj(entries) => {
+            push(out, "{")
+            let mut i = 0
+            while i < len(entries) {
+                if i > 0 { push(out, ",") }
+                let e = entries[i]
+                json_write_str(e.key, out)
+                push(out, ":")
+                json_write(e.val, out)
+                i = i + 1
+            }
+            push(out, "}")
+        },
+    }
+}
+
+fn json_skip_ws(s: str, start_pos: int) -> int {
+    let mut pos = start_pos
+    let n = str_len(s)
+    while pos < n {
+        let b = str_byte(s, pos)
+        if b == 32 or b == 9 or b == 10 or b == 13 {
+            pos = pos + 1
+        } else {
+            break
+        }
+    }
+    pos
+}
+
+fn json_err(pos: int, msg: str) -> JsonRes {
+    JsonRes { ok: false, val: Json::Null, pos: pos, err: msg }
+}
+
+fn json_ok(val: Json, pos: int) -> JsonRes {
+    JsonRes { ok: true, val: val, pos: pos, err: "" }
+}
+
+fn json_parse_str_raw(s: str, start_pos: int) -> JsonRes {
+    let n = str_len(s)
+    let mut i = start_pos + 1
+    let out: [str] = []
+    // Lo que no lleva escape se copia por tramos: `from` es donde empieza el actual.
+    let mut from = i
+    while i < n {
+        let b = str_byte(s, i)
+        if b == 34 {
+            let last = str_slice(s, from, i)
+            if len(out) == 0 { return json_ok(Json::Str(last), i + 1) }
+            push(out, last)
+            return json_ok(Json::Str(str_concat(out)), i + 1)
+        }
+        if b == 92 {
+            let at = i
+            i = i + 1
+            if i >= n { return json_err(i, "escape sin terminar") }
+            let esc = str_byte(s, i)
+            let mut c = 0
+            if esc == 110 { c = 10 }
+            else if esc == 116 { c = 9 }
+            else if esc == 114 { c = 13 }
+            else if esc == 98 { c = 8 }
+            else if esc == 102 { c = 12 }
+            else if esc == 34 or esc == 92 or esc == 47 { c = esc }
+            else if esc == 117 {
+                c = json_hex4(s, i + 1)
+                if c < 0 { return json_err(i, "escape \\u inválido en cadena JSON") }
+                i = i + 4
+                if c >= 55296 and c <= 57343 {
+                    // Los caracteres fuera del plano básico llegan como dos mitades. Una mitad
+                    // suelta no es un carácter: `char_to_str` la cambia por U+FFFD.
+                    let paired = c < 56320 and i + 2 < n and str_byte(s, i + 1) == 92 and str_byte(s, i + 2) == 117
+                    let low = if paired { json_hex4(s, i + 3) } else { -1 }
+                    if low >= 56320 and low <= 57343 {
+                        c = 65536 + (c - 55296) * 1024 + (low - 56320)
+                        i = i + 6
+                    }
+                }
+            }
+            else { return json_err(i, "escape desconocido en cadena JSON") }
+            push(out, str_slice(s, from, at))
+            push(out, char_to_str(c))
+            from = i + 1
+        }
+        i = i + 1
+    }
+    json_err(start_pos, "cadena JSON sin cerrar")
+}
+
+// Posición tras las cifras que empiezan en `pos`.
+fn json_skip_digits(s: str, pos: int) -> int {
+    let mut i = pos
+    while i < str_len(s) and str_byte(s, i) >= 48 and str_byte(s, i) <= 57 {
+        i = i + 1
+    }
+    i
+}
+
+// Entero que no cabe en `int`. Se acumula en negativo porque el mínimo de `i64` no tiene
+// positivo.
+fn json_big(raw: str) -> Option<i64> {
+    let neg = str_byte(raw, 0) == 45
+    let min: i64 = -9223372036854775807 - 1
+    let mut v: i64 = 0
+    let mut i = if neg { 1 } else { 0 }
+    while i < str_len(raw) {
+        let d = (str_byte(raw, i) - 48) as i64
+        if v < (min + d) / 10 {
+            return None
+        }
+        v = v * 10 - d
+        i = i + 1
+    }
+    if neg {
+        return Some(v)
+    }
+    if v == min { None } else { Some(0 - v) }
+}
+
+fn json_parse_num(s: str, start_pos: int) -> JsonRes {
+    let n = str_len(s)
+    let first = if str_byte(s, start_pos) == 45 { start_pos + 1 } else { start_pos }
+    let mut i = json_skip_digits(s, first)
+    if i == first {
+        return json_err(start_pos, "número JSON inválido")
+    }
+    if str_byte(s, first) == 48 and i > first + 1 {
+        return json_err(start_pos, "un número JSON no puede empezar por 0")
+    }
+    let mut is_float = false
+    if i < n and str_byte(s, i) == 46 {
+        let end = json_skip_digits(s, i + 1)
+        if end == i + 1 {
+            return json_err(end, "faltan decimales en un número JSON")
+        }
+        i = end
+        is_float = true
+    }
+    if i < n and (str_byte(s, i) == 101 or str_byte(s, i) == 69) {
+        let mut from = i + 1
+        if from < n and (str_byte(s, from) == 43 or str_byte(s, from) == 45) {
+            from = from + 1
+        }
+        let end = json_skip_digits(s, from)
+        if end == from {
+            return json_err(end, "falta el exponente en un número JSON")
+        }
+        i = end
+        is_float = true
+    }
+    let raw = str_slice(s, start_pos, i)
+    if is_float {
+        json_ok(Json::Float(text_to_float(raw)), i)
+    } else {
+        match str_to_int(raw) {
+            Some(num) => json_ok(Json::Num(num), i),
+            None => match json_big(raw) {
+                Some(num) => json_ok(Json::Big(num), i),
+                None => json_err(start_pos, "entero fuera de rango"),
+            },
+        }
+    }
+}
+
+fn json_parse_val(s: str, pos0: int) -> JsonRes {
+    let pos = json_skip_ws(s, pos0)
+    let n = str_len(s)
+    if pos >= n {
+        return json_err(pos, "fin inesperado de JSON")
+    }
+    let b = str_byte(s, pos)
+    if b == 34 {
+        return json_parse_str_raw(s, pos)
+    }
+    if b == 123 {
+        return json_parse_obj(s, pos)
+    }
+    if b == 91 {
+        return json_parse_arr(s, pos)
+    }
+    if b == 116 and pos + 4 <= n and str_slice(s, pos, pos + 4) == "true" {
+        return json_ok(Json::Bool(true), pos + 4)
+    }
+    if b == 102 and pos + 5 <= n and str_slice(s, pos, pos + 5) == "false" {
+        return json_ok(Json::Bool(false), pos + 5)
+    }
+    if b == 110 and pos + 4 <= n and str_slice(s, pos, pos + 4) == "null" {
+        return json_ok(Json::Null, pos + 4)
+    }
+    if b == 45 or (b >= 48 and b <= 57) {
+        return json_parse_num(s, pos)
+    }
+    json_err(pos, "token JSON inesperado")
+}
+
+fn json_parse_arr(s: str, pos0: int) -> JsonRes {
+    let n = str_len(s)
+    let mut pos = json_skip_ws(s, pos0 + 1)
+    let items: [Json] = []
+    if pos < n and str_byte(s, pos) == 93 {
+        return json_ok(Json::Arr(items), pos + 1)
+    }
+    while pos < n {
+        let r = json_parse_val(s, pos)
+        if not r.ok { return r }
+        push(items, r.val)
+        pos = json_skip_ws(s, r.pos)
+        if pos < n and str_byte(s, pos) == 44 {
+            pos = pos + 1
+        } else if pos < n and str_byte(s, pos) == 93 {
+            return json_ok(Json::Arr(items), pos + 1)
+        } else {
+            return json_err(pos, "se esperaba ',' o ']' en array JSON")
+        }
+    }
+    json_err(pos0, "array JSON sin cerrar")
+}
+
+fn json_parse_obj(s: str, pos0: int) -> JsonRes {
+    let n = str_len(s)
+    let mut pos = json_skip_ws(s, pos0 + 1)
+    let entries: [JsonEntry] = []
+    if pos < n and str_byte(s, pos) == 125 {
+        return json_ok(Json::Obj(entries), pos + 1)
+    }
+    while pos < n {
+        pos = json_skip_ws(s, pos)
+        if pos >= n or str_byte(s, pos) != 34 {
+            return json_err(pos, "se esperaba clave string en objeto JSON")
+        }
+        let kr = json_parse_str_raw(s, pos)
+        if not kr.ok { return kr }
+        let key_str = match kr.val {
+            Json::Str(k) => k,
+            _ => "",
+        }
+        pos = json_skip_ws(s, kr.pos)
+        if pos >= n or str_byte(s, pos) != 58 {
+            return json_err(pos, "se esperaba ':' tras clave JSON")
+        }
+        let vr = json_parse_val(s, pos + 1)
+        if not vr.ok { return vr }
+        push(entries, JsonEntry { key: key_str, val: vr.val })
+        pos = json_skip_ws(s, vr.pos)
+        if pos < n and str_byte(s, pos) == 44 {
+            pos = pos + 1
+        } else if pos < n and str_byte(s, pos) == 125 {
+            return json_ok(Json::Obj(entries), pos + 1)
+        } else {
+            return json_err(pos, "se esperaba ',' o '}' en objeto JSON")
+        }
+    }
+    json_err(pos0, "objeto JSON sin cerrar")
+}
+
+pub fn json_parse(src: str) -> Result<Json, str> {
+    let r = json_parse_val(src, 0)
+    if not r.ok {
+        return Err(r.err)
+    }
+    let tail = json_skip_ws(src, r.pos)
+    if tail != str_len(src) {
+        return Err("contenido extra tras JSON")
+    }
+    Ok(r.val)
+}
+
+pub fn json_get(obj: Json, key: str) -> Option<Json> {
+    match obj {
+        Json::Obj(entries) => {
+            for e in entries {
+                if e.key == key {
+                    return Some(e.val)
+                }
+            }
+            None
+        },
+        _ => None,
+    }
+}
+
+// --- Usadas por los tipos `json struct` y `json enum`. Un error es `ruta: motivo`; el de un
+// valor suelto empieza por `:`. ---
+
+fn json_at(key: str, e: str) -> str {
+    if str_starts_with(e, ":") or str_starts_with(e, "[") { key + e } else { key + "." + e }
+}
+
+// Un campo que falta se lee como `null`.
+fn json_field<T>(j: Json, key: str, read: fn(Json) -> Result<T, str>) -> Result<T, str> {
+    match j {
+        Json::Obj(_) => {},
+        _ => {
+            return Err(": se esperaba un objeto")
+        },
+    }
+    let (val, missing) = match json_get(j, key) {
+        Some(v) => (v, false),
+        None => (Json::Null, true),
+    }
+    match read(val) {
+        Ok(v) => Ok(v),
+        Err(e) => Err(if missing { key + ": falta" } else { json_at(key, e) }),
+    }
+}
+
+fn json_read_int(j: Json) -> Result<int, str> {
+    match j { Json::Num(n) => Ok(n), _ => Err(": se esperaba un entero") }
+}
+
+fn json_read_i64(j: Json) -> Result<i64, str> {
+    match json_as_i64(j) { Some(n) => Ok(n), None => Err(": se esperaba un entero") }
+}
+
+fn json_read_float(j: Json) -> Result<float, str> {
+    match json_as_float(j) { Some(n) => Ok(n), None => Err(": se esperaba un número") }
+}
+
+fn json_read_bool(j: Json) -> Result<bool, str> {
+    match j { Json::Bool(b) => Ok(b), _ => Err(": se esperaba true o false") }
+}
+
+fn json_read_str(j: Json) -> Result<str, str> {
+    match j { Json::Str(s) => Ok(s), _ => Err(": se esperaba un texto") }
+}
+
+fn json_read_json(j: Json) -> Result<Json, str> { Ok(j) }
+
+fn json_read_list<T>(j: Json, read: fn(Json) -> Result<T, str>) -> Result<[T], str> {
+    let out: [T] = []
+    match j {
+        Json::Arr(xs) => {
+            for x in xs {
+                match read(x) {
+                    Ok(v) => push(out, v),
+                    Err(e) => {
+                        return Err(json_at("[${len(out)}]", e))
+                    },
+                }
+            }
+            Ok(out)
+        },
+        _ => Err(": se esperaba una lista"),
+    }
+}
+
+fn json_read_option<T>(j: Json, read: fn(Json) -> Result<T, str>) -> Result<Option<T>, str> {
+    match j {
+        Json::Null => Ok(None),
+        _ => match read(j) { Ok(v) => Ok(Some(v)), Err(e) => Err(e) },
+    }
+}
+
+fn json_write_list<T>(xs: [T], write: fn(T) -> Json) -> Json {
+    let out: [Json] = []
+    for x in xs {
+        push(out, write(x))
+    }
+    Json::Arr(out)
+}
+
+fn json_write_option<T>(x: Option<T>, write: fn(T) -> Json) -> Json {
+    match x { Some(v) => write(v), None => Json::Null }
+}
+
+// Lectura corta de un campo, con un valor vacío si falta o es de otro tipo.
+pub fn json_str(obj: Json, key: str) -> str {
+    match json_get(obj, key) {
+        Some(Json::Str(s)) => s,
+        _ => "",
+    }
+}
+
+pub fn json_int(obj: Json, key: str) -> int {
+    match json_get(obj, key) {
+        Some(Json::Num(n)) => n,
+        _ => 0,
+    }
+}
+
+pub fn json_float(obj: Json, key: str) -> float {
+    match json_get(obj, key) {
+        Some(v) => match json_as_float(v) {
+            Some(x) => x,
+            None => 0.0,
+        },
+        None => 0.0,
+    }
+}
+
+pub fn json_bool(obj: Json, key: str) -> bool {
+    match json_get(obj, key) {
+        Some(Json::Bool(b)) => b,
+        _ => false,
+    }
+}
+
+pub fn json_list(obj: Json, key: str) -> [Json] {
+    match json_get(obj, key) {
+        Some(Json::Arr(xs)) => xs,
+        _ => [],
+    }
+}
+
+pub fn json_entry(key: str, val: Json) -> JsonEntry {
+    JsonEntry { key: key, val: val }
+}
+
+pub fn json_as_str(j: Json) -> Option<str> {
+    match j {
+        Json::Str(s) => Some(s),
+        _ => None,
+    }
+}
+
+pub fn json_as_int(j: Json) -> Option<int> {
+    match j {
+        Json::Num(n) => Some(n),
+        _ => None,
+    }
+}
+
+// Acepta cualquier entero, también los que caben en `int`.
+pub fn json_as_i64(j: Json) -> Option<i64> {
+    match j {
+        Json::Num(n) => Some(n as i64),
+        Json::Big(n) => Some(n),
+        _ => None,
+    }
+}
+
+pub fn json_as_float(j: Json) -> Option<float> {
+    match j {
+        Json::Float(x) => Some(x),
+        Json::Num(n) => Some(n as float),
+        Json::Big(n) => Some(n as float),
+        _ => None,
+    }
+}
+
+pub fn json_as_bool(j: Json) -> Option<bool> {
+    match j {
+        Json::Bool(b) => Some(b),
+        _ => None,
+    }
+}

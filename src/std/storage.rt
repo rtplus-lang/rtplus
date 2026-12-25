@@ -1,0 +1,2 @@
+pub import rt.storage_get(key: str) -> str
+pub import rt.storage_set(key: str, val: str)

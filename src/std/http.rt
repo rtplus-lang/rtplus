@@ -1,0 +1,62 @@
+pub import rt.http_get(url: str, on_ok: fn(str), on_err: fn(int))
+pub import rt.http_request(method: str, url: str, headers_json: str, body: str, on_ok: fn(str), on_err: fn(int))
+import rt.http_exchange(method: str, url: str, headers_json: str, body: str, on_done: fn(str))
+// Las tres están también en su módulo: `std/storage` y `std/time`.
+pub import rt.storage_get(key: str) -> str
+pub import rt.storage_set(key: str, val: str)
+pub import rt.raf_request(cb: fn())
+pub import rt.timer_timeout(ms: int, cb: fn())
+
+pub fn http_post_json(url: str, body: str, on_ok: fn(str), on_err: fn(int)) {
+    http_request("POST", url, "{\"Content-Type\":\"application/json\"}", body, on_ok, on_err)
+}
+
+pub fn http_post_auth(url: str, token: str, body: str, on_ok: fn(str), on_err: fn(int)) {
+    let hdr = "{\"Content-Type\":\"application/json\",\"Authorization\":\"Bearer " + token + "\"}"
+    http_request("POST", url, hdr, body, on_ok, on_err)
+}
+
+// `status` es 0 si no hubo respuesta. `headers` lleva una cabecera por línea, `nombre: valor`,
+// con el nombre en minúsculas.
+pub struct HttpResponse {
+    status: int,
+    headers: str,
+    body: str,
+}
+
+// Llama siempre a `on_done`, también con un código de error.
+pub fn http_send(method: str, url: str, headers_json: str, body: str, on_done: fn(HttpResponse)) {
+    http_exchange(method, url, headers_json, body, |raw: str| on_done(http_parse_response(raw)))
+}
+
+// El puente entrega `código\ncabeceras\n\ncuerpo`.
+fn http_parse_response(raw: str) -> HttpResponse {
+    let line = str_index_of(raw, "\n")
+    let rest = str_slice(raw, line + 1, str_len(raw))
+    let gap = str_index_of(rest, "\n\n")
+    let status = match str_to_int(str_slice(raw, 0, line)) {
+        Some(n) => n,
+        None => 0,
+    }
+    HttpResponse {
+        status: status,
+        headers: str_slice(rest, 0, gap + 1),
+        body: str_slice(rest, gap + 2, str_len(rest)),
+    }
+}
+
+pub fn http_ok(r: HttpResponse) -> bool {
+    r.status >= 200 and r.status < 300
+}
+
+// `name` va en minúsculas, como `content-type`.
+pub fn http_header(r: HttpResponse, name: str) -> Option<str> {
+    let all = "\n" + r.headers
+    let needle = "\n" + name + ": "
+    let at = str_index_of(all, needle)
+    if at < 0 {
+        return None
+    }
+    let rest = str_slice(all, at + str_len(needle), str_len(all))
+    Some(str_slice(rest, 0, str_index_of(rest, "\n")))
+}

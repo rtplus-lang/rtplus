@@ -1,0 +1,103 @@
+import "std/ui"
+import rt.app_try(draw: fn(), undo: fn(), again: fn())
+
+// Estado del runtime: listas de un elemento usadas como celdas mutables.
+// Es la única mutación; `update` y `view` del usuario pueden ser puras.
+struct AppRt<M, G> {
+    root: int,
+    model: [M],
+    mounted: [Option<MountedNode>],
+    update: fn(M, G) -> M,
+    view: fn(M, fn(G)) -> VNode,
+    effect: fn(M, G, fn(G)),
+}
+
+// Si la vista falla, la pantalla no se ha tocado. Si falla el dibujo, `app_restore` la rehace.
+fn app_draw<M, G>(rt_app: AppRt<M, G>, model: M, send: fn(G)) {
+    let view = rt_app.view
+    let tree = view(model, send)
+    app_try(
+        || { set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, rt_app.mounted[0], tree))) },
+        || { app_restore<M, G>(rt_app, send) },
+        || { app_redraw<M, G>(rt_app, send) },
+    )
+}
+
+fn app_clear(root: int) {
+    cmd_begin()
+    cmd_clear(root)
+    cmd_flush()
+}
+
+// Dibuja desde cero el último modelo bueno. Se usa si faltó memoria hasta para `app_restore`.
+fn app_redraw<M, G>(rt_app: AppRt<M, G>, send: fn(G)) {
+    let none: Option<MountedNode> = None
+    app_clear(rt_app.root)
+    let view = rt_app.view
+    set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, none, view(rt_app.model[0], send))))
+}
+
+// Un dibujo a medias mezcla datos nuevos y viejos: se quita y se vuelve a dibujar el último
+// modelo que se mostró bien.
+fn app_restore<M, G>(rt_app: AppRt<M, G>, send: fn(G)) {
+    let prev = rt_app.mounted[0]
+    let none: Option<MountedNode> = None
+    set_at(rt_app.mounted, 0, none)
+    app_clear(rt_app.root)
+    match prev {
+        Some(old) => {
+            ui_unmount(old)
+            let view = rt_app.view
+            set_at(rt_app.mounted, 0, Some(ui_render(rt_app.root, none, view(rt_app.model[0], send))))
+        },
+        None => {},
+    }
+}
+
+fn app_step<M, G>(rt_app: AppRt<M, G>, msg: G) {
+    let update = rt_app.update
+    let effect = rt_app.effect
+    let send = |m: G| app_step<M, G>(rt_app, m)
+    let next = update(rt_app.model[0], msg)
+    // Tampoco se pudo rehacer la pantalla la vez anterior: puede quedar algo a medias.
+    match rt_app.mounted[0] {
+        None => app_clear(rt_app.root),
+        Some(_) => {},
+    }
+    app_draw<M, G>(rt_app, next, send)
+    // El modelo nuevo solo se guarda si se ha podido mostrar.
+    set_at(rt_app.model, 0, next)
+    effect(rt_app.model[0], msg, send)
+}
+
+// Monta la app y devuelve `send`, para conectar router, timers o sockets.
+// `effect` se ejecuta después de dibujar, con el modelo nuevo y el mensaje.
+pub fn app_run_fx<M, G>(
+    selector: str,
+    init: M,
+    update: fn(M, G) -> M,
+    view: fn(M, fn(G)) -> VNode,
+    effect: fn(M, G, fn(G)),
+) -> fn(G) {
+    let none: Option<MountedNode> = None
+    let rt_app = AppRt<M, G> {
+        root: dom_query(selector),
+        model: [init],
+        mounted: [none],
+        update: update,
+        view: view,
+        effect: effect,
+    }
+    let send = |m: G| app_step<M, G>(rt_app, m)
+    app_draw<M, G>(rt_app, init, send)
+    send
+}
+
+pub fn app_run<M, G>(
+    selector: str,
+    init: M,
+    update: fn(M, G) -> M,
+    view: fn(M, fn(G)) -> VNode,
+) -> fn(G) {
+    app_run_fx<M, G>(selector, init, update, view, |_m: M, _g: G, _s: fn(G)| {})
+}

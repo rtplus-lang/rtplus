@@ -1,0 +1,7 @@
+pub import rt.canvas_get(selector: str) -> int
+pub import rt.canvas_clear(ctx: int, w: int, h: int)
+pub import rt.canvas_fill_style(ctx: int, color: str)
+pub import rt.canvas_fill_rect(ctx: int, x: int, y: int, w: int, h: int)
+pub import rt.canvas_fill_circle(ctx: int, x: int, y: int, r: int)
+pub import rt.canvas_stroke_line(ctx: int, x1: int, y1: int, x2: int, y2: int, w: int)
+pub import rt.canvas_fill_text(ctx: int, text: str, x: int, y: int)

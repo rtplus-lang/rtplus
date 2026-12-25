@@ -1,0 +1,127 @@
+pub fn list_map<A, B>(xs: [A], f: fn(A) -> B) -> [B] {
+    let out: [B] = []
+    for x in xs {
+        push(out, f(x))
+    }
+    out
+}
+
+pub fn list_filter<T>(xs: [T], pred: fn(T) -> bool) -> [T] {
+    let out: [T] = []
+    for x in xs {
+        if pred(x) {
+            push(out, x)
+        }
+    }
+    out
+}
+
+pub fn list_fold<T, Acc>(xs: [T], init: Acc, f: fn(Acc, T) -> Acc) -> Acc {
+    let mut acc = init
+    for x in xs {
+        acc = f(acc, x)
+    }
+    acc
+}
+
+pub fn list_any<T>(xs: [T], pred: fn(T) -> bool) -> bool {
+    for x in xs {
+        if pred(x) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn list_find<T>(xs: [T], pred: fn(T) -> bool) -> Option<T> {
+    for x in xs {
+        if pred(x) {
+            return Some(x)
+        }
+    }
+    None
+}
+
+pub fn list_reverse<T>(xs: [T]) -> [T] {
+    let out: [T] = []
+    let mut i = len(xs) - 1
+    while i >= 0 {
+        push(out, xs[i])
+        i = i - 1
+    }
+    out
+}
+
+// Copia con `v` al final.
+pub fn list_add<T>(xs: [T], v: T) -> [T] {
+    let out = list_slice<T>(xs, 0, len(xs))
+    push(out, v)
+    out
+}
+
+pub fn list_concat<T>(a: [T], b: [T]) -> [T] {
+    let out = list_slice<T>(a, 0, len(a))
+    for x in b {
+        push(out, x)
+    }
+    out
+}
+
+// Copia con `v` en la posición `i`. Si `i` no existe, falla como `xs[i]`.
+pub fn list_set<T>(xs: [T], i: int, v: T) -> [T] {
+    let out = list_slice<T>(xs, 0, len(xs))
+    set_at(out, i, v)
+    out
+}
+
+// Copia sin la posición `i`. Si `i` no existe, la copia es igual.
+pub fn list_remove<T>(xs: [T], i: int) -> [T] {
+    let out = list_slice<T>(xs, 0, len(xs))
+    remove_at(out, i)
+    out
+}
+
+// Las posiciones de `from` a `to`, sin incluir `to`. Las que no existen se ignoran.
+pub fn list_slice<T>(xs: [T], from: int, to: int) -> [T] {
+    let out: [T] = []
+    let end = if to < len(xs) { to } else { len(xs) }
+    let mut i = if from > 0 { from } else { 0 }
+    while i < end {
+        push(out, xs[i])
+        i = i + 1
+    }
+    out
+}
+
+// Copia ordenada. `less(a, b)` dice si `a` va antes que `b`. Los empates conservan su orden.
+pub fn list_sort<T>(xs: [T], less: fn(T, T) -> bool) -> [T] {
+    let n = len(xs)
+    let mut from = list_filter<T>(xs, |_x: T| true)
+    let mut width = 1
+    while width < n {
+        let to: [T] = []
+        let mut lo = 0
+        while lo < n {
+            let mid = if n - lo < width { n } else { lo + width }
+            let hi = if n - mid < width { n } else { mid + width }
+            let mut a = lo
+            let mut b = mid
+            while a < mid or b < hi {
+                if a >= mid or (b < hi and less(from[b], from[a])) {
+                    push(to, from[b])
+                    b = b + 1
+                } else {
+                    push(to, from[a])
+                    a = a + 1
+                }
+            }
+            lo = hi
+        }
+        from = to
+        if width > n / 2 {
+            break
+        }
+        width = width * 2
+    }
+    from
+}

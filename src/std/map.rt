@@ -1,0 +1,85 @@
+pub struct MapEntry {
+    key: str,
+    val: str,
+}
+
+pub struct StrMap {
+    entries: [MapEntry],
+}
+
+pub fn map_new() -> StrMap {
+    let empty: [MapEntry] = []
+    StrMap { entries: empty }
+}
+
+pub fn map_set(m: StrMap, key: str, val: str) {
+    let mut i = 0
+    while i < len(m.entries) {
+        if m.entries[i].key == key {
+            set_at(m.entries, i, MapEntry { key: key, val: val })
+            return
+        }
+        i = i + 1
+    }
+    push(m.entries, MapEntry { key: key, val: val })
+}
+
+pub fn map_get(m: StrMap, key: str) -> Option<str> {
+    for e in m.entries {
+        if e.key == key {
+            return Some(e.val)
+        }
+    }
+    None
+}
+
+pub fn map_has(m: StrMap, key: str) -> bool {
+    for e in m.entries {
+        if e.key == key {
+            return true
+        }
+    }
+    false
+}
+
+pub fn map_remove(m: StrMap, key: str) {
+    let mut i = 0
+    while i < len(m.entries) {
+        if m.entries[i].key == key {
+            remove_at(m.entries, i)
+            return
+        }
+        i = i + 1
+    }
+}
+
+pub fn map_with(m: StrMap, key: str, val: str) -> StrMap {
+    let mut entries: [MapEntry] = []
+    let mut found = false
+    for e in m.entries {
+        if e.key == key {
+            push(entries, MapEntry { key: key, val: val })
+            found = true
+        } else {
+            push(entries, e)
+        }
+    }
+    if not found {
+        push(entries, MapEntry { key: key, val: val })
+    }
+    StrMap { entries: entries }
+}
+
+pub fn map_without(m: StrMap, key: str) -> StrMap {
+    let mut entries: [MapEntry] = []
+    for e in m.entries {
+        if e.key != key {
+            push(entries, e)
+        }
+    }
+    StrMap { entries: entries }
+}
+
+pub fn map_len(m: StrMap) -> int {
+    len(m.entries)
+}

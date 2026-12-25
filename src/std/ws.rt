@@ -1,0 +1,4 @@
+pub import rt.ws_connect(url: str, on_open: fn(), on_msg: fn(str), on_close: fn(int)) -> int
+pub import rt.ws_send(handle: int, msg: str) -> bool
+pub import rt.ws_close(handle: int)
+pub import rt.ws_ready_state(handle: int) -> int

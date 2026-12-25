@@ -1,0 +1,50 @@
+import rt.text_lower(s: str) -> str
+import rt.text_upper(s: str) -> str
+
+pub fn str_lower(s: str) -> str { text_lower(s) }
+pub fn str_upper(s: str) -> str { text_upper(s) }
+
+pub fn str_ends_with(s: str, end: str) -> bool {
+    let from = str_len(s) - str_len(end)
+    from >= 0 and str_slice(s, from, str_len(s)) == end
+}
+
+// Con `sep` vacío devuelve el texto entero. Avanza por posición y solo copia cada parte: cortar
+// el resto en cada vuelta gastaría memoria con el cuadrado del número de partes.
+pub fn str_split(s: str, sep: str) -> [str] {
+    let size = str_len(sep)
+    let last = str_len(s) - size
+    let out: [str] = []
+    let mut from = 0
+    let mut at = 0
+    while size > 0 and at <= last {
+        let mut k = 0
+        while k < size and str_byte(s, at + k) == str_byte(sep, k) {
+            k = k + 1
+        }
+        if k == size {
+            push(out, str_slice(s, from, at))
+            at = at + size
+            from = at
+        } else {
+            at = at + 1
+        }
+    }
+    push(out, if from == 0 { s } else { str_slice(s, from, str_len(s)) })
+    out
+}
+
+// Une por mitades: con muchas partes, ir añadiendo al final copiaría todo cada vez.
+pub fn str_join(parts: [str], sep: str) -> str {
+    let out: [str] = []
+    for p in parts {
+        if len(out) > 0 { push(out, sep) }
+        push(out, p)
+    }
+    str_concat(out)
+}
+
+// Cambia todas las apariciones.
+pub fn str_replace(s: str, old: str, new: str) -> str {
+    str_join(str_split(s, old), new)
+}
