@@ -28,6 +28,7 @@
   name: (_) @name) @item
 
 (host_import_declaration
+  "pub"? @context
   "import" @context
   name: (_) @name) @item
 

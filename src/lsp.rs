@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use crate::ast::{Block, ExprKind, FuncDecl, Program, Stmt, TopLevel, TypeName};
+use crate::ast::{Block, Expr, ExprKind, Param, Program, Stmt, TopLevel, TypeName};
 use crate::diagnostic::{Diagnostic, Diagnostics, Severity};
 use crate::dev_server::percent_decode;
 use crate::fmt;
@@ -480,82 +480,171 @@ fn build_symbol_index(prog: &Program) -> HashMap<String, SymbolInfo> {
     map
 }
 
-fn collect_func_locals(func: &FuncDecl, out: &mut HashMap<String, SymbolInfo>) {
-    for p in &func.params {
-        let ty = format_type(&p.ty);
-        out.insert(
-            p.name.clone(),
-            SymbolInfo {
-                display_name: p.name.clone(),
-                kind: 6,
-                signature: format!("param {}: {}", p.name, ty),
-                span: p.span,
-                fields: vec![("__type".to_string(), ty)],
-            },
-        );
-    }
-    collect_block_locals(&func.body, out);
+/// Lo que se puede nombrar en una función, visto desde el byte `at` del documento.
+struct Locals {
+    at: usize,
+    found: HashMap<String, SymbolInfo>,
+    /// Variables de los `for` y parámetros de las funciones anónimas que rodean a `at`, de fuera
+    /// adentro. Fuera de ahí no existen, y dentro tapan a otras del mismo nombre.
+    around: Vec<SymbolInfo>,
 }
 
-fn collect_block_locals(block: &Block, out: &mut HashMap<String, SymbolInfo>) {
-    for s in &block.stmts {
-        match s {
-            Stmt::Let {
-                name,
-                mutable,
-                ty,
-                span,
-                ..
-            } => {
-                let tstr = ty.as_ref().map(format_type);
-                let kw = if *mutable { "let mut" } else { "let" };
-                let shown = tstr.as_ref().map(|t| format!(": {}", t)).unwrap_or_default();
-                out.insert(
-                    name.clone(),
-                    SymbolInfo {
-                        display_name: name.clone(),
-                        kind: 6,
-                        signature: format!("{} {}{}", kw, name, shown),
-                        span: *span,
-                        fields: tstr.map(|t| ("__type".to_string(), t)).into_iter().collect(),
-                    },
-                );
-            }
-            Stmt::While { body, .. } | Stmt::For { body, .. } => {
-                collect_block_locals(body, out);
-            }
-            Stmt::Expr(e) => {
-                if let ExprKind::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                } = &e.kind
-                {
-                    collect_block_locals(then_branch, out);
-                    if let Some(eb) = else_branch {
-                        if let ExprKind::Block(b) = &eb.kind {
-                            collect_block_locals(b, out);
-                        }
+fn local_symbol(name: &str, word: &str, ty: Option<String>, span: Span) -> SymbolInfo {
+    let shown = ty.as_ref().map(|t| format!(": {}", t)).unwrap_or_default();
+    SymbolInfo {
+        display_name: name.to_string(),
+        kind: 6,
+        signature: format!("{} {}{}", word, name, shown),
+        span,
+        fields: ty.map(|t| ("__type".to_string(), t)).into_iter().collect(),
+    }
+}
+
+fn param_symbol(p: &Param) -> SymbolInfo {
+    let ty = (p.ty != TypeName::Infer).then(|| format_type(&p.ty));
+    local_symbol(&p.name, "param", ty, p.span)
+}
+
+impl Locals {
+    fn covers(&self, span: Span) -> bool {
+        span.start <= self.at && self.at <= span.end
+    }
+
+    fn block(&mut self, block: &Block) {
+        for s in &block.stmts {
+            match s {
+                Stmt::Let { name, mutable, ty, init, span } => {
+                    let word = if *mutable { "let mut" } else { "let" };
+                    let symbol = local_symbol(name, word, ty.as_ref().map(format_type), *span);
+                    self.found.insert(name.clone(), symbol);
+                    self.expr(init);
+                }
+                Stmt::LetTuple { names, init, span } => {
+                    for name in names {
+                        self.found.insert(name.clone(), local_symbol(name, "let", None, *span));
                     }
+                    self.expr(init);
+                }
+                Stmt::While { cond, body, .. } => {
+                    self.expr(cond);
+                    self.block(body);
+                }
+                Stmt::For { var, iter, end, body, span } => {
+                    self.expr(iter);
+                    if let Some(end) = end {
+                        self.expr(end);
+                    }
+                    if self.covers(*span) {
+                        let ty = end.is_some().then(|| "int".to_string());
+                        self.around.push(local_symbol(var, "for", ty, *span));
+                    }
+                    self.block(body);
+                }
+                Stmt::Expr(e) | Stmt::Return { value: Some(e), .. } => self.expr(e),
+                Stmt::Assign { value, .. } => self.expr(value),
+                _ => {}
+            }
+        }
+        if let Some(tail) = &block.tail {
+            self.expr(tail);
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Lambda { params, body, .. } => {
+                if self.covers(e.span) {
+                    self.around.extend(params.iter().map(param_symbol));
+                    self.expr(body);
                 }
             }
-            _ => {}
+            ExprKind::Block(b) => self.block(b),
+            ExprKind::If { cond, then_branch, else_branch } => {
+                self.expr(cond);
+                self.block(then_branch);
+                if let Some(e) = else_branch {
+                    self.expr(e);
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard);
+                    }
+                    self.expr(&arm.body);
+                }
+            }
+            ExprKind::Call { callee, args, .. } => {
+                self.expr(callee);
+                self.all(args);
+            }
+            ExprKind::StructLit { spread, fields, .. } => {
+                if let Some(e) = spread {
+                    self.expr(e);
+                }
+                for (_, e) in fields {
+                    self.expr(e);
+                }
+            }
+            ExprKind::StrInterp(es) | ExprKind::TupleLit(es) | ExprKind::ListLit(es) => self.all(es),
+            ExprKind::EnumLit { args, .. } => self.all(args),
+            ExprKind::Binary(_, a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Index { target, index } => {
+                self.expr(target);
+                self.expr(index);
+            }
+            ExprKind::Assert { cond, msg } => {
+                self.expr(cond);
+                self.expr(msg);
+            }
+            ExprKind::Unary(_, e)
+            | ExprKind::Cast(e, _)
+            | ExprKind::FieldAccess { target: e, .. }
+            | ExprKind::TupleIndex { target: e, .. }
+            | ExprKind::Panic { msg: e } => self.expr(e),
+            ExprKind::Int(..)
+            | ExprKind::Float(..)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Var(_)
+            | ExprKind::Placeholder => {}
+        }
+    }
+
+    fn all(&mut self, es: &[Expr]) {
+        for e in es {
+            self.expr(e);
         }
     }
 }
 
-fn find_enclosing_locals(prog: &Program, line_1: u32) -> HashMap<String, SymbolInfo> {
-    let mut out = HashMap::new();
-    for item in &prog.items {
-        if let TopLevel::Func(f) = item {
-            if f.span.file_id == 0 && f.span.line <= line_1 {
-                // Heurística limpia: la última función en file_id 0 que empieza antes o en line_1
-                out.clear();
-                collect_func_locals(f, &mut out);
-            }
-        }
-    }
-    out
+/// Lo que se puede nombrar en la línea y columna UTF-16 `line_0` y `char_0` de `src`.
+fn find_enclosing_locals(prog: &Program, src: &str, line_0: u32, char_0: u32) -> HashMap<String, SymbolInfo> {
+    let line_start: usize = src.split_inclusive('\n').take(line_0 as usize).map(str::len).sum();
+    let line = src[line_start..].lines().next().unwrap_or("");
+    let column: usize = line.chars().take(char_index(line, char_0)).map(char::len_utf8).sum();
+    // La última que empieza antes: vale también para una a medio escribir.
+    let around = prog.items.iter().rev().find_map(|item| {
+        let (params, body, span) = match item {
+            TopLevel::Func(f) => (f.params.as_slice(), &f.body, f.span),
+            TopLevel::Test(t) => (&[][..], &t.body, t.span),
+            _ => return None,
+        };
+        (span.file_id == 0 && span.line <= line_0 + 1).then_some((params, body))
+    });
+    let Some((params, body)) = around else {
+        return HashMap::new();
+    };
+    let found = params.iter().map(|p| (p.name.clone(), param_symbol(p))).collect();
+    let mut locals = Locals { at: line_start + column, found, around: Vec::new() };
+    locals.block(body);
+    let Locals { mut found, around, .. } = locals;
+    found.extend(around.into_iter().map(|s| (s.display_name.clone(), s)));
+    found
 }
 
 fn word_at_position(src: &str, line_0: u32, char_0: u32) -> Option<(Option<String>, String)> {
@@ -646,7 +735,7 @@ fn handle_hover(msg: &str, docs: &HashMap<String, String>) -> String {
     };
     let (prog, sources, _) = analyze_doc(&uri, src);
     let index = build_symbol_index(&prog);
-    let locals = find_enclosing_locals(&prog, line + 1);
+    let locals = find_enclosing_locals(&prog, src, line, ch);
     let (code, about) = match resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) {
         Some(sym) => (sym.signature.as_str(), is_std(&sources, sym.span).then(|| guide::about(&word)).flatten()),
         None if prefix.is_none() && Intrinsic::NAMES.contains(&word.as_str()) => match guide::about(&word) {
@@ -680,7 +769,7 @@ fn handle_definition(msg: &str, docs: &HashMap<String, String>) -> String {
     };
     let (prog, sources, _) = analyze_doc(&uri, src);
     let index = build_symbol_index(&prog);
-    let locals = find_enclosing_locals(&prog, line + 1);
+    let locals = find_enclosing_locals(&prog, src, line, ch);
     let Some(sym) = resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) else {
         return "null".to_string();
     };
@@ -711,7 +800,7 @@ fn handle_completion(msg: &str, docs: &HashMap<String, String>) -> String {
     };
     let (prog, sources, _) = analyze_doc(&uri, src);
     let index = build_symbol_index(&prog);
-    let locals = find_enclosing_locals(&prog, line + 1);
+    let locals = find_enclosing_locals(&prog, src, line, ch);
     let offered = |sym: &SymbolInfo| {
         !is_std(&sources, sym.span)
             || hints::std_items().iter().any(|i| i.name == sym.display_name && hints::is_offered(i))

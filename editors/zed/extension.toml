@@ -1,7 +1,7 @@
 id = "rtplus"
 name = "RT+"
 description = "Colores, esquema y servidor de lenguaje para RT+."
-version = "0.1.0"
+version = "0.2.0"
 schema_version = 1
 authors = ["rfjsoftware"]
 repository = "https://github.com/jorgehc1/rtplus"
@@ -23,5 +23,5 @@ args = ["--version"]
 # súbela primero y escribe aquí su commit.
 [grammars.rtplus]
 repository = "ssh://git@github.com/jorgehc1/rtplus"
-rev = "a1f9772df8c2eb2691c1cfc2ad14a74d9ebb1899"
+rev = "9c2b1a52187a3721ab7f0aa29b3eaf53735bf97a"
 path = "editors/tree-sitter-rtplus"

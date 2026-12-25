@@ -7847,6 +7847,35 @@ fn e2e_lsp_offers_fixes_and_current_names() {
     assert!(out.contains("\"id\":4,\"result\":null"), "{}", out);
 }
 
+/// Las variables de `for` y los parámetros de una función anónima existen solo dentro de ellos.
+#[test]
+fn e2e_lsp_knows_loop_variables_and_lambda_parameters() {
+    let uri = "file:///no/existe/m.rt";
+    let text = "module m\nimport \"std/list\"\nstruct P { n: int }\nfn f(x: str) -> [int] {\n    for i in 0..3 {\n        assert(str_len(x) > i, \"s\")\n    }\n    let g = |p: P| p.n\n    list_map([g(P { n: 1 })], |x| x + 1)\n}\ntest \"t\" {\n    for j in [\"a\"] { assert(j == \"a\", \"m\") }\n}\n";
+    let at = |method: &str, line: u32, character: u32| {
+        let ask = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"textDocument/{}","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":{},"character":{}}}}}}}"#,
+            method, uri, line, character
+        );
+        let out = lsp_session(uri, text, &[ask]);
+        assert!(out.contains("\"diagnostics\":[]"), "{}", out);
+        out.split_once("\"id\":7,\"result\":").unwrap().1.to_string()
+    };
+    for (line, character, want) in [
+        (5, 28, "for i: int"),
+        (5, 23, "param x: str"),
+        (7, 19, "param p: P"),
+        (8, 34, "param x"),
+        (11, 28, "for j"),
+    ] {
+        let out = at("hover", line, character);
+        assert!(out.contains(&format!("```rt\\n{}\\n```", want)), "{}: {}", want, out);
+    }
+    assert!(at("definition", 8, 34).contains(r#""start":{"line":8,"character":31}"#));
+    assert!(at("completion", 5, 15).contains("{\"label\":\"i\""));
+    assert!(!at("completion", 7, 4).contains("{\"label\":\"i\""));
+}
+
 /// Un `import` no lee nada de fuera del proyecto, ni archivos que no sean `.rt`.
 #[test]
 fn e2e_imports_stay_inside_the_project() {

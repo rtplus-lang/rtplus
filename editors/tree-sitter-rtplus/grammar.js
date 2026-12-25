@@ -91,6 +91,7 @@ module.exports = grammar({
     // import "env"."log"(texto: str) -> int as registrar
     host_import_declaration: ($) =>
       seq(
+        optional('pub'),
         'import',
         field('module', choice($.identifier, $.string)),
         '.',
@@ -272,9 +273,12 @@ module.exports = grammar({
         'for',
         field('name', $.identifier),
         'in',
-        field('value', $._expression),
+        field('value', choice($._expression, $.range)),
         field('body', $.block),
       ),
+
+    // `a..b` solo existe en `for`.
+    range: ($) => seq(field('start', $._expression), '..', field('end', $._expression)),
 
     return_statement: ($) =>
       prec(PREC.statement, seq('return', optional(seq($._return_value, $._expression)))),
@@ -439,7 +443,14 @@ module.exports = grammar({
         ),
       ),
 
-    lambda_parameters: ($) => seq('|', commaList($.parameter), '|'),
+    lambda_parameters: ($) =>
+      seq(
+        '|',
+        commaList(choice($.parameter, alias($.untyped_parameter, $.parameter))),
+        '|',
+      ),
+
+    untyped_parameter: ($) => field('name', $.identifier),
 
     if_expression: ($) =>
       prec.right(

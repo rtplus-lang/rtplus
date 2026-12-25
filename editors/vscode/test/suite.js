@@ -78,6 +78,23 @@ const MAIN = [
   '',
 ].join('\n');
 
+const BREVE = [
+  'module main',
+  '',
+  'import "std/list"',
+  'pub import rt.page_print()',
+  '',
+  'export fn inicio(n: int) -> int {',
+  '    page_print()',
+  '    let mut total = 0',
+  '    for i in 0..n {',
+  '        total = total + i',
+  '    }',
+  '    total + len(list_map([1, 2], |x| x + n))',
+  '}',
+  '',
+].join('\n');
+
 exports.run = async function () {
   const lib = write('lib.rt', LIB);
   const doc = await open(write('main.rt', MAIN));
@@ -97,6 +114,21 @@ exports.run = async function () {
     await replace(doc, MAIN);
     await until('error retirado', () => errors(doc).length === 0);
   });
+  await step('sintaxis breve: `for i in a..b`, `|x| ...` y `pub import`', async () => {
+    await replace(doc, BREVE);
+    const hover = async (text, offset, want) => {
+      const h = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, at(doc, text, offset));
+      const shown = h.flatMap((x) => x.contents.map((c) => c.value)).join('\n');
+      assert(shown.includes(want), `sale: ${shown}`);
+    };
+    await hover('+ i', 2, 'for i: int');
+    await hover('x + n', 0, 'param x');
+    // `errors` puede venir aún del texto anterior: se espera a un aviso de este.
+    await replace(doc, BREVE.replace('total + i', 'total + j'));
+    await until('error', () => errors(doc).length === 1);
+    await replace(doc, BREVE);
+    await until('sin errores', () => errors(doc).length === 0);
+  });
   for (const [name, before, after, title] of [
     ['arreglo rápido: errata', MAIN.replace('suma(p.x', 'sumo(p.x'), MAIN, 'Cambiar por `suma`'],
     [
@@ -110,6 +142,12 @@ exports.run = async function () {
       MAIN.replace('let n = str_len(año)', 'let xs = [1]\n    push(xs, 2)\n    let n = len(xs)'),
       MAIN.replace('let n = str_len(año)', 'let mut xs = [1]\n    push(xs, 2)\n    let n = len(xs)'),
       'Añadir `mut`',
+    ],
+    [
+      'arreglo rápido: nombre anterior',
+      MAIN.replace('str_len(año)', 'str_len(int_to_str(1))'),
+      MAIN.replace('str_len(año)', 'str_len("${1}")'),
+      'Cambiar por `"${n}"`',
     ],
   ]) {
     await step(name, async () => {

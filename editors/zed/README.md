@@ -51,7 +51,7 @@ Si actualizas `rtplus`, ejecuta **editor: restart language server**. Si reinstal
 
 - Los errores de un archivo importado se actualizan al volver a editar el que lo importa.
 - No se puede ir a la definición de los módulos `std/*`: van dentro del compilador.
-- El autocompletado de campos necesita el tipo escrito: `let p: Punto = ...`.
+- El autocompletado de campos necesita el tipo escrito: `let p: Punto = ...` o `|p: Punto| ...`.
 
 ## Cambiar la extensión
 

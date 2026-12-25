@@ -7,6 +7,7 @@ module demo
 import "std/list" as l
 import env.log(x: str) -> int as registrar
 import "env"."log"(x: str)
+pub import rt.now() -> float
 
 ---
 
@@ -34,7 +35,12 @@ import "env"."log"(x: str)
     (parameters
       (parameter
         (identifier)
-        (primitive_type)))))
+        (primitive_type))))
+  (host_import_declaration
+    (identifier)
+    (identifier)
+    (parameters)
+    (primitive_type)))
 
 ==================
 Tipos con genéricos y JSON
