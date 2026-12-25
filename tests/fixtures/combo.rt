@@ -1,0 +1,215 @@
+module combo
+
+import "std/api"
+import "std/app"
+import "std/combo"
+import "std/form"
+import "std/router"
+import "std/test"
+
+// --- Opciones fijas ---
+
+fn paises() -> [FormOption] {
+    [
+        FormOption { value: "mx", label: "México" },
+        FormOption { value: "pe", label: "Perú" },
+        FormOption { value: "pa", label: "Panamá" },
+    ]
+}
+
+enum Msg { Elegir(Option<FormOption>), Salir, Limpiar }
+
+struct Modelo { pais: str, avisos: str }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Elegir(Some(o)) => Modelo { ..m, pais: o.value, avisos: m.avisos + "+" + o.value },
+        Msg::Elegir(None) => Modelo { ..m, pais: "", avisos: m.avisos + "+nada" },
+        Msg::Salir => Modelo { ..m, avisos: m.avisos + "+sale" },
+        Msg::Limpiar => Modelo { ..m, pais: "" },
+    }
+}
+
+fn con_opciones(pais: str, opciones: [FormOption]) -> fn(Msg) {
+    app_run("#app", Modelo { pais: pais, avisos: "" }, update, |m: Modelo, send: fn(Msg)| ui_el("main", "", [
+        combo_view(Combo {
+            ..combo_new("pais", "País", m.pais, ComboSource::Options(opciones), |o| send(Msg::Elegir(o))),
+            on_leave: || send(Msg::Salir),
+        }),
+        ui_leaf("output", "", m.avisos),
+        ui_btn("", "Otro", || {}),
+    ]))
+}
+
+test "busca sin acentos ni mayúsculas y elige con el teclado" {
+    let _s = con_opciones("", paises())
+    test_type("País", "P")
+    assert(test_count("li") == 2 and test_text("[role=\"status\"]") == "2 resultados", "dos")
+    assert(test_attr("#pais", "aria-expanded") == "true" and test_attr("#pais", "aria-activedescendant") == "pais-0", "marca la primera")
+    test_key("", "ArrowDown")
+    assert(test_text("[aria-selected=\"true\"]") == "Panamá" and test_attr("#pais", "aria-activedescendant") == "pais-1", "baja")
+    test_key("", "ArrowDown")
+    assert(test_text("[aria-selected=\"true\"]") == "Perú", "da la vuelta")
+    test_key("", "ArrowUp")
+    test_key("", "Enter")
+    assert(test_value("País") == "Panamá" and test_count("li") == 0 and test_text("output") == "+pa" and test_focused() == "#pais", "elegido")
+    assert(test_attr("#pais", "aria-expanded") == "false" and test_attr("#pais", "aria-activedescendant") == "", "cerrada")
+    test_type("País", "mexico")
+    test_click("Otro")
+    assert(test_value("País") == "México" and test_text("output") == "+pa+mx+sale", "un texto igual que una opción la elige al salir")
+}
+
+test "con el ratón se elige sin salir del campo" {
+    let _s = con_opciones("pe", paises())
+    assert(test_value("País") == "Perú", "texto del valor")
+    test_click("País")
+    assert(test_count("li") == 3 and test_text("[aria-selected=\"true\"]") == "Perú", "se abre con todas")
+    test_click("li")
+    assert(test_value("País") == "México" and test_text("output") == "+mx" and test_focused() == "#pais", "elegido")
+}
+
+test "un texto a medias se descarta y uno vacío quita lo elegido" {
+    let send = con_opciones("pe", paises())
+    test_type("País", "zzz")
+    assert(test_text("[role=\"status\"]") == "No hay resultados", "ninguno")
+    test_key("", "Enter")
+    assert(test_value("País") == "zzz" and test_text("output") == "", "Enter no hace nada")
+    test_click("Otro")
+    assert(test_value("País") == "Perú" and test_text("output") == "+sale", "vuelve")
+    test_type("País", "zzz")
+    test_key("", "Escape")
+    assert(test_value("País") == "Perú" and test_count("li") == 0, "Escape vuelve")
+    test_type("País", "")
+    test_key("", "Enter")
+    assert(test_value("País") == "" and test_text("output") == "+sale+nada", "borrado")
+    test_type("País", "pan")
+    test_key("", "Enter")
+    send(Msg::Limpiar)
+    assert(test_value("País") == "", "quien lo usa puede cambiar lo elegido")
+}
+
+test "con muchas opciones enseña las primeras y lo dice" {
+    let mut muchas: [FormOption] = []
+    for i in 0..500 {
+        push(muchas, FormOption { value: "${i}", label: "Opción ${i}" })
+    }
+    let _s = con_opciones("", muchas)
+    test_click("País")
+    assert(test_count("li") == 50 and test_text("[role=\"status\"]") == "Se ven los 50 primeros. Escribe más para encontrar otros.", "corta")
+    test_key("", "ArrowUp")
+    assert(test_text("[aria-selected=\"true\"]") == "Opción 49", "la última que se ve")
+    test_type("País", "499")
+    assert(test_text("li") == "Opción 499" and test_text("[role=\"status\"]") == "1 resultado", "encuentra las demás")
+}
+
+// --- Con un servidor y dentro de un formulario ---
+
+json struct Cliente { id: int, nombre: str }
+json struct Clientes { filas: [Cliente] }
+
+fn lee(j: Json) -> Result<[FormOption], str> {
+    match clientes_from_json(j) {
+        Ok(c) => {
+            let mut out: [FormOption] = []
+            for x in c.filas {
+                push(out, FormOption { value: "${x.id}", label: x.nombre })
+            }
+            Ok(out)
+        },
+        Err(e) => Err(e),
+    }
+}
+
+fn reglas() -> [FormRule] {
+    [rule_required("cliente", "Elige un cliente")]
+}
+
+struct Pedido { form: Form, enviados: int, dialogo: bool }
+enum PedidoMsg { Campo(FormMsg), Enviar, Cerrar }
+
+fn pedido(cliente: str, texto: str) -> fn(PedidoMsg) {
+    let clientes = ComboSource::Remote(ComboRemote {
+        api: Api { ..api_new(""), retries: 0 }, path: |t: str| "/clientes?q=" + url_encode(t), read: lee,
+    })
+    let cambia = |m: Pedido, g: PedidoMsg| match g {
+        PedidoMsg::Campo(x) => Pedido { ..m, form: form_update(m.form, reglas(), x) },
+        PedidoMsg::Enviar => {
+            let f = form_submit(m.form, reglas())
+            Pedido { ..m, form: Form { ..f, sending: false }, enviados: m.enviados + (if f.sending { 1 } else { 0 }) }
+        },
+        PedidoMsg::Cerrar => Pedido { ..m, dialogo: false },
+    }
+    let ve = |m: Pedido, send: fn(PedidoMsg)| {
+        let campo = combo_view(combo_field(m.form, "cliente", "Cliente", texto, clientes, |x| send(PedidoMsg::Campo(x))))
+        ui_el("main", "", if m.dialogo { [ui_dialog("d", "Pedido", [
+            form_view(m.form, "", || send(PedidoMsg::Enviar), [campo, ui_el_attrs("button", "", [ui_attr("type", "submit")], [ui_leaf("span", "", "Enviar")])]),
+            ui_leaf("output", "", "${form_value(m.form, "cliente")}/${m.enviados}"),
+        ], || send(PedidoMsg::Cerrar))] } else { [] })
+    }
+    app_run("#app", Pedido { form: form_new("p", [form_field("cliente", cliente)]), enviados: 0, dialogo: true }, cambia, ve)
+}
+
+test "busca en el servidor cuando se deja de escribir" {
+    let _s = pedido("7", "Café")
+    assert(test_value("Cliente") == "Café", "texto inicial")
+    test_http_after(100, "GET", "/clientes?q=le%C3%B3", 200, "{\"filas\":[{\"id\":1,\"nombre\":\"León\"},{\"id\":2,\"nombre\":\"Leonor\"}]}")
+    test_type("Cliente", "l")
+    test_wait(100)
+    test_type("Cliente", "leó")
+    assert(test_text("[role=\"status\"]") == "Buscando…", "avisa")
+    test_key("", "Enter")
+    test_wait(300)
+    assert(test_text("output") == "7/0" and test_value("Cliente") == "leó", "Enter no envía a medias")
+    test_wait(200)
+    assert(test_count("li") == 2, "llegan")
+    test_key("", "ArrowDown")
+    test_key("", "Enter")
+    assert(test_value("Cliente") == "Leonor" and test_text("output") == "2/0", "elegido, sin enviar")
+    test_key("", "Enter")
+    assert(test_text("output") == "2/1", "ahora sí envía")
+}
+
+test "una respuesta que llega tarde no abre la lista" {
+    let _s = pedido("7", "Café")
+    test_http_after(500, "GET", "/clientes?q=a", 200, "{\"filas\":[{\"id\":1,\"nombre\":\"Ana\"}]}")
+    test_type("Cliente", "a")
+    test_wait(300)
+    test_click("Enviar")
+    test_wait(1000)
+    assert(test_count("li") == 0 and test_value("Cliente") == "Café" and test_text("output") == "7/1", "sin cambios")
+}
+
+test "si la búsqueda falla se puede repetir" {
+    let _s = pedido("", "")
+    test_http("GET", "/clientes?q=a", 500, "")
+    test_http("GET", "/clientes?q=a", 200, "{\"filas\":[{\"id\":1,\"nombre\":\"Ana\"}]}")
+    test_type("Cliente", "a")
+    test_wait(300)
+    test_wait(0)
+    assert(test_text("[role=\"status\"]") == "No se pudo buscar. Pulsa el campo para repetir.", "avisa")
+    test_click("Cliente")
+    test_wait(0)
+    test_wait(0)
+    assert(test_text("li") == "Ana" and test_text("[aria-selected=\"true\"]") == "Ana", "la segunda llega")
+}
+
+test "sin elegir, el formulario muestra el error en el campo" {
+    let _s = pedido("", "")
+    test_click("Cliente")
+    test_key("", "Escape")
+    assert(test_count("dialog") == 1 and test_count("li") == 0, "Escape cierra solo la lista")
+    test_key("", "Tab")
+    assert(test_text("#p-cliente-error") == "Elige un cliente" and test_attr("#p-cliente", "aria-invalid") == "true" and test_attr("#p-cliente", "aria-describedby") == "p-cliente-error", "al salir")
+    test_key("Cliente", "Escape")
+    assert(test_count("dialog") == 0, "cerrada la lista, Escape cierra el diálogo")
+}
+
+test "un campo bloqueado se lee y no se abre" {
+    let f = form_lock(form_new("p", [form_field("pais", "pe")]), ["pais"])
+    let _s = app_run("#app", f, |f: Form, x: FormMsg| form_update(f, [], x), |f: Form, send: fn(FormMsg)| ui_el("main", "", [
+        combo_view(Combo { ..combo_field(f, "pais", "País", "", ComboSource::Options(paises()), send), labels: combo_labels_en() }),
+    ]))
+    test_click("País")
+    test_key("", "ArrowDown")
+    assert(test_value("País") == "Perú" and test_count("li") == 0 and test_attr("#p-pais", "readonly") == "", "solo lectura")
+}

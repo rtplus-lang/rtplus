@@ -25,6 +25,10 @@ a { color: var(--rt-accent); }
 .rt-field-input:read-only:not(select), .rt-field-input:disabled { background: var(--rt-bg); color: var(--rt-soft); }
 .rt-field-input[aria-invalid] { border-color: var(--rt-bad); } .rt-field-error { margin: .2rem 0 -.5rem; min-height: 1.5em; min-height: 1lh; color: var(--rt-bad); font-size: .9rem; } .rt-field-error.rt-field-checking { color: var(--rt-soft); }
 .rt-field-check { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; } .rt-field-check .rt-field-label { margin: 0; } .rt-field-check .rt-field-error { flex-basis: 100%; }
+.rt-combo { position: relative; } .rt-combo-pop { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.rt-combo-pop.rt-open { z-index: 2; left: 0; right: 0; width: auto; height: auto; margin-top: .2rem; clip-path: none; background: var(--rt-panel); border: 1px solid var(--rt-edge); border-radius: 6px; box-shadow: 0 6px 18px rgb(10 20 30 / .25); }
+.rt-combo-list { list-style: none; margin: 0; padding: 0; max-height: 15rem; overflow-y: auto; } .rt-combo-option { padding: .45rem .6rem; cursor: pointer; } .rt-combo-option:hover, .rt-combo-option[aria-selected="true"] { background: var(--rt-pick); } .rt-combo-option[aria-selected="true"] { box-shadow: inset 3px 0 var(--rt-accent); }
+.rt-combo-status { margin: 0; padding: .3rem .6rem; color: var(--rt-soft); font-size: .9rem; }
 .rt-file-input { font: inherit; max-width: 100%; } .rt-file-drop { border: 2px dashed var(--rt-edge); border-radius: var(--rt-radius); padding: 1rem; }
 .rt-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--rt-line); margin-bottom: 1rem; overflow-x: auto; }
 .rt-tab { font: inherit; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--rt-soft); padding: .5rem .8rem; cursor: pointer; } .rt-tab[aria-selected="true"] { color: var(--rt-ink); border-color: var(--rt-accent); font-weight: 600; } .rt-tab:focus-visible { outline-offset: -3px; }

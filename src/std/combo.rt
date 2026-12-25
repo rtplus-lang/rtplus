@@ -1,0 +1,371 @@
+import "std/api"
+import "std/form"
+import "std/part"
+import "std/text"
+import "std/ui"
+
+import rt.page_reveal(id: str)
+
+// Campo que busca mientras se escribe y deja elegir de una lista.
+//
+// Lo elegido es de quien lo usa: llega en `value` y cambia con `on_select`. El componente solo
+// guarda lo que se está escribiendo y la lista, que se pueden perder sin que nadie lo note.
+pub struct Combo {
+    id: str,
+    label: str,
+    // Valor elegido, o "", y el texto con el que se muestra.
+    value: str,
+    text: str,
+    source: ComboSource,
+    placeholder: str,
+    // Motivo por el que no vale, y texto que lo acompaña cuando no hay error.
+    error: str,
+    hint: str,
+    locked: bool,
+    labels: ComboLabels,
+    // `None` si se borró el texto.
+    on_select: fn(Option<FormOption>),
+    on_leave: fn(),
+}
+
+pub enum ComboSource {
+    // Se busca entre estas, sin distinguir mayúsculas ni acentos.
+    Options([FormOption]),
+    // Las da un servidor.
+    Remote(ComboRemote),
+}
+
+pub struct ComboRemote {
+    api: Api,
+    // Dirección para lo escrito, que puede ser "". Usa `url_encode`.
+    path: fn(str) -> str,
+    read: fn(Json) -> Result<[FormOption], str>,
+}
+
+pub struct ComboLabels {
+    busy: str,
+    empty: str,
+    failed: str,
+    // Cuántas hay, y aviso de que solo se ven las primeras.
+    count: fn(int) -> str,
+    more: fn(int) -> str,
+}
+
+enum ComboList {
+    Closed,
+    Busy,
+    // Con `ComboSource::Options` va vacía: se calcula al dibujar.
+    Open([FormOption]),
+    Failed,
+}
+
+struct ComboState {
+    // Lo escrito, mientras no se elige.
+    draft: Option<str>,
+    list: ComboList,
+    // Opción marcada con el teclado, o -1.
+    at: int,
+    // Para mostrar el texto de lo último que se eligió sin que lo guarde quien usa el componente.
+    chosen: Option<FormOption>,
+    call: ApiLatest,
+}
+
+enum ComboMsg {
+    Type(str),
+    Open,
+    Search(str),
+    Found(str, Result<[FormOption], ApiError>),
+    Move(int),
+    // Cierra la lista. Lo decide la vista con lo que se ve; `true` si además se sale del campo.
+    Close(ComboEnd, bool),
+}
+
+enum ComboEnd {
+    Keep,
+    Pick(Option<FormOption>),
+}
+
+// Opciones que se dibujan como mucho.
+const COMBO_MAX: int = 50
+
+pub fn combo_new(id: str, label: str, value: str, source: ComboSource, on_select: fn(Option<FormOption>)) -> Combo {
+    Combo {
+        id: id, label: label, value: value, text: "", source: source, placeholder: "", error: "", hint: "",
+        locked: false, labels: combo_labels_es(), on_select: on_select, on_leave: || {},
+    }
+}
+
+// Un campo de `std/form`: guarda el valor de la opción. `text` es el texto del valor que ya tenía.
+pub fn combo_field(f: Form, name: str, label: str, text: str, source: ComboSource, send: fn(FormMsg)) -> Combo {
+    let pick = |o: Option<FormOption>| send(FormMsg::Set(name, match o { Some(x) => x.value, None => "" }))
+    Combo {
+        ..combo_new(form_id(f, name), label, form_value(f, name), source, pick),
+        text: text, error: form_error(f, name), hint: if form_checking(f, name) { f.checking_label } else { "" },
+        locked: form_locked(f, name), on_leave: || send(FormMsg::Leave(name)),
+    }
+}
+
+pub fn combo_labels_es() -> ComboLabels {
+    ComboLabels {
+        busy: "Buscando…", empty: "No hay resultados", failed: "No se pudo buscar. Pulsa el campo para repetir.",
+        count: |n: int| if n == 1 { "1 resultado" } else { "${n} resultados" },
+        more: |n: int| "Se ven los ${n} primeros. Escribe más para encontrar otros.",
+    }
+}
+
+pub fn combo_labels_en() -> ComboLabels {
+    ComboLabels {
+        busy: "Searching…", empty: "No results", failed: "The search failed. Press the field to try again.",
+        count: |n: int| if n == 1 { "1 result" } else { "${n} results" },
+        more: |n: int| "Showing the first ${n}. Type more to find others.",
+    }
+}
+
+// Cada uno conserva lo suyo por su `id`, que ya es único en la página.
+pub fn combo_view(c: Combo) -> VNode {
+    app_part(Part {
+        ..part_new("std/combo", combo_init, combo_update, combo_draw),
+        effect: combo_effect,
+        stop: |s: ComboState| api_stop(s.call),
+    }, c.id, c)
+}
+
+fn combo_init(_c: Combo) -> ComboState {
+    ComboState { draft: None, list: ComboList::Closed, at: 0 - 1, chosen: None, call: api_latest() }
+}
+
+fn combo_query(s: ComboState) -> str {
+    match s.draft { Some(t) => t, None => "" }
+}
+
+fn combo_plain(s: str) -> str {
+    let mut out = str_lower(s)
+    for pair in [("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"), ("ü", "u")] {
+        let (from, to) = pair
+        out = str_replace(out, from, to)
+    }
+    out
+}
+
+// Las que hay que mostrar. Puede dar una de más, que solo dice que hay otras.
+fn combo_items(c: Combo, s: ComboState) -> [FormOption] {
+    match s.list {
+        ComboList::Open(found) => match c.source {
+            ComboSource::Options(all) => {
+                let query = combo_plain(str_trim(combo_query(s)))
+                let out: [FormOption] = []
+                for o in all {
+                    if len(out) <= COMBO_MAX and (query == "" or str_contains(combo_plain(o.label), query)) {
+                        push(out, o)
+                    }
+                }
+                out
+            },
+            ComboSource::Remote(_) => found,
+        },
+        _ => [],
+    }
+}
+
+fn combo_count(items: [FormOption]) -> int {
+    if len(items) > COMBO_MAX { COMBO_MAX } else { len(items) }
+}
+
+// Marca la primera si se ha escrito algo, y la que ya estaba elegida si solo se ha abierto.
+fn combo_mark(c: Combo, s: ComboState) -> ComboState {
+    let items = combo_items(c, s)
+    let mut at = if len(items) > 0 and combo_query(s) != "" { 0 } else { 0 - 1 }
+    if s.draft == None and c.value != "" {
+        for i in 0..combo_count(items) {
+            if items[i].value == c.value {
+                at = i
+            }
+        }
+    }
+    ComboState { ..s, at: at }
+}
+
+fn combo_start(c: Combo, s: ComboState) -> ComboState {
+    match c.source {
+        ComboSource::Options(_) => combo_mark(c, ComboState { ..s, list: ComboList::Open([]) }),
+        ComboSource::Remote(_) => ComboState { ..s, list: ComboList::Busy, at: 0 - 1 },
+    }
+}
+
+fn combo_update(c: Combo, s: ComboState, msg: ComboMsg) -> ComboState {
+    match msg {
+        ComboMsg::Type(t) => combo_start(c, ComboState { ..s, draft: Some(t) }),
+        ComboMsg::Open => combo_start(c, s),
+        ComboMsg::Search(_) => s,
+        ComboMsg::Found(query, r) => match s.list {
+            // Una respuesta para otro texto, o con la lista ya cerrada, no cuenta.
+            ComboList::Busy if query == combo_query(s) => match r {
+                Ok(items) => combo_mark(c, ComboState { ..s, list: ComboList::Open(items) }),
+                Err(_) => ComboState { ..s, list: ComboList::Failed },
+            },
+            _ => s,
+        },
+        ComboMsg::Move(step) => {
+            let n = combo_count(combo_items(c, s))
+            let at = if s.at < 0 and step < 0 { 0 } else { s.at }
+            if n == 0 { s } else { ComboState { ..s, at: (at + step + n) % n } }
+        },
+        ComboMsg::Close(end, _) => ComboState {
+            ..s, draft: None, list: ComboList::Closed, at: 0 - 1,
+            chosen: match end { ComboEnd::Pick(o) => o, ComboEnd::Keep => s.chosen },
+        },
+    }
+}
+
+fn combo_effect(c: Combo, s: ComboState, msg: ComboMsg, send: fn(ComboMsg)) {
+    match msg {
+        ComboMsg::Type(t) => match c.source {
+            // Espera a que se deje de escribir. Lo que se pidió antes ya no sirve.
+            ComboSource::Remote(_) => {
+                api_stop(s.call)
+                let _t = time_set_timeout(250, || send(ComboMsg::Search(t)))
+            },
+            ComboSource::Options(_) => {},
+        },
+        ComboMsg::Open => match c.source {
+            ComboSource::Remote(_) => send(ComboMsg::Search(combo_query(s))),
+            ComboSource::Options(_) => {},
+        },
+        ComboMsg::Search(query) => match c.source {
+            ComboSource::Remote(from) => match s.list {
+                ComboList::Busy if query == combo_query(s) => {
+                    let path = from.path
+                    api_replace(s.call, api_get(from.api, path(query), |r| send(ComboMsg::Found(query, api_decode<[FormOption]>(r, from.read)))))
+                },
+                _ => {},
+            },
+            ComboSource::Options(_) => {},
+        },
+        ComboMsg::Found(_, _) => {},
+        ComboMsg::Move(_) => page_reveal("${c.id}-${s.at}"),
+        ComboMsg::Close(end, left) => {
+            api_stop(s.call)
+            match end {
+                ComboEnd::Pick(o) => {
+                    let select = c.on_select
+                    select(o)
+                },
+                ComboEnd::Keep => {},
+            }
+            if left {
+                let leave = c.on_leave
+                leave()
+            }
+        },
+    }
+}
+
+// Texto de lo elegido.
+fn combo_text(c: Combo, s: ComboState) -> str {
+    if c.value == "" {
+        return ""
+    }
+    match s.chosen {
+        Some(o) if o.value == c.value => return o.label,
+        _ => {},
+    }
+    match c.source {
+        ComboSource::Options(all) => {
+            for o in all {
+                if o.value == c.value {
+                    return o.label
+                }
+            }
+        },
+        ComboSource::Remote(_) => {},
+    }
+    if c.text == "" { c.value } else { c.text }
+}
+
+// Al salir sin elegir, un texto a medias se descarta. Si se borró, no queda nada elegido; si es
+// igual que una opción, se elige.
+fn combo_left(s: ComboState, items: [FormOption]) -> ComboEnd {
+    match s.draft {
+        None => ComboEnd::Keep,
+        Some(t) => {
+            let typed = combo_plain(str_trim(t))
+            if typed == "" {
+                return ComboEnd::Pick(None)
+            }
+            for o in items {
+                if combo_plain(o.label) == typed {
+                    return ComboEnd::Pick(Some(o))
+                }
+            }
+            ComboEnd::Keep
+        },
+    }
+}
+
+fn combo_draw(c: Combo, s: ComboState, send: fn(ComboMsg)) -> VNode {
+    let items = combo_items(c, s)
+    let n = combo_count(items)
+    let open = match s.list { ComboList::Closed => false, _ => true }
+    let options: [VNode] = []
+    for i in 0..n {
+        let o = items[i]
+        let attrs = [ui_attr("id", "${c.id}-${i}"), ui_attr("role", "option"), ui_attr("aria-selected", if i == s.at { "true" } else { "false" })]
+        push(options, VNode { ..ui_el_attrs("li", "rt-combo-option", attrs, [ui_leaf("span", "", o.label)]), on_click: Some(|| send(ComboMsg::Close(ComboEnd::Pick(Some(o)), false))) })
+    }
+    let status = match s.list {
+        ComboList::Closed => "",
+        ComboList::Busy => c.labels.busy,
+        ComboList::Failed => c.labels.failed,
+        ComboList::Open(_) => {
+            let say = if len(items) > n { c.labels.more } else { c.labels.count }
+            if n == 0 { c.labels.empty } else { say(n) }
+        },
+    }
+    let wrong = c.error != ""
+    ui_el("div", "rt-field rt-combo", [
+        ui_el_attrs("label", "rt-field-label", [ui_attr("for", c.id)], [ui_leaf("span", "", c.label)]),
+        combo_input(c, s, items, open, send),
+        // Pulsar aquí no saca el foco del campo, tampoco al arrastrar la barra de desplazamiento.
+        ui_keep_focus(ui_el("div", if open { "rt-combo-pop rt-open" } else { "rt-combo-pop" }, [
+            ui_el_attrs("ul", "rt-combo-list", [ui_attr("id", c.id + "-list"), ui_attr("role", "listbox"), ui_attr("aria-label", c.label)], options),
+            VNode { ..ui_leaf("p", "rt-combo-status", status), attrs: [ui_attr("role", "status")] },
+        ])),
+        VNode { ..ui_leaf("p", if wrong { "rt-field-error" } else { "rt-field-error rt-field-checking" }, if wrong { c.error } else { c.hint }), attrs: [ui_attr("id", c.id + "-error")] },
+    ])
+}
+
+fn combo_input(c: Combo, s: ComboState, items: [FormOption], open: bool, send: fn(ComboMsg)) -> VNode {
+    let attrs = [
+        ui_attr("id", c.id), ui_attr("role", "combobox"), ui_attr("autocomplete", "off"), ui_attr("aria-autocomplete", "list"),
+        ui_attr("aria-expanded", if len(items) > 0 { "true" } else { "false" }), ui_attr("aria-controls", c.id + "-list"),
+    ]
+    if c.placeholder != "" { push(attrs, ui_attr("placeholder", c.placeholder)) }
+    if s.at >= 0 { push(attrs, ui_attr("aria-activedescendant", "${c.id}-${s.at}")) }
+    if c.error != "" { push(attrs, ui_attr("aria-invalid", "true")) }
+    if c.error != "" or c.hint != "" { push(attrs, ui_attr("aria-describedby", c.id + "-error")) }
+    if c.locked { push(attrs, ui_attr("readonly", "")) }
+    let input = VNode { ..ui_el_attrs("input", "rt-field-input", attrs, []), value: match s.draft { Some(t) => t, None => combo_text(c, s) } }
+    if c.locked {
+        return ui_on_blur(input, || send(ComboMsg::Close(ComboEnd::Keep, true)))
+    }
+    let start = match s.list { ComboList::Closed | ComboList::Failed => true, _ => false }
+    let key = |k: str| match k {
+        "Escape" => send(ComboMsg::Close(ComboEnd::Keep, false)),
+        "Enter" => {
+            // Sin nada que elegir, por ejemplo mientras se busca, no hace nada.
+            if s.at >= 0 or str_trim(combo_query(s)) == "" {
+                send(ComboMsg::Close(if s.at >= 0 { ComboEnd::Pick(Some(items[s.at])) } else { combo_left(s, items) }, false))
+            }
+        },
+        _ => send(if start { ComboMsg::Open } else { ComboMsg::Move(if k == "ArrowDown" { 1 } else { 0 - 1 }) }),
+    }
+    // Con la lista cerrada, Enter envía el formulario y Escape cierra el diálogo, como siempre. Con
+    // ella abierta no: se enviaría el valor anterior.
+    let arrows = ["ArrowDown", "ArrowUp"]
+    let keys = match s.list {
+        ComboList::Closed => arrows,
+        _ => ["ArrowDown", "ArrowUp", "Enter", "Escape"],
+    }
+    let wired = VNode { ..input, on_input: Some(|t: str| send(ComboMsg::Type(t))), on_click: Some(|| { if start { send(ComboMsg::Open) } }) }
+    ui_on_blur(ui_on_keys(wired, keys, key), || send(ComboMsg::Close(combo_left(s, items), true)))
+}

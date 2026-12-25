@@ -99,7 +99,7 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (145 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (146 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref`, `breve` (rangos y funciones anónimas sin tipos), `fechas` (`std/date`) y `piezas` (`std/part`) |
 
 ---
@@ -225,6 +225,7 @@ archivo.rt (y sus imports)
 59. **Listas de opciones**: `form_wire` escucha `change` en un `select`, no `input`: ChromeDriver y EdgeDriver solo envían el primero.
 60. **Componentes de `std/part`**: `app_expand` los cambia por nodos normales antes de `ui_render`; el reconciliador no sabe de ellos y así debe seguir, porque `app_restore` vuelve a montar toda la página y reiniciaría los estados. Los estados solo se guardan en `app_commit`, con el dibujo ya en pantalla. `sema.rs` llama a `app_run_parts` en lugar de `app_run_fx` si el programa carga el módulo, para que las demás apps no lleven nada de esto. Lo que venga después de cerrar componentes, como el efecto, se pasa a `app_commit` y no se escribe detrás: un `stop` puede fallar, y `app_stop` lo ejecuta igualmente.
 61. **`app_slot<T>()`**: solo lo ve `std`. Da una lista estática por cada tipo concreto y sirve para reencontrar una instancia sin convertir tipos. Vacíala antes y después de usarla: un fallo a medias puede dejar algo dentro. No uses el número de una función para saber su tipo, porque `shrink.rs` une las idénticas.
+62. **`std/combo`**: lo elegido vive en quien lo usa y el componente solo guarda el borrador, la lista y la petición. Qué pasa al cerrar (`ComboEnd`) lo decide la vista con lo que se ve, porque `effect` ya recibe el estado cerrado. No lo metas en `std/kit`: toda app con el kit cargaría `std/part`.
 
 ---
 
@@ -234,7 +235,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 22 unitarias + 145 E2E en Node.js / V8
+# Suite completa: 22 unitarias + 146 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+
