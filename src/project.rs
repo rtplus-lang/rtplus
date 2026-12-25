@@ -744,7 +744,9 @@ fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSumma
     tmod.files = display_names(&sources);
     tmod.js_modules = compile_opts.js_modules.clone();
     tmod.place_messages();
-    opt::optimize_module(&mut tmod, true, compile_opts.target == Target::Wasm);
+    opt::optimize_module(&mut tmod, true, |field| {
+        compile_opts.target == Target::Wasm || wasm_gc::is_optional_import(field)
+    });
     let mut wasm = match compile_opts.target {
         Target::Wasm => crate::emit_wasm(&tmod, &compile_opts, &mut diags),
         Target::WasmGc => WasmOutput { bytes: wasm_gc::emit(&tmod, &compile_opts), ..WasmOutput::default() },

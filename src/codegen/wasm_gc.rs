@@ -6,11 +6,13 @@ use crate::codegen::leb128::*;
 use crate::codegen::text_ops::body_memcpy;
 use crate::codegen::runtime_wasm::{
     body_alloc, body_alloc_dual, body_alloc_str, body_char_to_str, body_cmd_flush,
-    emit_int_eq, exports_take_str, body_float_to_str, body_int_to_str, body_str_concat, body_str_eq,
+    emit_int_eq, body_float_to_str, body_int_to_str, body_str_concat, body_str_eq,
     body_str_index_of, body_str_slice, body_str_starts_with, body_str_to_int,
-    body_str_trim,
+    body_str_trim, RuntimeNeeds,
 };
 use crate::codegen::wasm_binary::{trap_place, CompileOptions};
+use crate::diagnostic::Diagnostics;
+use crate::span::Span;
 use crate::sema::{
     ConstValue, ExportKind, GcPathStep, Intrinsic, TypedBlock, TypedExpr, TypedExprKind,
     TypedFunc, TypedMatchArm, TypedMatchCheck, TypedModule, TypedStmt, Type,
@@ -42,6 +44,28 @@ struct GcNeeds {
     list_remove: Vec<Type>,
 }
 
+/// Imports `rt` que `wasm-gc` permite podar cuando no se llaman.
+pub fn is_optional_import(field: &str) -> bool {
+    ["test_", "text_", "fmt_", "page_", "file_", "task_"].iter().any(|p| field.starts_with(p))
+        || matches!(field, "app_try" | "router_replace" | "http_start" | "http_abort" | "dom_focus")
+}
+
+/// Comprueba restricciones específicas del backend experimental `wasm-gc`.
+pub fn check_module(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnostics) {
+    for imp in module.imports.iter().filter(|i| options.js_modules.contains(&i.module)) {
+        diags.error(
+            "la sección [js] de rt.toml no funciona con --target wasm-gc: usa el target normal, wasm",
+            imp.span,
+        );
+    }
+    if module.parts {
+        diags.error("std/part no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
+    }
+    if module.imports.iter().any(|i| i.module == "rt" && i.field == "task_result") {
+        diags.error("std/task no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
+    }
+}
+
 impl GcNeeds {
     fn push_unique(vec: &mut Vec<Type>, ty: Type) {
         if !vec.contains(&ty) {
@@ -50,65 +74,31 @@ impl GcNeeds {
     }
 
     fn analyze(module: &TypedModule, release: bool) -> Self {
-        let mut n = Self::default();
-        for imp in &module.imports {
-            if imp.module == "rt" {
-                match imp.field.as_str() {
-                    "dom_on_click_fn"
-                    | "dom_set_click_fn"
-                    | "dom_set_submit_fn"
-                    | "timer_timeout"
-                    | "time_set_timeout"
-                    | "time_set_interval"
-                    | "app_try"
-                    | "raf_request" => n.invoke_void = true,
-                    "http_get" | "http_request" | "ws_connect" => {
-                        n.invoke_void = true;
-                        n.invoke_str = true;
-                        n.invoke_i32 = true;
-                        n.alloc_str_export = true;
-                        n.arena = true;
-                    }
-                    "storage_get" | "dom_get_value" | "router_get_hash" | "router_get_path"
-                    | "time_format_iso" | "test_sent_body" | "test_path" | "test_text" | "test_value"
-                    | "test_attr" | "test_focused" => {
-                        n.alloc_str_export = true;
-                        n.arena = true;
-                    }
-                    "dom_set_input_fn"
-                    | "dom_set_event_fn"
-                    | "http_exchange"
-                    | "http_start"
-                    | "dom_set_keydown_fn"
-                    | "router_on_change"
-                    | "router_on_popstate" => {
-                        n.invoke_str = true;
-                        n.alloc_str_export = true;
-                        n.arena = true;
-                    }
-                    "task_start" | "task_start_file" => {
-                        n.invoke_i32 = true;
-                        n.invoke_str = true;
-                        n.alloc_str_export = true;
-                        n.arena = true;
-                    }
-                    f if f.starts_with("text_") || f.starts_with("fmt_") => {
-                        n.alloc_str_export = true;
-                        n.arena = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if exports_take_str(module) {
-            n.alloc_str_export = true;
-            n.arena = true;
-        }
+        let rt = RuntimeNeeds::analyze(module);
+        let mut n = Self {
+            dual_arena: rt.dual_arena,
+            memcpy: rt.memcpy,
+            str_concat: rt.str_concat,
+            str_eq: rt.str_eq,
+            str_slice: rt.str_slice,
+            str_index_of: rt.str_index_of,
+            str_starts_with: rt.str_starts_with,
+            str_trim: rt.str_trim,
+            str_to_int: rt.str_to_int,
+            char_to_str: rt.char_to_str,
+            int_to_str: rt.int_to_str,
+            float_to_str: rt.float_to_str,
+            cmd_buf: rt.cmd_buf,
+            trap: !release && rt.trap,
+            invoke_void: rt.invoke_void,
+            invoke_i32: rt.invoke_i32,
+            invoke_str: rt.invoke_str,
+            alloc_str_export: rt.alloc_str_export,
+            arena: rt.alloc_str_export,
+            ..Self::default()
+        };
         for f in &module.funcs {
-            Self::scan_block(&f.body, &mut n, release);
-        }
-        if n.str_trim {
-            n.str_slice = true;
+            Self::scan_block(&f.body, &mut n);
         }
         if n.dual_arena
             || n.str_concat
@@ -120,98 +110,68 @@ impl GcNeeds {
         {
             n.arena = true;
         }
-        if n.str_concat || n.str_slice {
-            n.memcpy = true;
-        }
         n
     }
 
-    fn scan_block(b: &TypedBlock, n: &mut Self, release: bool) {
+    fn scan_block(b: &TypedBlock, n: &mut Self) {
         for s in &b.stmts {
             match s {
                 TypedStmt::LocalSet { value, .. } | TypedStmt::GlobalSet { value, .. } => {
-                    Self::scan_expr(value, n, release);
+                    Self::scan_expr(value, n);
                 }
                 TypedStmt::While { cond, body, .. } => {
-                    Self::scan_expr(cond, n, release);
-                    Self::scan_block(body, n, release);
+                    Self::scan_expr(cond, n);
+                    Self::scan_block(body, n);
                 }
                 TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => {
-                    Self::scan_expr(e, n, release);
+                    Self::scan_expr(e, n);
                 }
                 TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
             }
         }
         if let Some(t) = &b.tail {
-            Self::scan_expr(t, n, release);
+            Self::scan_expr(t, n);
         }
     }
 
-    fn scan_expr(e: &TypedExpr, n: &mut Self, release: bool) {
+    fn scan_expr(e: &TypedExpr, n: &mut Self) {
         match &e.kind {
-            TypedExprKind::StrConcat { lhs, rhs } => {
-                n.str_concat = true;
-                Self::scan_expr(lhs, n, release);
-                Self::scan_expr(rhs, n, release);
-            }
-            TypedExprKind::StrEq { lhs, rhs, .. } => {
-                n.str_eq = true;
-                Self::scan_expr(lhs, n, release);
-                Self::scan_expr(rhs, n, release);
-            }
             TypedExprKind::StructNew { fields, .. } | TypedExprKind::TagNew { fields, .. } => {
                 for (_, _, fe) in fields {
-                    Self::scan_expr(fe, n, release);
+                    Self::scan_expr(fe, n);
                 }
             }
-            TypedExprKind::ListNew { elems, .. } => {
+            TypedExprKind::ListNew { elems, .. }
+            | TypedExprKind::Call { args: elems, .. } => {
                 for el in elems {
-                    Self::scan_expr(el, n, release);
+                    Self::scan_expr(el, n);
                 }
             }
-            TypedExprKind::ListGet { target, index, .. } => {
-                if !release {
-                    n.trap = true;
-                }
-                Self::scan_expr(target, n, release);
-                Self::scan_expr(index, n, release);
+            TypedExprKind::ListGet { target, index, .. }
+            | TypedExprKind::StrEq { lhs: target, rhs: index, .. }
+            | TypedExprKind::StrConcat { lhs: target, rhs: index }
+            | TypedExprKind::Binary { lhs: target, rhs: index, .. } => {
+                Self::scan_expr(target, n);
+                Self::scan_expr(index, n);
             }
             TypedExprKind::ClosureNew { captures, .. } => {
                 for (_, _, ce) in captures {
-                    Self::scan_expr(ce, n, release);
+                    Self::scan_expr(ce, n);
                 }
             }
-            TypedExprKind::Assert { cond, .. } => {
-                if !release {
-                    n.trap = true;
-                }
-                Self::scan_expr(cond, n, release);
-            }
-            TypedExprKind::Panic { .. } => {
-                if !release {
-                    n.trap = true;
-                }
+            TypedExprKind::Assert { cond, .. }
+            | TypedExprKind::Unary { expr: cond, .. }
+            | TypedExprKind::FieldGet { target: cond, .. }
+            | TypedExprKind::Cast { expr: cond, .. } => {
+                Self::scan_expr(cond, n);
             }
             TypedExprKind::IntrinsicCall { intrinsic, args } => {
                 match intrinsic {
-                    Intrinsic::StrSlice => n.str_slice = true,
-                    Intrinsic::StrNew => n.arena = true,
-                    Intrinsic::StrPut => n.memcpy = true,
-                    Intrinsic::StrIndexOf | Intrinsic::StrContains => n.str_index_of = true,
-                    Intrinsic::StrStartsWith => n.str_starts_with = true,
-                    Intrinsic::StrTrim => n.str_trim = true,
-                    Intrinsic::StrToInt => n.str_to_int = true,
-                    Intrinsic::CharToStr => n.char_to_str = true,
-                    Intrinsic::IntToStr => n.int_to_str = true,
-                    Intrinsic::FloatToStr => n.float_to_str = true,
-                    Intrinsic::ArenaMark | Intrinsic::ArenaReset | Intrinsic::ArenaUsed => {
+                    Intrinsic::StrNew
+                    | Intrinsic::ArenaMark
+                    | Intrinsic::ArenaReset
+                    | Intrinsic::ArenaUsed => {
                         n.arena = true;
-                    }
-                    Intrinsic::ArenaUseTemp
-                    | Intrinsic::ArenaUseMain
-                    | Intrinsic::ArenaResetTemp
-                    | Intrinsic::ArenaTempUsed => {
-                        n.dual_arena = true;
                     }
                     Intrinsic::ListPush => {
                         if let Some(Type::List(inner)) = args.first().map(|a| &a.ty) {
@@ -228,77 +188,32 @@ impl GcNeeds {
                             Self::push_unique(&mut n.list_remove, (**inner).clone());
                         }
                     }
-                    Intrinsic::ListSetAt => {
-                        if !release {
-                            n.trap = true;
-                        }
-                    }
-                    Intrinsic::CmdBegin
-                    | Intrinsic::CmdSetText
-                    | Intrinsic::CmdSetInt
-                    | Intrinsic::CmdSetHtml
-                    | Intrinsic::CmdAddClass
-                    | Intrinsic::CmdRemoveClass
-                    | Intrinsic::CmdSetAttr
-                    | Intrinsic::CmdRemoveAttr
-                    | Intrinsic::CmdSetPropValue
-                    | Intrinsic::CmdSetStyle
-                    | Intrinsic::CmdClear
-                    | Intrinsic::CmdCreateAppendText
-                    | Intrinsic::CmdFlush => {
-                        n.cmd_buf = true;
-                    }
                     _ => {}
                 }
                 for a in args {
-                    Self::scan_expr(a, n, release);
-                }
-            }
-            TypedExprKind::Match {
-                scrutinee, arms, ..
-            } => {
-                Self::scan_expr(scrutinee, n, release);
-                for arm in arms {
-                    if arm
-                        .checks
-                        .iter()
-                        .any(|c| matches!(c, TypedMatchCheck::StrEq(..)))
-                    {
-                        n.str_eq = true;
-                    }
-                    Self::scan_expr(&arm.body, n, release);
-                }
-            }
-            TypedExprKind::Unary { expr: inner, .. }
-            | TypedExprKind::Cast { expr: inner, .. }
-            | TypedExprKind::FieldGet { target: inner, .. } => Self::scan_expr(inner, n, release),
-            TypedExprKind::Binary { lhs, rhs, .. } => {
-                Self::scan_expr(lhs, n, release);
-                Self::scan_expr(rhs, n, release);
-            }
-            TypedExprKind::Call { args, .. } => {
-                for a in args {
-                    Self::scan_expr(a, n, release);
+                    Self::scan_expr(a, n);
                 }
             }
             TypedExprKind::CallIndirect { callee, args, .. } => {
-                Self::scan_expr(callee, n, release);
+                Self::scan_expr(callee, n);
                 for a in args {
-                    Self::scan_expr(a, n, release);
+                    Self::scan_expr(a, n);
                 }
             }
-            TypedExprKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                Self::scan_expr(cond, n, release);
-                Self::scan_block(then_branch, n, release);
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                Self::scan_expr(cond, n);
+                Self::scan_block(then_branch, n);
                 if let Some(eb) = else_branch {
-                    Self::scan_expr(eb, n, release);
+                    Self::scan_expr(eb, n);
                 }
             }
-            TypedExprKind::Block(blk) => Self::scan_block(blk, n, release),
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                Self::scan_expr(scrutinee, n);
+                for arm in arms {
+                    Self::scan_expr(&arm.body, n);
+                }
+            }
+            TypedExprKind::Block(blk) => Self::scan_block(blk, n),
             _ => {}
         }
     }
