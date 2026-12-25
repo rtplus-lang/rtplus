@@ -5799,7 +5799,7 @@ fn pattern_names(pat: &Pattern, out: &mut Vec<String>) {
     }
 }
 
-fn collect_free_vars(
+pub(crate) fn collect_free_vars(
     expr: &Expr,
     bound: &HashSet<String>,
     out: &mut Vec<String>,

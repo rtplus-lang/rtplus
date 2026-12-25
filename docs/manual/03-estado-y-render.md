@@ -83,7 +83,7 @@ test "pares" {
 }
 ```
 
-El compilador avisa si cambias una lista que llegó como parámetro, que está en un campo, que tiene otra variable o que ya guardaste en otro sitio. También si te la devolvió una función que la sacó de ahí. No lo ve si la función a la que se la pasas la guarda, o si la cambia más tarde una función anónima.
+El compilador avisa si cambias una lista que llegó como parámetro, que está en un campo, que tiene otra variable o que ya guardaste en otro sitio. También si te la devolvió una función que la sacó de ahí. Y si la función a la que se la pasaste la guardó, o la usa una función anónima, y después usas ese valor. No lo ve si esa función te llegó en una variable, como `send`.
 
 ## Elegir con `match`
 

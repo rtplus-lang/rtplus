@@ -1,16 +1,16 @@
 //! Avisos sobre datos que cambian fuera de la función que los creó, y sobre valores y código que
 //! se pierden.
 //!
-//! No conoce los tipos: mira de dónde sale cada lista dentro de su función, y qué funciones
-//! devuelven una que ya tenía otro. No sigue las que guarda la función a la que se pasan, así que
-//! no ve todos los casos.
+//! No conoce los tipos: mira de dónde sale cada lista dentro de su función, y qué hace cada función
+//! con las que recibe: devolverlas, meterlas en su resultado o guardarlas fuera. No sabe qué hace
+//! una función que llega en una variable, así que no ve todos los casos.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostic::{Diagnostic, Fix};
 use crate::hints::{self, Change};
-use crate::sema::Intrinsic;
+use crate::sema::{self, Intrinsic};
 use crate::span::Span;
 
 /// Función que cambia lo que recibe.
@@ -66,7 +66,39 @@ struct Returned {
     /// Algo que también tiene otro, como un campo de un parámetro.
     shared: bool,
     /// Posición de los parámetros que devuelve tal cual.
-    params: Vec<usize>,
+    params: BTreeSet<usize>,
+    /// Posición de los que van dentro de lo que devuelve.
+    inside: BTreeSet<usize>,
+    /// Posición de los que guarda en algo que sigue ahí al terminar.
+    kept: BTreeSet<usize>,
+}
+
+/// El valor de `holder` lleva dentro la lista de otra variable, `list`.
+#[derive(Clone, Copy)]
+struct Link {
+    list: usize,
+    holder: usize,
+    line: u32,
+    /// `holder` es una función anónima que usa la lista.
+    closure: bool,
+    /// Deja de valer si una de las dos variables cambia de valor.
+    live: bool,
+}
+
+/// Un cambio en una lista que otra variable lleva dentro: es un aviso si esa variable se usa después.
+struct Pending {
+    /// Crece con cada uno.
+    id: usize,
+    link: Link,
+    warning: Diagnostic,
+}
+
+/// Lo que anotó una rama y sigue valiendo después.
+#[derive(Default)]
+struct Kept {
+    stored: Vec<(usize, u32)>,
+    links: Vec<Link>,
+    pending: Vec<Pending>,
 }
 
 /// De dónde sale el valor de una variable.
@@ -104,6 +136,10 @@ struct Lint<'a> {
     stored: Vec<Option<u32>>,
     /// Valores anteriores de `stored`, para deshacer lo que hizo una rama.
     undo: Vec<(usize, Option<u32>)>,
+    links: Vec<Link>,
+    pending: Vec<Pending>,
+    /// `id` del último de `pending`.
+    pending_ids: usize,
     /// Trozos de una resta partida, que ya tiene su aviso.
     split: Vec<Span>,
     /// Variables de las que ya se avisó que están en dos sitios.
@@ -186,6 +222,9 @@ impl<'a> Lint<'a> {
             loops: 0,
             stored: Vec::new(),
             undo: Vec::new(),
+            links: Vec::new(),
+            pending: Vec::new(),
+            pending_ids: 0,
             split: Vec::new(),
             reported: HashSet::new(),
             result: Returned::default(),
@@ -293,13 +332,111 @@ impl<'a> Lint<'a> {
         }
     }
 
+    /// Variables que son el valor de `e` o van dentro de él, y si las usa una función anónima.
+    fn holds(&self, e: &Expr, out: &mut Vec<(usize, bool)>) {
+        let mut same = Vec::new();
+        self.names(e, &mut same);
+        out.extend(same.iter().filter_map(|n| Some((self.lookup(n)?.id, false))));
+        self.inside(e, out);
+    }
+
+    /// Variables que van dentro del valor de `e`.
+    fn inside(&self, e: &Expr, out: &mut Vec<(usize, bool)>) {
+        match &e.kind {
+            ExprKind::Var(name) => self.inside_local(name, out),
+            ExprKind::TupleLit(es) | ExprKind::ListLit(es) | ExprKind::EnumLit { args: es, .. } => {
+                es.iter().for_each(|e| self.holds(e, out));
+            }
+            ExprKind::StructLit { spread, fields, .. } => {
+                spread.iter().for_each(|s| self.inside(s, out));
+                fields.iter().for_each(|(_, e)| self.holds(e, out));
+            }
+            ExprKind::Block(b) => b.tail.iter().for_each(|t| self.inside(t, out)),
+            ExprKind::If { then_branch, else_branch, .. } => {
+                then_branch.tail.iter().chain(else_branch).for_each(|e| self.inside(e, out));
+            }
+            ExprKind::Match { arms, .. } => arms.iter().for_each(|a| self.inside(&a.body, out)),
+            ExprKind::Call { callee, args, .. } => {
+                if let Some(r) = self.returned_by(callee) {
+                    r.params.iter().filter_map(|&i| args.get(i)).for_each(|a| self.inside(a, out));
+                    r.inside.iter().filter_map(|&i| args.get(i)).for_each(|a| self.holds(a, out));
+                }
+            }
+            ExprKind::Lambda { params, body, .. } => {
+                let mut used = Vec::new();
+                sema::collect_free_vars(body, &params.iter().map(|p| p.name.clone()).collect(), &mut used);
+                for name in &used {
+                    if let Some(local) = self.lookup(name) {
+                        out.push((local.id, true));
+                        self.inside_local(name, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn inside_local(&self, name: &str, out: &mut Vec<(usize, bool)>) {
+        if let Some(id) = self.lookup(name).map(|l| l.id) {
+            out.extend(self.links.iter().filter(|l| l.live && l.holder == id).map(|l| (l.list, l.closure)));
+        }
+    }
+
+    /// Anota que la variable `holder` lleva dentro esas listas desde `line`.
+    fn link(&mut self, holder: &str, lists: &[(usize, bool)], line: u32) {
+        let Some(holder) = self.lookup(holder).map(|l| l.id) else { return };
+        for &(list, closure) in lists {
+            let known = self.links.iter().any(|l| l.live && l.list == list && l.holder == holder);
+            if list != holder && !known {
+                self.links.push(Link { list, holder, line, closure, live: true });
+            }
+        }
+    }
+
+    /// La variable `id` tiene otro valor: lo anotado sobre el anterior ya no cuenta.
+    fn unlink(&mut self, id: usize) {
+        self.links.iter_mut().filter(|l| l.list == id || l.holder == id).for_each(|l| l.live = false);
+        self.pending.retain(|p| p.link.holder != id);
+    }
+
+    /// Se usa la variable `name`: salen los avisos que dependían de eso.
+    fn used(&mut self, name: &str) {
+        let Some(id) = self.lookup(name).map(|l| l.id) else { return };
+        while let Some(at) = self.pending.iter().position(|p| p.link.holder == id) {
+            let Pending { link, warning, .. } = self.pending.remove(at);
+            if self.reported.insert(link.list) {
+                self.out.push(warning);
+            }
+        }
+    }
+
     /// Anota que el valor de `e` queda guardado también en otro sitio.
     fn store(&mut self, e: &Expr) {
-        let mut names = Vec::new();
-        self.names(e, &mut names);
+        let mut ids = Vec::new();
+        self.holds(e, &mut ids);
+        for (id, _) in ids {
+            self.set_stored(id, Some(e.span.line));
+        }
+    }
+
+    /// Anota que el valor de `e` sigue guardado cuando la función termina.
+    fn keep(&mut self, e: &Expr) {
+        let mut ids = Vec::new();
+        self.holds(e, &mut ids);
+        self.result.kept.extend(self.params_in(&ids));
+    }
+
+    /// Posición de las variables de `ids` que son parámetros de la función.
+    fn params_in(&self, ids: &[(usize, bool)]) -> Vec<usize> {
+        let locals = self.scopes.iter().flat_map(|s| s.values());
+        locals.filter(|l| l.depth == 0 && ids.iter().any(|(id, _)| *id == l.id)).filter_map(|l| l.param).collect()
+    }
+
+    /// Anota que esas variables tienen el mismo valor que otra.
+    fn store_same(&mut self, names: &[&str], line: u32) {
         for name in names {
             if let Some(id) = self.lookup(name).map(|l| l.id) {
-                self.set_stored(id, Some(e.span.line));
+                self.set_stored(id, Some(line));
             }
         }
     }
@@ -311,11 +448,22 @@ impl<'a> Lint<'a> {
 
     /// Mira una rama y deshace lo que anotó. Devuelve lo que sigue guardado si el programa
     /// continúa después de ella.
-    fn branch(&mut self, ends: bool, f: impl FnOnce(&mut Self)) -> Vec<(usize, u32)> {
+    fn branch(&mut self, ends: bool, f: impl FnOnce(&mut Self)) -> Kept {
         let start = self.undo.len();
+        let (links, last) = (self.links.len(), self.pending_ids);
         f(self);
         let changed = self.undo[start..].iter().filter_map(|&(id, _)| Some((id, self.stored[id]?)));
-        let kept = if ends { Vec::new() } else { changed.collect() };
+        let mut kept = Kept::default();
+        if !ends {
+            kept.stored = changed.collect();
+        }
+        let links = self.links.split_off(links);
+        let (pending, before) = std::mem::take(&mut self.pending).into_iter().partition(|p| p.id > last);
+        self.pending = before;
+        if !ends {
+            kept.links = links;
+            kept.pending = pending;
+        }
         while self.undo.len() > start {
             if let Some((id, line)) = self.undo.pop() {
                 self.stored[id] = line;
@@ -324,9 +472,13 @@ impl<'a> Lint<'a> {
         kept
     }
 
-    fn join(&mut self, branches: Vec<(usize, u32)>) {
-        for (id, line) in branches {
-            self.set_stored(id, Some(line));
+    fn join(&mut self, branches: Vec<Kept>) {
+        for kept in branches {
+            for (id, line) in kept.stored {
+                self.set_stored(id, Some(line));
+            }
+            self.links.extend(kept.links);
+            self.pending.extend(kept.pending);
         }
     }
 
@@ -339,12 +491,16 @@ impl<'a> Lint<'a> {
         self.names(e, &mut names);
         for name in names {
             match self.lookup(name).and_then(|l| l.param) {
-                Some(i) if !self.result.params.contains(&i) => self.result.params.push(i),
-                Some(_) => {}
+                Some(i) => {
+                    self.result.params.insert(i);
+                }
                 None if self.lookup(name).is_some_and(|l| l.origin == Origin::Shared) => self.result.shared = true,
                 None => {}
             }
         }
+        let mut ids = Vec::new();
+        self.inside(e, &mut ids);
+        self.result.inside.extend(self.params_in(&ids));
         // Un campo o un elemento, en cualquiera de las ramas.
         self.result.shared |= self.takes_part(e);
     }
@@ -567,9 +723,12 @@ impl<'a> Lint<'a> {
                 let origin = self.origin(init);
                 let mut same = Vec::new();
                 self.names(init, &mut same);
+                self.store_same(&same, init.span.line);
                 let same = same.iter().any(|n| self.lookup(n).is_some());
-                self.store(init);
+                let mut ids = Vec::new();
+                self.inside(init, &mut ids);
                 self.declare(name, origin, (!mutable).then_some(*span));
+                self.link(name, &ids, init.span.line);
                 // Los dos nombres son la misma lista.
                 if let Some(id) = self.lookup(name).map(|l| l.id).filter(|_| same) {
                     self.set_stored(id, Some(span.line));
@@ -577,7 +736,11 @@ impl<'a> Lint<'a> {
             }
             Stmt::LetTuple { names, init, .. } => {
                 self.expr(init);
-                self.store(init);
+                let mut all = Vec::new();
+                self.names(init, &mut all);
+                self.store_same(&all, init.span.line);
+                let mut ids = Vec::new();
+                self.inside(init, &mut ids);
                 for (i, name) in names.iter().enumerate() {
                     let (origin, part) = match &init.kind {
                         ExprKind::TupleLit(es) => (es.get(i).map_or(Origin::Own, |e| self.origin(e)), es.get(i)),
@@ -587,6 +750,7 @@ impl<'a> Lint<'a> {
                     part.iter().for_each(|e| self.names(e, &mut same));
                     let same = same.iter().any(|n| self.lookup(n).is_some());
                     self.declare(name, origin, None);
+                    self.link(name, &ids, init.span.line);
                     if let Some(id) = self.lookup(name).map(|l| l.id).filter(|_| same) {
                         self.set_stored(id, Some(init.span.line));
                     }
@@ -600,7 +764,23 @@ impl<'a> Lint<'a> {
                 // `xs = xs` no la pone en otro sitio.
                 let same = same.iter().any(|n| n != name && self.lookup(n).is_some());
                 if same {
-                    self.store(value);
+                    let mut names = Vec::new();
+                    self.names(value, &mut names);
+                    self.store_same(&names, value.span.line);
+                }
+                let mut ids = Vec::new();
+                self.inside(value, &mut ids);
+                match self.lookup(name).map(|l| (l.id, l.depth == self.depth)) {
+                    Some((id, true)) => {
+                        self.unlink(id);
+                        self.link(name, &ids, value.span.line);
+                    }
+                    Some(_) => {}
+                    // Una global sigue ahí al terminar.
+                    None => {
+                        self.store(value);
+                        self.keep(value);
+                    }
                 }
                 if let Some(local) = self.lookup_mut(name) {
                     if origin != Origin::Own {
@@ -673,7 +853,10 @@ impl<'a> Lint<'a> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Placeholder => {}
-            ExprKind::Var(_) => self.old_name(e, None, false),
+            ExprKind::Var(name) => {
+                self.used(name);
+                self.old_name(e, None, false);
+            }
             // `"${int_to_str(n)}"` se queda en `"${n}"`.
             ExprKind::StrInterp(es) => {
                 for e in es {
@@ -718,7 +901,15 @@ impl<'a> Lint<'a> {
                 if let (Some(mutator), Some((list, rest))) = (mutator, args.split_first()) {
                     self.mutation(mutator, list, e.span);
                     // `push(filas, fila)` guarda `fila`.
+                    self.put(list, rest);
                     rest.iter().for_each(|a| self.store(a));
+                } else if let Called::Known(file, name) = self.called(callee) {
+                    let returned = self.returned;
+                    let kept = returned[file].get(name).into_iter().flat_map(|r| &r.kept);
+                    for a in kept.filter_map(|&i| args.get(i)) {
+                        self.store(a);
+                        self.keep(a);
+                    }
                 }
             }
             ExprKind::StructLit { spread, fields, .. } => {
@@ -734,7 +925,7 @@ impl<'a> Lint<'a> {
                 self.expr(scrutinee);
                 let mut kept = Vec::new();
                 for arm in arms {
-                    kept.extend(self.branch(ends(&arm.body), |l| {
+                    kept.push(self.branch(ends(&arm.body), |l| {
                         l.scoped(|l| {
                             l.pattern(&arm.pattern);
                             if let Some(guard) = &arm.guard {
@@ -753,13 +944,28 @@ impl<'a> Lint<'a> {
             }
             ExprKind::If { cond, then_branch, else_branch } => {
                 self.expr(cond);
-                let mut kept = self.branch(block_ends(then_branch), |l| l.block(then_branch));
+                let mut kept = vec![self.branch(block_ends(then_branch), |l| l.block(then_branch))];
                 if let Some(e) = else_branch {
-                    kept.extend(self.branch(ends(e), |l| l.expr(e)));
+                    kept.push(self.branch(ends(e), |l| l.expr(e)));
                 }
                 self.join(kept);
             }
             ExprKind::Block(b) => self.block(b),
+        }
+    }
+
+    /// `list` lleva ahora dentro `values`.
+    fn put(&mut self, list: &Expr, values: &[Expr]) {
+        let depth = self.depth;
+        match &list.kind {
+            ExprKind::Var(name) if self.lookup(name).is_some_and(|l| l.origin == Origin::Own && l.depth == depth) => {
+                for v in values {
+                    let mut ids = Vec::new();
+                    self.holds(v, &mut ids);
+                    self.link(name, &ids, v.span.line);
+                }
+            }
+            _ => values.iter().for_each(|v| self.keep(v)),
         }
     }
 
@@ -850,6 +1056,15 @@ impl<'a> Lint<'a> {
                         edits: vec![(word.end, word.end, " mut".to_string())],
                         import: None,
                     }));
+                }
+                let links: Vec<Link> = self.links.iter().filter(|l| l.live && l.list == id).copied().collect();
+                for link in links {
+                    let place = if link.closure { "que usa la función anónima" } else { "que está en dos sitios desde" };
+                    let of = if link.closure { "de " } else { "" };
+                    let text = format!("'{function}' cambia {the} {kind} '{name}', {place} {of}la línea {}", link.line);
+                    let warning = Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share));
+                    self.pending_ids += 1;
+                    self.pending.push(Pending { id: self.pending_ids, link, warning });
                 }
                 return;
             }
