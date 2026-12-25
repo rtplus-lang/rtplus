@@ -1,0 +1,27 @@
+/* Oscuro desde el principio. Con `kit_theme("light")` pasa a claro. */
+@layer rt.kit, rt.theme;
+@layer rt.theme {
+@media screen {
+:root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --rt-ink: #e6ebf0;
+    --rt-soft: #a9b4c0;
+    --rt-line: #3a4653;
+    --rt-edge: #7f8c99;
+    --rt-bg: #12181f;
+    --rt-panel: #1b232c;
+    --rt-accent: #6bb8e6;
+    --rt-on-accent: #0a1a26;
+    --rt-pick: #21384a;
+    --rt-focus: #ffbf47;
+    --rt-bad: #ff9d94;
+    --rt-bad-bg: #43201d;
+    --rt-good: #7fd6a6;
+    --rt-good-bg: #17382a;
+    --rt-warn: #f3c46b;
+    --rt-warn-bg: #3d2f12;
+    --rt-info: #9bd0f0;
+    --rt-info-bg: #1c3a4e;
+}
+}
+}

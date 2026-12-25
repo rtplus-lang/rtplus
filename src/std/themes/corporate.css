@@ -1,0 +1,52 @@
+/* Sobrio y compacto, para herramientas internas con muchos datos. */
+@layer rt.kit, rt.theme;
+@layer rt.theme {
+:root {
+    --rt-font: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --rt-font-size: 15px;
+    --rt-radius: 3px;
+    --rt-control-radius: 2px;
+    --rt-dialog-radius: 4px;
+    --rt-control-pad: .4rem .9rem;
+    --rt-input-pad: .4rem .55rem;
+    --rt-cell-pad: .4rem .75rem;
+    --rt-card-pad: 1rem 1.25rem;
+}
+/* Solo en pantalla: al imprimir, el kit usa colores claros. */
+@media screen {
+:root {
+    --rt-ink: #1c2530;
+    --rt-soft: #4b5766;
+    --rt-line: #d3d9e1;
+    --rt-edge: #75818f;
+    --rt-bg: #eef1f5;
+    --rt-panel: #fff;
+    --rt-accent: #1f3f6e;
+    --rt-on-accent: #fff;
+    --rt-pick: #e1e9f5;
+    --rt-focus: #b45309;
+}
+:root[data-theme="dark"] {
+    --rt-ink: #e4e9f0;
+    --rt-soft: #a8b3c2;
+    --rt-line: #354153;
+    --rt-edge: #7c8a9e;
+    --rt-bg: #0f1620;
+    --rt-panel: #18212e;
+    --rt-accent: #8fb3e6;
+    --rt-on-accent: #0c1a2e;
+    --rt-pick: #23344d;
+    --rt-focus: #ffb454;
+}
+.rt-title { font-size: 1.45rem; font-weight: 600; padding-bottom: .5rem; border-bottom: 2px solid var(--rt-accent); }
+.rt-card-title { font-size: 1.05rem; color: var(--rt-accent); }
+.rt-badge { border-radius: 2px; }
+.rt-table thead th { background: var(--rt-bg); color: var(--rt-soft); font-size: .85rem; text-transform: uppercase; letter-spacing: .03em; }
+.rt-table-sort { text-transform: inherit; letter-spacing: inherit; }
+@media (hover: hover) {
+.rt-btn:hover:not([aria-disabled="true"]), .rt-table-step:hover:not([aria-disabled="true"]) { background: var(--rt-pick); }
+.rt-btn.rt-primary:hover:not([aria-disabled="true"]) { background: var(--rt-accent); text-decoration: underline; }
+.rt-table tbody tr:hover { background: var(--rt-pick); }
+}
+}
+}

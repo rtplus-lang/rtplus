@@ -33,6 +33,7 @@ COMANDOS:
   new <nombre>               Crea un proyecto nuevo con rt.toml (--template app|lib)
   test [ruta]                Ejecuta bloques 'test \"...\" {{ ... }}' en Node.js/V8
   guide [módulo]             Resume el lenguaje, o las funciones de un módulo de std
+  theme [nombre]             Lista los temas del kit, o muestra el CSS de uno
   error <código>             Explica un código de error de una versión publicada
   prerender [archivo.rt]     Pre-renderiza SSR una app a HTML estático vía Node.js
   lsp                        Inicia el servidor Language Server Protocol (stdio)
@@ -116,7 +117,7 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
         "dev" => &["--port", "--out-dir"],
         "test" => &["--timeout"],
         "error" => &["--dir"],
-        "guide" => &[],
+        "guide" | "theme" => &[],
         "prerender" => &["--entry", "--root", "--route", "--template", "-o"],
         "build" => &[
             "-o",
@@ -352,8 +353,9 @@ fn run() {
         }
         return;
     }
-    if cmd == "guide" {
-        match rtplus::guide::text(positional.as_deref()) {
+    if cmd == "guide" || cmd == "theme" {
+        let text = if cmd == "guide" { rtplus::guide::text } else { rtplus::themes::text };
+        match text(positional.as_deref()) {
             Ok(text) => print!("{}", text),
             Err(e) => fail(e),
         }
