@@ -58,6 +58,14 @@ fn format_month_days(y: int, m: int) -> int {
     }
 }
 
+// Días desde el 1 de marzo del año 0. Los años cuentan desde marzo, para que el 29 de febrero
+// vaya al final. El 1970-01-01 es el 719468.
+fn format_day_number(y: int, m: int, d: int) -> int {
+    let yy = if m <= 2 { y - 1 } else { y }
+    let mm = if m <= 2 { m + 9 } else { m - 3 }
+    yy * 365 + yy / 4 - yy / 100 + yy / 400 + (mm * 153 + 2) / 5 + d - 1
+}
+
 // Fecha `2026-12-23`, como la da un campo `date`, en milisegundos UTC. `None` si no existe.
 pub fn parse_date(s: str) -> Option<float> {
     if str_len(s) != 10 or str_byte(s, 4) != 45 or str_byte(s, 7) != 45 {
@@ -69,11 +77,7 @@ pub fn parse_date(s: str) -> Option<float> {
     if y < 1 or m < 1 or m > 12 or d < 1 or d > format_month_days(y, m) {
         return None
     }
-    // Días desde 1970, contando los años desde marzo para que el 29 de febrero vaya al final.
-    let yy = if m <= 2 { y - 1 } else { y }
-    let mm = if m <= 2 { m + 9 } else { m - 3 }
-    let days = yy * 365 + yy / 4 - yy / 100 + yy / 400 + (mm * 153 + 2) / 5 + d - 1 - 719468
-    Some((days as float) * 86400000.0)
+    Some(((format_day_number(y, m, d) - 719468) as float) * 86400000.0)
 }
 
 // Inversa de `parse_date`, para poner el valor de un campo `date`.

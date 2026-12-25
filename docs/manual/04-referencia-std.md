@@ -29,6 +29,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/task`](07-aplicaciones-de-gestion.md#stdtask) | Cálculos largos en segundo plano, sin congelar la página |
 | [`std/report`](07-aplicaciones-de-gestion.md#stdreport) | Enviar los fallos a tu servidor |
 | [`std/format`](07-aplicaciones-de-gestion.md#stdformat) | Fechas, números y moneda |
+| [`std/date`](07-aplicaciones-de-gestion.md#stddate) | Sumar días y meses, y comparar fechas |
 | [`std/test`](#stdtest) | Simular la página, la red y el reloj en las pruebas |
 | [`std/dom` y `std/http`](18-uso-avanzado.md) | Uso avanzado: acceso directo a la página y a la red |
 | [Funciones integradas](#funciones-integradas) | Texto y listas, sin importar nada |
