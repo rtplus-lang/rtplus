@@ -78,12 +78,13 @@ const apps = [
   ["tasks", async () => { await has(".status", "Todas: 2"); await click("Agregar tarea"); await n("li", 3); await click("Completadas"); await has(".status", "Completadas: 1"); }],
   ["notes", async () => { await type("input.draft", "leche ñ 🥛"); await click("Añadir"); await has("ul.list", "leche ñ 🥛"); await until("vacía el campo", async () => (await js("return document.querySelector('input.draft').value")) === ""); await reload(); await has("ul.list", "leche ñ 🥛"); }],
   ["shop", async () => { await type("input", "Monitor"); await n(".card", 1); await click("Añadir"); await type("input", "\uE00C"); await n(".card", 3); await click("Carrito (1)"); await has(".promo", "Promo activa: rt"); await path("/carrito"); await wd("POST", "/back"); await n(".card", 3); }],
-  ["studio", async () => { await type("input", "Mi nota"); await click("Agregar nota"); await has(".note-list", "Mi nota"); await click("Gráfica"); await has(".heading", "#/chart"); await until("dibuja", () => js("const c=document.querySelector('canvas');return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x>0)")); }],
+  ["studio", async () => { await type("input", "Mi nota"); await click("Agregar nota"); await has(".note-list", "Mi nota"); await click("Gráfica"); await has(".heading", "#/chart"); await sleep(500); writeFileSync(`studio-${name}.png`, Buffer.from(await wd("GET", "/screenshot"), "base64")); await until("dibuja", () => js("const c=document.querySelector('canvas');return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x>0)")); }],
   ["grafico", async () => { await until("dibuja", () => js("return document.querySelector('#grafico-lienzo').childElementCount > 0")); await click("Ocultar"); await n("#grafico-lienzo", 0); await click("Mostrar"); await n("#grafico-lienzo", 1); await until("redibuja", () => js("return document.querySelector('#grafico-lienzo').childElementCount > 0")); }],
   ["gastos", async () => {
     await click("Nuevo gasto"); await path("/nuevo"); await click("Guardar"); await has("#gasto-concepto-error", "Escribe el concepto");
     await until("foco", async () => (await js("return document.activeElement.id")) === "gasto-concepto");
-    await type("#gasto-concepto", "Pan"); await click("//option[@value='comida']"); await type("#gasto-importe", "1,250.50"); await click("Guardar");
+    await type("#gasto-concepto", "Pan"); await js("window.ev=[];const s=document.querySelector('select');for(const t of ['focus','blur','mousedown','mouseup','click','input','change'])document.addEventListener(t,e=>ev.push(t+':'+(e.target.id||e.target.tagName)+'='+s.value+(s.isConnected?'':' (quitado)')),true)");
+    await click("//option[@value='comida']"); console.log("     eventos:", (await js("return window.ev")).join(" ")); await type("#gasto-importe", "1,250.50"); await click("Guardar");
     await has(".gastos-total", "1,250.50"); await reload(); await has(".gastos-total", "1,250.50");
     await click("Borrar"); await until("diálogo modal", () => js("return document.querySelector('dialog')?.matches(':modal')")); await click("Sí, borrar"); await has(".gastos-total", "$0.00"); await n("dialog[open]", 0);
   }],
@@ -92,6 +93,11 @@ const apps = [
     await n("tbody tr", 10); await type("input[type=search], main input[type=text], main input:not([type])", "Puebla"); await until("filtra", () => js("return [...document.querySelectorAll('tbody tr')].every(r => r.innerText.includes('Puebla')) && document.querySelectorAll('tbody tr').length > 0"));
     await click("//nav//a[contains(@href,'/facturas')]"); await until("facturas", async () => (await text("tbody")).includes("F-20")); await reload(); await until("sesión tras recargar", async () => (await text("tbody")).includes("F-20"));
     await wd("POST", "/back"); await until("vuelve", async () => (await text("tbody")).includes("ENV-"));
+  }],
+  ["lienzo", async () => {
+    // Referencia sin RT+: ¿deja este navegador leer un lienzo desde la automatización?
+    await js("document.body.innerHTML='<canvas id=q width=20 height=20></canvas>';const c=document.querySelector('#q').getContext('2d');c.fillStyle='red';c.fillRect(0,0,20,20)");
+    await until("leer", () => js("return document.querySelector('#q').getContext('2d').getImageData(0,0,20,20).data[0]===255"), 2000);
   }],
   ["pieza", async () => { await click("Cola"); await has(".cola", "3000000"); await click("Tarea"); await has(".tarea", "hecho 2000000"); }],
 ];
@@ -105,7 +111,7 @@ try {
   for (const [app, steps] of apps) {
     port++;
     if (only && app !== only) continue;
-    const file = app === "pieza" ? join(tmp, "pieza.rt") : `examples/${app}/${app}.rt`;
+    const file = app === "pieza" ? join(tmp, "pieza.rt") : `examples/${app === "lienzo" ? "studio" : app}/${app === "lienzo" ? "studio" : app}.rt`;
     const dev = run(bin, ["dev", file, "--port", `${port}`]);
     try {
       await until("arrancar rtplus dev", async () => (await fetch(`http://127.0.0.1:${port}/`)).ok, 30000);
