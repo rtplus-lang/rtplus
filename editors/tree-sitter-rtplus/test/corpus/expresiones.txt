@@ -517,3 +517,55 @@ fn f() {
             (lambda
               (lambda_parameters)
               (integer))))))))
+
+==================
+Asignación compuesta
+==================
+
+fn f() {
+  x += 1
+  x -= -1
+  x *= a + b
+  x /= 2; x %= 3
+  x = -1
+  a - b
+  a
+  -= 2
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (assignment_statement
+        (identifier)
+        (integer))
+      (assignment_statement
+        (identifier)
+        (unary_expression
+          (integer)))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (assignment_statement
+        (identifier)
+        (integer))
+      (assignment_statement
+        (identifier)
+        (integer))
+      (assignment_statement
+        (identifier)
+        (unary_expression
+          (integer)))
+      (expression_statement
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (assignment_statement
+        (identifier)
+        (integer)))))
