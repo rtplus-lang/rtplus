@@ -6,7 +6,7 @@ export function readStr(memory, ptr) {
   return dec.decode(new Uint8Array(memory.buffer, ptr + 4, len));
 }
 const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : ""}: ${why}`;
-const FILES = ["studio.rt", "std/app", "std/ui", "std/dom", "std/canvas", "std/http", "std/json", "std/list", "std/router", "std/test"];
+const FILES = ["studio.rt", "std/app", "std/ui", "std/dom", "std/canvas", "std/storage", "std/json", "std/list", "std/router", "std/test"];
 const CALLS = "uEE8SAGAmBAGA+BAOA4CAGA6JAGAUAWI1dAaAuLAGA+BAGAuBAQN5SG008BA8EC0FDEAAEgECwJDEAIGgFC0GCkDCEAQK0IE0ICsICoFEoDCEAKQgHC0CIcC4BCcCsZIsFGwBCEAIG4EEkCC0FIEAIOkCC4ECwICoGCwCFwCI4CLEASSgCCoGCgDC8FCgFCgFCwDCkEJcFEAUQgCC8FC4CCkFCsECsDF0CIoCNEAUIgBCkBCgKCwDCQA7FC0hDAIAAC0dAEAACwGAUA2DC4tDAEACC8EAMAGCsGAIAmBCsZAEACC8FAaCpDAGAGAGA5CAGAIAGACAGAqBAGApBAGAWAEDqFCw5FA", NAMES = ["ui_same_options", "ui_mount_before", "ui_unmount", "ui_patch_same", "ui_patch", "ui_render", "json_write", "json_parse_val", "json_parse_arr", "json_parse_obj", "app_step", "", "app_draw", "", "", "app_restore", "", "app_redraw"];
 let callTable;
 const readCalls = () => {

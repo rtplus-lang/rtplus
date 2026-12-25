@@ -6,8 +6,8 @@ export function readStr(memory, ptr) {
   return dec.decode(new Uint8Array(memory.buffer, ptr + 4, len));
 }
 const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : ""}: ${why}`;
-const FILES = ["shop.rt", "std/app", "std/ui", "std/dom", "std/http", "std/json", "std/list", "std/router", "std/test"];
-const CALLS = "yDE8SAGAmBAGA+BAOA4CAGA6JAGAUASG1dAILlDO0zlBEwKCgKC8KCgKC4MCkNCEAIM0JCsCKoGCgGtBkEuBsGFEAsBiBwCCoDCsBGwUG8FCoDCoEFkCKkFC8BC4E1DgC2DgCC8HCwCDoCGcPEAWO8BCgEC4FK4CCwCLkCO0DREAgBQgCCoFC8BCkFCkFC4EF8CIoCNEAUSoBCYCkDGsECoFCoFC8FE8FEkGCkBA7FIg0EAoGCsGCsGCIAgBC8fAEACC4FAEAiBC0GAEAOC4FAQAcCwgBAEACC8GAEAEKgGA4GC0CCsCCoEHEAGC0DAIASC0cAEACC8FAaCpEAGAGAGA5CAGAIAGACAGAqBAGApBAGAWAED+GC8rGA", NAMES = ["ui_same_options", "ui_mount_before", "ui_unmount", "ui_patch_same", "ui_patch", "ui_render", "json_write", "app_step", "", "app_draw", "", "", "app_restore", "", "app_redraw"];
+const FILES = ["shop.rt", "std/api", "std/http", "std/json", "std/time", "std/app", "std/ui", "std/dom", "std/list", "std/router", "std/test"];
+const CALLS = "qDGkFAGAOAaAuLAGA+BAGAuBAGAqCAOF5QAGA4BAGA0BAmBKyJAGAmBAGA+BAOA4CAGA6JAGAUAMN7gBQoplCEwKCgKC8KCgKCoPCwbC4ICEAIKgJCsCKoGCgGvBkEwBEAgBiB8JCsJCsBGwUG8FCoDCoEFkCKkFC8BC4EvDgCwDgCC8HCwCDoCGcPEAWO8BCgEC4FK4CCwCLkCO0DREAgBQgCCoFC8BCkFCkFC4EF8CIoCNEAUSoBCYCkDGsECoFCoFC8FE8FEkGCSCtCAGAIAcDvDI8xGAoGCsGCsGCIAcC8fAEAgBC0GAEAOC4FAQAcCwgBAEACC8GAEAEKgGA4GC0CCsCCoEHEAGC0DAIASC0cAEACC8FAaKhEAGAGAGA5CAGAIAGACAGAqBAGApBAGAWAEL2GCgzGA", NAMES = ["json_stringify", "json_write", "json_parse_val", "json_parse_arr", "json_parse_obj", "json_parse", "api_try", "api_result", "api_fields", "ui_same_options", "ui_mount_before", "ui_unmount", "ui_patch_same", "ui_patch", "ui_render", "", "", "app_step", "", "app_draw", "", "", "app_restore", "", "app_redraw"];
 let callTable;
 const readCalls = () => {
   const table = new Map();
@@ -109,7 +109,11 @@ export function createRtImports(getInstance, env = {}, gc = null) {
     x.__rt_gc_end();
   };
   const safeTag = (t) => /^(.*:)?(script|base)$/i.test(t) ? (con?.error(`rt+: etiqueta ${t} no permitida: puede ejecutar código`), "template") : t;
-  const httpDone = async (go, okCb, errCb) => { const k = hold(okCb, errCb); let r, text; try { r = await go(); if (r.ok) text = await r.text(); } catch { r = null; } held.delete(k); const i = getInstance(); if (r?.ok) i.exports.__rt_invoke_str(okCb, writeStr(i, text)); else i?.exports?.__rt_invoke_i32(errCb, r?.status ?? 0); };
+  const timers = new Map();
+  let nextTimerId = 1;
+  const reqs = new Map();
+  let nextReq = 1;
+  const httpStart = async (id, ac, ms, go, cb) => { const k = hold(cb); let raw, late = false; const t = ms > 0 ? setTimeout(() => { late = true; ac.abort(); }, ms) : 0; try { const r = await go(); let h = ""; r.headers?.forEach?.((v, n) => { h += `${n}: ${v}\n`; }); raw = `${r.status}\n${h || "\n"}\n${await r.text()}`; } catch { raw = late ? "-1\n\n\n" : "0\n\n\n"; } clearTimeout(t); held.delete(k); if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); };
   const edit = (e, go) => {
     try { go(); e.__rtVal = e.value; } catch (err) {
       const v = e.__rtVal ?? e.defaultValue;
@@ -210,8 +214,11 @@ export function createRtImports(getInstance, env = {}, gc = null) {
         } else break;
       }
     },
-    http_request(mPtr, urlPtr, hdrPtr, bodyPtr, okCb, errCb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdrRaw = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; const headers = hdrRaw ? JSON.parse(hdrRaw) : {}; httpDone(() => fn(url, { method, headers, body: body || undefined }), okCb, errCb); },
+    http_start(mPtr, urlPtr, hdrPtr, bodyPtr, ms, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), headers = JSON.parse(readStr(m, hdrPtr) || "{}"), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, id = nextReq++, ac = new AbortController(); reqs.set(id, ac); httpStart(id, ac, ms, () => fn(url, { method, headers, body: body || undefined, signal: ac.signal }), cb); return id; },
     text_float(x) { return writeStr(getInstance(), String(x)); },
+    text_to_float(s) { return Number(readStr(mem(), s)); },
+    text_query_decode(s) { let t = readStr(mem(), s).replace(/\+/g, " "); try { t = decodeURIComponent(t); } catch {} return writeStr(getInstance(), t); },
+    time_set_timeout(ms, cb) { const k = hold(cb); const st = env.setTimeout ?? globalThis.setTimeout; const id = nextTimerId++; const raw = st(() => { timers.delete(id); held.delete(k); getInstance()?.exports?.__rt_invoke_void(cb); }, ms); timers.set(id, { kind: 0, raw, k }); return id; },
     __rt_trap(msgPtr, line, at) {
       if (msgPtr === -4) { noted = [line, at]; return; }
       const memory = msgPtr === -2;
