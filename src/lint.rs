@@ -1337,3 +1337,37 @@ fn is_plain_value(e: &Expr) -> bool {
             | ExprKind::Index { .. }
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loader::{std_source, STD_MODULES};
+
+    #[test]
+    fn pure_modules_and_mutators_match_std() {
+        for &m in PURE_MODULES {
+            assert!(STD_MODULES.contains(&m), "{m} no está en STD_MODULES");
+            let src = std_source(m).unwrap();
+            assert!(!src.lines().any(|l| l.starts_with("mut ") || l.starts_with("pub mut ")), "{m} tiene global mut");
+        }
+        let mut seen_mutators = HashSet::new();
+        for mutator in MUTATORS {
+            assert!(seen_mutators.insert((mutator.module, mutator.name)), "mutador repetido: {}", mutator.name);
+            if mutator.module.is_empty() {
+                assert!(Intrinsic::from_name(mutator.name).is_some(), "{} no es Intrinsic", mutator.name);
+            } else {
+                assert!(STD_MODULES.contains(&mutator.module), "{} no está en STD_MODULES", mutator.module);
+                let src = std_source(mutator.module).unwrap();
+                let decl = format!("pub fn {}(", mutator.name);
+                assert!(src.contains(&decl), "{} no define {}", mutator.module, decl);
+            }
+        }
+        for &cb in CALLS_BACK {
+            let decl = format!("pub fn {cb}");
+            assert!(
+                PURE_MODULES.iter().any(|m| std_source(m).unwrap().contains(&decl)),
+                "{cb} no está en ningún PURE_MODULES"
+            );
+        }
+    }
+}
