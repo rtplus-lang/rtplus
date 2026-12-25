@@ -5,7 +5,7 @@ use crate::codegen::sourcemap::encode_vlq;
 use crate::codegen::stops::{Sites, REASONS};
 use crate::codegen::wasm_binary::{CompileOptions, FuncCalls, Target};
 use crate::opt;
-use crate::sema::{self, ExportKind, Type, TypedModule};
+use crate::sema::{ExportKind, Type, TypedModule};
 
 /// Limpieza de memoria. Se hace en una microtarea, cuando no queda ninguna función WASM
 /// a medias. Solo se activa con `loadRtModule`, que pasa `gc`.
@@ -220,7 +220,7 @@ fn call_table(module: &TypedModule, calls: &[FuncCalls], recursive: &[bool], onl
         {
             continue;
         }
-        let name = if lambda { "" } else { sema::display_name(&f.name) };
+        let name = if lambda { "" } else { f.label.as_str() };
         let mut put = |last: &mut i64, now: i64, flag: Option<bool>| {
             let d = now - *last;
             encode_vlq(flag.map_or(d, |f| d * 2 + i64::from(f)), &mut out);

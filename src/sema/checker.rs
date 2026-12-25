@@ -640,6 +640,7 @@ impl<'a> Checker<'a> {
         self.mono_func_cache.insert(key, (func_idx, sig.clone()));
         self.extra_funcs.push(TypedFunc {
             name: mangled.clone(),
+            label: source_name(&decl.name).to_string(),
             span: decl.span,
             param_names: Vec::new(),
             params: params.clone(),
@@ -981,6 +982,7 @@ impl<'a> Checker<'a> {
 
         TypedFunc {
             name: f.name.clone(),
+            label: source_name(&f.name).to_string(),
             span: f.span,
             param_names,
             params,
@@ -1177,8 +1179,10 @@ impl<'a> Checker<'a> {
         } else {
             (Vec::new(), Some(Box::new(call_expr)))
         };
+        let wname = format!("__rt_wrap_{}", sig.func_idx);
         self.extra_funcs.push(TypedFunc {
-            name: format!("__rt_wrap_{}", sig.func_idx),
+            name: wname.clone(),
+            label: wname,
             span: Span::nowhere(),
             param_names,
             params,
@@ -1488,21 +1492,25 @@ impl Checker<'_> {
         let slot = self.extra_funcs.len();
         let func_idx = self.extra_base_idx + slot as u32;
         self.eq_func_cache.insert(ty.clone(), func_idx);
-        let func = |locals: Vec<Type>, stmts: Vec<TypedStmt>, tail: TypedExpr| TypedFunc {
-            name: format!("__rt_eq_{}", mangle_one_type(ty)),
-            span: Span::nowhere(),
-            param_names: vec!["a".to_string(), "b".to_string()],
-            params: vec![ty.clone(), ty.clone()],
-            local_names: (0..locals.len()).map(|i| format!("__eq{}", i)).collect(),
-            locals,
-            ret: Type::Bool,
-            body: TypedBlock {
-                stmts,
-                tail: Some(Box::new(tail)),
-                ty: Type::Bool,
-            },
-            is_closure_fn: false,
-            closure_env_types: Vec::new(),
+        let func = |locals: Vec<Type>, stmts: Vec<TypedStmt>, tail: TypedExpr| {
+            let eq_name = format!("__rt_eq_{}", mangle_one_type(ty));
+            TypedFunc {
+                name: eq_name.clone(),
+                label: eq_name,
+                span: Span::nowhere(),
+                param_names: vec!["a".to_string(), "b".to_string()],
+                params: vec![ty.clone(), ty.clone()],
+                local_names: (0..locals.len()).map(|i| format!("__eq{}", i)).collect(),
+                locals,
+                ret: Type::Bool,
+                body: TypedBlock {
+                    stmts,
+                    tail: Some(Box::new(tail)),
+                    ty: Type::Bool,
+                },
+                is_closure_fn: false,
+                closure_env_types: Vec::new(),
+            }
         };
         // Reserva el hueco: los tipos recursivos se llaman a sí mismos.
         self.extra_funcs.push(func(Vec::new(), Vec::new(), bool_const(false)));
