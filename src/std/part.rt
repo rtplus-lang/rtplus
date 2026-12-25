@@ -1,7 +1,8 @@
 import "std/app"
 import rt.page_part_repeated(name: str, key: str)
 
-// Componente con estado propio, atado a una clave. Módulo interno: puede cambiar sin avisar.
+// Componente con estado propio, atado a una clave. Es para lo que nadie echa de menos si se pierde:
+// lo demás va en el modelo de quien lo usa.
 //
 // Una instancia se reconoce por su dueño, `name` y su clave. Su estado se conserva mientras siga
 // en la vista, y siempre recibe los `props` del último dibujo.

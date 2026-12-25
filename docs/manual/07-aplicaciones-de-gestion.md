@@ -995,4 +995,102 @@ prefs_view(m.prefs, t, |x| send(Msg::Ajustes(x)))
 - Lleva en el mensaje la ruta en la que se pidió, y descártalo si ya se ve otra. Así una respuesta lenta no aparece en la página equivocada.
 - Guarda en el modelo lo que la persona elige en un campo, aunque el servidor pueda rechazarlo. La página solo cambia el campo cuando cambia el modelo, así que solo de ese modo puedes devolverlo a su valor anterior.
 
+## std/part
+
+Un componente con estado propio guarda por su cuenta lo que solo le importa a él, como un texto a medias o si un menú está abierto. Quien lo usa no necesita campos ni mensajes para eso.
+
+**Qué va dentro y qué va en tu modelo**: si al quitar el componente de la página alguien echaría de menos el dato, va en el modelo de quien lo usa. Ahí van lo elegido, lo que se guarda o se envía y lo que otra parte de la página necesita leer. Dentro va lo demás. Ante la duda, usa el modelo: es más fácil de probar y de ver.
+
+| Función | Resultado |
+|---|---|
+| `part_new(name: str, init: fn(P) -> S, update: fn(P, S, G) -> S, view: fn(P, S, fn(G)) -> VNode) -> Part<P, S, G>` | Describe un componente: `P` son los datos que recibe, `S` su estado y `G` sus mensajes |
+| `app_part(part: Part<P, S, G>, key: str, props: P) -> VNode` | Lo pone en la vista |
+
+`Part` tiene además `effect: fn(P, S, G, fn(G))`, que se llama después de dibujar, y `stop: fn(S)`, que se llama cuando desaparece. Se escriben con `..`:
+
+```rust
+module nota_editable
+
+import "std/app"
+import "std/list"
+import "std/part"
+import "std/test"
+
+// --- El componente: un texto que se edita al pulsarlo ---
+
+struct Nota { texto: str, al_guardar: fn(str) }
+
+enum NotaMsg { Editar, Escribir(str), Guardar(str) }
+
+// El estado es el texto a medias, o `None` si no se está editando.
+fn nota_update(n: Nota, borrador: Option<str>, msg: NotaMsg) -> Option<str> {
+    match msg {
+        NotaMsg::Editar => Some(n.texto),
+        NotaMsg::Escribir(t) => match borrador { Some(_) => Some(t), None => None },
+        NotaMsg::Guardar(_) => None,
+    }
+}
+
+fn nota_view(n: Nota, borrador: Option<str>, send: fn(NotaMsg)) -> VNode {
+    match borrador {
+        None => ui_btn("nota", n.texto, || send(NotaMsg::Editar)),
+        Some(t) => ui_el("div", "", [
+            ui_input("campo", "Nota", t, |v| send(NotaMsg::Escribir(v)), |_tecla| {}),
+            ui_btn("", "Guardar", || send(NotaMsg::Guardar(t))),
+        ]),
+    }
+}
+
+fn nota(clave: str, n: Nota) -> VNode {
+    let avisar = |n: Nota, _borrador: Option<str>, msg: NotaMsg, _send: fn(NotaMsg)| match msg {
+        NotaMsg::Guardar(t) => {
+            let guardar = n.al_guardar
+            guardar(t)
+        },
+        _ => {},
+    }
+    app_part(Part { ..part_new("nota", |_n: Nota| None, nota_update, nota_view), effect: avisar }, clave, n)
+}
+
+// --- La app: solo guarda las notas terminadas ---
+
+enum Msg { Cambiar(int, str) }
+
+fn update(notas: [str], msg: Msg) -> [str] {
+    match msg { Msg::Cambiar(i, t) => list_set(notas, i, t) }
+}
+
+fn view(notas: [str], send: fn(Msg)) -> VNode {
+    let mut filas: [VNode] = []
+    for i in 0..len(notas) {
+        push(filas, ui_el("li", "", [nota("${i}", Nota { texto: notas[i], al_guardar: |t| send(Msg::Cambiar(i, t)) })]))
+    }
+    ui_el("ul", "", filas)
+}
+
+export fn init() {
+    app_run("#app", ["Comprar pan", "Llamar a Ana"], update, view)
+}
+
+test "cada nota tiene su borrador" {
+    init()
+    test_click("Comprar pan")
+    test_type("Nota", "Comprar leche")
+    assert(test_text(".nota") == "Llamar a Ana" and test_count(".campo") == 1, "la otra sigue igual")
+    test_click("Guardar")
+    assert(test_text(".nota") == "Comprar leche" and test_count(".campo") == 0, "la app guarda el resultado")
+}
+```
+
+- **Clave**: un componente conserva su estado mientras siga en la vista con el mismo `name` y la misma `key` dentro del mismo sitio. En una lista que se ordena o de la que se quitan filas, usa el `id` de cada fila y no su posición. Dos iguales detienen el programa, y la consola dice cuáles.
+- **`props`**: siempre recibe los últimos. No los copies en el estado: dejarían de actualizarse.
+- **Avisar a quien lo usa**: con una función en los `props`, llamada desde `effect`. En `update` y en `view` no.
+- **`stop`**: cancela ahí las peticiones, los temporizadores y las conexiones. Si llega un mensaje cuando ya no está, se ignora.
+- **Atributos y eventos**: `app_part` no los admite. Ponlo dentro de otro elemento, o usa `ui_keyed`.
+- **Fallos**: si algo falla al dibujar, se conservan el modelo y el estado de todos los componentes.
+- **Estado con una caja `Ref`**: el compilador avisa, porque un fallo no podría deshacer sus cambios.
+- **Pruebas**: con `rtplus test` se prueba igual que el resto de la página. Su `update` es una función normal y se puede probar sola.
+- Cada mensaje vuelve a calcular la vista de toda la app, como cualquier otro. No sirve para acelerar una página.
+- No funciona con `--target wasm-gc`.
+
 Volver al [índice](README.md)

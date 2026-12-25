@@ -88,7 +88,7 @@ archivo.rt (y sus imports)
 | `examples/counter/` | Contador con `std/app` (`counter.rt`, `index.html`, `dist/`) |
 | `examples/tasks/` | Tareas con `std/app` en dos archivos: `state.rt` (modelo y `update`) y `tasks.rt` (vista) |
 | `examples/notes/` | App con `std/app` (`update`/`view` puras, `app_run_fx` para `localStorage`, bloques `test`) |
-| `examples/envios/` | Herramienta de gestión con `std/api`, `std/auth`, `std/form`, `std/table`, `std/kit`, política de seguridad estricta (`csp = "strict"`), facturas, usuarios, dos idiomas, servidor de demostración y pruebas de pantalla |
+| `examples/envios/` | Herramienta de gestión con `std/api`, `std/auth`, `std/form`, `std/combo`, `std/table`, `std/kit`, política de seguridad estricta (`csp = "strict"`), facturas, usuarios, dos idiomas, servidor de demostración y pruebas de pantalla |
 | `examples/gastos/` | App pequeña del [segundo tutorial](docs/manual/09-tutorial-gastos.md): dos páginas, formulario, tabla y `localStorage`. El capítulo copia su código: si cambias uno, cambia el otro |
 | `examples/grafico/` | Gráfico dibujado por una biblioteca de JavaScript (`js/barras.js`) con la sección `[js]` de `rt.toml` |
 | `examples/studio/` | Notas y gráfica con `std/app` (`std/json`, `std/canvas`, `std/router`, `std/http`) |

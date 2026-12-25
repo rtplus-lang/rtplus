@@ -323,3 +323,8 @@ fn update(m: Model, msg: Msg) -> Model {
         Msg::Crashed => Model { ..m, crashed: true },
     }
 }
+
+// El idioma va en la petición para que el servidor conteste en el mismo.
+pub fn api(m: Model, send: fn(Msg)) -> Api {
+    Api { ..api_new("/api"), headers: [json_entry("Accept-Language", Json::Str(m.prefs.lang))], on_expired: || send(Msg::Expired) }
+}

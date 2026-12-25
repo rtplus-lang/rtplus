@@ -120,7 +120,11 @@ const handle = (method, url, body, user, say, res) => {
       return send(200, shown(s));
     }
   }
-  if (route === "GET /clientes") return send(200, { filas: clients });
+  // Con `q`, los 20 primeros que la contienen: es la búsqueda del campo Cliente.
+  if (route === "GET /clientes") {
+    const q = url.searchParams.get("q");
+    return send(200, { filas: q === null ? clients : clients.filter((c) => plain(c.nombre).includes(plain(q))).slice(0, 20) });
+  }
   // La usa el formulario mientras se rellena. Al guardar se comprueba otra vez.
   if (route === "GET /clientes/libre") return send(200, { libre: !clients.some((c) => plain(c.nombre) === plain(url.searchParams.get("nombre") ?? "")) });
   if (route === "POST /clientes") {
