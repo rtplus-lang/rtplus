@@ -179,7 +179,7 @@ Una línea que empieza por `-` es otra expresión. Deja el operador al final de 
 
 ### Cambié una lista y cambió otra
 
-Dos variables tenían la misma lista y usaste `push` o `set_at`. Usa `list_add` o `list_set`. El compilador avisa con «está en dos sitios» o «no se creó en esta función», salvo que la guarde o la cambie otra función a la que se la pasaste. Está explicado en [Datos que no cambian](08-el-lenguaje.md#datos-que-no-cambian).
+Dos variables tenían la misma lista y usaste `push` o `set_at`. Usa `list_add` o `list_set`. El compilador avisa con «está en dos sitios» o «no se creó en esta función», o con «puede haber guardado» si se la pasaste a una función que no conoce, como `send`. Está explicado en [Datos que no cambian](08-el-lenguaje.md#datos-que-no-cambian).
 
 ### Llamé a `list_add` y la lista sigue igual
 

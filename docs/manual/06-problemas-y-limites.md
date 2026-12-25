@@ -88,6 +88,20 @@ La creaste en esa función, pero después le diste otro nombre o la guardaste en
 
 También sale si se la pasaste a una función que la guarda, como `ui_el`, y después la cambias y usas lo que te devolvió. Si dice «que usa la función anónima de la línea N», esa función la leerá ya cambiada.
 
+### Aviso «cambia la lista 'x', que puede haber guardado la función llamada en la línea N»
+
+Le pasaste la lista a una función que te llegó en una variable, como `send`, y después la cambiaste. El compilador no sabe qué hace esa función: si la guardó, verá el cambio. Pásale la lista cuando ya esté llena, o cambia una copia:
+
+```rust
+let mut nuevos = list_add(pedidos, otro)
+```
+
+No avisa si la función devuelve un número, un texto o un `bool`, ni si su tipo no está escrito, como en `|enviar| enviar(xs)`. Tampoco si cambias la lista que ella te devolvió, que puede ser la misma que le diste.
+
+### Aviso «el modelo de la app lleva una caja `Ref`»
+
+`update` tiene que devolver un modelo nuevo, y `ref_set` cambia el que ya había. Guarda el valor en el modelo, sin caja: `veces: int` en vez de `veces: Ref<int>`. Si no se ve en pantalla, crea la caja en `init()` y úsala en `effect`.
+
 ### Aviso «se pierde el resultado»
 
 - **«si falla, no se sabrá»**: la función devuelve un `Result` y nadie lo lee. Léelo con `match`. Si de verdad no importa, escribe `let _guardado = guardar()`.

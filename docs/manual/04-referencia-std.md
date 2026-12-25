@@ -481,7 +481,7 @@ test "comparar" {
 }
 ```
 
-- **No pongas cajas en el modelo de `std/app`.** Si la vista falla, `std/app` recupera el modelo anterior, pero no lo que cambió dentro de una caja. Lo que se ve en pantalla va en el modelo y cambia con un mensaje.
+- **No pongas cajas en el modelo de `std/app`.** El compilador avisa si lo haces. `update` cambiaría el modelo anterior sin crear otro. Además, si la vista falla, `std/app` recupera el modelo anterior, pero no lo que cambió dentro de una caja. Lo que se ve en pantalla va en el modelo y cambia con un mensaje.
 - `==` pregunta si es la misma caja. Para comparar el contenido, escribe `ref_get(a) == ref_get(b)`.
 - Una caja no se puede pasar a JSON. Pasa su contenido con `ref_get`.
 - Una variable global no puede empezar con `ref_new(...)`. Crea la caja en `init()` y pásala a quien la necesite.

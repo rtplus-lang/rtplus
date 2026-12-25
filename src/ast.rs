@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::lexer::{FloatSuffix, IntSuffix};
 use crate::span::Span;
@@ -9,6 +9,8 @@ pub struct Program {
     pub items: Vec<TopLevel>,
     /// file_id -> alias -> (local_sym -> (is_pub, nombre final)). Cada archivo tiene los suyos.
     pub module_aliases: HashMap<u32, HashMap<String, HashMap<String, (bool, String)>>>,
+    /// `file_id` de los módulos de `std`.
+    pub std_files: HashSet<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
