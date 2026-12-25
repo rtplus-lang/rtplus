@@ -5736,6 +5736,19 @@ console.log("PARTS_OK");
     }
 }
 
+#[test]
+fn e2e_combo_searches_and_leaves_the_choice_to_its_owner() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let [(ok, text), (gc_ok, gc_text)] = rtplus_test_both(&root.join("tests/fixtures/combo.rt"));
+    assert!(ok && !text.contains("aviso"), "{}", text);
+    assert!(!gc_ok && gc_text.contains("no funciona con --target wasm-gc"), "{}", gc_text);
+
+    // El kit no arrastra los componentes: solo los lleva quien usa el campo.
+    let kit = "module k\nimport \"std/app\"\nimport \"std/form\"\nimport \"std/kit\"\nexport fn init() { kit_start() let _s = app_run(\"#a\", 0, |m: int, _g: int| m, |_m: int, _s: fn(int)| kit_title(\"a\")) }\n";
+    let out = rtplus::compile_source("k.rt", kit).unwrap();
+    assert!(!out.js_bridge.contains("page_reveal") && !String::from_utf8_lossy(&out.wasm_bytes).contains("rt-part"));
+}
+
 /// Pulsar con el ratón mueve el foco antes del clic. `ui_keep_focus` lo evita, y sin él se pierde
 /// el clic en algo que desaparece al salir del campo.
 #[test]
