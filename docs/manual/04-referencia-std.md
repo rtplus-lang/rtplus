@@ -95,6 +95,7 @@ Estas funciones reciben un elemento y devuelven una copia que además atiende un
 | `ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode` | Solo con esas teclas. Evita lo que haría el navegador con ellas |
 | `ui_on(node: VNode, event: str, cb: fn(str)) -> VNode` | Con cualquier otro evento, como `"dblclick"`. El texto llega vacío |
 | `ui_stop(node: VNode) -> VNode` | No llama a nada: los clics de `node` no llegan a los elementos que lo contienen |
+| `ui_keep_focus(node: VNode) -> VNode` | No llama a nada: al pulsar `node` con el ratón, el foco se queda donde estaba. El clic funciona igual |
 
 ```rust
 module demo_eventos
@@ -138,6 +139,47 @@ export fn init() {
 ```
 
 `ui_on_focus` y `ui_on_blur` valen para el propio campo. Para saber si el foco entra en un grupo, usa `ui_on(grupo, "focusin", ...)`.
+
+`ui_keep_focus` sirve para lo que acompaña a un campo, como una lista de sugerencias. Sin él, pulsar una sugerencia saca el foco del campo antes del clic; si al salir se cierra la lista, el clic se pierde:
+
+```rust
+module sugerencias
+
+import "std/app"
+import "std/test"
+
+struct Modelo { texto: str, abierta: bool }
+
+enum Msg { Escribir(str), Elegir(str), Salir }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Escribir(t) => Modelo { texto: t, abierta: true },
+        Msg::Elegir(t) => Modelo { texto: t, abierta: false },
+        Msg::Salir => Modelo { ..m, abierta: false },
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    let campo = ui_input("ciudad", "Ciudad", m.texto, |t| send(Msg::Escribir(t)), |_k| {})
+    let opcion = VNode { ..ui_leaf("p", "opcion", "León"), on_click: Some(|| send(Msg::Elegir("León"))) }
+    ui_el("main", "", [
+        ui_on_blur(campo, || send(Msg::Salir)),
+        ui_keep_focus(ui_el("div", "lista", if m.abierta { [opcion] } else { [] })),
+    ])
+}
+
+export fn init() {
+    app_run("#app", Modelo { texto: "", abierta: false }, update, view)
+}
+
+test "elegir con el ratón no saca el foco del campo" {
+    init()
+    test_type(".ciudad", "le")
+    test_click(".opcion")
+    assert(test_value(".ciudad") == "León" and test_focused() == "Ciudad", "elegido")
+}
+```
 
 ### Mostrar en la página
 
@@ -759,7 +801,7 @@ Controla el navegador simulado de [`rtplus test`](05-comandos.md#rtplus-test). �
 | `test_http_after(ms: int, method: str, url: str, status: int, body: str)` | Igual, pero la respuesta tarda `ms` |
 | `test_sent_body() -> str`, `test_sent_count() -> int` | Cuerpo de la última petición, y cuántas ha habido |
 | `test_go(path: str)`, `test_path() -> str` | Cambia la dirección, como los botones del navegador, y la lee |
-| `test_click(target: str)` | Pulsa |
+| `test_click(target: str)` | Pulsa con el ratón: el foco pasa a lo pulsado y, si no lo admite, el campo que lo tenía lo pierde |
 | `test_type(target: str, text: str)` | Sustituye el valor de un campo, o elige la opción con ese `value` |
 | `test_key(target: str, key: str)` | Pulsa una tecla: `Enter`, `Escape`, `Tab`, `Shift+Tab`... Con `""` va a lo que tenga el foco |
 | `test_text(target) -> str`, `test_value(target) -> str`, `test_attr(target, name) -> str` | Texto, valor (`"true"` o `"false"` en casillas) y atributo |

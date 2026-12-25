@@ -5736,6 +5736,65 @@ console.log("PARTS_OK");
     }
 }
 
+/// Pulsar con el ratón mueve el foco antes del clic. `ui_keep_focus` lo evita, y sin él se pierde
+/// el clic en algo que desaparece al salir del campo.
+#[test]
+fn e2e_keep_focus_lets_a_press_leave_the_field_alone() {
+    let src = r##"module k
+import "std/app"
+import "std/test"
+
+struct M { abierta: bool, elegido: str, salidas: int }
+enum Msg { Entrar, Salir, Elegir(str) }
+
+fn update(m: M, g: Msg) -> M {
+    match g {
+        Msg::Entrar => M { ..m, abierta: true },
+        Msg::Salir => M { ..m, abierta: false, salidas: m.salidas + 1 },
+        Msg::Elegir(s) => M { ..m, elegido: s },
+    }
+}
+
+fn arranca(cuidar: fn(VNode) -> VNode) {
+    let view = |m: M, send: fn(Msg)| {
+        let campo = ui_on_blur(ui_on_focus(ui_input("campo", "Campo", "", |_s| {}, |_k| {}), || send(Msg::Entrar)), || send(Msg::Salir))
+        let opcion = |s: str| cuidar(VNode { ..ui_el("li", s, [ui_leaf("b", "", s)]), on_click: Some(|| send(Msg::Elegir(s))) })
+        ui_el("main", "", [
+            campo,
+            ui_el("ul", "", if m.abierta { [opcion("uno"), opcion("dos")] } else { [] }),
+            ui_leaf("p", "estado", "${m.elegido} ${m.salidas}"),
+            ui_btn("otro", "Otro", || {}),
+        ])
+    }
+    app_run("#app", M { abierta: false, elegido: "", salidas: 0 }, update, view)
+}
+
+test "con ui_keep_focus" {
+    arranca(ui_keep_focus)
+    test_click("Campo")
+    test_click(".dos b")
+    assert(test_text(".estado") == "dos 0" and test_focused() == "Campo" and test_count("li") == 2, "sigue en el campo")
+    test_click("Otro")
+    assert(test_text(".estado") == "dos 1" and test_focused() == "Otro" and test_count("li") == 0, "lo demás sí lo saca")
+}
+
+test "sin ui_keep_focus" {
+    arranca(|n: VNode| n)
+    test_click("Campo")
+    test_click(".dos")
+    assert(test_text(".estado") == "1", "se pierde el clic")
+    assert(test_focused() != "Campo" and test_focused() != "Otro", "nadie tiene el foco")
+}
+"##;
+    let dir = temp_dir("keep_focus");
+    let path = dir.join("k.rt");
+    fs::write(&path, src).unwrap();
+    for (ok, text) in rtplus_test_both(&path) {
+        assert!(ok, "{}", text);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// `ui_var` entrega valores al CSS sin usar el atributo `style`, que una CSP estricta bloquea.
 #[test]
 fn e2e_css_variables_reach_the_style_and_change_with_the_view() {
