@@ -413,6 +413,12 @@ pub fn ui_stop(node: VNode) -> VNode {
     ui_event(node, "click", 2, |_v: str| {})
 }
 
+// Al pulsar `node` con el ratón, el foco se queda donde estaba. El clic funciona igual. Es para lo
+// que acompaña a un campo mientras se escribe, como una lista de sugerencias.
+pub fn ui_keep_focus(node: VNode) -> VNode {
+    ui_event(node, "mousedown", 1, |_v: str| {})
+}
+
 // Diálogo modal nativo: el navegador retiene el foco dentro y, al cerrarlo, lo devuelve a
 // donde estaba. Está abierto mientras forme parte de la vista. `on_close` se llama con Escape.
 pub fn ui_dialog(id: str, title: str, children: [VNode], on_close: fn()) -> VNode {
