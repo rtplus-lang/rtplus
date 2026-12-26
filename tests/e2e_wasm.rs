@@ -9410,3 +9410,149 @@ console.log("OK");
     assert_eq!(ran, TestSummary { passed: 1, failed: 0, broken: 0 });
     let _ = fs::remove_dir_all(&tdir);
 }
+
+#[test]
+fn e2e_std_hardening_guards() {
+    let dir = temp_dir("std_hardening");
+    let src = r#"module std_hardening
+
+import "std/ws"
+import "std/http"
+import "std/canvas"
+import "std/format"
+import "std/router"
+
+mut estado: str = ""
+
+export fn probar_ws_invalido() -> int {
+    ws_connect("http://invalido", || {}, |_s: str| {}, |_c: int| {})
+}
+
+export fn probar_ws_ok() -> int {
+    ws_connect("wss://ejemplo.test", || {}, |_s: str| {}, |c: int| { estado = "ws_close:${c}" })
+}
+
+export fn probar_ws_enviar(h: int) -> bool {
+    ws_send(h, "hola")
+}
+
+export fn probar_http_malo() {
+    http_send("POST", "/api", "{malo", "", |r: HttpResponse| { estado = "http:${r.status}" })
+}
+
+export fn probar_canvas(sel: str) -> int {
+    canvas_get(sel)
+}
+
+export fn probar_format_extremo() -> str {
+    let d = format_date(1.0e20, "short", "es", "")
+    let m = format_money(100i64, "INVALID", "es")
+    "${d}|${m}"
+}
+
+export fn probar_router_doble() {
+    router_on_change(|h: str| { estado = "uno:${h}" })
+    router_on_change(|h: str| { estado = "dos:${h}" })
+}
+
+export fn ver() -> str {
+    estado
+}
+"#;
+    let out = rtplus::compile_source("std_hardening.rt", src).unwrap();
+    fs::write(dir.join("std_hardening.wasm"), &out.wasm_bytes).unwrap();
+    fs::write(dir.join("std_hardening.mjs"), &out.js_bridge).unwrap();
+
+    let js = format!(
+        r##"import fs from "node:fs";
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from "{}";
+
+let hashListeners = 0;
+let hashHandler = null;
+const loc = {{ hash: "#inicio", pathname: "/", search: "" }};
+const win = {{
+  addEventListener(ev, fn) {{
+    if (ev === "hashchange") {{ hashListeners++; hashHandler = fn; }}
+  }},
+  removeEventListener(ev, fn) {{
+    if (ev === "hashchange" && hashHandler === fn) {{ hashListeners--; hashHandler = null; }}
+  }},
+}};
+const fakeCtx = {{ clearRect() {{}} }};
+const doc = {{
+  querySelector(sel) {{
+    if (sel === "#div") return {{ tagName: "DIV" }};
+    if (sel === "#lienzo") return {{ getContext: () => fakeCtx }};
+    return null;
+  }},
+}};
+
+class FakeWS {{
+  constructor(url) {{
+    if (!url.startsWith("ws")) throw new SyntaxError("URL inválida");
+    this.readyState = 1;
+    FakeWS.last = this;
+  }}
+  send() {{ throw new Error("socket cerrado al enviar"); }}
+}}
+
+const bytes = fs.readFileSync({});
+const {{ instance }} = await loadRtModule(bytes, {{
+  window: win,
+  location: loc,
+  document: doc,
+  WebSocket: FakeWS,
+  fetch: async () => ({{ status: 200, headers: new Map(), text: async () => "ok" }}),
+}});
+const readStr = (ptr) => {{
+  if (!ptr) return "";
+  const m = instance.exports.memory;
+  const len = new DataView(m.buffer).getUint32(ptr, true);
+  return new TextDecoder().decode(new Uint8Array(m.buffer, ptr + 4, len));
+}};
+const writeStr = (s) => {{
+  const b = new TextEncoder().encode(s);
+  const p = instance.exports.__rt_alloc_str(b.length);
+  new Uint8Array(instance.exports.memory.buffer, p + 4, b.length).set(b);
+  return p;
+}};
+
+// 1. std/ws: URL inválida devuelve 0, ws_send que falla devuelve false, onclose no rompe.
+assert.equal(instance.exports.probar_ws_invalido(), 0);
+const hWs = instance.exports.probar_ws_ok();
+assert.ok(hWs > 0);
+assert.equal(instance.exports.probar_ws_enviar(hWs), 0);
+FakeWS.last.onclose({{ code: 1000 }});
+assert.equal(readStr(instance.exports.ver()), "ws_close:1000");
+
+// 2. std/http: JSON de cabeceras malformado entrega status 0 sin lanzar excepción síncrona.
+instance.exports.probar_http_malo();
+await new Promise((r) => setTimeout(r, 15));
+assert.equal(readStr(instance.exports.ver()), "http:0");
+
+// 3. std/canvas: elemento no-canvas devuelve 0; llamadas repetidas devuelven el mismo handle.
+assert.equal(instance.exports.probar_canvas(writeStr("#div")), 0);
+const c1 = instance.exports.probar_canvas(writeStr("#lienzo"));
+const c2 = instance.exports.probar_canvas(writeStr("#lienzo"));
+assert.ok(c1 > 0);
+assert.equal(c1, c2);
+
+// 4. std/format: timestamp fuera de rango y moneda inválida devuelven texto vacío sin RangeError.
+assert.equal(readStr(instance.exports.probar_format_extremo()), "|");
+
+// 5. std/router: registrar dos veces solo deja 1 listener y ejecuta el último callback.
+instance.exports.probar_router_doble();
+assert.equal(hashListeners, 1);
+loc.hash = "#nueva";
+hashHandler();
+assert.equal(readStr(instance.exports.ver()), "dos:#nueva");
+
+console.log("OK");
+"##,
+        rtplus::paths::to_url(&dir.join("std_hardening.mjs")),
+        format!("{:?}", dir.join("std_hardening.wasm").to_string_lossy())
+    );
+    assert_eq!(run_node(&js), "OK");
+    let _ = fs::remove_dir_all(&dir);
+}

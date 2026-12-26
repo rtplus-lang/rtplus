@@ -681,7 +681,7 @@ test "cadenas y listas integradas" {
 
 | Función | Efecto |
 |---|---|
-| `canvas_get(selector: str) -> int` | Obtiene el lienzo; `0` si no existe |
+| `canvas_get(selector: str) -> int` | Obtiene el lienzo; `0` si no existe o no es `<canvas>` (reutiliza el mismo identificador si ya se obtuvo) |
 | `canvas_clear(ctx: int, w: int, h: int)` | Borra |
 | `canvas_fill_style(ctx: int, color: str)` | Elige el color de relleno |
 | `canvas_fill_rect(ctx: int, x: int, y: int, w: int, h: int)` | Rectángulo |
@@ -734,7 +734,7 @@ export fn fecha() -> str {
 | `ws_close(handle: int)` | La cierra |
 | `ws_ready_state(handle: int) -> int` | `0` conectando, `1` abierta, `2` cerrando, `3` cerrada |
 
-`on_close` recibe el código de cierre. No hay reconexión automática.
+`on_close` recibe el código de cierre. No hay reconexión automática. Si la URL es inválida o no hay soporte de `WebSocket`, `ws_connect` devuelve `0` sin lanzar excepción, y al cerrarse libera el identificador.
 
 ```rust
 module demo_ws

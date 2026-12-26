@@ -843,8 +843,22 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         ));
     }
     if used.iter().any(|f| f.starts_with("fmt_")) {
-        // Crear un formato de `Intl` es lento, así que se guardan.
-        out.push_str("  const intl = new Map();\n  const fmt = (kind, locale, opts) => { const k = kind + locale + JSON.stringify(opts); let f = intl.get(k); if (!f) intl.set(k, f = new Intl[kind](locale || undefined, opts)); return f; };\n");
+        // Crear un formato de `Intl` es lento, así que se guardan (con límite de 64 entradas).
+        out.push_str("  const intl = new Map();\n  const fmt = (kind, locale, opts) => { const k = kind + locale + JSON.stringify(opts); let f = intl.get(k); if (!f) { f = new Intl[kind](locale || undefined, opts); if (intl.size >= 64) intl.delete(intl.keys().next().value); intl.set(k, f); } return f; };\n");
+    }
+    if used.contains("router_on_change") {
+        out.push_str(if gc {
+            "  let routerHashK = 0, routerHashFn = null;\n"
+        } else {
+            "  let routerHashFn = null;\n"
+        });
+    }
+    if used.contains("router_on_popstate") {
+        out.push_str(if gc {
+            "  let routerPopK = 0, routerPopFn = null;\n"
+        } else {
+            "  let routerPopFn = null;\n"
+        });
     }
     if uses_events || used.contains("dom_set_input_fn") {
         out.push_str(EDIT_BRIDGE);
@@ -964,7 +978,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         out.push_str("    dom_set_value(h, v) { const e = handles[h]; if (e) e.value = readStr(mem(), v); },\n");
     }
     if used.contains("canvas_get") {
-        out.push_str("    canvas_get(sel) { const el = doc?.querySelector(readStr(mem(), sel)); return el ? reg(el.getContext(\"2d\")) : 0; },\n");
+        out.push_str("    canvas_get(sel) { const el = doc?.querySelector(readStr(mem(), sel)), ctx = el?.getContext?.(\"2d\"); return ctx ? (ctx.__rtH ??= reg(ctx)) : 0; },\n");
     }
     if used.contains("canvas_clear") {
         out.push_str("    canvas_clear(ctx, w, h) { handles[ctx]?.clearRect(0, 0, w, h); },\n");
@@ -991,8 +1005,13 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         out.push_str("    router_set_hash(h) { const l = env.location ?? globalThis.location; if (l) l.hash = readStr(mem(), h); },\n");
     }
     if used.contains("router_on_change") {
-        out.push_str(&hold(
-            "    router_on_change(cb) { {{H:cb}}const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"hashchange\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? \"\")); }); },\n",
+        let hold_swap = if gc {
+            "if (routerHashK) held.delete(routerHashK); routerHashK = hold(cb); "
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "    router_on_change(cb) {{ {hold_swap}const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; if (w) {{ if (routerHashFn) w.removeEventListener?.(\"hashchange\", routerHashFn); routerHashFn = () => {{ const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, l?.hash ?? \"\")); }}; w.addEventListener?.(\"hashchange\", routerHashFn); }} }},\n"
         ));
     }
     if used.contains("router_get_path") {
@@ -1002,8 +1021,13 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         out.push_str("    router_push(p) { const path = readStr(mem(), p); (env.history ?? globalThis.history)?.pushState?.({}, \"\", path); const l = env.location; if (l && typeof l === \"object\") { const q = path.indexOf(\"?\"); l.pathname = q >= 0 ? path.slice(0, q) : path; l.search = q >= 0 ? path.slice(q) : \"\"; } },\n");
     }
     if used.contains("router_on_popstate") {
-        out.push_str(&hold(
-            "    router_on_popstate(cb) { {{H:cb}}const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; w?.addEventListener?.(\"popstate\", () => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? \"/\") + (l?.search ?? \"\"))); }); },\n",
+        let hold_swap = if gc {
+            "if (routerPopK) held.delete(routerPopK); routerPopK = hold(cb); "
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "    router_on_popstate(cb) {{ {hold_swap}const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; if (w) {{ if (routerPopFn) w.removeEventListener?.(\"popstate\", routerPopFn); routerPopFn = () => {{ const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? \"/\") + (l?.search ?? \"\"))); }}; w.addEventListener?.(\"popstate\", routerPopFn); }} }},\n"
         ));
     }
     if used.contains("dom_flush") {
@@ -1069,14 +1093,14 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("http_request") {
         out.push_str(
-            "    http_request(mPtr, urlPtr, hdrPtr, bodyPtr, okCb, errCb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdrRaw = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; const headers = hdrRaw ? JSON.parse(hdrRaw) : {}; httpDone(() => fn(url, { method, headers, body: body || undefined }), okCb, errCb); },\n",
+            "    http_request(mPtr, urlPtr, hdrPtr, bodyPtr, okCb, errCb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdrRaw = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; httpDone(() => fn(url, { method, headers: hdrRaw ? JSON.parse(hdrRaw) : {}, body: body || undefined }), okCb, errCb); },\n",
         );
     }
     if used.contains("http_exchange") {
-        out.push_str("    http_exchange(mPtr, urlPtr, hdrPtr, bodyPtr, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdr = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, headers = hdr ? JSON.parse(hdr) : {}; httpAll(() => fn(url, { method, headers, body: body || undefined }), cb); },\n");
+        out.push_str("    http_exchange(mPtr, urlPtr, hdrPtr, bodyPtr, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdr = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch; httpAll(() => fn(url, { method, headers: hdr ? JSON.parse(hdr) : {}, body: body || undefined }), cb); },\n");
     }
     if used.contains("http_start") {
-        out.push_str("    http_start(mPtr, urlPtr, hdrPtr, bodyPtr, ms, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), headers = JSON.parse(readStr(m, hdrPtr) || \"{}\"), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, id = nextReq++, ac = new AbortController(); reqs.set(id, ac); httpStart(id, ac, ms, () => fn(url, { method, headers, body: body || undefined, signal: ac.signal }), cb); return id; },\n");
+        out.push_str("    http_start(mPtr, urlPtr, hdrPtr, bodyPtr, ms, cb) { const m = mem(), method = readStr(m, mPtr), url = readStr(m, urlPtr), hdr = readStr(m, hdrPtr), body = readStr(m, bodyPtr), fn = env.fetch ?? globalThis.fetch, id = nextReq++, ac = new AbortController(); reqs.set(id, ac); httpStart(id, ac, ms, () => fn(url, { method, headers: hdr ? JSON.parse(hdr) : {}, body: body || undefined, signal: ac.signal }), cb); return id; },\n");
     }
     if used.contains("http_abort") {
         out.push_str(if used.contains("http_start") || used.contains("file_upload") {
@@ -1088,7 +1112,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if used.contains("file_upload") {
         // `fetch` no informa del progreso de un envío.
         out.push_str(&hold(
-            "    file_upload(mPtr, uPtr, hPtr, fid, fPtr, xPtr, ms, prog, cb) { const m = mem(), id = nextReq++, x = new XMLHttpRequest(), form = new FormData(), f = files.get(fid), headers = JSON.parse(readStr(m, hPtr) || \"{}\"); for (const [k, v] of Object.entries(JSON.parse(readStr(m, xPtr) || \"{}\"))) form.append(k, String(v)); if (f) form.append(readStr(m, fPtr), f, f.name); {{H:prog, cb}}const end = (raw) => { {{F}}if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); }; reqs.set(id, x); x.open(readStr(m, mPtr), readStr(m, uPtr)); for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); x.timeout = ms; let last = -1; x.upload.onprogress = (e) => { const p = e.total ? Math.floor(e.loaded * 100 / e.total) : 0; if (p !== last && reqs.has(id)) { last = p; getInstance().exports.__rt_invoke_i32(prog, p); } }; x.onload = () => { const h = x.getAllResponseHeaders().replace(/\\r/g, \"\"); end(`${x.status}\\n${h || \"\\n\"}\\n${x.responseText}`); }; x.onerror = x.onabort = () => end(\"0\\n\\n\\n\"); x.ontimeout = () => end(\"-1\\n\\n\\n\"); if (f) x.send(form); else setTimeout(() => end(\"0\\n\\n\\n\"), 0); return id; },\n",
+            "    file_upload(mPtr, uPtr, hPtr, fid, fPtr, xPtr, ms, prog, cb) { const m = mem(), id = nextReq++, x = new XMLHttpRequest(), form = new FormData(), f = files.get(fid), method = readStr(m, mPtr), url = readStr(m, uPtr), hRaw = readStr(m, hPtr), fName = readStr(m, fPtr), xRaw = readStr(m, xPtr); {{H:prog, cb}}const end = (raw) => { {{F}}if (!reqs.delete(id)) return; const i = getInstance(); i.exports.__rt_invoke_str(cb, writeStr(i, raw)); }; reqs.set(id, x); try { const headers = JSON.parse(hRaw || \"{}\"); for (const [k, v] of Object.entries(JSON.parse(xRaw || \"{}\"))) form.append(k, String(v)); if (f) form.append(fName, f, f.name); x.open(method, url); for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v); } catch { setTimeout(() => end(\"0\\n\\n\\n\"), 0); return id; } x.timeout = ms; let last = -1; x.upload.onprogress = (e) => { const p = e.total ? Math.floor(e.loaded * 100 / e.total) : 0; if (p !== last && reqs.has(id)) { last = p; getInstance().exports.__rt_invoke_i32(prog, p); } }; x.onload = () => { const h = x.getAllResponseHeaders().replace(/\\r/g, \"\"); end(`${x.status}\\n${h || \"\\n\"}\\n${x.responseText}`); }; x.onerror = x.onabort = () => end(\"0\\n\\n\\n\"); x.ontimeout = () => end(\"-1\\n\\n\\n\"); if (f) x.send(form); else setTimeout(() => end(\"0\\n\\n\\n\"), 0); return id; },\n",
         ));
     }
     if used.contains("file_text") {
@@ -1133,24 +1157,24 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         ("page_report_note", "page_report_note(p) { note(readStr(mem(), p)); }"),
         ("file_url", "file_url(id) { const f = files.get(id); if (f && !f.__rtUrl) f.__rtUrl = URL.createObjectURL(f); return writeStr(getInstance(), f?.__rtUrl ?? \"\"); }"),
         ("file_release", "file_release(id) { const f = files.get(id); if (f?.__rtUrl) { URL.revokeObjectURL(f.__rtUrl); f.__rtUrl = null; } files.delete(id); }"),
-        ("file_save", "file_save(n, t, s) { const m = mem(), a = doc.createElement(\"a\"), url = URL.createObjectURL(new Blob([readStr(m, s)], { type: readStr(m, t) })); a.href = url; a.download = readStr(m, n); a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); }"),
+        ("file_save", "file_save(n, t, s) { if (!doc || !globalThis.URL?.createObjectURL) return; const m = mem(), a = doc.createElement(\"a\"), url = URL.createObjectURL(new Blob([readStr(m, s)], { type: readStr(m, t) })); a.href = url; a.download = readStr(m, n); a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); }"),
         ("page_langs", "page_langs() { const n = env.navigator ?? globalThis.navigator; return writeStr(getInstance(), (n?.languages ?? []).join(\"\\n\")); }"),
         ("page_set_lang", "page_set_lang(p) { const l = readStr(mem(), p), r = doc?.documentElement; if (r) { r.setAttribute(\"lang\", l); r.setAttribute(\"dir\", /^(ar|he|fa|ur)\\b/i.test(l) ? \"rtl\" : \"ltr\"); } }"),
         ("page_theme", "page_theme(p) { const t = readStr(mem(), p), r = doc?.documentElement, q = globalThis.matchMedia?.(\"(prefers-color-scheme: dark)\"); const set = () => r?.setAttribute(\"data-theme\", t === \"auto\" ? (q?.matches ? \"dark\" : \"light\") : t); if (themeQuery) themeQuery.onchange = null; themeQuery = q; if (q) q.onchange = t === \"auto\" ? set : null; set(); }"),
         ("page_print", "page_print() { (env.window ?? globalThis.window)?.print?.(); }"),
         // Una hoja construida funciona con una política de seguridad que prohíba estilos en línea.
         ("page_style", "page_style(p) { const css = readStr(mem(), p); if (!doc?.adoptedStyleSheets) return; const s = new CSSStyleSheet(); s.replaceSync(css); doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, s]; }"),
-        ("fmt_plural", "fmt_plural(n, l) { return writeStr(getInstance(), fmt(\"PluralRules\", readStr(mem(), l), {}).select(n)); }"),
-        ("fmt_relative", "fmt_relative(n, u, l) { const m = mem(); return writeStr(getInstance(), fmt(\"RelativeTimeFormat\", readStr(m, l), { numeric: \"auto\" }).format(Math.round(n), readStr(m, u))); }"),
-        ("fmt_decimal", "fmt_decimal(s, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(readStr(mem(), s))); }"),
-        ("fmt_number", "fmt_number(x, d, l) { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(x)); }"),
-        ("fmt_money", "fmt_money(x, c, l) { const f = fmt(\"NumberFormat\", readStr(mem(), l), { style: \"currency\", currency: readStr(mem(), c) }); return writeStr(getInstance(), f.format(x / 10 ** f.resolvedOptions().maximumFractionDigits)); }"),
+        ("fmt_plural", "fmt_plural(n, l) { try { return writeStr(getInstance(), fmt(\"PluralRules\", readStr(mem(), l), {}).select(n)); } catch { return writeStr(getInstance(), \"other\"); } }"),
+        ("fmt_relative", "fmt_relative(n, u, l) { const m = mem(); try { return writeStr(getInstance(), fmt(\"RelativeTimeFormat\", readStr(m, l), { numeric: \"auto\" }).format(Math.round(n), readStr(m, u))); } catch { return writeStr(getInstance(), \"\"); } }"),
+        ("fmt_decimal", "fmt_decimal(s, d, l) { try { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(readStr(mem(), s))); } catch { return writeStr(getInstance(), \"\"); } }"),
+        ("fmt_number", "fmt_number(x, d, l) { try { return writeStr(getInstance(), fmt(\"NumberFormat\", readStr(mem(), l), { minimumFractionDigits: d, maximumFractionDigits: d }).format(x)); } catch { return writeStr(getInstance(), \"\"); } }"),
+        ("fmt_money", "fmt_money(x, c, l) { try { const f = fmt(\"NumberFormat\", readStr(mem(), l), { style: \"currency\", currency: readStr(mem(), c) }); return writeStr(getInstance(), f.format(x / 10 ** f.resolvedOptions().maximumFractionDigits)); } catch { return writeStr(getInstance(), \"\"); } }"),
         // La parte entera y los céntimos por separado: juntos no caben en un número de JavaScript,
         // y dar el texto a `format` solo es exacto en navegadores recientes.
-        ("fmt_money_big", "fmt_money_big(n, c, l) { const m = mem(), loc = readStr(m, l), f = fmt(\"NumberFormat\", loc, { style: \"currency\", currency: readStr(m, c) }), d = f.resolvedOptions().maximumFractionDigits, v = BigInt(readStr(m, n)), u = BigInt(10 ** d), r = Number(v % u); return writeStr(getInstance(), f.formatToParts(v / u).map((p) => p.type === \"fraction\" ? fmt(\"NumberFormat\", loc, { minimumIntegerDigits: d, useGrouping: false }).format(Math.abs(r)) : p.value).join(\"\")); }"),
+        ("fmt_money_big", "fmt_money_big(n, c, l) { const m = mem(), loc = readStr(m, l); try { const f = fmt(\"NumberFormat\", loc, { style: \"currency\", currency: readStr(m, c) }), d = f.resolvedOptions().maximumFractionDigits, v = BigInt(readStr(m, n)), u = BigInt(10 ** d), r = Number(v % u); return writeStr(getInstance(), f.formatToParts(v / u).map((p) => p.type === \"fraction\" ? fmt(\"NumberFormat\", loc, { minimumIntegerDigits: d, useGrouping: false }).format(Math.abs(r)) : p.value).join(\"\")); } catch { return writeStr(getInstance(), \"\"); } }"),
         // Un día de más en cada extremo: la zona puede cambiarlo de año.
-        ("fmt_day", "fmt_day(ms, z) { const o = { timeZone: readStr(mem(), z) || undefined, year: \"numeric\", month: \"2-digit\", day: \"2-digit\" }; if (!(ms > -62135510400000 && ms < 253402214400000)) return writeStr(getInstance(), \"\"); const p = {}; for (const { type, value } of fmt(\"DateTimeFormat\", \"en-US\", o).formatToParts(ms)) p[type] = value; return writeStr(getInstance(), `${p.year.padStart(4, \"0\")}-${p.month}-${p.day}`); }"),
-        ("fmt_date", "fmt_date(ms, d, t, l, z) { const m = mem(), o = { dateStyle: readStr(m, d), timeStyle: readStr(m, t) || undefined, timeZone: readStr(m, z) || undefined }; return writeStr(getInstance(), Number.isNaN(ms) ? \"\" : fmt(\"DateTimeFormat\", readStr(m, l), o).format(ms)); }"),
+        ("fmt_day", "fmt_day(ms, z) { const o = { timeZone: readStr(mem(), z) || undefined, year: \"numeric\", month: \"2-digit\", day: \"2-digit\" }; if (!(ms > -62135510400000 && ms < 253402214400000)) return writeStr(getInstance(), \"\"); const p = {}; try { for (const { type, value } of fmt(\"DateTimeFormat\", \"en-US\", o).formatToParts(ms)) p[type] = value; } catch { return writeStr(getInstance(), \"\"); } return writeStr(getInstance(), `${p.year.padStart(4, \"0\")}-${p.month}-${p.day}`); }"),
+        ("fmt_date", "fmt_date(ms, d, t, l, z) { if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return writeStr(getInstance(), \"\"); const m = mem(), o = { dateStyle: readStr(m, d), timeStyle: readStr(m, t) || undefined, timeZone: readStr(m, z) || undefined }; try { return writeStr(getInstance(), fmt(\"DateTimeFormat\", readStr(m, l), o).format(ms)); } catch { return writeStr(getInstance(), \"\"); } }"),
         ("page_reveal", "page_reveal(id) { doc?.getElementById(readStr(mem(), id))?.scrollIntoView?.({ block: \"nearest\" }); }"),
         ("page_part_repeated", "page_part_repeated(n, k) { con?.error(`rt+: hay más de un componente '${readStr(mem(), n)}' con la clave '${readStr(mem(), k)}' en el mismo sitio`); }"),
         ("page_title", "page_title(t) { if (doc) doc.title = readStr(mem(), t); }"),
@@ -1253,11 +1277,11 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("ws_connect") {
         out.push_str(&hold(
-            "    ws_connect(urlPtr, onOpen, onMsg, onClose) { const WS = env.WebSocket ?? globalThis.WebSocket; if (!WS) return 0; const ws = new WS(readStr(mem(), urlPtr)); const h = reg(ws); {{H:onOpen, onMsg, onClose}}ws.onopen = () => getInstance()?.exports?.__rt_invoke_void(onOpen); ws.onmessage = (ev) => { const i = getInstance(); i?.exports?.__rt_invoke_str(onMsg, writeStr(i, String(ev?.data ?? \"\"))); }; ws.onclose = (ev) => { {{F}}getInstance()?.exports?.__rt_invoke_i32(onClose, ev?.code ?? 1000); }; return h; },\n",
+            "    ws_connect(urlPtr, onOpen, onMsg, onClose) { const WS = env.WebSocket ?? globalThis.WebSocket; if (!WS) return 0; let ws; try { ws = new WS(readStr(mem(), urlPtr)); } catch { return 0; } const h = reg(ws); {{H:onOpen, onMsg, onClose}}ws.onopen = () => getInstance()?.exports?.__rt_invoke_void(onOpen); ws.onmessage = (ev) => { const i = getInstance(); i?.exports?.__rt_invoke_str(onMsg, writeStr(i, String(ev?.data ?? \"\"))); }; ws.onclose = (ev) => { handles[h] = null; {{F}}getInstance()?.exports?.__rt_invoke_i32(onClose, ev?.code ?? 1000); }; return h; },\n",
         ));
     }
     if used.contains("ws_send") {
-        out.push_str("    ws_send(h, msgPtr) { const ws = handles[h]; if (!ws || ws.readyState !== 1) return 0; ws.send(readStr(mem(), msgPtr)); return 1; },\n");
+        out.push_str("    ws_send(h, msgPtr) { const ws = handles[h]; if (!ws || ws.readyState !== 1) return 0; try { ws.send(readStr(mem(), msgPtr)); return 1; } catch { return 0; } },\n");
     }
     if used.contains("ws_close") {
         out.push_str("    ws_close(h) { handles[h]?.close?.(); },\n");
