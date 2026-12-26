@@ -118,4 +118,18 @@ rtplus dev
 
 Abre <http://127.0.0.1:8080>. Verás un contador con un botón: es tu punto de partida.
 
+> Si el puerto `8080` ya está ocupado en tu equipo, arranca con otro: `rtplus dev --port 8081`.
+
+## Tu primera prueba con `rtplus test`
+
+El proyecto creado por `rtplus new` ya incluye un bloque `test`. Ejecútalo sin abrir el navegador:
+
+```bash
+rtplus test
+```
+
+Verás que compila, simula la página en Node.js y comprueba las aserciones al instante.
+
+**Reto rápido.** Antes de pasar al siguiente capítulo, intenta añadir un botón `Reiniciar` que devuelva la cuenta a `0` (necesitarás una nueva variante en `enum Msg` y su caso en `match`). Si te atascas, consulta la [chuleta rápida](19-chuleta.md).
+
 Siguiente: [El lenguaje](08-el-lenguaje.md) si es tu primer contacto con RT+, o [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md)

@@ -4,6 +4,15 @@ Vas a construir una aplicación con dos páginas, un formulario con validación,
 
 El resultado está en [`examples/gastos`](../../examples/gastos/). Conviene haber hecho antes el [primer tutorial](02-tutorial-lista-de-tareas.md).
 
+```mermaid
+flowchart LR
+    R["std/router (/, /nuevo)"] --> V["view(Modelo, send)"]
+    F["std/form (reglas + validación)"] --> V
+    T["std/table (orden + búsqueda)"] --> V
+    V -->|Msg| U["update(Modelo, Msg)"]
+    U -.->|effect| S["std/storage (gastos)"]
+```
+
 ## Preparación
 
 ```bash
@@ -52,6 +61,8 @@ import "std/text"
 ```
 
 ## 1. Los datos
+
+> **Cómo se organiza `gastos.rt`:** `json struct Gasto` genera `gasto_to_json` y `gasto_from_json` automáticamente para guardar y leer la lista en `localStorage` sin escribir código de conversión a mano.
 
 ```rust
 json struct Gasto {
@@ -147,6 +158,8 @@ fn update(m: Modelo, msg: Msg) -> Modelo {
 `form_submit` comprueba las reglas. Si hay errores, `sending` queda en `false` y el formulario los muestra.
 
 ## 3. La tabla
+
+> **Sin mutar la lista:** `table_local` filtra, ordena y pagina sobre los datos del modelo y devuelve una `TablePage<Gasto>` lista para `table_view`, dejando intacta la lista original.
 
 ```rust
 fn dinero(centavos: i64) -> str {
@@ -359,5 +372,6 @@ Sube `index.html` y `dist`. Tu servidor debe devolver `index.html` en cualquier 
 
 - Para guardar en tu servidor en lugar de en el navegador, cambia `guardar_datos` y `cargar_datos` por [`std/api`](07-aplicaciones-de-gestion.md#stdapi). Durante el desarrollo, [conéctalo en `rt.toml`](05-comandos.md#conectar-con-tu-api).
 - Para pedir usuario y contraseña, sigue [el ejemplo de sesión](07-aplicaciones-de-gestion.md#ejemplo-de-inicio-de-sesión).
+- Para ver combinaciones completas de formularios con API, tablas con exportación CSV, Web Workers y piezas reutilizables, consulta las [recetas prácticas](20-recetas.md).
 
 Volver al [índice](README.md)

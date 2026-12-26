@@ -253,6 +253,77 @@ def mermaid_to_svg(src: str) -> str:
   <figcaption>Del código fuente <code>.rt</code> a los tres artefactos que ejecuta el navegador.</figcaption>
 </figure>"""
 
+    if "tareas_v1" in src:
+        return """
+<figure class="diagram">
+  <svg viewBox="0 0 720 155" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Flujo de la aplicación de tareas">
+    <defs>
+      <marker id="arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e3a5f"/>
+      </marker>
+    </defs>
+    <rect x="18" y="24" width="176" height="52" rx="8" fill="#eef4fb" stroke="#1e3a5f" stroke-width="1.5"/>
+    <text x="106" y="46" text-anchor="middle" font-size="11.5" font-weight="700" fill="#10253f">Vista</text>
+    <text x="106" y="62" text-anchor="middle" font-size="10" fill="#3a5372">input, botones, ui_keyed</text>
+
+    <rect x="242" y="24" width="172" height="52" rx="8" fill="#e6f4ea" stroke="#1b6b3a" stroke-width="1.5"/>
+    <text x="328" y="46" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f4223">update(Modelo, Msg)</text>
+    <text x="328" y="62" text-anchor="middle" font-size="10" fill="#2c5e3f">añade, alterna, filtra</text>
+
+    <rect x="462" y="24" width="236" height="52" rx="8" fill="#fef7e0" stroke="#9a6700" stroke-width="1.5"/>
+    <text x="580" y="46" text-anchor="middle" font-size="11.5" font-weight="700" fill="#5c3d00">Modelo</text>
+    <text x="580" y="62" text-anchor="middle" font-size="10" fill="#7a5600">{ tareas, texto, filtro }</text>
+
+    <rect x="242" y="102" width="172" height="42" rx="8" fill="#f5eef8" stroke="#6a329f" stroke-width="1.5"/>
+    <text x="328" y="121" text-anchor="middle" font-size="11" font-weight="700" fill="#411b63">localStorage</text>
+    <text x="328" y="136" text-anchor="middle" font-size="9.8" fill="#5c3580">effect → tareas_v1</text>
+
+    <line x1="194" y1="50" x2="239" y2="50" stroke="#1e3a5f" stroke-width="1.5" marker-end="url(#arr3)"/>
+    <line x1="414" y1="50" x2="459" y2="50" stroke="#1e3a5f" stroke-width="1.5" marker-end="url(#arr3)"/>
+    <path d="M 580 76 L 580 92 L 106 92 L 106 79" fill="none" stroke="#5b708b" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr3)"/>
+    <line x1="328" y1="76" x2="328" y2="99" stroke="#6a329f" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr3)"/>
+  </svg>
+  <figcaption>Flujo de datos en la aplicación de tareas con <code>std/app</code> y <code>std/storage</code>.</figcaption>
+</figure>"""
+
+    if "std/router" in src and "std/table" in src:
+        return """
+<figure class="diagram">
+  <svg viewBox="0 0 720 175" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Arquitectura de la app de gastos">
+    <defs>
+      <marker id="arr4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e3a5f"/>
+      </marker>
+    </defs>
+    <rect x="16" y="14" width="180" height="38" rx="7" fill="#eef4fb" stroke="#1e3a5f" stroke-width="1.4"/>
+    <text x="106" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="#10253f">std/router (/, /nuevo)</text>
+
+    <rect x="16" y="66" width="180" height="38" rx="7" fill="#eef4fb" stroke="#1e3a5f" stroke-width="1.4"/>
+    <text x="106" y="89" text-anchor="middle" font-size="11" font-weight="700" fill="#10253f">std/form (reglas)</text>
+
+    <rect x="16" y="118" width="180" height="38" rx="7" fill="#eef4fb" stroke="#1e3a5f" stroke-width="1.4"/>
+    <text x="106" y="141" text-anchor="middle" font-size="11" font-weight="700" fill="#10253f">std/table (orden y filtro)</text>
+
+    <rect x="252" y="60" width="150" height="50" rx="8" fill="#fef7e0" stroke="#9a6700" stroke-width="1.5"/>
+    <text x="327" y="82" text-anchor="middle" font-size="11.5" font-weight="700" fill="#5c3d00">view(Modelo, send)</text>
+    <text x="327" y="98" text-anchor="middle" font-size="10" fill="#7a5600">std/kit</text>
+
+    <rect x="456" y="60" width="160" height="50" rx="8" fill="#e6f4ea" stroke="#1b6b3a" stroke-width="1.5"/>
+    <text x="536" y="82" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f4223">update(Modelo, Msg)</text>
+    <text x="536" y="98" text-anchor="middle" font-size="10" fill="#2c5e3f">nuevo estado puro</text>
+
+    <rect x="456" y="126" width="160" height="38" rx="7" fill="#f5eef8" stroke="#6a329f" stroke-width="1.4"/>
+    <text x="536" y="149" text-anchor="middle" font-size="11" font-weight="700" fill="#411b63">std/storage (gastos)</text>
+
+    <path d="M 196 33 L 224 33 L 224 76 L 249 76" fill="none" stroke="#1e3a5f" stroke-width="1.4" marker-end="url(#arr4)"/>
+    <line x1="196" y1="85" x2="249" y2="85" stroke="#1e3a5f" stroke-width="1.4" marker-end="url(#arr4)"/>
+    <path d="M 196 137 L 224 137 L 224 94 L 249 94" fill="none" stroke="#1e3a5f" stroke-width="1.4" marker-end="url(#arr4)"/>
+    <line x1="402" y1="85" x2="453" y2="85" stroke="#1e3a5f" stroke-width="1.5" marker-end="url(#arr4)"/>
+    <line x1="536" y1="110" x2="536" y2="123" stroke="#6a329f" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr4)"/>
+  </svg>
+  <figcaption>Módulos de gestión combinados en la aplicación de gastos.</figcaption>
+</figure>"""
+
     return f'<pre class="code-block"><code>{html.escape(src)}</code></pre>'
 
 

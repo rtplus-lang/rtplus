@@ -2,6 +2,16 @@
 
 Vas a construir una aplicación que añade, completa, borra y filtra tareas, y que las recuerda al recargar la página. Cada paso deja una aplicación que funciona.
 
+```mermaid
+flowchart LR
+    UI["Vista (input, botones, ui_keyed)"] -->|Msg| UP["update(Modelo, Msg)"]
+    UP --> MOD["Modelo { tareas, texto, filtro }"]
+    MOD --> UI
+    UP -.->|effect| ST["localStorage (tareas_v1)"]
+```
+
+> **Consejo:** deja `rtplus dev tareas/app.rt` abierto mientras avanzas. Cada vez que guardes el archivo, verás el resultado en el navegador al instante.
+
 ## Preparación
 
 Crea una carpeta `tareas` con este `index.html`. No cambiará en todo el tutorial.
@@ -387,6 +397,14 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 ```
 
 Sube `index.html` y la carpeta `dist` a cualquier servidor web estático. No funciona abriendo `index.html` con doble clic: el navegador necesita recibirlo por HTTP.
+
+## Siguientes retos
+
+Cuando domines este tutorial, prueba a ampliarlo por tu cuenta:
+
+1. **Contador de pendientes:** muestra en un párrafo cuántas tareas quedan sin completar calculándolo en `view` con `list_filter`.
+2. **Limpiar completadas:** añade un mensaje `LimpiarHechas` y un botón que deje solo las pendientes.
+3. **Editar al hacer doble clic** o conectar la lista a un servidor siguiendo las [recetas prácticas](20-recetas.md).
 
 ## Programa completo
 
