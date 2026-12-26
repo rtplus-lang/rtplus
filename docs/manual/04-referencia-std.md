@@ -803,7 +803,7 @@ Cálculo paralelo en GPU con WebGPU (*compute shaders* WGSL). Si el navegador no
 | `gpu_available(on_done: fn(bool))` | Comprueba si hay un adaptador WebGPU disponible |
 | `gpu_compute(wgsl: str, input: [float], out_len: int, workgroups_x: int, on_done: fn(Result<[float], str>))` | Ejecuta un shader WGSL (`@binding(0)` entrada `array<f32>`, `@binding(1)` salida `array<f32>`) y devuelve `out_len` resultados |
 
-- **Buenas prácticas:** exige `out_len > 0` y `workgroups_x > 0`, agrupa cálculos grandes en una sola llamada (el puente cachea los shaders compilados) y usa siempre `gpu_available` / `Result` con respaldo en [`std/task`](07-aplicaciones-de-gestion.md#stdtask) para navegadores sin WebGPU (requiere Chrome/Edge 113+ o Safari 18+).
+- **Buenas prácticas:** exige `out_len > 0` y `workgroups_x > 0`, agrupa cálculos grandes en una sola llamada (el puente cachea los shaders compilados) y usa siempre `gpu_available` / `Result` con respaldo en [`std/task`](07-aplicaciones-de-gestion.md#stdtask) para navegadores sin WebGPU (requiere Chrome/Edge 113+ o Safari 18+). Ten en cuenta que `gpu_compute` envía los números sin truncar decimales, pero los *shaders* WGSL estándar operan en `f32` (32 bits, ~7 dígitos significativos) aunque RT+ use `float` (`f64`).
 
 ## std/test
 

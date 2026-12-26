@@ -3,6 +3,7 @@ import "std/text"
 
 import rt.gpu_check(on_done: fn(int))
 import rt.gpu_run(wgsl: str, input: str, out_len: int, workgroups_x: int, on_ok: fn(str), on_err: fn(str))
+import rt.text_float(x: float) -> str
 
 // Comprueba si el navegador tiene WebGPU disponible y un adaptador listo.
 pub fn gpu_available(on_done: fn(bool)) {
@@ -14,7 +15,7 @@ pub fn gpu_available(on_done: fn(bool)) {
 pub fn gpu_compute(wgsl: str, input: [float], out_len: int, workgroups_x: int, on_done: fn(Result<[float], str>)) {
     let mut parts: [str] = []
     for x in input {
-        push(parts, "${x}")
+        push(parts, text_float(x))
     }
     let raw_in = str_join(parts, ",")
     gpu_run(wgsl, raw_in, out_len, workgroups_x, |raw_out: str| {

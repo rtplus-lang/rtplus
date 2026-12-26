@@ -163,8 +163,8 @@ pub fn parse_money(text: str, decimals: int) -> Option<i64> {
 // Lo contrario, sin separador de miles, para rellenar un campo: 125050 da "1250.50".
 pub fn money_input(minor: i64, decimals: int) -> str {
     let neg = minor < 0
-    let abs: i64 = if neg { 0 - minor } else { minor }
-    let mut s = "${abs}"
+    let raw = "${minor}"
+    let mut s = if neg { str_slice(raw, 1, str_len(raw)) } else { raw }
     while str_len(s) <= decimals {
         s = "0" + s
     }

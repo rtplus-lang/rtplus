@@ -9556,3 +9556,118 @@ console.log("OK");
     assert_eq!(run_node(&js), "OK");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_numeric_precision_edge_cases() {
+    let dir = temp_dir("num_precision");
+    let src = r#"module num_precision
+
+import "std/format"
+import "std/gpu"
+import "std/json"
+
+mut gpu_visto: str = ""
+
+export fn probar_money_min() -> str {
+    let min: i64 = -9223372036854775807 - 1
+    money_input(min, 2)
+}
+
+export fn probar_money_small_neg() -> str {
+    format_money(-50i64, "USD", "en-US")
+}
+
+export fn probar_json_preciso() -> str {
+    json_stringify(Json::Float(0.00001))
+}
+
+export fn probar_gpu_small() {
+    gpu_compute("@compute", [0.00001, 0.123456], 2, 1, |r: Result<[float], str>| {
+        match r {
+            Ok(xs) => { gpu_visto = "${xs[0]}|${xs[1]}" },
+            Err(e) => { gpu_visto = "err:" + e },
+        }
+    })
+}
+
+export fn ver_gpu() -> str {
+    gpu_visto
+}
+"#;
+    let out = rtplus::compile_source("num_precision.rt", src).unwrap();
+    fs::write(dir.join("num_precision.wasm"), &out.wasm_bytes).unwrap();
+    fs::write(dir.join("num_precision.mjs"), &out.js_bridge).unwrap();
+
+    let js = format!(
+        r##"import fs from "node:fs";
+import assert from "node:assert/strict";
+import {{ loadRtModule }} from "{}";
+
+let gpuInputSeen = "";
+const mockNav = {{
+  gpu: {{
+    async requestAdapter() {{
+      return {{
+        async requestDevice() {{
+          let stored = new Float32Array(0);
+          return {{
+            limits: {{ maxStorageBufferBindingSize: 1024, maxComputeWorkgroupsPerDimension: 64 }},
+            pushErrorScope() {{}},
+            async popErrorScope() {{ return null; }},
+            createShaderModule() {{ return {{ async getCompilationInfo() {{ return {{ messages: [] }}; }} }}; }},
+            createBuffer({{ size }}) {{ return {{ size, data: new ArrayBuffer(size), async mapAsync() {{}}, getMappedRange() {{ return this.data; }}, unmap() {{}}, destroy() {{}} }}; }},
+            queue: {{
+              writeBuffer(_b, _o, arr) {{
+                stored = new Float32Array(arr);
+                gpuInputSeen = Array.from(arr).join(",");
+              }},
+              submit() {{}},
+            }},
+            createBindGroup() {{ return {{}}; }},
+            createComputePipeline() {{ return {{ getBindGroupLayout() {{ return {{}}; }} }}; }},
+            createCommandEncoder() {{
+              return {{
+                beginComputePass() {{ return {{ setPipeline() {{}}, setBindGroup() {{}}, dispatchWorkgroups() {{}}, end() {{}} }}; }},
+                copyBufferToBuffer(_s, _so, dst) {{ new Float32Array(dst.data).set(stored); }},
+                finish() {{ return {{}}; }},
+              }};
+            }},
+          }};
+        }},
+      }};
+    }},
+  }},
+}};
+
+const bytes = fs.readFileSync({});
+const {{ instance }} = await loadRtModule(bytes, {{ navigator: mockNav }});
+const readStr = (ptr) => {{
+  if (!ptr) return "";
+  const m = instance.exports.memory;
+  const len = new DataView(m.buffer).getUint32(ptr, true);
+  return new TextDecoder().decode(new Uint8Array(m.buffer, ptr + 4, len));
+}};
+
+// 1. money_input con i64::MIN no desborda ni duplica el signo "-".
+assert.equal(readStr(instance.exports.probar_money_min()), "-92233720368547758.08");
+
+// 2. format_money con negativos menores que la unidad conserva el signo "-".
+assert.match(readStr(instance.exports.probar_money_small_neg()), /^-/);
+
+// 3. Json::Float conserva precisión completa (>4 decimales).
+assert.equal(readStr(instance.exports.probar_json_preciso()), "0.00001");
+
+// 4. gpu_compute serializa 0.00001 sin truncar a 0 antes de entrar en Float32Array.
+instance.exports.probar_gpu_small();
+await new Promise((r) => setTimeout(r, 30));
+assert.ok(gpuInputSeen.startsWith("0.000009999999747378752") || gpuInputSeen.startsWith("0.00001"), gpuInputSeen);
+assert.notEqual(gpuInputSeen.split(",")[0], "0");
+
+console.log("OK");
+"##,
+        rtplus::paths::to_url(&dir.join("num_precision.mjs")),
+        format!("{:?}", dir.join("num_precision.wasm").to_string_lossy())
+    );
+    assert_eq!(run_node(&js), "OK");
+    let _ = fs::remove_dir_all(&dir);
+}
