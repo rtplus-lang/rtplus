@@ -46,7 +46,7 @@ struct GcNeeds {
 
 /// Imports `rt` que `wasm-gc` permite podar cuando no se llaman.
 pub fn is_optional_import(field: &str) -> bool {
-    ["test_", "text_", "fmt_", "page_", "file_", "task_"].iter().any(|p| field.starts_with(p))
+    ["test_", "text_", "fmt_", "page_", "file_", "task_", "gpu_"].iter().any(|p| field.starts_with(p))
         || matches!(field, "app_try" | "router_replace" | "http_start" | "http_abort" | "dom_focus")
 }
 

@@ -55,6 +55,7 @@ const STD_DECIMAL_SRC: &str = include_str!("std/decimal.rt");
 const STD_I18N_SRC: &str = include_str!("std/i18n.rt");
 const STD_CSV_SRC: &str = include_str!("std/csv.rt");
 const STD_FILE_SRC: &str = include_str!("std/file.rt");
+const STD_GPU_SRC: &str = include_str!("std/gpu.rt");
 const STD_TASK_SRC: &str = include_str!("std/task.rt");
 const STD_REPORT_SRC: &str = include_str!("std/report.rt");
 const STD_REF_SRC: &str = include_str!("std/ref.rt");
@@ -89,6 +90,7 @@ pub const STD_MODULES: &[&str] = &[
     "std/i18n",
     "std/csv",
     "std/file",
+    "std/gpu",
     "std/task",
     "std/ws",
     "std/canvas",
@@ -144,6 +146,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/i18n" => STD_I18N_SRC,
         "std/csv" => STD_CSV_SRC,
         "std/file" => STD_FILE_SRC,
+        "std/gpu" => STD_GPU_SRC,
         "std/task" => STD_TASK_SRC,
         "std/report" => STD_REPORT_SRC,
         "std/ref" => STD_REF_SRC,

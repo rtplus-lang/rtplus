@@ -1,5 +1,7 @@
 # 4. Referencia de la biblioteca estándar
 
+> **En pocas palabras.** Es un catálogo: qué funciones trae RT+ y qué hace cada una. No se lee seguido. Búscalo cuando necesites algo concreto, o escribe en la terminal `rtplus guide` y el nombre del módulo, como `rtplus guide list`.
+
 Los módulos se importan con `import "std/nombre"` y sus funciones quedan disponibles directamente.
 
 | Módulo | Para qué sirve |
@@ -791,6 +793,15 @@ export fn init() {
     send(Msg::Conectar)
 }
 ```
+
+## std/gpu
+
+Cálculo paralelo en GPU con WebGPU (*compute shaders* WGSL). Si el navegador no tiene WebGPU, `gpu_available` entrega `false` y `gpu_compute` devuelve `Err(...)` para poder caer a [`std/task`](07-aplicaciones-de-gestion.md#stdtask) en CPU.
+
+| Función | Efecto |
+|---|---|
+| `gpu_available(on_done: fn(bool))` | Comprueba si hay un adaptador WebGPU disponible |
+| `gpu_compute(wgsl: str, input: [float], out_len: int, workgroups_x: int, on_done: fn(Result<[float], str>))` | Ejecuta un shader WGSL (`@binding(0)` entrada `array<f32>`, `@binding(1)` salida `array<f32>`) y devuelve `out_len` resultados |
 
 ## std/test
 

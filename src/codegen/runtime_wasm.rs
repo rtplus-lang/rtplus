@@ -88,10 +88,14 @@ pub fn rt_import_meta(field: &str) -> RtImportMeta {
             m.arena = true;
         }
         "http_exchange" | "http_start" | "file_text" | "page_report" | "router_on_change"
-        | "router_on_popstate" => {
+        | "router_on_popstate" | "gpu_run" => {
             m.invoke_str = true;
             m.alloc_str_export = true;
             m.arena = true;
+            m.retains_cb = true;
+        }
+        "gpu_check" => {
+            m.invoke_i32 = true;
             m.retains_cb = true;
         }
         "file_upload" | "task_start" | "task_start_file" => {

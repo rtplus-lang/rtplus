@@ -9262,3 +9262,89 @@ test "task_all procesa en orden y soporta lista vacía" {
     assert_eq!(ran, TestSummary { passed: 1, failed: 0, broken: 0 });
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_std_gpu_compute_and_pay_as_you_go() {
+    // Pay-as-you-go: un módulo que no usa std/gpu no recibe código WebGPU.
+    let sin_gpu = rtplus::compile_source("m.rt", "module m\nexport fn f() -> int { 1 }\n").unwrap();
+    assert!(!sin_gpu.js_bridge.contains("getGpu"));
+
+    let src = r#"module gpu_app
+import "std/gpu"
+import "std/list"
+
+mut estado: str = ""
+export fn probar() {
+    gpu_available(|ok: bool| {
+        if not ok {
+            estado = "no-gpu"
+            return
+        }
+        let wgsl = "@group(0) @binding(0) var<storage, read> inp: array<f32>; @group(0) @binding(1) var<storage, read_write> out: array<f32>; @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) { out[id.x] = inp[id.x] * 2.0; }"
+        gpu_compute(wgsl, [1.5, 4.0, 10.0], 3, 3, |r: Result<[float], str>| {
+            match r {
+                Ok(xs) => { estado = "${xs[0]},${xs[1]},${xs[2]}" },
+                Err(e) => { estado = "err:" + e },
+            }
+        })
+    })
+}
+export fn ver() -> str { estado }
+"#;
+    let dir = temp_dir("gpu_test");
+    let out = rtplus::compile_source("gpu_app.rt", src).unwrap();
+    assert!(out.js_bridge.contains("getGpu"));
+    fs::write(dir.join("gpu_app.wasm"), &out.wasm_bytes).unwrap();
+    fs::write(dir.join("gpu_app.mjs"), &out.js_bridge).unwrap();
+
+    let js = format!(
+        r#"import assert from "node:assert/strict";
+import fs from "node:fs";
+import {{ loadRtModule }} from {:?};
+let gpuCalls = 0;
+const mockNav = {{
+  gpu: {{
+    async requestAdapter() {{
+      return {{
+        async requestDevice() {{
+          let stored = new Float32Array(0);
+          return {{
+            createShaderModule() {{ return {{ async getCompilationInfo() {{ return {{ messages: [] }}; }} }}; }},
+            createBuffer({{ size }}) {{ return {{ size, data: new ArrayBuffer(size), async mapAsync() {{}}, getMappedRange() {{ return this.data; }}, unmap() {{}}, destroy() {{}} }}; }},
+            queue: {{
+              writeBuffer(buf, _off, arr) {{ stored = new Float32Array(arr); }},
+              submit() {{}},
+            }},
+            createComputePipeline() {{ return {{ getBindGroupLayout() {{ return {{}}; }} }}; }},
+            createBindGroup({{ entries }}) {{
+              const outBuf = entries[1].resource.buffer;
+              const f = new Float32Array(outBuf.data);
+              for (let i = 0; i < stored.length; i++) f[i] = stored[i] * 2;
+              return {{}};
+            }},
+            createCommandEncoder() {{
+              return {{
+                beginComputePass() {{ return {{ setPipeline() {{}}, setBindGroup() {{}}, dispatchWorkgroups() {{ gpuCalls++; }}, end() {{}} }}; }},
+                copyBufferToBuffer(src, sOff, dst, dOff, size) {{ new Uint8Array(dst.data, dOff, size).set(new Uint8Array(src.data, sOff, size)); }},
+                finish() {{ return {{}}; }},
+              }};
+            }},
+          }};
+        }}
+      }};
+    }}
+  }}
+}};
+const {{ instance, readStr }} = await loadRtModule(fs.readFileSync({:?}), {{ navigator: mockNav }});
+instance.exports.probar();
+await new Promise((r) => setTimeout(r, 30));
+assert.equal(gpuCalls, 1);
+assert.equal(readStr(instance.exports.ver()), "3,8,20");
+console.log("OK");
+"#,
+        rtplus::paths::to_url(&dir.join("gpu_app.mjs")),
+        dir.join("gpu_app.wasm").to_string_lossy()
+    );
+    assert_eq!(run_node(&js), "OK");
+    let _ = fs::remove_dir_all(&dir);
+}

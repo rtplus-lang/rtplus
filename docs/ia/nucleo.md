@@ -124,7 +124,7 @@ fn primeros(n: int) -> [int] {
 
 - Pantalla: `app`, `ui`, `kit` (piezas con estilo; tema en `[css] theme` de rt.toml), `form`, `combo`, `table`, `router`, `i18n`, `canvas`.
 - Datos: `list`, `map`, `text`, `json`, `format` (fechas y dinero), `decimal`, `math`, `time`, `date` (sumar y contar días), `csv`.
-- Fuera de la app: `api` (servidor), `auth` (sesión), `storage` (navegador), `file`, `ws`, `task` (cálculo largo sin parar la pantalla), `report` (fallos).
+- Fuera de la app: `api` (servidor), `auth` (sesión), `storage` (navegador), `file`, `ws`, `task` (cálculo largo sin parar la pantalla), `gpu` (WebGPU), `report` (fallos).
 - Casos especiales: `part` (piezas con estado propio), `ref`, `dom`, `http`. Para lo normal usa `app` y `api`.
 
 Si un aviso dice que un nombre es anterior, usa el que indica; `rtplus migrate --write` cambia los que puede.

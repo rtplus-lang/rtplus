@@ -817,6 +817,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     // La clase solo está en el programa si usa `table_view`.
     let uses_rows = module.string_pool.bytes.windows(15).any(|w| w == b"rt-table-window");
     let uses_files = ["file_upload", "file_text", "file_url", "file_release", "task_start_file"].iter().any(|f| used.contains(*f));
+    let uses_gpu = used.contains("gpu_check") || used.contains("gpu_run");
     if used.contains("http_exchange") {
         // Entrega `código\ncabeceras\n\ncuerpo`; `0` si no hubo respuesta completa.
         out.push_str(&hold(
@@ -831,6 +832,9 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if uses_tasks {
         out.push_str(&hold(TASK_BRIDGE));
+    }
+    if uses_gpu {
+        out.push_str("  let gpuDev;\n  const getGpu = async () => { if (gpuDev) return gpuDev; const ad = await (env.navigator ?? globalThis.navigator)?.gpu?.requestAdapter?.(); if (!ad) throw new Error(\"WebGPU no está disponible en este navegador\"); return (gpuDev = await ad.requestDevice()); };\n");
     }
     if used.contains("http_start") {
         // Como `http_exchange`, con límite de tiempo (`-1`) y sin aviso si se cancela.
@@ -1114,6 +1118,16 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if used.contains("task_progress") {
         // Fuera de una tarea no hay a quién avisar.
         out.push_str("    task_progress(n) { env.taskProgress?.(n); },\n");
+    }
+    if used.contains("gpu_check") {
+        out.push_str(&hold(
+            "    gpu_check(cb) { {{H:cb}}(async () => { let ok = 0; try { ok = (await (env.navigator ?? globalThis.navigator)?.gpu?.requestAdapter?.()) ? 1 : 0; } catch {} {{F}}getInstance().exports.__rt_invoke_i32(cb, ok); })(); },\n",
+        ));
+    }
+    if used.contains("gpu_run") {
+        out.push_str(&hold(
+            "    gpu_run(wPtr, iPtr, outLen, gx, okCb, errCb) { const m = mem(), wgsl = readStr(m, wPtr), raw = readStr(m, iPtr); {{H:okCb, errCb}}(async () => { try { const dev = await getGpu(), mod = dev.createShaderModule({ code: wgsl }); if (mod.getCompilationInfo) { const info = await mod.getCompilationInfo(); const bad = info.messages?.find((x) => x.type === \"error\"); if (bad) throw new Error(`WGSL ${bad.lineNum}: ${bad.message}`); } const inArr = raw ? Float32Array.from(raw.split(\",\").map(Number)) : new Float32Array(0), inSize = Math.max(4, inArr.byteLength), outSize = Math.max(4, outLen * 4), U = globalThis.GPUBufferUsage ?? { STORAGE: 128, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 }, inBuf = dev.createBuffer({ size: inSize, usage: U.STORAGE | U.COPY_DST }), outBuf = dev.createBuffer({ size: outSize, usage: U.STORAGE | U.COPY_SRC }), readBuf = dev.createBuffer({ size: outSize, usage: U.MAP_READ | U.COPY_DST }); if (inArr.byteLength) dev.queue.writeBuffer(inBuf, 0, inArr); const pipe = dev.createComputePipeline({ layout: \"auto\", compute: { module: mod, entryPoint: \"main\" } }), bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: inBuf } }, { binding: 1, resource: { buffer: outBuf } }] }), enc = dev.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.max(1, gx)); pass.end(); enc.copyBufferToBuffer(outBuf, 0, readBuf, 0, outSize); dev.queue.submit([enc.finish()]); await readBuf.mapAsync(globalThis.GPUMapMode?.READ ?? 1); const vals = Array.from(new Float32Array(readBuf.getMappedRange()).slice(0, Math.max(0, outLen))).join(\",\"); readBuf.unmap(); inBuf.destroy?.(); outBuf.destroy?.(); readBuf.destroy?.(); {{F}}const i = getInstance(); i.exports.__rt_invoke_str(okCb, writeStr(i, vals)); } catch (e) { {{F}}const i = getInstance(); i.exports.__rt_invoke_str(errCb, writeStr(i, String(e?.message ?? e))); } })(); },\n",
+        ));
     }
     for (field, js) in [
         ("page_report_note", "page_report_note(p) { note(readStr(mem(), p)); }"),
