@@ -209,6 +209,7 @@ Los mínimos de Firefox, Safari y Edge proceden de los datos de compatibilidad d
 - [Por dónde empezar](docs/manual/12-aprender-rtplus.md): una ruta de aprendizaje por etapas.
 - [Si vienes de JavaScript, PHP o Python](docs/manual/13-desde-otros-lenguajes.md).
 - [Especificación del lenguaje](docs/spec.md): sintaxis, tipos y ABI.
+- [Manual técnico](docs/manual-tecnico.md) ([PDF `Manual-Tecnico-RT+.pdf`](docs/Manual-Tecnico-RT+.pdf)): arquitectura del compilador, Wasm 3.0, WIT, micro-frontends, OWASP, SSR y tooling.
 - [Guía técnica](AGENTS.md): arquitectura del compilador y contratos internos.
 
 ## Contribuir

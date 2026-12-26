@@ -871,7 +871,7 @@ fn run() {
                     if let Some(codes) = &out.error_codes {
                         let path = private_dir(&base_dir).join(codes.file_name(stem));
                         write_output(&path, codes.text.as_bytes());
-                        println!("ERR:  {} (privado: guárdalo, no lo publiques)", path.display());
+                        println!("MAPA: {} (privado para 'rtplus error': guárdalo, no lo publiques)", path.display());
                     }
                     if let Some(sm) = &out.source_map {
                         let map_dir = if release { private_dir(&base_dir) } else { base_dir.clone() };

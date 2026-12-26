@@ -88,7 +88,7 @@ impl ErrorCodes {
         }
         let build = format!("{:06X}", fnv1a(&[wasm, lines.as_bytes()]) & 0xFF_FFFF);
         let text = format!(
-            "# Errores de '{}', compilación {}. Privado: no lo publiques. Se lee con 'rtplus error'.\n{}",
+            "# Mapa de diagnóstico de '{}', compilación {}. No son errores ocurridos: es la tabla privada para traducir códigos con 'rtplus error'. No lo publiques.\n{}",
             module.name, build, lines
         );
         Some(Self { build, text })

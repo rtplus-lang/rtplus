@@ -211,6 +211,7 @@ The documentation is in Spanish.
 - [Where to start](docs/manual/12-aprender-rtplus.md): a learning path in stages.
 - [Coming from JavaScript, PHP, or Python](docs/manual/13-desde-otros-lenguajes.md).
 - [Language specification](docs/spec.md): syntax, types, and ABI.
+- [Technical manual](docs/manual-tecnico.md) ([PDF `Manual-Tecnico-RT+.pdf`](docs/Manual-Tecnico-RT+.pdf)): compiler architecture, Wasm 3.0, WIT, micro-frontends, OWASP, SSR, and tooling.
 - [Technical guide](AGENTS.md): compiler architecture and internal contracts.
 
 ## Contributing

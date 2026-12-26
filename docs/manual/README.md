@@ -33,6 +33,7 @@ RT+ es multiparadigma, con preferencia por la programación funcional: los datos
 - [4. Referencia de la biblioteca estándar](04-referencia-std.md)
 - [5. Comandos](05-comandos.md)
 - [7. Aplicaciones de gestión](07-aplicaciones-de-gestion.md): acceso, API, formularios, tablas, permisos, idiomas, archivos y componentes, también con estado propio
+- [Manual Técnico completo](../manual-tecnico.md) ([PDF](../Manual-Tecnico-RT+.pdf)): arquitectura del compilador, Wasm 3.0, WIT, micro-frontends, OWASP, SSR y tooling
 - [10. Qué WebAssembly usa RT+](10-webassembly.md): características de cada modo y navegadores mínimos
 - [11. CSS y RT+](11-css-y-rtplus.md): qué va en cada lado, nombres de clases, temas, valores calculados, Tailwind y otras librerías, y CSP
 - [17. Usar bibliotecas de JavaScript](17-bibliotecas-de-javascript.md): mapas, gráficos y otras que RT+ no tiene
