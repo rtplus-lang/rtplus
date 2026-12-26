@@ -1,5 +1,7 @@
 # 17. Usar bibliotecas de JavaScript
 
+> **En pocas palabras.** En internet hay mapas, gráficos y otras piezas ya hechas en JavaScript. Aquí se explica cómo usarlas desde RT+. Necesitarás escribir un poco de JavaScript, o pedírselo a una IA.
+
 Cuando RT+ no tiene algo, como un mapa, un gráfico o un editor de texto, puedes usar una biblioteca de JavaScript. Hacen falta tres cosas: declarar las funciones en tu programa, escribirlas en un archivo `.js` y decir en `rt.toml` cuál es ese archivo.
 
 El ejemplo completo está en [`examples/grafico`](../../examples/grafico/). Ábrelo con `rtplus dev examples/grafico/grafico.rt`.
@@ -219,7 +221,6 @@ En `rtplus test` no hay bibliotecas de JavaScript: sus funciones no hacen nada y
 | `Failed to fetch dynamically imported module` | El archivo no se publicó, está fuera de la carpeta de `index.html`, o no se encuentra algo que importa |
 
 - Dentro de una tarea de [`std/task`](07-aplicaciones-de-gestion.md#stdtask) no se puede llamar a estas funciones.
-- La sección `[js]` no funciona con `wasm-gc`.
 - Si cargas la página con tu propio código, pasa los módulos a `loadRtModule` con la opción `js`: `loadRtModule("./dist/app.wasm", { js: { avisos } })`. Los nombres deben estar también en `[js]`. Con la opción anterior, `extraImports`, tus funciones reciben los textos como números y tienes que leerlos con `readStr`.
 
 Volver al [índice](README.md)

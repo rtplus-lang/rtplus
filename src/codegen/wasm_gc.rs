@@ -6,11 +6,15 @@ use crate::codegen::leb128::*;
 use crate::codegen::text_ops::body_memcpy;
 use crate::codegen::runtime_wasm::{
     body_alloc, body_alloc_dual, body_alloc_str, body_char_to_str, body_cmd_flush,
-    emit_int_eq, body_float_to_str, body_int_to_str, body_str_concat, body_str_eq,
-    body_str_index_of, body_str_slice, body_str_starts_with, body_str_to_int,
-    body_str_trim, RuntimeNeeds,
+    body_float_to_str, body_int_to_str, body_str_concat, body_str_eq, body_str_index_of,
+    body_str_slice, body_str_starts_with, body_str_to_int, body_str_trim, checked_arith,
+    checked_cast, checked_div, emit_int_eq, RuntimeNeeds,
 };
-use crate::codegen::wasm_binary::{trap_place, CompileOptions};
+use crate::codegen::stops::{self, Reason, Sites};
+use crate::codegen::wasm_binary::{
+    trap_place, CompileOptions, FuncCalls, WasmOutput, DIV_ZERO_MSG, FLOAT_I64_MSG,
+    FLOAT_INT_MSG, INDEX_MSG, OVERFLOW64_MSG, OVERFLOW_MSG,
+};
 use crate::diagnostic::Diagnostics;
 use crate::span::Span;
 use crate::sema::{
@@ -39,9 +43,11 @@ struct GcNeeds {
     invoke_i32: bool,
     invoke_str: bool,
     alloc_str_export: bool,
+    tasks: bool,
     list_push: Vec<Type>,
     list_pop: Vec<Type>,
     list_remove: Vec<Type>,
+    list_slots: Vec<(i32, Type)>,
 }
 
 /// Imports `rt` que `wasm-gc` permite podar cuando no se llaman.
@@ -50,21 +56,8 @@ pub fn is_optional_import(field: &str) -> bool {
         || matches!(field, "app_try" | "router_replace" | "http_start" | "http_abort" | "dom_focus")
 }
 
-/// Comprueba restricciones específicas del backend experimental `wasm-gc`.
-pub fn check_module(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnostics) {
-    for imp in module.imports.iter().filter(|i| options.js_modules.contains(&i.module)) {
-        diags.error(
-            "la sección [js] de rt.toml no funciona con --target wasm-gc: usa el target normal, wasm",
-            imp.span,
-        );
-    }
-    if module.parts {
-        diags.error("std/part no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
-    }
-    if module.imports.iter().any(|i| i.module == "rt" && i.field == "task_result") {
-        diags.error("std/task no funciona con --target wasm-gc: usa el target normal, wasm", Span::dummy());
-    }
-}
+/// Comprueba restricciones específicas del backend `wasm-gc`.
+pub fn check_module(_module: &TypedModule, _options: &CompileOptions, _diags: &mut Diagnostics) {}
 
 impl GcNeeds {
     fn push_unique(vec: &mut Vec<Type>, ty: Type) {
@@ -73,7 +66,7 @@ impl GcNeeds {
         }
     }
 
-    fn analyze(module: &TypedModule, release: bool) -> Self {
+    fn analyze(module: &TypedModule, _release: bool) -> Self {
         let rt = RuntimeNeeds::analyze(module);
         let mut n = Self {
             dual_arena: rt.dual_arena,
@@ -89,11 +82,12 @@ impl GcNeeds {
             int_to_str: rt.int_to_str,
             float_to_str: rt.float_to_str,
             cmd_buf: rt.cmd_buf,
-            trap: !release && rt.trap,
+            trap: rt.trap,
             invoke_void: rt.invoke_void,
             invoke_i32: rt.invoke_i32,
             invoke_str: rt.invoke_str,
             alloc_str_export: rt.alloc_str_export,
+            tasks: module.imports.iter().any(|i| i.module == "rt" && (i.field == "task_start" || i.field == "task_start_file")),
             arena: rt.alloc_str_export,
             ..Self::default()
         };
@@ -139,6 +133,13 @@ impl GcNeeds {
             TypedExprKind::StructNew { fields, .. } | TypedExprKind::TagNew { fields, .. } => {
                 for (_, _, fe) in fields {
                     Self::scan_expr(fe, n);
+                }
+            }
+            TypedExprKind::I32Const(ptr) => {
+                if let Type::List(inner) = &e.ty
+                    && !n.list_slots.iter().any(|(p, _)| *p == *ptr)
+                {
+                    n.list_slots.push((*ptr, inner.as_ref().clone()));
                 }
             }
             TypedExprKind::ListNew { elems, .. }
@@ -651,9 +652,12 @@ struct GcLayout {
     fn_invoke_i32: Option<u32>,
     fn_invoke_str: Option<u32>,
     fn_alloc_str: Option<u32>,
+    fn_task_pack: Option<u32>,
+    fn_task_run: Option<u32>,
     fn_list_push: HashMap<Type, u32>,
     fn_list_pop: HashMap<Type, u32>,
     fn_list_remove: HashMap<Type, u32>,
+    list_slot_globals: HashMap<i32, u32>,
     helper_names: Vec<(u32, String)>,
 }
 
@@ -667,8 +671,16 @@ fn remap_func_idx(orig_idx: u32, orig_imp_count: u32, shift: u32) -> u32 {
 
 /// Emisor WebAssembly GC (`--target wasm-gc`) completo usando `rec`, `sub`, `struct` (0x5F) y `array` (0x5E).
 pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
+    emit_with_options(module, options).bytes
+}
+
+/// Emisor WebAssembly GC con metadatos de llamadas y códigos de error para `--release` y `CALLS`.
+pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> WasmOutput {
     let reg = GcTypeRegistry::build(module);
     let needs = GcNeeds::analyze(module, options.release);
+    let mut sites = Sites::default();
+    let mut calls = Vec::new();
+    let std_files: Vec<bool> = module.files.iter().map(|f| f.starts_with("std/")).collect();
 
     let mut extra_imports: Vec<(&str, &str, Vec<Type>, Type)> = Vec::new();
     let orig_imp_count = module.imports.len() as u32;
@@ -711,10 +723,16 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
     };
     let cmd_ptr_global = if needs.cmd_buf {
         let g = global_idx;
+        global_idx += 1;
         Some(g)
     } else {
         None
     };
+    let mut list_slot_globals = HashMap::new();
+    for (ptr, _) in &needs.list_slots {
+        list_slot_globals.insert(*ptr, global_idx);
+        global_idx += 1;
+    }
 
     let mut layout = GcLayout {
         heap_ptr_global,
@@ -740,9 +758,12 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         fn_invoke_i32: None,
         fn_invoke_str: None,
         fn_alloc_str: None,
+        fn_task_pack: None,
+        fn_task_run: None,
         fn_list_push: HashMap::new(),
         fn_list_pop: HashMap::new(),
         fn_list_remove: HashMap::new(),
+        list_slot_globals,
         helper_names: Vec::new(),
     };
 
@@ -860,6 +881,15 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
     if needs.alloc_str_export {
         layout.fn_alloc_str = Some(alloc_helper("__rt_alloc_str", &[Type::I32], &Type::I32));
     }
+    let task_job_caps = vec![Type::Fn {
+        params: vec![Type::Str],
+        ret: Box::new(Type::Str),
+    }];
+    let task_job_sub = needs.tasks.then(|| reg.env_sub_map.get(&task_job_caps).copied()).flatten();
+    if task_job_sub.is_some() {
+        layout.fn_task_pack = Some(alloc_helper("__rt_task_pack", &[env_fn_ty.clone()], &Type::I64));
+        layout.fn_task_run = Some(alloc_helper("__rt_task_run", &[Type::I64, Type::I32], &Type::Void));
+    }
 
     for (i, inner) in needs.list_push.iter().enumerate() {
         let list_ty = Type::List(Box::new(inner.clone()));
@@ -964,7 +994,7 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
     } else {
         None
     };
-    let invoke_str_sig = if needs.invoke_str {
+    let invoke_str_sig = if needs.invoke_str || task_job_sub.is_some() {
         let (p, r) = encode_sig(&[env_fn_ty.clone(), Type::I32], &Type::Void);
         Some(intern_sig(p, r))
     } else {
@@ -982,10 +1012,10 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
                 layout.temp_ptr_global.unwrap(),
                 layout.arena_mode_global.unwrap(),
                 temp_base + 512 * 1024,
-                None,
+                layout.fn_trap,
             ));
         } else {
-            runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap(), None));
+            runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap(), layout.fn_trap));
         }
     }
     if needs.memcpy {
@@ -995,7 +1025,7 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         runtime_bodies.push(body_str_concat(
             layout.fn_alloc.unwrap(),
             layout.fn_memcpy.unwrap(),
-            None,
+            layout.fn_trap,
         ));
     }
     if needs.str_eq {
@@ -1048,6 +1078,11 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
     }
     if needs.alloc_str_export {
         runtime_bodies.push(body_alloc_str(layout.fn_alloc.unwrap()));
+    }
+    if let Some(job_sub) = task_job_sub {
+        let work_sub = reg.env_sub_map.get(&Vec::new()).copied().unwrap_or(reg.env_base_idx);
+        runtime_bodies.push(body_gc_task_pack(reg.env_base_idx, job_sub));
+        runtime_bodies.push(body_gc_task_run(work_sub, job_sub, invoke_str_sig.unwrap()));
     }
     for inner in &needs.list_push {
         let arr_tidx = reg.list_arr_map[inner];
@@ -1138,18 +1173,21 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         main_heap_start
     };
     let min_pages = (min_bytes as usize).div_ceil(65536).max(1) as u32;
+    let max_pages = options.max_memory.saturating_mul(16).max(min_pages);
     {
         let mut sec = Vec::new();
         write_u32(&mut sec, 1);
-        sec.push(0x00);
+        sec.push(0x01);
         write_u32(&mut sec, min_pages);
+        write_u32(&mut sec, max_pages);
         write_section(&mut out, 5, &sec);
     }
 
     // 6. Global Section
     let extra_globals = usize::from(needs.arena)
         + if needs.dual_arena { 2 } else { 0 }
-        + usize::from(needs.cmd_buf);
+        + usize::from(needs.cmd_buf)
+        + needs.list_slots.len();
     let total_globals = module.globals.len() + extra_globals;
     if total_globals > 0 {
         let mut sec = Vec::new();
@@ -1235,6 +1273,19 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
             write_i32(&mut sec, 0);
             sec.push(0x0B);
         }
+        for (_, inner) in &needs.list_slots {
+            let list_ty = Type::List(Box::new(inner.clone()));
+            reg.encode_val_type(&list_ty, &mut sec);
+            sec.push(0x00);
+            let arr_tidx = reg.list_arr_map[inner];
+            let box_tidx = reg.list_box_map[inner];
+            sec.extend_from_slice(&[0x41, 0x00, 0xFB, 0x08]);
+            write_u32(&mut sec, arr_tidx);
+            write_u32(&mut sec, 0);
+            sec.extend_from_slice(&[0xFB, 0x00]);
+            write_u32(&mut sec, box_tidx);
+            sec.push(0x0B);
+        }
         write_section(&mut out, 6, &sec);
     }
 
@@ -1252,6 +1303,12 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         }
         if let Some(idx) = layout.fn_alloc_str {
             extra_exports.push(("__rt_alloc_str", idx));
+        }
+        if let Some(idx) = layout.fn_task_pack {
+            extra_exports.push(("__rt_task_pack", idx));
+        }
+        if let Some(idx) = layout.fn_task_run {
+            extra_exports.push(("__rt_task_run", idx));
         }
 
         let mut sec = Vec::new();
@@ -1303,8 +1360,10 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
     if total_code_funcs > 0 {
         let mut sec = Vec::new();
         write_u32(&mut sec, total_code_funcs as u32);
+        let total_imports = orig_imp_count + import_shift;
+        let mut raw_bodies: Vec<(Vec<u8>, Vec<(u32, u32, u32)>)> = Vec::with_capacity(module.funcs.len());
         for f in &module.funcs {
-            let body = emit_gc_func(
+            let (body, places) = emit_gc_func(
                 module,
                 f,
                 orig_imp_count,
@@ -1314,11 +1373,33 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
                 &indirect_sig_map,
                 options.release,
                 options.tail_calls,
+                &std_files,
+                &mut sites,
             );
             write_vec_bytes(&mut sec, &body);
+            raw_bodies.push((body, places));
         }
         for rb in &runtime_bodies {
             write_vec_bytes(&mut sec, rb);
+        }
+        let sec_header_len = {
+            let mut len_buf = Vec::new();
+            write_u32(&mut len_buf, sec.len() as u32);
+            1 + len_buf.len()
+        };
+        let mut cursor = out.len() + sec_header_len;
+        let mut count_buf = Vec::new();
+        write_u32(&mut count_buf, total_code_funcs as u32);
+        cursor += count_buf.len();
+        for (i, (body, mut places)) in raw_bodies.into_iter().enumerate() {
+            let mut len_buf = Vec::new();
+            write_u32(&mut len_buf, body.len() as u32);
+            let body_start_in_wasm = cursor + len_buf.len();
+            for p in &mut places {
+                p.0 += body_start_in_wasm as u32;
+            }
+            calls.push(FuncCalls { func: i, index: total_imports + i as u32, places });
+            cursor = body_start_in_wasm + body.len();
         }
         write_section(&mut out, 10, &sec);
     }
@@ -1373,7 +1454,12 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
         write_section(&mut out, 0, &payload);
     }
 
-    out
+    WasmOutput {
+        bytes: out,
+        calls,
+        sites,
+        ..WasmOutput::default()
+    }
 }
 
 /// Cuenta cuántos valtypes hay en un buffer codificado (incluyendo `0x63 <s33>`).
@@ -1508,6 +1594,42 @@ fn collect_expr_indirect_sigs(
         TypedExprKind::Block(blk) => collect_indirect_sigs(blk, reg, intern_sig, map),
         _ => {}
     }
+}
+
+fn body_gc_task_pack(env_base_idx: u32, job_sub: u32) -> Vec<u8> {
+    let mut c = Vec::new();
+    write_u32(&mut c, 0);
+    c.extend_from_slice(&[0x20, 0x00, 0xFB, 0x02]);
+    write_u32(&mut c, env_base_idx);
+    write_u32(&mut c, 0);
+    c.push(0xAD); // i64.extend_i32_u
+    c.extend_from_slice(&[0x20, 0x00, 0xFB, 0x17]);
+    write_i32(&mut c, job_sub as i32);
+    c.extend_from_slice(&[0xFB, 0x02]);
+    write_u32(&mut c, job_sub);
+    write_u32(&mut c, 1);
+    c.extend_from_slice(&[0xFB, 0x02]);
+    write_u32(&mut c, env_base_idx);
+    write_u32(&mut c, 0);
+    c.extend_from_slice(&[0xAD, 0x42, 0x20, 0x86, 0x84, 0x0B]);
+    c
+}
+
+fn body_gc_task_run(work_sub: u32, job_sub: u32, invoke_str_sig: u32) -> Vec<u8> {
+    let mut c = Vec::new();
+    write_u32(&mut c, 1);
+    write_u32(&mut c, 1);
+    c.push(0x7F);
+    c.extend_from_slice(&[0x20, 0x00, 0xA7, 0x22, 0x02]);
+    c.extend_from_slice(&[0x20, 0x00, 0x42, 0x20, 0x88, 0xA7, 0xFB, 0x00]);
+    write_u32(&mut c, work_sub);
+    c.extend_from_slice(&[0xFB, 0x00]);
+    write_u32(&mut c, job_sub);
+    c.extend_from_slice(&[0x20, 0x01, 0x20, 0x02, 0x11]);
+    write_u32(&mut c, invoke_str_sig);
+    write_u32(&mut c, 0);
+    c.push(0x0B);
+    c
 }
 
 fn body_gc_invoke(env_base_idx: u32, sig_idx: u32, has_arg: bool) -> Vec<u8> {
@@ -1675,10 +1797,15 @@ fn emit_gc_func(
     indirect_sig_map: &HashMap<(Vec<u8>, Vec<u8>), u32>,
     release: bool,
     tail_calls: bool,
-) -> Vec<u8> {
+    std_files: &[bool],
+    sites: &mut Sites,
+) -> (Vec<u8>, Vec<(u32, u32, u32)>) {
     let base_local_idx = (f.params.len() + f.locals.len()) as u32;
     let mut body_bytes = Vec::new();
     let mut extra_locals = Vec::new();
+    let own = (f.span.line > 0 && f.span.end > 0 && std_files.get(f.span.file_id as usize) != Some(&true))
+        .then_some(f.span);
+    let places;
 
     {
         let mut em = GcEmitter {
@@ -1695,12 +1822,17 @@ fn emit_gc_func(
             extra_locals: &mut extra_locals,
             control_stack: Vec::new(),
             tails: TailCalls::analyze(f, tail_calls),
+            std_files,
+            own,
+            places: Vec::new(),
+            sites,
         };
         em.emit_block(&f.body);
         if f.ret == Type::Void && f.body.ty != Type::Void && f.body.ty != Type::Never {
             em.code.push(0x1A);
         }
         em.code.push(0x0B);
+        places = em.places;
     }
 
     let total_locals = f.locals.len() + extra_locals.len();
@@ -1715,7 +1847,7 @@ fn emit_gc_func(
         reg.encode_val_type(lty, &mut full);
     }
     full.extend_from_slice(&body_bytes);
-    full
+    (full, places)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1739,6 +1871,10 @@ struct GcEmitter<'a> {
     extra_locals: &'a mut Vec<Type>,
     control_stack: Vec<GcFrame>,
     tails: TailCalls,
+    std_files: &'a [bool],
+    own: Option<Span>,
+    places: Vec<(u32, u32, u32)>,
+    sites: &'a mut Sites,
 }
 
 impl<'a> GcEmitter<'a> {
@@ -1836,18 +1972,179 @@ impl<'a> GcEmitter<'a> {
         }
     }
 
-    fn emit_trap(&mut self, msg_ptr: u32, span: crate::span::Span) {
+    fn is_own(&self, span: Span) -> bool {
+        span.line > 0 && span.end > 0 && self.std_files.get(span.file_id as usize) != Some(&true)
+    }
+
+    fn mark_call(&mut self, span: Span) {
+        let Some(own) = self.own else { return };
+        let at = if self.is_own(span) { span } else { own };
+        if self.places.last().is_none_or(|p| (p.1, p.2) != (at.file_id, at.line)) {
+            self.places.push((self.code.len() as u32, at.file_id, at.line));
+        }
+    }
+
+    fn local_op(&mut self, op: u8, idx: u32) {
+        self.code.push(op);
+        write_u32(self.code, idx);
+    }
+
+    fn emit_trap(&mut self, why: Reason, span: Span) {
         if let Some(trap_fn) = self.layout.fn_trap {
-            self.code.push(0x41);
-            write_i32(self.code, msg_ptr as i32);
-            self.code.push(0x41);
-            write_i32(self.code, span.line as i32);
-            self.code.push(0x41);
-            write_i32(self.code, trap_place(span));
+            self.mark_call(span);
+            let args = if self.release {
+                let kind = if why == INDEX_MSG { stops::INDEX } else { 0 };
+                [kind, self.sites.number(why, span), 0]
+            } else {
+                let msg = match why {
+                    Reason::Code(code) => code,
+                    Reason::Text(at) => self.module.message_ptrs[at as usize] as i32,
+                };
+                [msg, span.line as i32, trap_place(span)]
+            };
+            for arg in args {
+                self.code.push(0x41);
+                write_i32(self.code, arg);
+            }
             self.code.push(0x10);
             write_u32(self.code, trap_fn);
         }
         self.code.push(0x00); // unreachable
+    }
+
+    fn emit_trap_if(&mut self, why: Reason, span: Span) {
+        self.code.extend_from_slice(&[0x04, 0x40]);
+        self.control_stack.push(GcFrame::Other);
+        self.emit_trap(why, span);
+        self.code.push(0x0B);
+        self.control_stack.pop();
+    }
+
+    fn emit_narrow(&mut self, span: Span) {
+        let wide = self.alloc_scratch(Type::I64);
+        self.local_op(0x22, wide);
+        self.local_op(0x20, wide);
+        self.code.extend_from_slice(&[0xA7, 0xAC, 0x52]);
+        self.emit_trap_if(OVERFLOW_MSG, span);
+        self.local_op(0x20, wide);
+        self.code.push(0xA7);
+    }
+
+    fn emit_widened(&mut self, e: &TypedExpr) {
+        if let TypedExprKind::I32Const(v) = e.kind {
+            self.code.push(0x42);
+            write_i64(self.code, i64::from(v));
+        } else {
+            self.emit_expr(e);
+            self.code.push(0xAC);
+        }
+    }
+
+    fn emit_checked_arith(&mut self, op: BinaryOp, ty: &Type, lhs: Option<&TypedExpr>, rhs: &TypedExpr, span: Span) {
+        if *ty == Type::I32 {
+            match lhs {
+                Some(l) => self.emit_widened(l),
+                None => self.code.extend_from_slice(&[0x42, 0x00]),
+            }
+            self.emit_widened(rhs);
+            self.emit_binary_opcode(op, &Type::I64);
+            self.emit_narrow(span);
+            return;
+        }
+        let (a, b, r) = (
+            self.alloc_scratch(Type::I64),
+            self.alloc_scratch(Type::I64),
+            self.alloc_scratch(Type::I64),
+        );
+        match lhs {
+            Some(l) => self.emit_expr(l),
+            None => self.code.extend_from_slice(&[0x42, 0x00]),
+        }
+        self.local_op(0x21, a);
+        self.emit_expr(rhs);
+        self.local_op(0x21, b);
+        self.local_op(0x20, a);
+        self.local_op(0x20, b);
+        self.emit_binary_opcode(op, ty);
+        self.local_op(0x21, r);
+        if op == BinaryOp::Mul {
+            self.local_op(0x20, a);
+            self.code.extend_from_slice(&[0x50, 0x04, 0x7F, 0x41, 0x00, 0x05]);
+            self.local_op(0x20, a);
+            self.code.extend_from_slice(&[0x42, 0x7F, 0x51, 0x04, 0x7F]);
+            self.local_op(0x20, b);
+            self.code.push(0x42);
+            write_i64(self.code, i64::MIN);
+            self.code.extend_from_slice(&[0x51, 0x05]);
+            self.local_op(0x20, r);
+            self.local_op(0x20, a);
+            self.code.push(0x7F);
+            self.local_op(0x20, b);
+            self.code.extend_from_slice(&[0x52, 0x0B, 0x0B]);
+        } else {
+            self.local_op(0x20, a);
+            self.local_op(0x20, r);
+            self.code.push(0x85);
+            self.local_op(0x20, if op == BinaryOp::Add { r } else { a });
+            self.local_op(0x20, b);
+            self.code.extend_from_slice(&[0x85, 0x83, 0x42, 0x00, 0x53]);
+        }
+        self.emit_trap_if(OVERFLOW64_MSG, span);
+        self.local_op(0x20, r);
+    }
+
+    fn emit_checked_div(&mut self, op: BinaryOp, ty: &Type, lhs: &TypedExpr, rhs: &TypedExpr, span: Span) {
+        let wide = *ty == Type::I64;
+        let (a, b) = (self.alloc_scratch(ty.clone()), self.alloc_scratch(ty.clone()));
+        self.emit_expr(lhs);
+        self.local_op(0x21, a);
+        self.emit_expr(rhs);
+        self.local_op(0x22, b);
+        self.code.push(if wide { 0x50 } else { 0x45 });
+        self.emit_trap_if(DIV_ZERO_MSG, span);
+        if op == BinaryOp::Div {
+            self.local_op(0x20, a);
+            emit_int_eq(self.code, if wide { i64::MIN } else { i64::from(i32::MIN) }, ty);
+            self.local_op(0x20, b);
+            emit_int_eq(self.code, -1, ty);
+            self.code.push(0x71);
+            self.emit_trap_if(if wide { OVERFLOW64_MSG } else { OVERFLOW_MSG }, span);
+        }
+        self.local_op(0x20, a);
+        self.local_op(0x20, b);
+        self.emit_binary_opcode(op, ty);
+    }
+
+    fn emit_float_range(&mut self, from: &Type, to: &Type, span: Span) {
+        let x = self.alloc_scratch(from.clone());
+        self.local_op(0x21, x);
+        let (lo, hi, closed) = match (from, to) {
+            (Type::F64, Type::I32) => (-2147483649.0, 2147483648.0, false),
+            (_, Type::I32) => (-2147483648.0, 2147483648.0, true),
+            _ => (-9223372036854775808.0, 9223372036854775808.0, true),
+        };
+        let double = *from == Type::F64;
+        for (limit, op) in [(lo, if closed { 4 } else { 2 }), (hi, 1)] {
+            self.local_op(0x20, x);
+            if double {
+                self.code.push(0x44);
+                write_f64(self.code, limit);
+            } else {
+                self.code.push(0x43);
+                write_f32(self.code, limit as f32);
+            }
+            self.code.push(match (double, op) {
+                (true, 1) => 0x63,
+                (true, 2) => 0x64,
+                (true, _) => 0x66,
+                (false, 1) => 0x5D,
+                (false, 2) => 0x5E,
+                (false, _) => 0x60,
+            });
+        }
+        self.code.extend_from_slice(&[0x71, 0x45]);
+        self.emit_trap_if(if *to == Type::I64 { FLOAT_I64_MSG } else { FLOAT_INT_MSG }, span);
+        self.local_op(0x20, x);
     }
 
     fn emit_cmd_write_header(&mut self, op: u8, bytes_needed: u32, handle: &TypedExpr) -> u32 {
@@ -1917,6 +2214,10 @@ impl<'a> GcEmitter<'a> {
                     write_i32(self.code, 0);
                     self.code.extend_from_slice(&[0xFB, 0x00]);
                     write_u32(self.code, none_tidx);
+                } else if matches!(expr.ty, Type::List(_)) {
+                    let g = self.layout.list_slot_globals[v];
+                    self.code.push(0x23);
+                    write_u32(self.code, g);
                 } else {
                     self.code.push(0x41);
                     write_i32(self.code, *v);
@@ -2048,22 +2349,22 @@ impl<'a> GcEmitter<'a> {
                 self.code.push(0x21);
                 write_u32(self.code, idx_local);
 
-                if !self.release {
-                    // if idx < 0 || idx >= box.len { trap }
-                    self.code.push(0x20);
-                    write_u32(self.code, idx_local);
-                    self.code.extend_from_slice(&[0x41, 0x00, 0x48]); // < 0
-                    self.code.push(0x20);
-                    write_u32(self.code, idx_local);
-                    self.code.push(0x20);
-                    write_u32(self.code, box_local);
-                    self.code.extend_from_slice(&[0xFB, 0x02]);
-                    write_u32(self.code, box_tidx);
-                    write_u32(self.code, 0);
-                    self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]); // >= len, or, if
-                    self.emit_trap(0, expr.span);
-                    self.code.push(0x0B);
-                }
+                // if idx < 0 || idx >= box.len { trap }
+                self.code.push(0x20);
+                write_u32(self.code, idx_local);
+                self.code.extend_from_slice(&[0x41, 0x00, 0x48]); // < 0
+                self.code.push(0x20);
+                write_u32(self.code, idx_local);
+                self.code.push(0x20);
+                write_u32(self.code, box_local);
+                self.code.extend_from_slice(&[0xFB, 0x02]);
+                write_u32(self.code, box_tidx);
+                write_u32(self.code, 0);
+                self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]); // >= len, or, if
+                self.control_stack.push(GcFrame::Other);
+                self.emit_trap(INDEX_MSG, expr.span);
+                self.code.push(0x0B);
+                self.control_stack.pop();
 
                 self.code.push(0x20);
                 write_u32(self.code, box_local);
@@ -2157,6 +2458,13 @@ impl<'a> GcEmitter<'a> {
                     self.code.extend_from_slice(&[0x41, 0x00, 0x47]);
                     return;
                 }
+                if (from, to) == (&Type::I64, &Type::I32) {
+                    self.emit_narrow(expr.span);
+                    return;
+                }
+                if self.layout.fn_trap.is_some() && checked_cast(from, to) {
+                    self.emit_float_range(from, to, expr.span);
+                }
                 let op = match (from, to) {
                     (Type::I32, Type::I64) => 0xAC,
                     (Type::I32, Type::F32) => 0xB2,
@@ -2179,19 +2487,15 @@ impl<'a> GcEmitter<'a> {
                 msg,
                 ..
             } => {
-                if !self.release {
-                    self.emit_expr(cond);
-                    self.code.extend_from_slice(&[0x45, 0x04, 0x40]);
-                    self.emit_trap(self.module.message_ptrs[*msg as usize], expr.span);
-                    self.code.push(0x0B);
-                }
+                self.emit_expr(cond);
+                self.code.extend_from_slice(&[0x45, 0x04, 0x40]);
+                self.control_stack.push(GcFrame::Other);
+                self.emit_trap(Reason::Text(*msg), expr.span);
+                self.code.push(0x0B);
+                self.control_stack.pop();
             }
             TypedExprKind::Panic { msg, .. } => {
-                if !self.release {
-                    self.emit_trap(self.module.message_ptrs[*msg as usize], expr.span);
-                } else {
-                    self.code.push(0x00);
-                }
+                self.emit_trap(Reason::Text(*msg), expr.span);
             }
             TypedExprKind::IntrinsicCall { intrinsic, args } => {
                 self.emit_intrinsic(*intrinsic, args, expr.span);
@@ -2202,11 +2506,7 @@ impl<'a> GcEmitter<'a> {
                     self.code.push(0x45);
                 }
                 UnaryOp::Neg => match inner.ty {
-                    Type::I64 => {
-                        self.code.extend_from_slice(&[0x42, 0x00]);
-                        self.emit_expr(inner);
-                        self.code.push(0x7D);
-                    }
+                    Type::I32 | Type::I64 => self.emit_checked_arith(BinaryOp::Sub, &inner.ty, None, inner, expr.span),
                     Type::F32 => {
                         self.emit_expr(inner);
                         self.code.push(0x8C);
@@ -2246,6 +2546,14 @@ impl<'a> GcEmitter<'a> {
                     self.control_stack.pop();
                     return;
                 }
+                if checked_arith(*op, operand_ty) {
+                    self.emit_checked_arith(*op, operand_ty, Some(lhs), rhs, expr.span);
+                    return;
+                }
+                if self.layout.fn_trap.is_some() && checked_div(*op, operand_ty, rhs) {
+                    self.emit_checked_div(*op, operand_ty, lhs, rhs, expr.span);
+                    return;
+                }
                 self.emit_expr(lhs);
                 self.emit_expr(rhs);
                 self.emit_binary_opcode(*op, operand_ty);
@@ -2254,7 +2562,8 @@ impl<'a> GcEmitter<'a> {
                 for a in args {
                     self.emit_expr(a);
                 }
-                let tail = self.tails.contains(expr);
+                let tail = self.tails.contains(expr) && *func_idx >= self.orig_imp_count;
+                self.mark_call(expr.span);
                 self.code.push(if tail { 0x12 } else { 0x10 });
                 write_u32(
                     self.code,
@@ -2547,21 +2856,21 @@ impl<'a> GcEmitter<'a> {
                     self.emit_expr(&args[2]);
                     self.code.push(0x21);
                     write_u32(self.code, val_local);
-                    if !self.release {
-                        self.code.push(0x20);
-                        write_u32(self.code, idx_local);
-                        self.code.extend_from_slice(&[0x41, 0x00, 0x48]);
-                        self.code.push(0x20);
-                        write_u32(self.code, idx_local);
-                        self.code.push(0x20);
-                        write_u32(self.code, box_local);
-                        self.code.extend_from_slice(&[0xFB, 0x02]);
-                        write_u32(self.code, box_tidx);
-                        write_u32(self.code, 0);
-                        self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]);
-                        self.emit_trap(0, span);
-                        self.code.push(0x0B);
-                    }
+                    self.code.push(0x20);
+                    write_u32(self.code, idx_local);
+                    self.code.extend_from_slice(&[0x41, 0x00, 0x48]);
+                    self.code.push(0x20);
+                    write_u32(self.code, idx_local);
+                    self.code.push(0x20);
+                    write_u32(self.code, box_local);
+                    self.code.extend_from_slice(&[0xFB, 0x02]);
+                    write_u32(self.code, box_tidx);
+                    write_u32(self.code, 0);
+                    self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]);
+                    self.control_stack.push(GcFrame::Other);
+                    self.emit_trap(INDEX_MSG, span);
+                    self.code.push(0x0B);
+                    self.control_stack.pop();
                     self.code.push(0x20);
                     write_u32(self.code, box_local);
                     self.code.extend_from_slice(&[0xFB, 0x02]);

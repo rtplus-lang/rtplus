@@ -52,7 +52,7 @@ test "increment adds one" {
 
 RT+ is at version 0.1.0 and has no public release yet. The language and the standard library may still change.
 
-- `wasm` is the supported compilation target. `wasm-gc` is experimental and receives no new features.
+- `wasm` is the default compilation target, and `wasm-gc` is also supported as a stable target.
 - The manual, the specification, and the compiler messages are in Spanish.
 - [Known limitations](docs/manual/06-problemas-y-limites.md#límites-conocidos) are documented in the manual.
 

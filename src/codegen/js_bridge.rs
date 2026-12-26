@@ -415,13 +415,17 @@ export function runRtTask({ module, code, input }, onProgress, env = {}) {
   try { instance = new WebAssembly.Instance(module, imports); }
   catch (e) { return { err: [e instanceof RangeError ? "memory" : "start", 0, 0, e.message] }; }
   try {
-    const x = instance.exports, text = writeBytes(instance, input), p = x.__rt_alloc_str(12);
-    // La función de `task_job`, que lleva dentro la de la persona.
-    const dv = new DataView(x.memory.buffer);
-    dv.setInt32(p + 4, code[0], true);
-    dv.setInt32(p + 8, p + 12, true);
-    dv.setInt32(p + 12, code[1], true);
-    @FRAMES@x.__rt_invoke_str(p + 4, text)@FRAMES_END@;
+    const x = instance.exports, text = writeBytes(instance, input);
+    if (x.__rt_task_run) {
+      @FRAMES@x.__rt_task_run((BigInt(code[1] >>> 0) << 32n) | BigInt(code[0] >>> 0), text)@FRAMES_END@;
+    } else {
+      const p = x.__rt_alloc_str(12), dv = new DataView(x.memory.buffer);
+      // La función de `task_job`, que lleva dentro la de la persona.
+      dv.setInt32(p + 4, code[0], true);
+      dv.setInt32(p + 8, p + 12, true);
+      dv.setInt32(p + 12, code[1], true);
+      @FRAMES@x.__rt_invoke_str(p + 4, text)@FRAMES_END@;
+    }
     return { ok };
   } catch (e) {
     @EXPLAIN@// La línea se entiende sola si es del archivo principal; si no, hace falta decir cuál es.
@@ -437,7 +441,7 @@ const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
   const TASK_MAX = Math.max(1, Math.min(4, ((env.navigator ?? globalThis.navigator)?.hardwareConcurrency ?? 2) - 1));
   let running = 0;
   const bytesAt = (p) => { const b = mem().buffer; return b.slice(p + 4, p + 4 + new DataView(b).getUint32(p, true)); };
-  const taskCode = (p) => { const dv = new DataView(mem().buffer); return [dv.getInt32(p, true), dv.getInt32(dv.getInt32(p + 4, true), true)]; };
+  const taskCode = (p) => { const x = getInstance().exports; if (x.__rt_task_pack) { const v = x.__rt_task_pack(p); return [Number(v & 0xffffffffn), Number(v >> 32n)]; } const dv = new DataView(mem().buffer); return [dv.getInt32(p, true), dv.getInt32(dv.getInt32(p + 4, true), true)]; };
   const taskDrop = (t, reuse = false) => {
     if (t.over) return false;
     t.over = true;
@@ -728,13 +732,12 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     let recursive = recursive_funcs(module);
     let deep = recursive.contains(&true);
     let out_of_memory = uses_trap && needs.arena;
-    // `wasm-gc` está congelado: ahí no se avisa.
-    let warn_missing = uses_by_id && options.target == Target::Wasm;
+    let warn_missing = uses_by_id;
     let places = !calls.is_empty() && (deep || out_of_memory || warn_missing);
     if uses_trap || deep {
         out.push_str("const halted = (why, at) => `rt+ se detuvo${at ? ` en ${at}` : \"\"}: ${why}`;\n");
     }
-    let coded = options.release && options.target == Target::Wasm;
+    let coded = options.release;
     if (uses_trap || places) && !coded {
         let names: Vec<String> = module.files.iter().map(|f| format!("{:?}", f)).collect();
         out.push_str(&format!("const FILES = [{}];\n", names.join(", ")));

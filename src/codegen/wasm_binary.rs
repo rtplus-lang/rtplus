@@ -25,16 +25,16 @@ pub const OOM_MSG: i32 = -2;
 /// Tope de memoria si `rt.toml` no dice otro, en MB.
 pub const DEFAULT_MAX_MEMORY: u32 = 512;
 /// Valor de `msg_ptr` con el que el puente sabe que un entero se ha desbordado.
-const OVERFLOW_MSG: Reason = Reason::Code(-1);
+pub(crate) const OVERFLOW_MSG: Reason = Reason::Code(-1);
 
 /// Otros avisos, con su explicación en `stops::REASONS`.
-const INDEX_MSG: Reason = Reason::Code(stops::INDEX);
+pub(crate) const INDEX_MSG: Reason = Reason::Code(stops::INDEX);
 /// No detiene nada: guarda el índice y la lista (en `line` y `col`) para el aviso siguiente.
 const NOTE_MSG: i32 = -4;
-const DIV_ZERO_MSG: Reason = Reason::Code(-5);
-const OVERFLOW64_MSG: Reason = Reason::Code(-6);
-const FLOAT_INT_MSG: Reason = Reason::Code(-7);
-const FLOAT_I64_MSG: Reason = Reason::Code(-8);
+pub(crate) const DIV_ZERO_MSG: Reason = Reason::Code(-5);
+pub(crate) const OVERFLOW64_MSG: Reason = Reason::Code(-6);
+pub(crate) const FLOAT_INT_MSG: Reason = Reason::Code(-7);
+pub(crate) const FLOAT_I64_MSG: Reason = Reason::Code(-8);
 
 /// Tercer dato de `__rt_trap`: la columna en los 16 bits bajos y el archivo en los altos.
 pub fn trap_place(span: crate::span::Span) -> i32 {

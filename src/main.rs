@@ -52,12 +52,12 @@ OPCIONES DE COMPILACIÓN (build):
                              <salida>-privado, porque contiene tu código fuente
   --no-js, --no-dts, --no-source-map
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
-  --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc (experimental)
+  --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc
 
 INSTRUCCIONES DE WEBASSEMBLY (build, check, dev, test, emit-wat, stats y prerender):
   --simd                     Compara y busca textos de 16 en 16 bytes
   --no-bulk-memory           No usar memory.copy ni memory.fill
-  --wasm-gc                  Lo mismo que --target wasm-gc (experimental)
+  --wasm-gc                  Lo mismo que --target wasm-gc
   --no-tail-calls            No emitir return_call (para navegadores antiguos)
   --no-simd, --bulk-memory, --no-wasm-gc, --tail-calls
                              Lo contrario, si rt.toml dice otra cosa. Vale la última

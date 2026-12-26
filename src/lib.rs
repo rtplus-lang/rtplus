@@ -253,7 +253,6 @@ fn find_app_selector(src: &str) -> Option<String> {
 pub fn check_target(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnostics) {
     if options.target == Target::WasmGc {
         codegen::wasm_gc::check_module(module, options, diags);
-        return;
     }
     for imp in module.imports.iter().filter(|i| options.js_modules.contains(&i.module)) {
         let kind = codegen::js_bridge::js_kind;
@@ -336,21 +335,19 @@ fn compile_loaded(
                 .then(|| codegen::sourcemap::generate_v3(wasm_filename, &sources, &tmod.files, &out.source_map));
             (out, sm)
         }
-        Target::WasmGc => {
-            let bytes = codegen::wasm_gc::emit(&tmod, options);
-            (WasmOutput { bytes, ..WasmOutput::default() }, None)
-        }
+        Target::WasmGc => (codegen::wasm_gc::emit_with_options(&tmod, options), None),
     };
     let mut js_bridge = codegen::js_bridge::generate_with_calls(&tmod, options, &wasm.calls, &mut wasm.sites);
     // Después del puente, que añade a `sites` los lugares de su tabla de llamadas.
-    let error_codes = match options.target {
-        Target::Wasm if options.release => ErrorCodes::new(&tmod, &wasm.sites, &wasm.bytes),
-        _ => None,
+    let error_codes = if options.release {
+        ErrorCodes::new(&tmod, &wasm.sites, &wasm.bytes)
+    } else {
+        None
     };
     if let Some(codes) = &error_codes {
         js_bridge = js_bridge.replace(codegen::js_bridge::BUILD_MARK, &codes.build);
     }
-    if options.release && options.target == Target::Wasm {
+    if options.release {
         js_bridge = codegen::minify::minify(&js_bridge);
     }
     let wasm_bytes = wasm.bytes;

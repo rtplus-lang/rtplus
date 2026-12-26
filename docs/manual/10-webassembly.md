@@ -1,5 +1,7 @@
 # 10. Qué WebAssembly usa RT+
 
+> **En pocas palabras.** Trata de qué navegadores pueden abrir tu aplicación y por qué. Con uno actualizado, funciona. Puedes saltarte este capítulo: no hace falta para programar.
+
 Qué características de WebAssembly hay en los archivos que genera `rtplus build` y qué navegador necesita cada modo. Comprobado el 2026-12-23 con `rtplus` 0.1.0.
 
 ## Respuesta corta
@@ -12,7 +14,7 @@ RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, u
 | `wasm` con `--no-tail-calls` | 1.0 + memoria en bloque | 89 | 89 | 15.1 |
 | `wasm` con `--simd` | Lo normal + SIMD | 112 | 121 | 18.2 |
 | `wasm` con `--simd --no-tail-calls` | 1.0 + memoria en bloque + SIMD | 91 | 89 | 16.4 |
-| `wasm-gc` (experimental) | GC, referencias con tipo y llamadas de cola | 119 | 121 | 18.2 |
+| `wasm-gc` | GC, referencias con tipo y llamadas de cola | 119 | 121 | 18.2 |
 | `wasm-gc` con `--no-tail-calls` | GC y referencias con tipo | 119 | 120 | 18.2 |
 
 - Con `--no-tail-calls`, el límite lo pone el JavaScript que genera RT+, no WebAssembly: el arranque `.start.js` usa `await` fuera de una función. El módulo `.wasm` por sí solo pide Chrome 75, Firefox 79 o Safari 15.1, por la memoria en bloque.
@@ -31,7 +33,7 @@ Cuatro características se activan o se quitan al compilar:
 | Memoria en bloque | Activada | `bulk_memory = false` | `--no-bulk-memory` o `--bulk-memory` |
 | SIMD de 128 bits | Desactivada | `simd = true` | `--simd` o `--no-simd` |
 | Llamadas de cola | Activadas | `tail_calls = false` | `--no-tail-calls` o `--tail-calls` |
-| WebAssembly GC (experimental) | Desactivada | `wasm_gc = true` | `--wasm-gc` o `--no-wasm-gc` |
+| WebAssembly GC | Desactivada | `wasm_gc = true` | `--wasm-gc` o `--no-wasm-gc` |
 
 ```toml
 [build]

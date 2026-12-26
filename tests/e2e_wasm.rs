@@ -2487,7 +2487,7 @@ console.log(mb < 30 ? "ok" : mb);
     }
     fs::write(dir.join("rt.toml"), toml).unwrap();
     let (ok, text) = run(&["check", "--target", "wasm-gc"]);
-    assert!(!ok && text.contains("no funciona con --target wasm-gc"), "{}", text);
+    assert!(ok, "{}", text);
     for (import, why) in [
         ("import bib.f(n: int, xs: [int])", "el parámetro 2 de 'bib.f' tiene un tipo que no puede pasar a JavaScript"),
         ("import bib.f(g: fn(int, int))", "el parámetro 1 de 'bib.f'"),
@@ -5567,7 +5567,7 @@ fn e2e_parts_keep_their_state_by_key() {
     let [(ok, text), (gc_ok, gc_text)] = rtplus_test_both(&root.join("tests/fixtures/piezas.rt"));
     assert!(ok, "{}", text);
     assert!(!text.contains("aviso"), "{}", text);
-    assert!(!gc_ok && gc_text.contains("std/part no funciona con --target wasm-gc"), "{}", gc_text);
+    assert!(gc_ok, "{}", gc_text);
 
     // `..` completa los tipos que los campos escritos no dicen, y manda lo escrito.
     check_in_both_targets(
@@ -5768,7 +5768,7 @@ fn e2e_combo_searches_and_leaves_the_choice_to_its_owner() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let [(ok, text), (gc_ok, gc_text)] = rtplus_test_both(&root.join("tests/fixtures/combo.rt"));
     assert!(ok && !text.contains("aviso"), "{}", text);
-    assert!(!gc_ok && gc_text.contains("no funciona con --target wasm-gc"), "{}", gc_text);
+    assert!(gc_ok, "{}", gc_text);
 
     // El kit no arrastra los componentes: solo los lleva quien usa el campo.
     let kit = "module k\nimport \"std/app\"\nimport \"std/form\"\nimport \"std/kit\"\nexport fn init() { kit_start() let _s = app_run(\"#a\", 0, |m: int, _g: int| m, |_m: int, _s: fn(int)| kit_title(\"a\")) }\n";
@@ -6986,7 +6986,7 @@ assert.match(log().at(-1), /^misma: no: este navegador/);
     let other = "module m\nimport \"std/app\"\nimport \"std/task\"\nexport fn init() { let _s = app_run(\"#app\", 0, |a: int, _g: int| a, |_m: int, _s: fn(int)| ui_el(\"p\", \"\", [])) }";
     assert!(js(&src).contains("runRtTask") && !js(other).contains("rt-task") && !js(other).contains("taskPut") && !js(&src).contains('@'));
     let gc = CompileOptions { target: Target::WasmGc, ..CompileOptions::default() };
-    assert!(rtplus::compile_source_with_options("m.rt", &src, &gc).err().unwrap().contains("wasm-gc"));
+    assert!(rtplus::compile_source_with_options("m.rt", &src, &gc).is_ok());
     let captura = "module m\nimport \"std/task\"\nexport fn f(n: int) { task_run(\"a\", |s: str| \"${n}${s}\", \"\", |_r: Result<str, TaskError>| {}) }";
     let err = rtplus::compile_source("m.rt", captura).err().unwrap();
     assert!(err.contains("no puede usar variables de fuera") && err.contains("3:"), "{}", err);
@@ -7393,7 +7393,7 @@ fn e2e_toml_mistakes_are_errors() {
     assert!(ok && dir.join("sal/m.wasm").is_file(), "{}", text);
 
     fs::write(dir.join("rt.toml"), "[build]\nentry = \"m.rt\"\nmax_memory = 64\nwasm_gc = true\n").unwrap();
-    assert!(run(&["check"]).1.contains("Aviso: max_memory"));
+    assert!(!run(&["check"]).1.contains("Aviso: max_memory"));
     assert!(!run(&["stats", "--no-wasm-gc"]).1.contains("Aviso"));
 
     // El editor también lo dice.
@@ -8132,7 +8132,7 @@ fn e2e_lsp_reports_positions_as_editors_count_them() {
     fs::write(dir.join("rt.toml"), "[build]\nwasm_gc = true\n").unwrap();
     fs::write(dir.join("m.rt"), "").unwrap();
     let out = lsp_session(&uri, "module m\nimport \"std/task\"\nfn f() -> int { 1 }\n", &[]);
-    assert!(out.contains("std/task no funciona"), "{}", out);
+    assert!(out.contains("\"diagnostics\":[]"), "{}", out);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -8748,7 +8748,7 @@ test "cuentas" {
         rtplus::compile_source_with_options("cuentas.rt", src, &options).map(|out| out.wasm_bytes).unwrap()
     };
     assert!(build(short, true, false) == build(&long, true, false), "el .wasm publicado es el mismo");
-    assert!(build(short, false, true) == build(&long, false, true), "y el de wasm-gc");
+    assert!(build(short, true, true) == build(&long, true, true), "y el de wasm-gc");
 
     // Las mismas comprobaciones al ejecutar, con su línea.
     for release in [false, true] {
@@ -9667,6 +9667,80 @@ console.log("OK");
 "##,
         rtplus::paths::to_url(&dir.join("num_precision.mjs")),
         format!("{:?}", dir.join("num_precision.wasm").to_string_lossy())
+    );
+    assert_eq!(run_node(&js), "OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_wasm_gc_parity_and_task_release() {
+    let dir = temp_dir("wasm_gc_parity");
+    let src = r#"module gc_parity
+
+import "std/task"
+
+mut visto: str = ""
+
+export fn sumar(a: int, b: int) -> int { a + b }
+export fn dividir(a: int, b: int) -> int { a / b }
+
+fn doble(s: str) -> str { s + ":" + s }
+
+export fn lanzar() {
+    task_run("k1", doble, "ok", |r: Result<str, TaskError>| {
+        match r {
+            Ok(v) => { visto = v },
+            Err(e) => { visto = "err:" + task_error_text(e) },
+        }
+    })
+}
+
+export fn ver() -> str { visto }
+"#;
+    let opts = CompileOptions {
+        target: Target::WasmGc,
+        release: true,
+        ..CompileOptions::default()
+    };
+    let out = rtplus::compile_source_with_options("gc_parity.rt", src, &opts).unwrap();
+    assert!(out.wasm_bytes.len() > 0 && out.js_bridge.contains("__rt_task_pack"));
+    fs::write(dir.join("gc_parity.wasm"), &out.wasm_bytes).unwrap();
+    fs::write(dir.join("gc_parity.mjs"), &out.js_bridge).unwrap();
+
+    let helper = decoded_exports(&dir, &out);
+    let js = format!(
+        r##"import fs from "node:fs";
+import assert from "node:assert/strict";
+import * as bridge from "{}";
+{helper}
+class FakeWorker {{
+  constructor() {{}}
+  terminate() {{}}
+  postMessage(job) {{
+    setTimeout(() => {{
+      const out = bridge.runRtTask(job, (p) => this.onmessage({{ data: {{ p }} }}));
+      this.onmessage({{ data: out }});
+    }}, 0);
+  }}
+}}
+
+const bytes = fs.readFileSync({});
+const {{ instance }} = await bridge.loadRtModule(bytes, {{ Worker: FakeWorker }});
+const e = decoded(instance.exports);
+
+// 1. En --release, wasm-gc también detiene desbordamientos y división entre cero con código.
+assert.throws(() => e.sumar(2147483647, 1), /gc_parity\.rt:7:42.*no cabe/);
+assert.throws(() => e.dividir(1, 0), /gc_parity\.rt:8:44.*cero/);
+
+// 2. std/task funciona en wasm-gc con Worker (__rt_task_pack / __rt_task_run).
+e.lanzar();
+await new Promise((r) => setTimeout(r, 30));
+assert.equal(bridge.readStr(instance.exports.memory, e.ver()), "ok:ok");
+
+console.log("OK");
+"##,
+        rtplus::paths::to_url(&dir.join("gc_parity.mjs")),
+        format!("{:?}", dir.join("gc_parity.wasm").to_string_lossy()),
     );
     assert_eq!(run_node(&js), "OK");
     let _ = fs::remove_dir_all(&dir);

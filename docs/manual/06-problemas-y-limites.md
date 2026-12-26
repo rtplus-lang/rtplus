@@ -1,5 +1,7 @@
 # 6. Solución de problemas y límites conocidos
 
+> **En pocas palabras.** Aquí vienes cuando algo falla. Busca tu mensaje de error, lee la causa y copia el arreglo. La segunda parte dice lo que RT+ todavía no puede hacer. Si acabas de empezar, mira antes [Errores comunes](14-errores-comunes.md).
+
 La primera parte ayuda con errores habituales. La segunda reúne límites de la versión 0.1.0 que conviene conocer antes de empezar un proyecto.
 
 ## Errores al compilar
@@ -272,13 +274,11 @@ Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores
 
 ### WasmGC
 
-**`--target wasm-gc`, `--wasm-gc` y `wasm_gc = true` activan el mismo modo. Es experimental y no recibe mejoras. Para tus aplicaciones usa `wasm`, el modo por defecto.**
+**`--target wasm-gc`, `--wasm-gc` y `wasm_gc = true` activan el mismo modo. El modo por defecto sigue siendo `wasm`.**
 
-Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas y estructuras. Los textos creados mientras la aplicación corre siguen ocupando memoria: los mismos 6000 clics con 1000 filas ocuparon 184 MB. Si la aplicación va a estar abierta muchas horas, usa el modo normal.
+Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas, estructuras, uniones y clausuras, y `dual_arena` limpia los textos temporales de cada dibujo (`view`). Los textos de larga duración creados en el estado (`update`) siguen en memoria lineal hasta el límite de `max_memory`; si la aplicación va a crear miles de textos nuevos en el estado durante muchas horas, usa el modo normal `wasm` (que incluye recolector en memoria lineal).
 
-Es el modo más reciente. Con la versión actual del código, los ejemplos del repositorio son válidos y la aplicación del tutorial funciona en Chrome. Si lo usas, prueba tu aplicación completa en ese modo. Hace falta un navegador con WebAssembly GC.
-
-`std/part` y `std/combo` no funcionan en este modo: el compilador da un error.
+Soporta `std/part`, `std/combo`, `std/task`, `[js]`, comprobación de enteros y desbordamientos, tabla de llamadas y códigos de error en `--release`. Hace falta un navegador con WebAssembly GC.
 
 ### JSON y números
 
@@ -322,7 +322,7 @@ Las cajas de `std/ref` son la excepción: `==` pregunta si son la misma caja, si
 - La opción `debug` del puente.
 - Cargar el programa en Node.js con la ruta de un archivo. Sin `--debug`, pasa los bytes: `loadRtModule(fs.readFileSync("app.wasm"))`.
 
-Los `assert`, los índices de las listas y los enteros se comprueban siempre. Lo que cambia es el mensaje: `--debug` dice el archivo, la línea y la causa, y la versión publicada, un [código](05-comandos.md#rtplus-error). Solo con `--target wasm-gc`, que es experimental, `build` usa la versión de depuración y `--release` quita los `assert` y no se detecta un entero que se sale de su rango.
+Los `assert`, los índices de las listas y los enteros se comprueban siempre (tanto en `wasm` como en `wasm-gc`). Lo que cambia es el mensaje: `--debug` dice el archivo, la línea y la causa, y la versión publicada, un [código](05-comandos.md#rtplus-error).
 
 ### Otros
 

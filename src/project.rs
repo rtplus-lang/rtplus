@@ -327,8 +327,8 @@ fn css_origin(url: &str) -> Option<String> {
 
     /// Lo que `rt.toml` pide y `target` no hace.
     pub fn ignored_by(&self, target: Target) -> Option<&'static str> {
-        (target == Target::WasmGc && self.max_memory.is_some())
-            .then_some("max_memory de rt.toml no cambia nada con wasm-gc: ahí la memoria la limita el navegador")
+        let _ = target;
+        None
     }
 
     /// Lo que `rt.toml` decide sobre el programa. `release`, `js`, `dts` y `source_map` los aplica solo `build`.
