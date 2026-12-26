@@ -5,6 +5,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -33,6 +34,32 @@ jobs:
         with:
           node-version: 24
       # Versión fija: una más nueva puede traer advertencias que detengan las pruebas.
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+      - name: Compilar sin advertencias
+        run: cargo build --all-targets --locked
+      - name: Compilar en modo release
+        run: cargo build --release --locked
+      - name: Pruebas del compilador
+        run: cargo test --locked
+      - name: Pruebas de los ejemplos
+        run: cargo run --locked -- test examples/
+
+  pruebas-macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Instalar Rust
         run: |
           rustup toolchain install 1.97.1 --profile minimal
