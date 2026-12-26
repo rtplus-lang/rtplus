@@ -9410,6 +9410,47 @@ fn e2e_external_css_libs_csp_and_warnings() {
 }
 
 #[test]
+fn e2e_public_dir_css_lib_linked_at_root_no_warning_or_duplicate() {
+    let dir = temp_dir("css_libs_public");
+    let proj = rtplus::project::create_new_project(&dir, "mi_app", "app").unwrap();
+    fs::create_dir_all(proj.join("public")).unwrap();
+    fs::write(proj.join("public/styles.css"), "body { color: #111; }\n").unwrap();
+    fs::write(
+        proj.join("rt.toml"),
+        "[build]\nentry = \"src/main.rt\"\nout_dir = \"dist\"\njs = true\npublic_dir = \"public\"\n[css]\nlibs = [\"./public/styles.css\"]\n",
+    )
+    .unwrap();
+
+    // Si falta en index.html, sugiere la ruta pública real (`/styles.css`), no `./public/styles.css`.
+    let out_missing = rtplus::compile_file_with_options(&proj.join("src/main.rt"), &CompileOptions::default()).unwrap();
+    assert!(out_missing.warnings.contains("no está enlazada en index.html"), "{}", out_missing.warnings);
+    assert!(out_missing.warnings.contains("href=\"/styles.css\""), "{}", out_missing.warnings);
+
+    // Si index.html enlaza `/styles.css`, no hay falso aviso y `build` no duplica `dist/public/styles.css`.
+    let html = fs::read_to_string(proj.join("index.html")).unwrap();
+    fs::write(
+        proj.join("index.html"),
+        html.replace("</head>", "  <link rel=\"stylesheet\" href=\"/styles.css\" />\n</head>"),
+    )
+    .unwrap();
+    let out_ok = rtplus::compile_file_with_options(&proj.join("src/main.rt"), &CompileOptions::default()).unwrap();
+    assert!(out_ok.warnings.is_empty(), "{}", out_ok.warnings);
+
+    let build_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(build_out.status.success(), "{}", String::from_utf8_lossy(&build_out.stderr));
+    let stderr = String::from_utf8_lossy(&build_out.stderr);
+    assert!(!stderr.contains("no está enlazada en index.html"), "{stderr}");
+    assert!(proj.join("dist/styles.css").is_file());
+    assert!(!proj.join("dist/public/styles.css").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn e2e_task_all_runs_in_parallel_and_keeps_order() {
     let src = r#"module lote
 import "std/task"

@@ -946,7 +946,13 @@ fn run() {
                                     let rel = lib.trim_start_matches("./").trim_start_matches('/');
                                     let src_lib = root.join(rel);
                                     let dst_lib = base_dir.join(rel);
-                                    if !same_dir && src_lib.is_file() && !in_public(rel) {
+                                    let already_in_public = public.as_ref().is_some_and(|p| {
+                                        matches!(
+                                            (rtplus::paths::canonical(&src_lib), rtplus::paths::canonical(p)),
+                                            (Ok(s), Ok(pub_dir)) if s.starts_with(&pub_dir)
+                                        )
+                                    });
+                                    if !same_dir && src_lib.is_file() && !in_public(rel) && !already_in_public {
                                         if let Some(p) = dst_lib.parent() {
                                             let _ = std::fs::create_dir_all(p);
                                         }

@@ -242,15 +242,60 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
             );
         }
         for lib in &cfg.css_libs {
-            if !index_html.contains(lib.as_str()) {
+            let (linked, suggested) = css_lib_link_status(&root, &cfg, &index_html, lib);
+            if !linked {
                 out.warnings.push_str(&crate::trf!(
                     "index.html: aviso: rt.toml declara '{}' en [css] libs, pero no está enlazada en index.html\nnota: añade `<link rel=\"stylesheet\" href=\"{}\" />` en `<head>`\n",
                     "index.html: warning: rt.toml declares '{}' in [css] libs, but it is not linked in index.html\nnote: add `<link rel=\"stylesheet\" href=\"{}\" />` in `<head>`\n",
-                    lib, lib
+                    lib, suggested
                 ));
             }
         }
     }
+}
+
+fn strip_html_comments(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        match rest[start + 4..].find("-->") {
+            Some(end) => rest = &rest[start + 4 + end + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn css_lib_link_status(root: &Path, cfg: &project::ProjectConfig, index_html: &str, lib: &str) -> (bool, String) {
+    let html = strip_html_comments(index_html);
+    if lib.starts_with("http://") || lib.starts_with("https://") {
+        return (html.contains(lib), lib.to_string());
+    }
+    let rel = lib.trim_start_matches("./").trim_start_matches('/');
+    let src_lib = root.join(rel);
+    let inside_public = cfg.public_dirs(root).into_iter().find_map(|pub_dir| {
+        if let (Ok(s), Ok(p)) = (paths::canonical(&src_lib), paths::canonical(&pub_dir))
+            && let Ok(rest) = s.strip_prefix(&p)
+        {
+            return Some(rest.to_string_lossy().replace('\\', "/"));
+        }
+        None
+    });
+    let (served_rel, suggested) = match inside_public {
+        Some(rest) if !rest.is_empty() => {
+            let href = format!("/{rest}");
+            (rest, href)
+        }
+        _ => (rel.to_string(), lib.to_string()),
+    };
+    let linked = html.contains(lib)
+        || html.contains(&format!("/{served_rel}"))
+        || html.contains(&format!("./{served_rel}"))
+        || html.contains(&format!("\"{served_rel}"))
+        || html.contains(&format!("'{served_rel}"));
+    (linked, suggested)
 }
 
 fn find_app_selector(src: &str) -> Option<String> {
