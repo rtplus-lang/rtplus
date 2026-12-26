@@ -380,28 +380,99 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
     } else {
         "src/lib.rt"
     };
+    let app_build_opts = if template == "app" {
+        "js = true\n"
+    } else {
+        "# js = true\n"
+    };
+    let app_extra_sections = if template == "app" {
+        "\
+[dev]
+port = 8080
+
+# Reenvía rutas de API durante `rtplus dev` para evitar problemas de CORS:
+# [dev.proxy]
+# \"/api\" = \"http://127.0.0.1:3000\"
+
+[css]
+# Tema de `std/kit` (\"light\" o \"bootstrap\"):
+# theme = \"light\"
+# Clases CSS externas que el compilador no debe marcar como desconocidas:
+# ignore = [\"mi-clase\"]
+
+[security]
+# El navegador bloquea lo que no venga de este sitio. Para permitir otro:
+# csp_add = \"connect-src https://api.ejemplo.com\"
+# Permisos especiales cuando un módulo los necesita: \"html\", \"memory\".
+# allow = [\"html\"]
+csp = \"strict\"
+
+# Bibliotecas JavaScript externas importadas desde RT+:
+# [js]
+# mapa = \"js/mapa.js\"
+"
+    } else {
+        "\
+[security]
+# Permisos especiales cuando la biblioteca los necesita: \"html\", \"memory\".
+# allow = [\"html\"]
+"
+    };
     let toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\ntemplate = \"{}\"\n\n[build]\nentry = \"{}\"\nout_dir = \"dist\"\n{}\n[check]\n# Los avisos del compilador son errores.\nstrict = true\n\n[dev]\nport = 8080\n\n[security]\n# El navegador bloquea lo que no venga de este sitio. Para permitir otro:\n# csp_add = \"connect-src https://api.ejemplo.com\"\ncsp = \"strict\"\n",
-        name.replace('\\', "\\\\").replace('"', "\\\""),
-        template,
-        entry,
-        // Una biblioteca se importa desde otro programa: no tiene página.
-        if template == "app" { "js = true\n" } else { "" }
+        "\
+# Configuración del proyecto RT+. Descomenta las opciones que necesites.
+[package]
+name = \"{name}\"
+version = \"0.1.0\"
+template = \"{template}\"
+
+[build]
+entry = \"{entry}\"
+out_dir = \"dist\"
+{app_build_opts}# Generar definiciones TypeScript (.d.mts) al compilar:
+# dts = true
+# Generar mapa de código fuente (.wasm.map) para depuración:
+# source_map = true
+# Límite de memoria lineal en MB (16 a 4095, predeterminado 512):
+# max_memory = 512
+# Compatibilidad con navegadores anteriores (equivale a --no-tail-calls):
+# tail_calls = false
+# Características WebAssembly y backend experimental:
+# bulk_memory = true
+# simd = false
+# wasm_gc = false
+# Compilar en modo publicación (sin nombres de depuración):
+# release = true
+
+[check]
+# Los avisos del compilador son errores.
+strict = true
+
+{app_extra_sections}",
+        name = name.replace('\\', "\\\\").replace('"', "\\\""),
+        template = template,
+        entry = entry,
+        app_build_opts = app_build_opts,
+        app_extra_sections = app_extra_sections,
     );
     fs::write(proj_dir.join("rt.toml"), toml)
         .map_err(|e| format!("error escribiendo rt.toml: {}", e))?;
 
     if template == "app" {
-        let main_rt = r##"module app
+        let main_rt = r##"// Punto de entrada de la aplicación.
+// Desarrollo: `rtplus dev` · Pruebas: `rtplus test` · Publicar: `rtplus build`
+module app
 
 import "std/app"
 import "std/test"
 
+// Todo lo que puede pasar en la pantalla.
 enum Msg {
     Sumar,
     Reiniciar,
 }
 
+// Calcula el nuevo modelo a partir del mensaje (función pura).
 fn update(cuenta: int, msg: Msg) -> int {
     match msg {
         Msg::Sumar => cuenta + 1,
@@ -409,6 +480,7 @@ fn update(cuenta: int, msg: Msg) -> int {
     }
 }
 
+// Describe la interfaz a partir del modelo actual.
 fn view(cuenta: int, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
         ui_leaf("h1", "", "Mi app"),
@@ -418,10 +490,12 @@ fn view(cuenta: int, send: fn(Msg)) -> VNode {
     ])
 }
 
+// Función exportada que arranca la aplicación en el navegador.
 export fn init() {
     app_run("#app", 0, update, view)
 }
 
+// Pruebas automatizadas ejecutadas con `rtplus test`.
 test "sumar y reiniciar" {
     init()
     test_click("Sumar")
@@ -432,18 +506,21 @@ test "sumar y reiniciar" {
 }
 "##;
         let index_html = format!(
-            r#"<!DOCTYPE html>
+            r##"<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
   <title>{name}</title>
+  <!-- Añade aquí tu hoja de estilos: <link rel="stylesheet" href="./styles.css" /> -->
 </head>
 <body>
+  <!-- Contenedor donde `app_run("#app", ...)` monta la interfaz -->
   <div id="app"></div>
+  <!-- Cargador generado por `rtplus dev` / `rtplus build` -->
   <script type="module" src="./dist/main.start.js"></script>
 </body>
 </html>
-"#,
+"##,
             name = name.replace('&', "&amp;").replace('<', "&lt;")
         );
         fs::write(src_dir.join("main.rt"), main_rt)
@@ -452,8 +529,11 @@ test "sumar y reiniciar" {
             .map_err(|e| format!("error escribiendo index.html: {}", e))?;
     } else {
         let lib_rt = format!(
-            r#"module {name}
+            r#"// Biblioteca reutilizable de RT+.
+// Comprobar tipos: `rtplus check` · Pruebas: `rtplus test`
+module {name}
 
+// Las funciones con `pub` quedan visibles al importar este módulo.
 pub fn sumar(a: i32, b: i32) -> i32 {{
     a + b
 }}
@@ -462,6 +542,7 @@ pub fn es_par(n: i32) -> bool {{
     n % 2 == 0
 }}
 
+// Pruebas automatizadas ejecutadas con `rtplus test`.
 test "sumar y es_par" {{
     assert(sumar(20, 22) == 42, "20 + 22 == 42")
     assert(es_par(42), "42 es par")

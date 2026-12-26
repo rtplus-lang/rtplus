@@ -1616,6 +1616,32 @@ fn e2e_v05_project_new_and_native_rtplus_test() {
     assert_eq!(cfg_app.name, "mi_app");
     assert_eq!(cfg_app.entry, "src/main.rt");
     assert!(cfg_app.js && cfg_app.port == 8080);
+    // Todas las opciones comentadas en rt.toml de `app` deben ser válidas al descomentarlas.
+    let raw_toml = fs::read_to_string(app_dir.join("rt.toml")).unwrap();
+    let uncommented = raw_toml
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            if t.starts_with("# [") || t.starts_with("# \"") || t.starts_with("# dts")
+                || t.starts_with("# source_map") || t.starts_with("# max_memory")
+                || t.starts_with("# tail_calls") || t.starts_with("# bulk_memory")
+                || t.starts_with("# simd") || t.starts_with("# wasm_gc")
+                || t.starts_with("# release") || t.starts_with("# theme")
+                || t.starts_with("# ignore") || t.starts_with("# csp_add")
+                || t.starts_with("# allow") || t.starts_with("# mapa")
+            {
+                t.trim_start_matches("# ").to_string()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let parsed_all = rtplus::project::ProjectConfig::parse(&uncommented).expect("rt.toml descomentado");
+    assert!(parsed_all.dts && parsed_all.source_map && parsed_all.max_memory == Some(512));
+    assert!(!parsed_all.tail_calls && parsed_all.css_theme.as_deref() == Some("light"));
+    assert_eq!(parsed_all.proxy.len(), 1);
+    assert_eq!(parsed_all.js_files.len(), 1);
     let opts = TestOptions::default();
     let summary = |passed, failed| TestSummary { passed, failed, broken: 0 };
     let ran = rtplus::project::run_tests(Some(&app_dir), &opts).expect("run_tests app");
