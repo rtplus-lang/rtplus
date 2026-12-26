@@ -29,7 +29,7 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
     let watch_entry = entry_file.to_path_buf();
     let watch_out = out_dir.to_path_buf();
     let watch_root = serve_root.clone();
-    let watch_config = config.clone();
+    let mut watch_config = config.clone();
 
     thread::spawn(move || {
         loop {
@@ -42,6 +42,22 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
                 println!("[rtplus dev] Cambio en un archivo estático, recargando...");
             } else {
                 println!("[rtplus dev] Cambio detectado, recompilando...");
+                if let Some(root) = crate::project::find_project_root(&watch_entry) {
+                    match ProjectConfig::load(&root) {
+                        Ok(Some((new_cfg, _))) => {
+                            if new_cfg.port != watch_config.port || new_cfg.proxy != watch_config.proxy {
+                                println!("[rtplus dev] rt.toml cambió 'port' o 'proxy': reinicia rtplus dev para aplicarlo");
+                            }
+                            watch_config = new_cfg;
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            eprintln!("[rtplus dev] Error en rt.toml:\n{}", e);
+                            last = now;
+                            continue;
+                        }
+                    }
+                }
                 let sources = outside_sources(&watch_entry, &watch_root);
                 if sources != outside {
                     // Los que ya estaban conservan la fecha vista, por si cambian ahora mismo.
@@ -55,7 +71,8 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
                         })
                         .collect();
                 }
-                rebuild(&watch_entry, &watch_out, &options, &watch_config);
+                let opts = CompileOptions { source_map: true, ..wasm.apply(watch_config.compile_options()) };
+                rebuild(&watch_entry, &watch_out, &opts, &watch_config);
             }
             last = now;
             gen_watch.fetch_add(1, Ordering::SeqCst);
@@ -195,7 +212,10 @@ fn collect_watched(dir: &Path, skip: Option<&Path>, snap: &mut Snapshot) {
             if !ignored && (skip.is_none() || crate::paths::canonical(&p).ok().as_deref() != skip) {
                 collect_watched(&p, skip, snap);
             }
-        } else if p.extension().is_some_and(|e| e == "rt") || is_watched_asset(&p) {
+        } else if p.extension().is_some_and(|e| e == "rt")
+            || p.file_name().is_some_and(|n| n == "rt.toml")
+            || is_watched_asset(&p)
+        {
             if let Ok(meta) = fs::metadata(&p) {
                 snap.insert(p, (meta.modified().ok(), meta.len()));
             }
@@ -258,8 +278,10 @@ pub(crate) fn percent_decode(url_path: &str) -> Option<String> {
 
 /// Lo que lee el compilador: el código, y el CSS para avisar de las clases que no están en él.
 fn compiled_files(snap: &Snapshot) -> impl Iterator<Item = (&PathBuf, &(Option<SystemTime>, u64))> {
-    snap.iter()
-        .filter(|(p, _)| p.extension().is_some_and(|e| e == "rt" || e == "css"))
+    snap.iter().filter(|(p, _)| {
+        p.extension().is_some_and(|e| e == "rt" || e == "css")
+            || p.file_name().is_some_and(|n| n == "rt.toml")
+    })
 }
 
 /// Archivo que responde a `url_path`, o `None` si la ruta intenta salir de `root` o el archivo

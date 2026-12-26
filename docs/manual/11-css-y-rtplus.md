@@ -1,5 +1,7 @@
 # CSS y RT+
 
+> **En pocas palabras.** RT+ decide qué aparece en la página; CSS decide colores, tamaños y posición. Si solo quieres un aspecto cuidado sin escribir CSS, usa [un tema del kit](#temas).
+
 RT+ dice **qué es** cada cosa y **en qué estado está**. CSS dice **cómo se ve**. Se tocan solo en tres puntos: nombres de clase, atributos de estado y variables.
 
 ## Quién se encarga de qué
@@ -130,7 +132,7 @@ Un tema cambia el aspecto de todo el kit sin tocar los `.rt`. Hay cuatro hechos:
 | `corporate` | Sobrio y compacto, para pantallas con muchos datos |
 | `bootstrap` | Imita a Bootstrap 5: colores, botones, tablas, pestañas y formularios |
 
-Elige uno en `rt.toml` y reinicia `rtplus dev`:
+Elige uno en `rt.toml` (`rtplus dev` recarga automáticamente al guardarlo):
 
 ```toml
 [css]

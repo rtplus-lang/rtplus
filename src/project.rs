@@ -395,7 +395,7 @@ port = 8080
 # \"/api\" = \"http://127.0.0.1:3000\"
 
 [css]
-# Tema de `std/kit` (\"light\" o \"bootstrap\"):
+# Tema de `std/kit` (\"light\", \"dark\", \"corporate\" o \"bootstrap\"):
 # theme = \"light\"
 # Clases CSS externas que el compilador no debe marcar como desconocidas:
 # ignore = [\"mi-clase\"]
@@ -464,6 +464,7 @@ strict = true
 module app
 
 import "std/app"
+import "std/kit"
 import "std/test"
 
 // Todo lo que puede pasar en la pantalla.
@@ -483,15 +484,16 @@ fn update(cuenta: int, msg: Msg) -> int {
 // Describe la interfaz a partir del modelo actual.
 fn view(cuenta: int, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        ui_leaf("h1", "", "Mi app"),
+        ui_leaf("h1", "rt-title", "Mi app"),
         ui_leaf("p", "cuenta", "Cuenta: ${cuenta}"),
-        ui_btn("", "Sumar", || send(Msg::Sumar)),
-        ui_btn("", "Reiniciar", || send(Msg::Reiniciar)),
+        kit_button(Kind::Primary, "Sumar", || send(Msg::Sumar)),
+        kit_button(Kind::Plain, "Reiniciar", || send(Msg::Reiniciar)),
     ])
 }
 
 // Función exportada que arranca la aplicación en el navegador.
 export fn init() {
+    kit_start()
     app_run("#app", 0, update, view)
 }
 

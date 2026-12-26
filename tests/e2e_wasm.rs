@@ -8988,6 +8988,22 @@ fn e2e_theme_in_rt_toml_reaches_the_program() {
     assert_eq!(text, rtplus::themes::css("corporate").unwrap());
     let (ok, text) = run(&["theme", "azul"]);
     assert!(!ok && text.contains("no existe el tema 'azul'"), "{text}");
+
+    // Aviso claro cuando rt.toml configura un tema pero el programa no llama a kit_start().
+    let sin_kit = dir.join("sin_kit.rt");
+    fs::write(&sin_kit, "module sin_kit\nexport fn f() -> int { 1 }\n").unwrap();
+    fs::write(dir.join("rt.toml"), "[build]\nentry = \"sin_kit.rt\"\n[css]\ntheme = \"dark\"\n").unwrap();
+    let out_sin_kit = rtplus::compile_file_with_options(&sin_kit, &CompileOptions::default()).unwrap();
+    assert!(out_sin_kit.warnings.contains("no llama a kit_start()"), "{}", out_sin_kit.warnings);
+
+    // Un proyecto nuevo con `rtplus new` ya trae kit_start() y kit_button: activar un tema funciona de inmediato.
+    let nuevo = rtplus::project::create_new_project(&dir, "mi_app_tema", "app").unwrap();
+    let toml = fs::read_to_string(nuevo.join("rt.toml")).unwrap().replace("# theme = \"light\"", "theme = \"bootstrap\"");
+    fs::write(nuevo.join("rt.toml"), toml).unwrap();
+    let out_nuevo = rtplus::compile_file_with_options(&nuevo.join("src/main.rt"), &CompileOptions::default()).unwrap();
+    let wasm_text = String::from_utf8_lossy(&out_nuevo.wasm_bytes);
+    assert!(wasm_text.contains("@layer rt.theme {") && wasm_text.contains("#0d6efd"));
+    assert!(out_nuevo.warnings.is_empty(), "{}", out_nuevo.warnings);
     let _ = fs::remove_dir_all(&dir);
 }
 

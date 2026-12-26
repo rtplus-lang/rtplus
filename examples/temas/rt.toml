@@ -13,7 +13,7 @@ js = true
 strict = true
 
 [css]
-# Prueba también "light", "dark" y "corporate". Reinicia `rtplus dev` al cambiarlo.
+# Prueba también "light", "dark" y "corporate". `rtplus dev` recarga al guardarlo.
 theme = "bootstrap"
 
 [dev]

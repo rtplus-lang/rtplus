@@ -170,7 +170,20 @@ pub fn compile_file_with_options(
             .and_then(|s| s.to_str())
             .map(|s| format!("{}.wasm", s))
             .unwrap_or_else(|| "module.wasm".to_string());
-        compile_loaded(prog, sources, &wasm_name, options, diags)
+        let mut out = compile_loaded(prog, sources, &wasm_name, options, diags)?;
+        if let Some(root) = project::find_project_root(path) {
+            if let Ok(Some((cfg, _))) = project::ProjectConfig::load(&root) {
+                if let Some(theme) = cfg.css_theme {
+                    if !out.js_bridge.contains("page_style(") {
+                        out.warnings.push_str(&format!(
+                            "rt.toml: aviso: el tema '{}' está configurado en [css], pero el programa no llama a kit_start() de std/kit\nnota: añade `import \"std/kit\"` y llama a `kit_start()` en `init()`\n",
+                            theme
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(out)
     })
 }
 
