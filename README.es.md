@@ -172,6 +172,7 @@ Opciones principales de `build`:
 | `--dts` | Genera definiciones de TypeScript (`.d.mts`) |
 | `--wit` | Genera interfaz WebAssembly Component Model (`.wit`, requiere `--target wasm`) |
 | `--component` | Genera binario WebAssembly Component Model (`.component.wasm`, requiere `--target wasm`) |
+| `--no-producer` | Omite la sección estándar WebAssembly `producers` del `.wasm` |
 | `--source-map` | Genera un mapa de código fuente, que contiene el código |
 | `--wat` | Genera también el texto WebAssembly |
 | `--debug` | Incluye datos de depuración. No publiques el resultado |

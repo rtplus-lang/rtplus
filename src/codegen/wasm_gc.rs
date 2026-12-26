@@ -1472,6 +1472,9 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
             write_section(&mut out, 0, &payload);
         }
     }
+    if options.producer {
+        crate::codegen::wasm_binary::emit_producers_section(&mut out);
+    }
 
     WasmOutput {
         bytes: out,

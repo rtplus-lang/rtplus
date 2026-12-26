@@ -10233,6 +10233,7 @@ assert(slot.textContent.includes("user:luis"), slot.textContent);
     let _ = fs::remove_dir_all(&dir);
 }
 
+
 #[test]
 fn e2e_std_router_http_api_and_shell_router_in_v8() {
     let dir = temp_dir("router_http");
@@ -10334,5 +10335,63 @@ assert.equal(backCalls, 1);
         String::from_utf8_lossy(&node.stdout),
         String::from_utf8_lossy(&node.stderr)
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_wasm_producers_section_in_both_targets_and_opt_out() {
+    let dir = temp_dir("producers_sec");
+    let src = "module p\nexport fn f() -> int { 7 }\n";
+    let src_path = dir.join("p.rt");
+    fs::write(&src_path, src).unwrap();
+
+    for target in [rtplus::Target::WasmGc, rtplus::Target::Wasm] {
+        let with_prod = rtplus::compile_source_with_options(
+            "p.rt",
+            src,
+            &rtplus::CompileOptions { target, release: true, ..Default::default() },
+        )
+        .unwrap();
+        let no_prod = rtplus::compile_source_with_options(
+            "p.rt",
+            src,
+            &rtplus::CompileOptions { target, release: true, producer: false, ..Default::default() },
+        )
+        .unwrap();
+        let w1 = dir.join("with.wasm");
+        let w2 = dir.join("without.wasm");
+        fs::write(&w1, &with_prod.wasm_bytes).unwrap();
+        fs::write(&w2, &no_prod.wasm_bytes).unwrap();
+
+        let js = format!(
+            r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const m1 = new WebAssembly.Module(fs.readFileSync({w1:?}));
+const secs1 = WebAssembly.Module.customSections(m1, "producers");
+assert.equal(secs1.length, 1);
+const txt = new TextDecoder().decode(new Uint8Array(secs1[0]));
+assert(txt.includes("processed-by") && txt.includes("rtplus"), txt);
+
+const m2 = new WebAssembly.Module(fs.readFileSync({w2:?}));
+assert.equal(WebAssembly.Module.customSections(m2, "producers").length, 0);
+"#,
+            w1 = w1,
+            w2 = w2
+        );
+        let node = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", &js])
+            .output()
+            .unwrap();
+        assert!(
+            node.status.success(),
+            "{:?} stderr: {}",
+            target,
+            String::from_utf8_lossy(&node.stderr)
+        );
+    }
+
+    let cfg = rtplus::project::ProjectConfig::parse("[build]\nproducer = false\n").unwrap();
+    assert!(!cfg.producer);
     let _ = fs::remove_dir_all(&dir);
 }

@@ -96,6 +96,8 @@ pub struct CompileOptions {
     pub wit: bool,
     /// Genera binario Component Model (`.component.wasm`, `--component`).
     pub component: bool,
+    /// Emite la sección estándar WebAssembly `producers` (`--no-producer` para omitirla).
+    pub producer: bool,
 }
 
 impl Default for CompileOptions {
@@ -116,6 +118,7 @@ impl Default for CompileOptions {
             js_modules: Vec::new(),
             wit: false,
             component: false,
+            producer: true,
         }
     }
 }
@@ -1000,6 +1003,9 @@ pub fn emit_with_options(
             write_name(&mut payload, url);
             write_section(&mut out, 0, &payload);
         }
+    }
+    if options.producer {
+        emit_producers_section(&mut out);
     }
 
     WasmOutput { bytes: out, source_map: sm_entries, calls, too_many_locals, sites, kept }
@@ -2737,6 +2743,18 @@ impl<'a> FuncEmitter<'a> {
             }
         }
     }
+}
+
+/// Emite la sección estándar WebAssembly `producers` (`processed-by`: `rtplus` + versión).
+pub fn emit_producers_section(out: &mut Vec<u8>) {
+    let mut payload = Vec::new();
+    write_name(&mut payload, "producers");
+    write_u32(&mut payload, 1);
+    write_name(&mut payload, "processed-by");
+    write_u32(&mut payload, 1);
+    write_name(&mut payload, "rtplus");
+    write_name(&mut payload, env!("CARGO_PKG_VERSION"));
+    write_section(out, 0, &payload);
 }
 
 fn add_sig(

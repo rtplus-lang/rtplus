@@ -100,6 +100,8 @@ pub struct ProjectConfig {
     pub wit: bool,
     /// `build` genera también binario Component Model `.component.wasm` (requiere `wasm_gc = false`).
     pub component: bool,
+    /// Emite la sección estándar WebAssembly `producers` (por defecto `true`).
+    pub producer: bool,
     /// `build` genera también el mapa con el código fuente.
     pub source_map: bool,
     /// Los avisos son errores.
@@ -141,6 +143,7 @@ impl Default for ProjectConfig {
             dts: false,
             wit: false,
             component: false,
+            producer: true,
             source_map: false,
             strict: false,
             optimize: crate::opt::OptLevel::Standard,
@@ -158,7 +161,7 @@ impl Default for ProjectConfig {
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "template", "entry"]),
-    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "source_map", "release", "optimize"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "source_map", "release", "optimize"]),
     ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
@@ -253,7 +256,7 @@ impl ProjectConfig {
                     format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", value)
                 })?);
             }
-            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "gzip" | "dts" | "wit" | "component" | "source_map" | "release")
+            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "gzip" | "dts" | "wit" | "component" | "producer" | "source_map" | "release")
             | ("check", "strict") => {
                 let on = plain()?.parse().map_err(|_| format!("booleano inválido '{}'", value))?;
                 match key {
@@ -266,6 +269,7 @@ impl ProjectConfig {
                     "dts" => self.dts = on,
                     "wit" => self.wit = on,
                     "component" => self.component = on,
+                    "producer" => self.producer = on,
                     "source_map" => self.source_map = on,
                     "strict" => self.strict = on,
                     _ => self.release = Some(on),
@@ -439,6 +443,7 @@ fn css_origin(url: &str) -> Option<String> {
             allow_memory: self.security.allow_memory,
             strict: self.strict,
             optimize: self.optimize,
+            producer: self.producer,
             js_modules: self.js_files.iter().map(|(name, _)| name.clone()).collect(),
             ..CompileOptions::default()
         }
@@ -597,6 +602,8 @@ out_dir = \"dist\"
 # Generar contrato WIT (.wit) y Component Model (.component.wasm) — requiere wasm_gc = false:
 # wit = true
 # component = true
+# Omitir la sección estándar WebAssembly `producers` (identificación del compilador):
+# producer = false
 # Generar mapa de código fuente (.wasm.map) para depuración:
 # source_map = true
 # Límite de memoria lineal en MB (16 a 4095, predeterminado 512):

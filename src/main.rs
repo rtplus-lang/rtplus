@@ -48,12 +48,13 @@ OPCIONES DE COMPILACIÓN (build):
   --dts                      Emitir también definiciones TypeScript <modulo>.d.mts
   --wit                      Emitir interfaz WebAssembly Component Model <modulo>.wit
   --component                Emitir binario Component Model <modulo>.component.wasm (requiere --target wasm)
+  --no-producer              Omitir la sección estándar WebAssembly `producers` del .wasm
   --debug                    Con datos de depuración, que revelan tu código. No lo publiques
   --release                  Sin datos de depuración. Es lo normal con --target wasm
   --no-dce                   Desactiva Dead Code Elimination
   --source-map               Emite Source Map v3 (<modulo>.wasm.map). Sin --debug va a
                              <salida>-privado, porque contiene tu código fuente
-  --no-js, --no-gzip, --no-dts, --no-source-map
+  --no-js, --no-gzip, --no-dts, --no-wit, --no-component, --no-source-map
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
   --target wasm|wasm-gc      Backend: wasm-gc (por defecto) o wasm
 
@@ -131,6 +132,8 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--dts",
             "--wit",
             "--component",
+            "--producer",
+            "--no-producer",
             "--debug",
             "--release",
             "--no-dce",
@@ -138,6 +141,8 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--no-js",
             "--no-gzip",
             "--no-dts",
+            "--no-wit",
+            "--no-component",
             "--no-source-map",
         ],
         _ => return None,
@@ -694,6 +699,7 @@ fn run() {
             let mut opts = opts;
             opts.wit = emit_wit;
             opts.component = emit_component;
+            opts.producer = switch(rest, "producer", config.producer);
 
             match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
                 Ok(out) => {

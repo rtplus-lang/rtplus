@@ -172,6 +172,7 @@ Main `build` options:
 | `--dts` | Generates TypeScript definitions (`.d.mts`) |
 | `--wit` | Generates WebAssembly Component Model interface (`.wit`, requires `--target wasm`) |
 | `--component` | Generates WebAssembly Component Model binary (`.component.wasm`, requires `--target wasm`) |
+| `--no-producer` | Omits the standard WebAssembly `producers` custom section from `.wasm` |
 | `--source-map` | Generates a source map, which contains the source code |
 | `--wat` | Also generates WebAssembly text |
 | `--debug` | Includes debugging data. Do not publish the result |

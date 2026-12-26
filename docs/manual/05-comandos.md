@@ -51,6 +51,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] dts` | `false` | Generar los tipos de TypeScript | `--dts`, `--no-dts` |
 | `[build] wit` | `false` | Generar contrato `.wit` (requiere `wasm_gc = false`) | `--wit`, `--no-wit` |
 | `[build] component` | `false` | Generar binario Component Model `.component.wasm` (requiere `wasm_gc = false`) | `--component`, `--no-component` |
+| `[build] producer` | `true` | Emitir la sección estándar WebAssembly `producers` (`rtplus` + versión) | `--producer`, `--no-producer` |
 | `[build] source_map` | `false` | Guardar el mapa de cada versión en `dist-privado` | `--source-map`, `--no-source-map` |
 | `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
 | `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `true` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
@@ -222,6 +223,7 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
 | `--wit` | Contrato WIT del Component Model, en `<nombre>.wit` (requiere `--target wasm`) |
 | `--component` | Binario Component Model, en `<nombre>.component.wasm` (requiere `--target wasm`) |
+| `--no-producer` | Omite la sección estándar WebAssembly `producers` del `.wasm` (`producer = false` en `rt.toml`) |
 | `--source-map` | Mapa con tu código fuente, para depurar. Mira [Qué se publica](#qué-se-publica) |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
 | `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
