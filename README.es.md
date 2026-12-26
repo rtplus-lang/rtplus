@@ -52,7 +52,7 @@ test "sumar añade uno" {
 
 RT+ está en la versión 0.1.0 y todavía no se ha publicado. El lenguaje y la biblioteca estándar pueden cambiar.
 
-- `wasm` es el modo de compilación por defecto, y `wasm-gc` también está soportado de forma estable.
+- `wasm-gc` es el modo de compilación por defecto, y `wasm` (recolector en memoria lineal) está disponible con `--no-wasm-gc` o `wasm_gc = false`.
 - El manual, la especificación y los mensajes del compilador están en español.
 - Los [límites conocidos](docs/manual/06-problemas-y-limites.md#límites-conocidos) están documentados en el manual.
 

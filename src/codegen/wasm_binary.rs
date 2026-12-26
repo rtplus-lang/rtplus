@@ -101,7 +101,7 @@ impl Default for CompileOptions {
             dce: true,
             source_map: false,
             source_map_url: None,
-            target: Target::Wasm,
+            target: Target::WasmGc,
             tail_calls: true,
             features: Features::default(),
             max_memory: DEFAULT_MAX_MEMORY,

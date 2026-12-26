@@ -274,7 +274,7 @@ Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores
 
 ### WasmGC
 
-**`--target wasm-gc`, `--wasm-gc` y `wasm_gc = true` activan el mismo modo. El modo por defecto sigue siendo `wasm`.**
+**`--target wasm-gc`, `--wasm-gc` y `wasm_gc = true` activan el modo por defecto (`wasm-gc`). Para usar el modo de memoria lineal con recolector, pasa `--no-wasm-gc` o pon `wasm_gc = false`.**
 
 Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas, estructuras, uniones y clausuras, y `dual_arena` limpia los textos temporales de cada dibujo (`view`). Los textos de larga duración creados en el estado (`update`) siguen en memoria lineal hasta el límite de `max_memory`; si la aplicación va a crear miles de textos nuevos en el estado durante muchas horas, usa el modo normal `wasm` (que incluye recolector en memoria lineal).
 

@@ -10,11 +10,11 @@ RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, u
 
 | Modo | WebAssembly que usa | Chrome y Edge | Firefox | Safari (macOS e iOS) |
 |---|---|---|---|---|
-| `wasm` (el normal) | 1.0 + memoria en bloque + llamadas de cola | 112 | 121 | 18.2 |
+| `wasm` (`--no-wasm-gc`) | 1.0 + memoria en bloque + llamadas de cola | 112 | 121 | 18.2 |
 | `wasm` con `--no-tail-calls` | 1.0 + memoria en bloque | 89 | 89 | 15.1 |
 | `wasm` con `--simd` | Lo normal + SIMD | 112 | 121 | 18.2 |
 | `wasm` con `--simd --no-tail-calls` | 1.0 + memoria en bloque + SIMD | 91 | 89 | 16.4 |
-| `wasm-gc` | GC, referencias con tipo y llamadas de cola | 119 | 121 | 18.2 |
+| `wasm-gc` (por defecto) | GC, referencias con tipo y llamadas de cola | 119 | 121 | 18.2 |
 | `wasm-gc` con `--no-tail-calls` | GC y referencias con tipo | 119 | 120 | 18.2 |
 
 - Con `--no-tail-calls`, el límite lo pone el JavaScript que genera RT+, no WebAssembly: el arranque `.start.js` usa `await` fuera de una función. El módulo `.wasm` por sí solo pide Chrome 75, Firefox 79 o Safari 15.1, por la memoria en bloque.
@@ -33,7 +33,7 @@ Cuatro características se activan o se quitan al compilar:
 | Memoria en bloque | Activada | `bulk_memory = false` | `--no-bulk-memory` o `--bulk-memory` |
 | SIMD de 128 bits | Desactivada | `simd = true` | `--simd` o `--no-simd` |
 | Llamadas de cola | Activadas | `tail_calls = false` | `--no-tail-calls` o `--tail-calls` |
-| WebAssembly GC | Desactivada | `wasm_gc = true` | `--wasm-gc` o `--no-wasm-gc` |
+| WebAssembly GC | Activada | `wasm_gc = false` | `--no-wasm-gc` o `--wasm-gc` |
 
 ```toml
 [build]

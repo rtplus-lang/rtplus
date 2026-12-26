@@ -10,10 +10,11 @@ use crate::codegen::runtime_wasm::{
     body_str_slice, body_str_starts_with, body_str_to_int, body_str_trim, checked_arith,
     checked_cast, checked_div, emit_int_eq, RuntimeNeeds,
 };
+use crate::codegen::sourcemap::SourceMapEntry;
 use crate::codegen::stops::{self, Reason, Sites};
 use crate::codegen::wasm_binary::{
     trap_place, CompileOptions, FuncCalls, WasmOutput, DIV_ZERO_MSG, FLOAT_I64_MSG,
-    FLOAT_INT_MSG, INDEX_MSG, OVERFLOW64_MSG, OVERFLOW_MSG,
+    FLOAT_INT_MSG, INDEX_MSG, MAX_LOCALS, OVERFLOW64_MSG, OVERFLOW_MSG,
 };
 use crate::diagnostic::Diagnostics;
 use crate::span::Span;
@@ -680,6 +681,8 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
     let needs = GcNeeds::analyze(module, options.release);
     let mut sites = Sites::default();
     let mut calls = Vec::new();
+    let mut sm_entries = Vec::new();
+    let mut too_many_locals = Vec::new();
     let std_files: Vec<bool> = module.files.iter().map(|f| f.starts_with("std/")).collect();
 
     let mut extra_imports: Vec<(&str, &str, Vec<Type>, Type)> = Vec::new();
@@ -1361,9 +1364,9 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         let mut sec = Vec::new();
         write_u32(&mut sec, total_code_funcs as u32);
         let total_imports = orig_imp_count + import_shift;
-        let mut raw_bodies: Vec<(Vec<u8>, Vec<(u32, u32, u32)>)> = Vec::with_capacity(module.funcs.len());
-        for f in &module.funcs {
-            let (body, places) = emit_gc_func(
+        let mut raw_bodies: Vec<(Vec<u8>, Vec<(u32, u32, u32)>, Vec<SourceMapEntry>)> = Vec::with_capacity(module.funcs.len());
+        for (i, f) in module.funcs.iter().enumerate() {
+            let (body, places, f_sm, locals) = emit_gc_func(
                 module,
                 f,
                 orig_imp_count,
@@ -1376,8 +1379,11 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
                 &std_files,
                 &mut sites,
             );
+            if locals > MAX_LOCALS {
+                too_many_locals.push((i, locals));
+            }
             write_vec_bytes(&mut sec, &body);
-            raw_bodies.push((body, places));
+            raw_bodies.push((body, places, f_sm));
         }
         for rb in &runtime_bodies {
             write_vec_bytes(&mut sec, rb);
@@ -1391,13 +1397,17 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         let mut count_buf = Vec::new();
         write_u32(&mut count_buf, total_code_funcs as u32);
         cursor += count_buf.len();
-        for (i, (body, mut places)) in raw_bodies.into_iter().enumerate() {
+        for (i, (body, mut places, mut f_sm)) in raw_bodies.into_iter().enumerate() {
             let mut len_buf = Vec::new();
             write_u32(&mut len_buf, body.len() as u32);
             let body_start_in_wasm = cursor + len_buf.len();
             for p in &mut places {
                 p.0 += body_start_in_wasm as u32;
             }
+            for e in &mut f_sm {
+                e.wasm_offset += body_start_in_wasm as u32;
+            }
+            sm_entries.extend(f_sm);
             calls.push(FuncCalls { func: i, index: total_imports + i as u32, places });
             cursor = body_start_in_wasm + body.len();
         }
@@ -1454,9 +1464,20 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         write_section(&mut out, 0, &payload);
     }
 
+    if options.source_map && !options.release {
+        if let Some(url) = &options.source_map_url {
+            let mut payload = Vec::new();
+            write_name(&mut payload, "sourceMappingURL");
+            write_name(&mut payload, url);
+            write_section(&mut out, 0, &payload);
+        }
+    }
+
     WasmOutput {
         bytes: out,
+        source_map: sm_entries,
         calls,
+        too_many_locals,
         sites,
         ..WasmOutput::default()
     }
@@ -1799,13 +1820,14 @@ fn emit_gc_func(
     tail_calls: bool,
     std_files: &[bool],
     sites: &mut Sites,
-) -> (Vec<u8>, Vec<(u32, u32, u32)>) {
+) -> (Vec<u8>, Vec<(u32, u32, u32)>, Vec<SourceMapEntry>, usize) {
     let base_local_idx = (f.params.len() + f.locals.len()) as u32;
     let mut body_bytes = Vec::new();
     let mut extra_locals = Vec::new();
     let own = (f.span.line > 0 && f.span.end > 0 && std_files.get(f.span.file_id as usize) != Some(&true))
         .then_some(f.span);
     let places;
+    let sm_entries;
 
     {
         let mut em = GcEmitter {
@@ -1825,6 +1847,7 @@ fn emit_gc_func(
             std_files,
             own,
             places: Vec::new(),
+            sm_entries: Vec::new(),
             sites,
         };
         em.emit_block(&f.body);
@@ -1833,6 +1856,7 @@ fn emit_gc_func(
         }
         em.code.push(0x0B);
         places = em.places;
+        sm_entries = em.sm_entries;
     }
 
     let total_locals = f.locals.len() + extra_locals.len();
@@ -1846,8 +1870,17 @@ fn emit_gc_func(
         write_u32(&mut full, 1);
         reg.encode_val_type(lty, &mut full);
     }
+    let header_len = full.len() as u32;
+    let mut places = places;
+    for p in &mut places {
+        p.0 += header_len;
+    }
+    let mut sm_entries = sm_entries;
+    for e in &mut sm_entries {
+        e.wasm_offset += header_len;
+    }
     full.extend_from_slice(&body_bytes);
-    (full, places)
+    (full, places, sm_entries, f.params.len() + total_locals)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1874,6 +1907,7 @@ struct GcEmitter<'a> {
     std_files: &'a [bool],
     own: Option<Span>,
     places: Vec<(u32, u32, u32)>,
+    sm_entries: Vec<SourceMapEntry>,
     sites: &'a mut Sites,
 }
 
@@ -1969,6 +2003,20 @@ impl<'a> GcEmitter<'a> {
                     self.code.push(0x1A);
                 }
             }
+        }
+    }
+
+    fn record_span(&mut self, span: Span) {
+        if self.own.is_some() && self.is_own(span) {
+            self.own = Some(span);
+        }
+        if span.line > 0 {
+            self.sm_entries.push(SourceMapEntry {
+                wasm_offset: self.code.len() as u32,
+                file_id: span.file_id,
+                line: span.line,
+                col: span.col,
+            });
         }
     }
 
@@ -2206,6 +2254,7 @@ impl<'a> GcEmitter<'a> {
     }
 
     fn emit_expr_inner(&mut self, expr: &TypedExpr) {
+        self.record_span(expr.span);
         match &expr.kind {
             TypedExprKind::I32Const(v) => {
                 if matches!(expr.ty, Type::Option(_)) {
@@ -2789,13 +2838,21 @@ impl<'a> GcEmitter<'a> {
                 write_u32(self.code, self.layout.arena_mode_global.unwrap());
             }
             Intrinsic::ArenaResetTemp => {
-                self.emit_expr(&args[0]);
+                let main_heap_start = (self.module.string_pool.end_offset() + 7) & !7;
+                let temp_base = main_heap_start + 512 * 1024;
+                self.code.push(0x41);
+                write_i32(self.code, temp_base as i32);
                 self.code.push(0x24);
                 write_u32(self.code, self.layout.temp_ptr_global.unwrap());
             }
             Intrinsic::ArenaTempUsed => {
+                let main_heap_start = (self.module.string_pool.end_offset() + 7) & !7;
+                let temp_base = main_heap_start + 512 * 1024;
                 self.code.push(0x23);
                 write_u32(self.code, self.layout.temp_ptr_global.unwrap());
+                self.code.push(0x41);
+                write_i32(self.code, temp_base as i32);
+                self.code.push(0x6B);
             }
             Intrinsic::ListLen => {
                 if let Type::List(inner) = &args[0].ty {

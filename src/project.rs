@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::codegen::js_bridge::{self, JsFile};
 use crate::codegen::stops::content_version;
 use crate::codegen::text_ops::Features;
-use crate::codegen::wasm_binary::{self, CompileOptions, Target, WasmFlags, WasmOutput};
+use crate::codegen::wasm_binary::{self, CompileOptions, Target, WasmFlags};
 use crate::codegen::wasm_gc;
 use crate::diagnostic::Diagnostics;
 use crate::lexer::{self, TokenKind};
@@ -109,7 +109,7 @@ impl Default for ProjectConfig {
             proxy: Vec::new(),
             max_memory: None,
             features: Features::default(),
-            wasm_gc: false,
+            wasm_gc: true,
             tail_calls: true,
             js: false,
             dts: false,
@@ -492,7 +492,7 @@ out_dir = \"dist\"
 # max_memory = 512
 # Compatibilidad con navegadores anteriores (equivale a --no-tail-calls):
 # tail_calls = false
-# Características WebAssembly y backend experimental:
+# Características WebAssembly y backend (por defecto wasm_gc = true):
 # bulk_memory = true
 # simd = false
 # wasm_gc = false
@@ -891,7 +891,7 @@ fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSumma
     });
     let mut wasm = match compile_opts.target {
         Target::Wasm => crate::emit_wasm(&tmod, &compile_opts, &mut diags),
-        Target::WasmGc => WasmOutput { bytes: wasm_gc::emit(&tmod, &compile_opts), ..WasmOutput::default() },
+        Target::WasmGc => wasm_gc::emit_with_options(&tmod, &compile_opts),
     };
     if diags.has_errors() {
         return Err(diags.render_all_files(&sources));

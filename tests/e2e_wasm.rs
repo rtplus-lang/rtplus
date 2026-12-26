@@ -88,7 +88,12 @@ const decoded = (exports) => Object.fromEntries(Object.entries(exports).map(([k,
 fn e2e_math_example_validates_and_runs_in_v8() {
     let src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/math/math.rt"))
         .expect("leer math.rt");
-    let compiled = rtplus::compile_source("math.rt", &src).expect("compilación exitosa");
+    let compiled = rtplus::compile_source_with_options(
+        "math.rt",
+        &src,
+        &CompileOptions { target: Target::Wasm, ..CompileOptions::default() },
+    )
+    .expect("compilación exitosa");
     assert!(compiled.wat_text.contains("(func $fib"));
 
     let dir = temp_dir("math");
@@ -2414,7 +2419,7 @@ export const guarda = (f) => { globalThis.ultima = f; };
     };
     let expected = "string año,number 7,bigint 9007199254740993,number 1.5,boolean true!\n8 1.5 true true\nnada yo1\ntexto ñ yo1\nint -3\nbool true\nrt+: la función que recibe bib.avisa espera un int, no \"x\"";
     for mode in ["--debug", "--release"] {
-        let (ok, text) = run(&["build", mode]);
+        let (ok, text) = run(&["build", "--no-wasm-gc", mode]);
         assert!(ok && !text.contains("Aviso"), "{}", text);
         assert_eq!(start(""), expected, "{}", mode);
         // WebAssembly convertiría estos valores en un número sin avisar.
@@ -2598,7 +2603,7 @@ try { e.uno(2000000000); } catch (err) { error = "se detuvo"; }
 console.log(JSON.stringify([...out, error]));
 "#;
     let run = |release: bool| -> (String, usize) {
-        let options = CompileOptions { release, ..CompileOptions::default() };
+        let options = CompileOptions { release, target: Target::Wasm, ..CompileOptions::default() };
         let out = rtplus::compile_source_with_options("reducir.rt", src, &options).unwrap();
         let name = format!("r{release}.mjs");
         fs::write(dir.join(&name), &out.js_bridge).unwrap();
@@ -4724,7 +4729,7 @@ assert.ok(app.cuantos() > 0, "el intervalo sigue vivo");
 
     // Un módulo de cuentas, uno que comparte una lista en una global, o uno con arenas no lleva recolector.
     let names = |src: &str| {
-        let out = rtplus::compile_source("m.rt", src).expect("compilar");
+        let out = rtplus::compile_source_with_options("m.rt", src, &CompileOptions { target: Target::Wasm, ..CompileOptions::default() }).expect("compilar");
         (out.wat_text, out.js_bridge)
     };
     for src in [
@@ -4772,7 +4777,7 @@ export fn clic() { let xs = lista(4) let r = avisa(4, "clic") dom_set_text("boto
 "##;
     let dir = temp_dir("sin_eventos");
     for release in [false, true] {
-        let opts = CompileOptions { release, max_memory: 64, ..CompileOptions::default() };
+        let opts = CompileOptions { release, max_memory: 64, target: Target::Wasm, ..CompileOptions::default() };
         let out = rtplus::compile_source_with_options("app.rt", src, &opts).unwrap();
         fs::write(dir.join("app.wasm"), &out.wasm_bytes).unwrap();
         fs::write(dir.join("app.mjs"), &out.js_bridge).unwrap();
@@ -5352,7 +5357,7 @@ export fn neg64(a: i64) -> i64 { -a }
 export fn narrow(a: i64) -> int { a as int }
 "#;
     for release in [false, true] {
-        let opts = CompileOptions { release, ..CompileOptions::default() };
+        let opts = CompileOptions { release, target: Target::Wasm, ..CompileOptions::default() };
         let out = rtplus::compile_source_with_options("s.rt", src, &opts).unwrap();
         let dir = temp_dir("silent");
         fs::write(dir.join("s.wasm"), &out.wasm_bytes).unwrap();
@@ -5692,7 +5697,7 @@ export fn init() {
 }
 "##;
     for release in [false, true] {
-        let opts = CompileOptions { release, ..CompileOptions::default() };
+        let opts = CompileOptions { release, target: Target::Wasm, ..CompileOptions::default() };
         let out = rtplus::compile_source_with_options("m.rt", src, &opts).unwrap();
         let dir = temp_dir("parts");
         fs::write(dir.join("p.wasm"), &out.wasm_bytes).unwrap();
@@ -6087,7 +6092,7 @@ export fn resultado() -> int { visto }
 "#;
     let dir = temp_dir("ref_gc");
     for (release, tail_calls) in [(false, true), (true, true), (true, false)] {
-        let opts = CompileOptions { release, tail_calls, ..CompileOptions::default() };
+        let opts = CompileOptions { release, tail_calls, target: Target::Wasm, ..CompileOptions::default() };
         let out = rtplus::compile_source_with_options("m.rt", src, &opts).unwrap();
         fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
         fs::write(dir.join("m.mjs"), &out.js_bridge).unwrap();
@@ -6173,7 +6178,7 @@ for (let vuelta = 0; vuelta < 6; vuelta++) {
 assert.equal(boton(0).textContent, "12");
 "#;
     for release in [false, true] {
-        let options = CompileOptions { release, max_memory: 16, ..CompileOptions::default() };
+        let options = CompileOptions { release, max_memory: 16, target: Target::Wasm, ..CompileOptions::default() };
         check_with_dom_options("tope", src, &options, "console: { error() {}, log() {} }", checks);
     }
 }
@@ -6220,7 +6225,7 @@ for (let n = 34000; n < 80000; n += 3000) {
 }
 assert.ok(calls.length > 0 && fallos > calls.length, `${fallos} fallos, ${calls.length} sin poder rehacer la pantalla`);
 "#;
-    let options = CompileOptions { max_memory: 16, ..CompileOptions::default() };
+    let options = CompileOptions { max_memory: 16, target: Target::Wasm, ..CompileOptions::default() };
     check_with_dom_options("tope_fases", src, &options, env, checks);
 }
 
@@ -6240,7 +6245,7 @@ export fn vuelve(n: int) -> int {
 export fn nada() -> int { let mut xs: [int] = [] while true { push(xs, 1) } len(xs) }
 "#;
     let dir = temp_dir("tope_puro");
-    let options = CompileOptions { max_memory: 16, ..CompileOptions::default() };
+    let options = CompileOptions { max_memory: 16, target: Target::Wasm, ..CompileOptions::default() };
     let out = rtplus::compile_source_with_options("m.rt", src, &options).unwrap();
     fs::write(dir.join("m.wasm"), &out.wasm_bytes).unwrap();
     let script = format!(
@@ -6524,7 +6529,7 @@ export fn hola() { dom_set_text("a", "b") }
 "#;
     fs::write(dir.join("app/app.rt"), main).unwrap();
     for release in [false, true] {
-        let opts = CompileOptions { release, ..CompileOptions::default() };
+        let opts = CompileOptions { release, target: Target::Wasm, ..CompileOptions::default() };
         let out = rtplus::compile_file_with_options(&dir.join("app/app.rt"), &opts).unwrap();
         // La ruta del equipo donde se compila no llega a la página.
         assert!(!out.js_bridge.contains(&*dir.to_string_lossy()), "{}", out.js_bridge);
@@ -6593,7 +6598,7 @@ console.log("OK");
     // `rtplus test` da la misma causa y el mismo lugar.
     let tests = dir.join("t.rt");
     fs::write(&tests, "module t\nimport \"./util.rt\"\nfn baja(n: int) -> int { 1 + baja(n + 1) }\ntest \"lista\" { let _n = tercero([1]) }\ntest \"honda\" { let _n = baja(0) }\n").unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("test").arg(&tests).output().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["test", "--no-wasm-gc"]).arg(&tests).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("FAIL lista: el índice 2 está fuera de la lista, que tiene 1 elemento (util.rt:4:5)"), "{text}");
     assert!(text.contains("FAIL honda: demasiadas llamadas anidadas; la última, a 'baja'"), "{text}");
@@ -6645,7 +6650,7 @@ export fn hola() { dom_set_text("a", "b") }
 "#;
     fs::write(dir.join("app.rt"), main).unwrap();
     for release in [false, true] {
-        let opts = CompileOptions { release, max_memory: 16, ..CompileOptions::default() };
+        let opts = CompileOptions { release, max_memory: 16, target: Target::Wasm, ..CompileOptions::default() };
         let out = rtplus::compile_file_with_options(&dir.join("app.rt"), &opts).unwrap();
         // Lo que se publica no dice los archivos ni las funciones que no se exportan.
         let public = out.js_bridge.clone() + &String::from_utf8_lossy(&out.wasm_bytes);
@@ -6705,12 +6710,12 @@ fn e2e_too_many_variables_is_a_compile_error() {
         format!("module m\nexport fn muchas(a: int) -> int {{\n  let xs = [{sums}]\n  len(xs)\n}}\n")
     };
     // Las cuatro que faltan: `a`, `xs` y dos del compilador. Cada suma añade otra.
-    let ok = rtplus::compile_source("m.rt", &src(49_996)).unwrap();
+    let ok = rtplus::compile_source_with_options("m.rt", &src(49_996), &CompileOptions { target: Target::Wasm, ..CompileOptions::default() }).unwrap();
     let file = temp_dir("variables").join("m.wasm");
     fs::write(&file, &ok.wasm_bytes).unwrap();
     let script = format!("import fs from 'node:fs'; console.log(WebAssembly.validate(fs.readFileSync({:?})))", file.to_string_lossy());
     assert_eq!(run_node(&script), "true");
-    let err = rtplus::compile_source("m.rt", &src(49_997)).err().unwrap();
+    let err = rtplus::compile_source_with_options("m.rt", &src(49_997), &CompileOptions { target: Target::Wasm, ..CompileOptions::default() }).err().unwrap();
     assert!(err.contains("m.rt:2:8: error: la función 'muchas' tiene 50001 variables, contando sus parámetros y las que añade el compilador; el máximo es 50000"), "{err}");
     assert_eq!(err.matches("error:").count(), 1, "{err}");
     let _ = fs::remove_dir_all(file.parent().unwrap());
@@ -6969,7 +6974,7 @@ await hasta(() => log().length > n);
 assert.match(log().at(-1), /^misma: no: este navegador/);
 "#);
     for release in [false, true] {
-        let options = CompileOptions { release, max_memory: 32, ..CompileOptions::default() };
+        let options = CompileOptions { release, max_memory: 32, target: Target::Wasm, ..CompileOptions::default() };
         // En la versión para publicar, la tarea dice el código y no la causa ni el lugar.
         let checks = if release {
             checks
@@ -7317,9 +7322,9 @@ fn e2e_wasm_features_from_toml_and_flags() {
     let toml = |lines: &str| fs::write(dir.join("rt.toml"), format!("[build]\nentry = \"m.rt\"\n{}", lines)).unwrap();
 
     toml("");
-    assert_eq!(uses(&[]), (true, false, false));
+    assert_eq!(uses(&[]), (true, false, true));
     assert_eq!(uses(&["--simd", "--no-bulk-memory", "--wasm-gc"]), (false, true, true));
-    assert_eq!(uses(&["--simd", "--no-simd"]), (true, false, false), "vale la última");
+    assert_eq!(uses(&["--simd", "--no-simd"]), (true, false, true), "vale la última");
     assert_eq!(uses(&["--wasm-gc", "--target", "wasm"]), (true, false, false));
     assert_eq!(run(&["emit-wat", "--wasm-gc"]), run(&["emit-wat", "--target", "wasm-gc"]));
 
@@ -9034,6 +9039,7 @@ fn e2e_wasm_alloc_guards_oom_and_wrap_around() {
     .unwrap();
     let opts = rtplus::CompileOptions {
         max_memory: 1,
+        target: Target::Wasm,
         ..rtplus::CompileOptions::default()
     };
     let out = rtplus::compile_file_with_options(&app, &opts).unwrap();

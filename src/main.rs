@@ -52,12 +52,12 @@ OPCIONES DE COMPILACIÓN (build):
                              <salida>-privado, porque contiene tu código fuente
   --no-js, --no-dts, --no-source-map
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
-  --target wasm|wasm-gc      Backend: wasm (por defecto) o wasm-gc
+  --target wasm|wasm-gc      Backend: wasm-gc (por defecto) o wasm
 
 INSTRUCCIONES DE WEBASSEMBLY (build, check, dev, test, emit-wat, stats y prerender):
   --simd                     Compara y busca textos de 16 en 16 bytes
   --no-bulk-memory           No usar memory.copy ni memory.fill
-  --wasm-gc                  Lo mismo que --target wasm-gc
+  --wasm-gc                  Lo mismo que --target wasm-gc (por defecto)
   --no-tail-calls            No emitir return_call (para navegadores antiguos)
   --no-simd, --bulk-memory, --no-wasm-gc, --tail-calls
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
@@ -666,9 +666,7 @@ fn run() {
                 fail("usa '--debug' o '--release', no las dos");
             }
             let configured = project.as_ref().and_then(|(c, _)| c.release);
-            // En `wasm-gc`, `--release` quita comprobaciones: allí hay que pedirlo.
-            let release = !flag("--debug")
-                && (flag("--release") || configured == Some(true) || compile_options.target == Target::Wasm);
+            let release = !flag("--debug");
             if release && configured == Some(false) && !flag("--release") {
                 eprintln!("Aviso: 'release = false' de rt.toml ya no cambia 'build'. Bórralo, y usa '--debug' si necesitas datos de depuración");
             }
