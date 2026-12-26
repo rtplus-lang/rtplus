@@ -52,7 +52,9 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] wit` | `false` | Generar contrato `.wit` (requiere `wasm_gc = false`) | `--wit`, `--no-wit` |
 | `[build] component` | `false` | Generar binario Component Model `.component.wasm` (requiere `wasm_gc = false`) | `--component`, `--no-component` |
 | `[build] producer` | `true` | Emitir la sección estándar WebAssembly `producers` (`rtplus` + versión) | `--producer`, `--no-producer` |
-| `[build] source_map` | `false` | Guardar el mapa de cada versión en `dist-privado` | `--source-map`, `--no-source-map` |
+| `[build] public_dir` | `"public"` (o `"static"`) | Carpeta estática servida en `/` y copiada a `dist/` | |
+| `[security] headers` | automático en `csp = "strict"` | Genera `dist/_headers` con la política de seguridad para hosts estáticos | |
+| `[build] source_map` | `false` | Guardar el mapa de cada versión en `logs` | `--source-map`, `--no-source-map` |
 | `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
 | `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `true` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
 | `[build] max_memory` | `512` | [Memoria máxima](#memoria-máxima), en MB | |
@@ -241,7 +243,7 @@ Las comprobaciones de `assert`, de los índices de listas y de los enteros sigue
 
 `build` deja en la carpeta de salida solo lo que necesita el navegador, sin nombres de funciones ni código fuente.
 
-- Lo que revela tu código va a una carpeta aparte, `dist-privado` si la salida es `dist`. No la subas al servidor ni a un sitio público. Contiene el mapa de `--source-map` y los [códigos de error](#rtplus-error).
+- Lo que revela tu código va a una carpeta aparte, `logs`. No la subas al servidor ni a un sitio público. Contiene el mapa de `--source-map` y los [códigos de error](#rtplus-error).
 - `rtplus dev` y `build --debug` escriben en `dist` archivos con datos de depuración. Ejecuta `rtplus build --js` antes de publicar: los sustituye y borra el mapa.
 - `release = false` en `rt.toml` ya no cambia nada. Puedes borrar esa línea.
 
@@ -374,7 +376,7 @@ rtplus error 4F2-A91C3F:9/3
 pedidos.rt:12:5: el índice 9 está fuera de la lista, que tiene 3 elementos
 ```
 
-Copia el código entero, con lo que lleve detrás de `:`. Las seis cifras del medio identifican la compilación. `build` guarda sus errores en `dist-privado/<nombre>.A91C3F.errores.txt`.
+Copia el código entero, con lo que lleve detrás de `:`. Las seis cifras del medio identifican la compilación. `build` guarda sus errores en `logs/<nombre>.A91C3F.errores.txt`.
 
 - **Guarda ese archivo cada vez que publiques.** Sin él, los códigos de esa versión no se pueden leer. Para recuperarlo, compila el mismo código con la misma versión de RT+.
 - Si lo tienes en otra carpeta, indícala con `--dir`.

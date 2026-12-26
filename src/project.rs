@@ -77,6 +77,8 @@ pub struct ProjectConfig {
     pub version: String,
     pub entry: String,
     pub out_dir: String,
+    /// Carpeta de archivos estáticos (por defecto `public`, con respaldo a `static`).
+    pub public_dir: Option<String>,
     pub template: String,
     pub port: u16,
     /// `true` obliga a `build` a no incluir datos de depuración, también en `wasm-gc`.
@@ -144,6 +146,7 @@ impl Default for ProjectConfig {
             wit: false,
             component: false,
             producer: true,
+            public_dir: None,
             source_map: false,
             strict: false,
             optimize: crate::opt::OptLevel::Standard,
@@ -161,11 +164,11 @@ impl Default for ProjectConfig {
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "template", "entry"]),
-    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "source_map", "release", "optimize"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "public_dir", "source_map", "release", "optimize"]),
     ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
-    ("security", &["allow", "csp", "csp_add"]),
+    ("security", &["allow", "csp", "csp_add", "headers"]),
     ("css", &["ignore", "theme", "libs"]),
     ("js", &[]),
     ("shell", &["entry", "wit", "events"]),
@@ -233,6 +236,7 @@ impl ProjectConfig {
             ("package", "template") => self.template = text()?,
             ("build" | "package", "entry") => self.entry = text()?,
             ("build", "out_dir") => self.out_dir = text()?,
+            ("build", "public_dir") => self.public_dir = Some(text()?),
             ("build", "optimize") => {
                 self.optimize = match text()?.as_str() {
                     "standard" => crate::opt::OptLevel::Standard,
@@ -276,6 +280,7 @@ impl ProjectConfig {
                 }
             }
             ("security", "allow") => self.security.set(key, value)?,
+            ("security", "headers") => self.security.set(key, &plain()?)?,
             ("security", "csp" | "csp_add") => self.security.set(key, &text()?)?,
             ("js", "rt") => return Err("'rt' es el módulo de RT+: usa otro nombre en [js]".to_string()),
             ("js", _) => {
@@ -604,6 +609,8 @@ out_dir = \"dist\"
 # component = true
 # Omitir la sección estándar WebAssembly `producers` (identificación del compilador):
 # producer = false
+# Carpeta de contenido estático copiada a `dist/` y servida en `/` (por defecto `public` o `static`):
+# public_dir = \"public\"
 # Generar mapa de código fuente (.wasm.map) para depuración:
 # source_map = true
 # Límite de memoria lineal en MB (16 a 4095, predeterminado 512):
@@ -690,6 +697,7 @@ test "sumar y reiniciar" {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{name}</title>
   <meta name="description" content="Aplicación web hecha con RT+" />
+  <link rel="icon" href="/favicon.ico" />
   <!-- SEO / GEO opcional: <link rel="canonical" href="https://tudominio.com/" /> -->
   <!-- Open Graph: <meta property="og:title" content="{name}" /> <meta property="og:type" content="website" /> -->
   <!-- Añade aquí tu hoja de estilos: <link rel="stylesheet" href="./styles.css" /> -->
@@ -708,14 +716,28 @@ test "sumar y reiniciar" {
         let llms_txt = format!(
             "# {name}\n\n> Aplicación web construida con RT+.\n\n## Páginas principales\n- /: Inicio\n"
         );
+        let public_dir = proj_dir.join("public");
+        fs::create_dir_all(&public_dir)
+            .map_err(|e| format!("error creando public/: {}", e))?;
+        const DEFAULT_FAVICON_ICO: &[u8] = &[
+            0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+            0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x30, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
+            0x28, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xE5, 0x46, 0x4F, 0xFF,
+            0x00, 0x00, 0x00, 0x00,
+        ];
         fs::write(src_dir.join("main.rt"), main_rt)
             .map_err(|e| format!("error escribiendo src/main.rt: {}", e))?;
         fs::write(proj_dir.join("index.html"), index_html)
             .map_err(|e| format!("error escribiendo index.html: {}", e))?;
-        fs::write(proj_dir.join("robots.txt"), robots_txt)
-            .map_err(|e| format!("error escribiendo robots.txt: {}", e))?;
-        fs::write(proj_dir.join("llms.txt"), llms_txt)
-            .map_err(|e| format!("error escribiendo llms.txt: {}", e))?;
+        fs::write(public_dir.join("favicon.ico"), DEFAULT_FAVICON_ICO)
+            .map_err(|e| format!("error escribiendo public/favicon.ico: {}", e))?;
+        fs::write(public_dir.join("robots.txt"), robots_txt)
+            .map_err(|e| format!("error escribiendo public/robots.txt: {}", e))?;
+        fs::write(public_dir.join("llms.txt"), llms_txt)
+            .map_err(|e| format!("error escribiendo public/llms.txt: {}", e))?;
     } else {
         let lib_rt = format!(
             r#"// Biblioteca reutilizable de RT+.

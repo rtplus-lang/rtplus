@@ -308,13 +308,27 @@ fn resolve_file(root: &Path, url_path: &str) -> Option<PathBuf> {
     if !rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
         return None;
     }
-    let target = root.join(rel);
-    let target = if url_path.ends_with('/') {
-        target.join("index.html")
+    let project_root = crate::project::project_root_from(root);
+    let mut candidates = vec![root.to_path_buf()];
+    if let Some(pr) = &project_root {
+        candidates.push(pr.join("public"));
+        candidates.push(pr.join("static"));
     } else {
-        target
-    };
-    can_serve(root, &target).then_some(target)
+        candidates.push(root.join("public"));
+        candidates.push(root.join("static"));
+    }
+    for base in candidates {
+        let target = base.join(rel);
+        let target = if url_path.ends_with('/') {
+            target.join("index.html")
+        } else {
+            target
+        };
+        if can_serve(&base, &target) {
+            return Some(target);
+        }
+    }
+    None
 }
 
 /// Un enlace simbólico no sirve lo que está fuera del proyecto: la página de un proyecto ajeno

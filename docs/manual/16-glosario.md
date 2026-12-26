@@ -90,7 +90,7 @@ Para quien empieza de cero. Si ya programas, salta al siguiente apartado.
 | **Código de error** | Lo que muestra la página publicada cuando se detiene, como `4F2-A91C3F`. Lo lee [`rtplus error`](05-comandos.md#rtplus-error) |
 | **CSP** | Política de seguridad que limita qué puede cargar y ejecutar la página. Mira el [capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp) |
 | **`dist`** | La carpeta con los archivos que se publican |
-| **`dist-privado`** | La carpeta con los datos para leer los códigos de error. No se publica |
+| **`logs`** | La carpeta con los datos para leer los códigos de error. No se publica |
 | **DOM** | Los elementos de la página tal como los guarda el navegador |
 | **JSON** | Formato de texto para intercambiar datos con un servidor |
 | **LSP** | Lo que conecta tu editor con `rtplus lsp` para marcar errores y completar nombres |

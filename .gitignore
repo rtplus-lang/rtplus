@@ -1,5 +1,6 @@
 /target
 # Mapas y códigos de error de lo publicado
+logs/
 *-privado/
 privado/
 node_modules/

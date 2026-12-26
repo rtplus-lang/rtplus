@@ -246,7 +246,7 @@ En la página publicada solo sale un código, para no enseñar tu programa a qui
 rt+ se detuvo: código 4F2-A91C3F:9/3
 ```
 
-Cópialo entero y ejecuta `rtplus error 4F2-A91C3F:9/3` en la carpeta del proyecto. Te da la línea y la causa. Necesita el archivo que `build` dejó en `dist-privado`: guárdalo cada vez que publiques. Más en [`rtplus error`](05-comandos.md#rtplus-error).
+Cópialo entero y ejecuta `rtplus error 4F2-A91C3F:9/3` en la carpeta del proyecto. Te da la línea y la causa. Necesita el archivo que `build` dejó en `logs`: guárdalo cada vez que publiques. Más en [`rtplus error`](05-comandos.md#rtplus-error).
 
 Con `std/app`, la aplicación no se queda rota: descarta ese mensaje, conserva la pantalla anterior y sigue respondiendo.
 

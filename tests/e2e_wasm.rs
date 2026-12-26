@@ -2658,7 +2658,7 @@ fn e2e_build_publishes_no_debug_data() {
     for secret in ["total_secreto", "app.rt", "sourceMappingURL", "sourcesContent", &here] {
         assert!(!public.contains(secret), "{secret}");
     }
-    let map = fs::read_to_string(dir.join("dist-privado/app.wasm.map")).unwrap();
+    let map = fs::read_to_string(dir.join("logs/app.wasm.map")).unwrap();
     assert!(map.contains("total_secreto") && !map.contains(&here));
 
     fs::write(dir.join("rt.toml"), format!("{toml}release = false\n")).unwrap();
@@ -2666,7 +2666,7 @@ fn e2e_build_publishes_no_debug_data() {
     assert!(ok && warning.contains("release = false"), "{warning}");
 
     // Un código se explica desde la carpeta del proyecto, y solo con el archivo de su versión.
-    let errors: Vec<String> = fs::read_dir(dir.join("dist-privado")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    let errors: Vec<String> = fs::read_dir(dir.join("logs")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
     let build_id = errors.iter().find_map(|n| n.strip_suffix(".errores.txt")).unwrap().rsplit('.').next().unwrap();
     let explain = |code: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(["error", code]).current_dir(&dir).output().unwrap();
@@ -7434,7 +7434,7 @@ fn e2e_toml_chooses_what_build_writes() {
     toml("js = true\ndts = true\nsource_map = true\n");
     run(&["build"]);
     assert_eq!(files("dist"), ["m.d.mts", "m.mjs", "m.start.js", "m.wasm"]);
-    assert!(files("dist-privado").contains(&"m.wasm.map".to_string()));
+    assert!(files("logs").contains(&"m.wasm.map".to_string()));
     run(&["build", "--js", "--no-js", "--no-dts", "--no-source-map", "--out-dir", "solo"]);
     assert_eq!(files("solo"), ["m.wasm"]);
 
@@ -9820,8 +9820,9 @@ fn e2e_seo_geo_new_project_and_prerender() {
     let html_tpl = fs::read_to_string(proj.join("index.html")).unwrap();
     assert!(html_tpl.contains("name=\"viewport\""), "{}", html_tpl);
     assert!(html_tpl.contains("name=\"description\""), "{}", html_tpl);
-    assert!(proj.join("robots.txt").is_file());
-    assert!(proj.join("llms.txt").is_file());
+    assert!(proj.join("public/favicon.ico").is_file());
+    assert!(proj.join("public/robots.txt").is_file());
+    assert!(proj.join("public/llms.txt").is_file());
 
     // Sobrescribir main.rt para probar page_title, page_meta, page_canonical y page_json_ld con prerender --template.
     fs::write(
@@ -10394,4 +10395,112 @@ assert.equal(WebAssembly.Module.customSections(m2, "producers").length, 0);
     let cfg = rtplus::project::ProjectConfig::parse("[build]\nproducer = false\n").unwrap();
     assert!(!cfg.producer);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_public_static_dir_favicon_dev_and_build() {
+    let base = temp_dir("public_static");
+    let new_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["new", "sitio"])
+        .current_dir(&base)
+        .output()
+        .unwrap();
+    assert!(new_out.status.success(), "{}", String::from_utf8_lossy(&new_out.stderr));
+
+    let proj = base.join("sitio");
+    let html = fs::read_to_string(proj.join("index.html")).unwrap();
+    assert!(html.contains("href=\"/favicon.ico\""), "{}", html);
+    assert!(proj.join("public/favicon.ico").is_file());
+    assert!(proj.join("public/robots.txt").is_file());
+    assert!(proj.join("public/llms.txt").is_file());
+
+    // Añadir un asset extra dentro de public/assets/
+    fs::create_dir_all(proj.join("public/assets")).unwrap();
+    fs::write(proj.join("public/assets/info.txt"), "hola-estatico").unwrap();
+
+    // `rtplus build` debe copiar `public/` dentro de `dist/`.
+    let build_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(build_out.status.success(), "{}", String::from_utf8_lossy(&build_out.stderr));
+    assert!(proj.join("dist/favicon.ico").is_file());
+    let dist_html = fs::read_to_string(proj.join("dist/index.html")).unwrap();
+    assert!(dist_html.contains("src=\"./main.start.js\""), "{}", dist_html);
+    assert!(!dist_html.contains("./dist/main.start.js"), "{}", dist_html);
+    assert_eq!(fs::read_to_string(proj.join("dist/assets/info.txt")).unwrap(), "hola-estatico");
+
+    // `rtplus dev` debe servir `/favicon.ico` desde `public/favicon.ico`.
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["dev", "--port", &port.to_string()])
+        .current_dir(&proj)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let mut resp = String::new();
+    for _ in 0..40 {
+        if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+            use std::io::{Read, Write};
+            s.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            resp = String::from_utf8_lossy(&buf).into_owned();
+            if resp.contains("200 OK") {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert!(resp.contains("200 OK"), "{}", resp);
+    assert!(resp.contains("image/x-icon"), "{}", resp);
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn e2e_owasp_headers_file_and_dangerous_url_blocking() {
+    let base = temp_dir("owasp_hard");
+    let new_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["new", "segura"])
+        .current_dir(&base)
+        .output()
+        .unwrap();
+    assert!(new_out.status.success());
+
+    let proj = base.join("segura");
+    let build_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(build_out.status.success(), "{}", String::from_utf8_lossy(&build_out.stderr));
+
+    // `rtplus new` activa `csp = "strict"`, así que `build` debe emitir `dist/_headers`.
+    let headers = fs::read_to_string(proj.join("dist/_headers")).unwrap();
+    assert!(headers.starts_with("/*\n"), "{}", headers);
+    assert!(headers.contains("X-Frame-Options: DENY"), "{}", headers);
+    assert!(headers.contains("Permissions-Policy: camera=(), microphone=(), geolocation=()"), "{}", headers);
+    assert!(headers.contains("Cross-Origin-Resource-Policy: same-origin"), "{}", headers);
+    assert!(headers.contains("Content-Security-Policy: "), "{}", headers);
+
+    // El puente JS debe bloquear también `vbscript:` y `data:text/html`.
+    let compiled = rtplus::compile_source(
+        "attr.rt",
+        "module a\nimport \"std/ui\"\nexport fn f() -> MountedNode { ui_mount(0, ui_el_attrs(\"a\", \"\", [ui_attr(\"href\", \"vbscript:msgbox(1)\")], [])) }\n",
+    )
+    .unwrap();
+    assert!(compiled.js_bridge.contains("vbscript:|data:text\\/html"));
+
+    let _ = fs::remove_dir_all(&base);
 }

@@ -53,7 +53,7 @@ OPCIONES DE COMPILACIÓN (build):
   --release                  Sin datos de depuración. Es lo normal con --target wasm
   --no-dce                   Desactiva Dead Code Elimination
   --source-map               Emite Source Map v3 (<modulo>.wasm.map). Sin --debug va a
-                             <salida>-privado, porque contiene tu código fuente
+                             logs/, porque contiene tu código fuente
   --no-js, --no-gzip, --no-dts, --no-wit, --no-component, --no-source-map
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
   --target wasm|wasm-gc      Backend: wasm-gc (por defecto) o wasm
@@ -71,7 +71,7 @@ MODO ESTRICTO (los mismos comandos):
                              'strict' de [check] en rt.toml
 
 OTRAS OPCIONES:
-  --dir <carpeta>            Dónde buscar los errores en 'error' (por defecto dist-privado)
+  --dir <carpeta>            Dónde buscar los errores en 'error' (por defecto logs)
   --port <num>               Puerto para 'dev' (por defecto 8080)
   --timeout <segundos>       Tiempo máximo de cada bloque en 'test' (por defecto 30)
   -h, --help                 Mostrar esta ayuda
@@ -273,13 +273,13 @@ fn write_output(path: &Path, data: &[u8]) {
     }
 }
 
-/// Carpeta para lo que no se debe publicar: `dist-privado` si la salida es `dist`.
+/// Carpeta para lo que no se debe publicar: `logs` junto a la carpeta de salida.
 fn private_dir(out_dir: &Path) -> PathBuf {
-    let name = match out_dir.file_name() {
-        Some(name) => format!("{}-privado", name.to_string_lossy()),
-        None => "privado".to_string(),
-    };
-    out_dir.with_file_name(name)
+    if out_dir.file_name().is_some() {
+        out_dir.with_file_name("logs")
+    } else {
+        out_dir.join("logs")
+    }
 }
 
 /// `dev` y `build --debug` dejan el mapa, con todo el código fuente, junto al `.wasm`.
@@ -815,6 +815,37 @@ fn run() {
                             }
                         }
                     }
+                    if let Some((cfg, root)) = &project {
+                        let candidates: Vec<PathBuf> = if let Some(custom) = &cfg.public_dir {
+                            vec![root.join(custom)]
+                        } else {
+                            vec![root.join("public"), root.join("static")]
+                        };
+                        if let Some(src_pub) = candidates.into_iter().find(|p| p.is_dir()) {
+                            let same = rtplus::paths::canonical(&src_pub).ok()
+                                == rtplus::paths::canonical(&base_dir).ok();
+                            if !same {
+                                copy_public_dir(&src_pub, &base_dir);
+                            }
+                        }
+                        if cfg.security.should_emit_headers_file() {
+                            let hdr_path = base_dir.join("_headers");
+                            write_output(&hdr_path, cfg.security.static_headers_file().as_bytes());
+                            println!("HDR:  {}", hdr_path.display());
+                        }
+                        if emit_js {
+                            let dist_html = base_dir.join("index.html");
+                            let same_dir = rtplus::paths::canonical(root).ok()
+                                == rtplus::paths::canonical(&base_dir).ok();
+                            if !same_dir && !dist_html.is_file() {
+                                if let Some(html) = build_dist_index_html(root, &cfg.out_dir, stem, out.start_fn.is_some()) {
+                                    write_output(&dist_html, html.as_bytes());
+                                    println!("HTML: {}", dist_html.display());
+                                    write_gz(&dist_html, html.as_bytes());
+                                }
+                            }
+                        }
+                    }
                     let map_name = format!("{}.wasm.map", stem);
                     if release {
                         remove_public_map(&base_dir.join(&map_name));
@@ -838,5 +869,46 @@ fn run() {
             }
         }
         _ => unreachable!("check_args rechaza los comandos desconocidos"),
+    }
+}
+
+fn build_dist_index_html(root: &Path, out_dir: &str, stem: &str, _has_start: bool) -> Option<String> {
+    let root_html = root.join("index.html");
+    let start_name = format!("{}.start.js", stem);
+    if let Ok(raw) = std::fs::read_to_string(&root_html) {
+        let out_trim = out_dir.trim_matches(['/', '\\']);
+        let mut html = raw;
+        if !out_trim.is_empty() {
+            for pat in [
+                format!("./{}/{}", out_trim, start_name),
+                format!("/{}/{}", out_trim, start_name),
+                format!("{}/{}", out_trim, start_name),
+            ] {
+                html = html.replace(&pat, &format!("./{}", start_name));
+            }
+        }
+        return Some(html);
+    }
+    None
+}
+
+fn copy_public_dir(src: &Path, dst: &Path) {
+    let Ok(entries) = std::fs::read_dir(src) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(dst);
+    for ent in entries.flatten() {
+        let name = ent.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with('.') && name_str != ".well-known" {
+            continue;
+        }
+        let from = ent.path();
+        let to = dst.join(&name);
+        if ent.file_type().is_ok_and(|t| t.is_dir()) {
+            copy_public_dir(&from, &to);
+        } else if ent.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::copy(&from, &to);
+        }
     }
 }

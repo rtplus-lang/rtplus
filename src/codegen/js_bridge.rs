@@ -1059,7 +1059,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
             r#"        else if (op === 6) {
           const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
           if (k.startsWith("--")) el?.style?.setProperty(k, v);
-          else if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
+          else if (/^(on|srcdoc$)/i.test(k) || /^(javascript:|vbscript:|data:text\/html)/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
           else el?.setAttribute?.(k, v);
           if (el && (k === "checked" || k === "selected" || k === "muted" || k === "open")) el[k] = true;
           off += 13;

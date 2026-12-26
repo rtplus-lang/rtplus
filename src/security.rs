@@ -22,6 +22,8 @@ pub struct SecurityConfig {
     pub csp: CspMode,
     /// Orígenes que el proyecto añade a la política, por directiva.
     pub csp_add: Vec<(String, Vec<String>)>,
+    /// Generar `dist/_headers` en `rtplus build` (`None` = automático cuando `csp = "strict"`).
+    pub emit_headers: Option<bool>,
 }
 
 /// Política de partida: todo desde el propio sitio y nada de código escrito en la página.
@@ -81,6 +83,13 @@ impl SecurityConfig {
                     self.csp_add.push((name, sources));
                 }
             }
+            "headers" => {
+                self.emit_headers = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("booleano inválido '{}' en [security] headers", value))?,
+                );
+            }
             _ => return Err(format!("clave desconocida '{}' en [security]", key)),
         }
         Ok(())
@@ -115,14 +124,34 @@ impl SecurityConfig {
     /// Cabeceras de las páginas que sirve `rtplus dev`, cada una con su fin de línea.
     pub fn headers(&self) -> String {
         let mut out = String::from(
-            "X-Content-Type-Options: nosniff\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nCross-Origin-Opener-Policy: same-origin-allow-popups\r\n",
+            "X-Content-Type-Options: nosniff\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nCross-Origin-Opener-Policy: same-origin-allow-popups\r\nCross-Origin-Resource-Policy: same-origin\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\n",
         );
+        if self.csp == CspMode::Strict {
+            out.push_str("X-Frame-Options: DENY\r\n");
+        }
         let name = match self.csp {
             CspMode::Strict => "Content-Security-Policy",
             CspMode::Report => "Content-Security-Policy-Report-Only",
             CspMode::Off => return out,
         };
         out.push_str(&format!("{}: {}\r\n", name, self.policy()));
+        out
+    }
+
+    pub fn should_emit_headers_file(&self) -> bool {
+        self.emit_headers.unwrap_or(self.csp == CspMode::Strict)
+    }
+
+    /// Archivo `_headers` compatible con Cloudflare Pages / Netlify / hosts estáticos.
+    pub fn static_headers_file(&self) -> String {
+        let mut out = String::from("/*\n");
+        for line in self.headers().lines() {
+            if !line.is_empty() {
+                out.push_str("  ");
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
         out
     }
 
