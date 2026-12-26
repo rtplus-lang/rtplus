@@ -247,9 +247,9 @@ Para mostrar tus propios mensajes, declara `import rt.console_log(texto: str)` y
 
 ### Memoria
 
-RT+ libera la memoria que ya no se usa. En el modo por defecto lo hace el navegador, menos con los textos: mira [WasmGC](#wasmgc). El resto de este apartado trata del modo [`wasm`](10-webassembly.md#cuándo-elegir-el-modo-wasm), con `wasm_gc = false`, que también libera los textos.
+RT+ libera la memoria que ya no se usa. En el [modo por defecto](#wasmgc), el navegador libera las listas, los `struct` y las funciones cuando le parece, y RT+ libera los textos. En el modo [`wasm`](10-webassembly.md#cuándo-elegir-el-modo-wasm), con `wasm_gc = false`, RT+ lo libera todo.
 
-La limpieza ocurre entre un evento y el siguiente. Si el programa no tiene eventos, como una biblioteca que llamas desde JavaScript, la libera al acabar cada llamada. No tienes que hacer nada, pero hay casos en los que no ocurre:
+La limpieza de RT+ ocurre entre un evento y el siguiente. Si el programa no tiene eventos, como una biblioteca que llamas desde JavaScript, la libera al acabar cada llamada. No tienes que hacer nada, pero hay casos en los que no ocurre:
 
 - **Durante una llamada larga.** La limpieza espera a que tu función termine. Un bucle que crea millones de textos los conserva todos hasta el final.
 - **Si el programa usa `arena_*`, `mem_load_*` o `mem_store_*`.** Entonces la memoria la gestionas tú y RT+ no limpia nada.
@@ -257,7 +257,7 @@ La limpieza ocurre entre un evento y el siguiente. Si el programa no tiene event
 - **Si el programa no tiene eventos y exporta una variable global con un texto o una lista**, o si usas `m.instance`. JavaScript podría guardar esos datos sin que RT+ lo sepa. Exporta una función que los devuelva y llámala con `m.exports`.
 - **Con lo que guarda JavaScript.** Mira [Llamar a tus funciones desde JavaScript](05-comandos.md#llamar-a-tus-funciones-desde-javascript).
 
-El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-máxima). Al llegar a él, la acción en curso se detiene con «sin memoria». Con `std/app`, la pantalla y el modelo vuelven a como estaban, la memoria se limpia y la aplicación sigue respondiendo.
+El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-máxima). En el modo por defecto solo cuenta los textos. Al llegar a él, la acción en curso se detiene con «sin memoria». Con `std/app`, la pantalla y el modelo vuelven a como estaban, la memoria se limpia y la aplicación sigue respondiendo.
 
 - Tus datos pueden ocupar unas tres cuartas partes del tope; el resto lo reserva la limpieza.
 - Cada cambio construye la pantalla nueva sin soltar la anterior. Si la pantalla por sí sola casi llena la memoria, ese cambio tampoco cabe: muestra menos filas o sube el tope.
@@ -265,7 +265,7 @@ El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-m�
 
 La memoria reservada no baja, porque el navegador no permite devolverla, pero se vuelve a usar.
 
-La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. Con 10 000 filas dibujadas, el clic más lento llegó a 62 ms; si solo [dibujas las visibles](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas), no pasó de 20 ms salvo la primera vez. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de la vista.
+La limpieza ocurre de vez en cuando y tarda más cuantos más datos tengas. En el modo `wasm`, con 10 000 filas dibujadas, el clic más lento llegó a 62 ms; si solo [dibujas las visibles](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas), no pasó de 20 ms salvo la primera vez. Para animar en cada fotograma, usa `std/canvas` o las funciones `cmd_*` en lugar de la vista.
 
 ### Pasar una app a la versión con permisos y tope de memoria
 
@@ -296,31 +296,14 @@ Funciona en todos los [navegadores que admite RT+](10-webassembly.md) por defect
 
 ### WasmGC
 
-Es el modo por defecto. El navegador libera las listas, los `struct`, los `enum` y las funciones. **Los textos no**: los que crea el programa mientras funciona ocupan memoria hasta que se recarga la página, también los que solo se usan para dibujar.
+Es el modo por defecto. El navegador libera las listas, los `struct`, los `enum` y las funciones, y RT+ libera los textos que ya no usa nadie. Una aplicación puede pasar el día abierta sin recargar la página. Medido en Chrome 159, con 4000 clics seguidos:
 
-En una aplicación pequeña no se nota. Importa si dibujas listas largas y la página pasa horas abierta. Medido en Chrome 159:
+| Aplicación | Memoria de los textos, del clic 1000 al 4000 |
+|---|---|
+| Contador con 1000 filas | 4,2 MB, sin crecer |
+| Cambiar a la vez el texto de 1000 filas | 4,2 MB, sin crecer |
 
-| Aplicación | Cada acción ocupa | Acciones hasta los 512 MB |
-|---|---|---|
-| Contador con 5 filas | 0,05 KB | Millones |
-| Contador con 1000 filas | 8 KB | Unas 64 000 |
-| Cambiar a la vez el texto de 1000 filas | 130 KB | Unas 4 000 |
-
-En la segunda, cada clic solo suma uno, pero vuelve a crear las 1000 claves de `ui_keyed("${f.id}", ...)`.
-
-Al llegar a [`max_memory`](05-comandos.md#memoria-máxima) sale «sin memoria». La pantalla se conserva, pero **la aplicación deja de responder hasta que se recarga**. En el modo `wasm`, en la misma prueba y con el mismo tope, siguió respondiendo.
-
-Para evitarlo:
-
-- Dibuja menos filas: páginas, o [solo las visibles](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas).
-- Si la aplicación va a estar abierta todo el día con muchos datos, usa el otro modo:
-
-```toml
-[build]
-wasm_gc = false
-```
-
-Los dos admiten toda la biblioteca y hacen las mismas comprobaciones. Mira [qué navegadores pide cada uno](10-webassembly.md).
+El otro modo es [`wasm`](10-webassembly.md#cuándo-elegir-el-modo-wasm). Los dos admiten toda la biblioteca y hacen las mismas comprobaciones. Mira [qué navegadores pide cada uno](10-webassembly.md).
 
 ### JSON y números
 

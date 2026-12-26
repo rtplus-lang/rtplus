@@ -4,6 +4,7 @@ use crate::codegen::runtime_wasm::RuntimeNeeds;
 use crate::codegen::sourcemap::encode_vlq;
 use crate::codegen::stops::{Sites, REASONS};
 use crate::codegen::wasm_binary::{CompileOptions, FuncCalls, Target};
+use crate::codegen::wasm_gc;
 use crate::opt;
 use crate::sema::{ExportKind, Type, TypedModule};
 
@@ -682,7 +683,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     });
     let uses_write_str = needs.alloc_str_export;
 
-    let gc = needs.gc && options.target == Target::Wasm;
+    let gc = needs.gc && (options.target == Target::Wasm || wasm_gc::frees_texts(module));
     let gc_calls = gc && needs.gc_calls;
 
     // Con recolector, las funciones que JavaScript guarda para después son raíces.
@@ -794,9 +795,11 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if gc {
         out.push_str(&format!(
-            "  if (gc) gc.collect = () => {{\n    if (wasmDepth > 0) {{ if (!queued) {{ queued = true; queueMicrotask(() => {{ queued = false; gc.collect?.(); }}); }} return; }}\n    const x = live()?.exports;\n    if (!x?.__rt_gc_due()) return;\n    x.__rt_gc_begin();\n    for (const p of gc.pins) x.__rt_gc_mark(p);\n    for (const ps of held) for (const p of ps) x.__rt_gc_mark(p);\n{}    x.__rt_gc_end();\n  }};\n",
+            "  if (gc) gc.collect = () => {{\n    if (wasmDepth > 0) {{ if (!queued) {{ queued = true; queueMicrotask(() => {{ queued = false; gc.collect?.(); }}); }} return; }}\n    const x = live()?.exports;\n    if (!x?.__rt_gc_due()) return;\n    x.__rt_gc_begin();\n    const mark = {};\n    for (const p of gc.pins) mark(p);\n    for (const ps of held) for (const p of ps) mark(p);\n{}    x.__rt_gc_end();\n  }};\n",
+            // En `wasm-gc`, una función o una lista llega como objeto; un texto, como número.
+            if options.target == Target::Wasm { "x.__rt_gc_mark" } else { "(p) => typeof p === \"number\" ? x.__rt_gc_mark(p) : x.__rt_gc_visit(p)" },
             if uses_handles {
-                "    for (const e of handles) if (e) { for (const k of CBS) if (e[k]) x.__rt_gc_mark(e[k]); for (const s of e.__rtEv ?? []) if (s.cb) x.__rt_gc_mark(s.cb); }\n"
+                "    for (const e of handles) if (e) { for (const k of CBS) if (e[k]) mark(e[k]); for (const s of e.__rtEv ?? []) if (s.cb) mark(s.cb); }\n"
             } else {
                 ""
             }

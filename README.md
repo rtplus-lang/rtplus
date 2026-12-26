@@ -54,9 +54,8 @@ test "increment adds one" {
 
 RT+ is at version 0.1.0 and has no public release yet. The language and the standard library may still change.
 
-- `wasm-gc` is the default compilation target, and `wasm` (linear-memory GC) is available via `--no-wasm-gc` or `wasm_gc = false`.
+- `wasm-gc` is the default compilation target, and `wasm` (linear-memory GC) is available via `--no-wasm-gc` or `wasm_gc = false`. The manual explains [when to choose each target](docs/manual/10-webassembly.md).
 - `--help`, `guide`, the `new` templates, and `error` are available in Spanish and English (`--lang es|en` or `RTPLUS_LANG`; `lang = "en"` in `rt.toml` applies to the project's builds). The other compiler messages, the user manual, and the specification are in Spanish.
-- With `wasm-gc`, the memory used by strings created at run time is not freed until the page is reloaded. Use `wasm` for an application that stays open for hours. The manual explains [when to choose each target](docs/manual/10-webassembly.md).
 - [Known limitations](docs/manual/06-problemas-y-limites.md#límites-conocidos) are documented in the manual.
 
 ## Features

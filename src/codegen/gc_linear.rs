@@ -1,4 +1,5 @@
-//! Recolector de la memoria lineal para el target `wasm`.
+//! Recolector de la memoria lineal. En `wasm` guarda todo; en `wasm-gc`, solo los textos, y
+//! `gc_trace` es quien los encuentra.
 //!
 //! Marca y barrido sin mover nada. Es conservador: toda palabra que coincide con el
 //! inicio de un bloque lo mantiene vivo, así que no necesita conocer los tipos.
@@ -42,6 +43,8 @@ pub struct GcLayout {
     pub trap: Option<u32>,
     /// Permite `memory.fill`.
     pub bulk_memory: bool,
+    /// Los bloques son textos (`wasm-gc`): no hay punteros dentro y sobra la pila.
+    pub texts_only: bool,
 }
 
 impl GcLayout {
@@ -236,10 +239,12 @@ pub fn body_begin(g: GcLayout, fn_ensure: u32, fn_mark: u32, roots: &[u32], stat
     a.end();
     a.get(q).get(q).load(0).add().set(q).br(0);
     a.end().end();
-    a.get(n).num(0x3FFF_FFFF_u32 as i32).gt().if_().out_of_memory(g).end();
-    a.gget(g.stack()).get(n).num(2).op(0x74).add().set(i);
-    a.get(i).gget(g.stack()).lt().if_().out_of_memory(g).end();
-    a.get(i).call(fn_ensure);
+    if !g.texts_only {
+        a.get(n).num(0x3FFF_FFFF_u32 as i32).gt().if_().out_of_memory(g).end();
+        a.gget(g.stack()).get(n).num(2).op(0x74).add().set(i);
+        a.get(i).gget(g.stack()).lt().if_().out_of_memory(g).end();
+        a.get(i).call(fn_ensure);
+    }
     for &r in roots {
         a.gget(r).call(fn_mark);
     }
@@ -270,8 +275,10 @@ pub fn body_mark(g: GcLayout) -> Vec<u8> {
     a.num(1).get(i).num(7).op(0x71).op(0x74).tee(bit).op(0x71).eqz().if_().op(0x0F).end();
     a.get(addr).get(byte).get(bit).op(0x73).mem(0x3A, 0);
     a.get(p).num(MARKED).store(4);
-    a.gget(g.stack()).get(p).store(0);
-    a.gget(g.stack()).num(4).add().gset(g.stack());
+    if !g.texts_only {
+        a.gget(g.stack()).get(p).store(0);
+        a.gget(g.stack()).num(4).add().gset(g.stack());
+    }
     a.end();
     a.0
 }
@@ -280,20 +287,22 @@ pub fn body_mark(g: GcLayout) -> Vec<u8> {
 pub fn body_end(g: GcLayout, fn_mark: u32) -> Vec<u8> {
     let (bottom, q, to, run, live, size) = (0, 1, 2, 3, 4, 5);
     let mut a = Asm::new(6);
-    // La pila empieza donde acaba el mapa de bits (mismo cálculo que en `begin`).
-    a.gget(g.bitmap()).gget(g.top).num(g.start).sub().num(6).op(0x76).add();
-    a.num(15).add().num(-8).op(0x71).set(bottom);
-    a.block().loop_();
-    a.gget(g.stack()).get(bottom).op(0x46).br_if(1);
-    a.gget(g.stack()).num(4).sub().tee(q).gset(g.stack());
-    a.get(q).load(0).tee(q).get(q).load(0).add().set(to);
-    a.get(q).num(8).add().set(q);
-    a.block().loop_();
-    a.get(q).get(to).ge().br_if(1);
-    a.get(q).load(0).call(fn_mark);
-    a.get(q).num(4).add().set(q).br(0);
-    a.end().end();
-    a.br(0).end().end();
+    if !g.texts_only {
+        // La pila empieza donde acaba el mapa de bits (mismo cálculo que en `begin`).
+        a.gget(g.bitmap()).gget(g.top).num(g.start).sub().num(6).op(0x76).add();
+        a.num(15).add().num(-8).op(0x71).set(bottom);
+        a.block().loop_();
+        a.gget(g.stack()).get(bottom).op(0x46).br_if(1);
+        a.gget(g.stack()).num(4).sub().tee(q).gset(g.stack());
+        a.get(q).load(0).tee(q).get(q).load(0).add().set(to);
+        a.get(q).num(8).add().set(q);
+        a.block().loop_();
+        a.get(q).get(to).ge().br_if(1);
+        a.get(q).load(0).call(fn_mark);
+        a.get(q).num(4).add().set(q).br(0);
+        a.end().end();
+        a.br(0).end().end();
+    }
 
     // Barrido: une los bloques libres seguidos.
     a.num(0).gset(g.small()).num(0).gset(g.big());

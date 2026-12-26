@@ -1,3 +1,5 @@
+use crate::codegen::gc_linear;
+use crate::codegen::gc_trace;
 use crate::codegen::tail::TailCalls;
 use std::collections::{HashMap, HashSet};
 
@@ -49,6 +51,8 @@ struct GcNeeds {
     list_pop: Vec<Type>,
     list_remove: Vec<Type>,
     list_slots: Vec<(i32, Type)>,
+    /// Libera los textos (`gc_trace`).
+    gc: bool,
 }
 
 /// Imports `rt` que `wasm-gc` permite podar cuando no se llaman.
@@ -59,6 +63,11 @@ pub fn is_optional_import(field: &str) -> bool {
 
 /// Comprueba restricciones específicas del backend `wasm-gc`.
 pub fn check_module(_module: &TypedModule, _options: &CompileOptions, _diags: &mut Diagnostics) {}
+
+/// Si el módulo lleva el recolector de textos, que el puente tiene que llamar.
+pub fn frees_texts(module: &TypedModule) -> bool {
+    GcNeeds::analyze(module, false).gc
+}
 
 impl GcNeeds {
     fn push_unique(vec: &mut Vec<Type>, ty: Type) {
@@ -105,6 +114,7 @@ impl GcNeeds {
         {
             n.arena = true;
         }
+        n.gc = rt.gc && n.arena;
         n
     }
 
@@ -222,7 +232,7 @@ impl GcNeeds {
 }
 
 #[derive(Clone)]
-enum GcTypeSpec {
+pub(super) enum GcTypeSpec {
     EnvBase,
     EnvSub {
         base: u32,
@@ -242,12 +252,17 @@ enum GcTypeSpec {
     ListBox {
         arr_tidx: u32,
     },
+    /// Eslabón de `gc_trace`: valor pendiente, su tipo y el siguiente.
+    Work,
 }
 
-struct GcTypeRegistry {
-    specs: Vec<GcTypeSpec>,
-    env_base_idx: u32,
-    env_sub_map: HashMap<Vec<Type>, u32>,
+pub(super) struct GcTypeRegistry {
+    pub(super) specs: Vec<GcTypeSpec>,
+    /// Tipos desde los que se llega a un texto. Vacío si el módulo no lleva recolector.
+    pub(super) holds: Vec<bool>,
+    pub(super) work_idx: u32,
+    pub(super) env_base_idx: u32,
+    pub(super) env_sub_map: HashMap<Vec<Type>, u32>,
     struct_indices: Vec<u32>,
     tuple_map: HashMap<Vec<Type>, u32>,
     enum_base_map: HashMap<Type, u32>,
@@ -258,9 +273,11 @@ struct GcTypeRegistry {
 }
 
 impl GcTypeRegistry {
-    fn build(module: &TypedModule) -> Self {
+    fn build(module: &TypedModule, gc: bool) -> Self {
         let mut reg = Self {
             specs: Vec::new(),
+            holds: Vec::new(),
+            work_idx: 0,
             env_base_idx: 0,
             env_sub_map: HashMap::new(),
             struct_indices: vec![0; module.structs.len()],
@@ -322,7 +339,100 @@ impl GcTypeRegistry {
             reg.scan_block(module, &f.body);
         }
 
+        if gc {
+            reg.work_idx = reg.alloc_spec(GcTypeSpec::Work);
+            reg.find_texts();
+        }
         reg
+    }
+
+    /// Rellena `holds`: repite hasta que ningún tipo nuevo llegue a un texto.
+    fn find_texts(&mut self) {
+        self.holds = vec![false; self.specs.len()];
+        loop {
+            let mut changed = false;
+            for i in 0..self.specs.len() {
+                if self.holds[i] {
+                    continue;
+                }
+                let (holds, base) = match &self.specs[i] {
+                    GcTypeSpec::EnvSub { base, caps: fields } | GcTypeSpec::EnumVariant { base, fields } => {
+                        (fields.iter().any(|f| self.holds_text(f)), Some(*base))
+                    }
+                    GcTypeSpec::Struct { fields } => (fields.iter().any(|f| self.holds_text(f)), None),
+                    GcTypeSpec::ListArray { elem } => (self.holds_text(elem), None),
+                    GcTypeSpec::ListBox { arr_tidx } => (self.holds[*arr_tidx as usize], None),
+                    GcTypeSpec::EnvBase | GcTypeSpec::EnumBase | GcTypeSpec::Work => (false, None),
+                };
+                if holds {
+                    changed = true;
+                    self.holds[i] = true;
+                    if let Some(b) = base {
+                        self.holds[b as usize] = true;
+                    }
+                }
+            }
+            if !changed {
+                return;
+            }
+        }
+    }
+
+    /// Tipo GC con el que se guarda `ty`, si no es un número.
+    pub(super) fn ref_idx(&self, ty: &Type) -> Option<u32> {
+        match ty {
+            Type::Struct(sid) => Some(self.struct_indices[*sid as usize]),
+            Type::Tuple(elems) => self.tuple_map.get(elems).copied(),
+            Type::Enum(_) | Type::Option(_) | Type::Result(_, _) => self.enum_base_map.get(ty).copied(),
+            Type::List(inner) => self.list_box_map.get(inner.as_ref()).copied(),
+            Type::Fn { .. } => Some(self.env_base_idx),
+            _ => None,
+        }
+    }
+
+    pub(super) fn holds_text(&self, ty: &Type) -> bool {
+        !self.holds.is_empty() && (*ty == Type::Str || self.ref_idx(ty).is_some_and(|i| self.holds[i as usize]))
+    }
+
+    /// Campos del programa y la posición del primero.
+    pub(super) fn fields(&self, tidx: u32) -> (u32, &[Type]) {
+        match &self.specs[tidx as usize] {
+            GcTypeSpec::Struct { fields } => (0, fields),
+            GcTypeSpec::EnvSub { caps: fields, .. } | GcTypeSpec::EnumVariant { fields, .. } => (1, fields),
+            _ => (0, &[]),
+        }
+    }
+
+    /// Variantes de un `enum`, con su número.
+    pub(super) fn variants(&self, base: u32) -> Vec<(u32, u32)> {
+        let of_base = |i: u32| matches!(self.specs[i as usize], GcTypeSpec::EnumVariant { base: b, .. } if b == base);
+        self.enum_variant_map.iter().filter(|(_, i)| of_base(**i)).map(|((_, tag), i)| (*tag, *i)).collect()
+    }
+
+    /// Posición del campo donde `gc_trace` anota que ya pasó por aquí. Va el último para no
+    /// mover los del programa. Si dentro solo hay textos no hace falta: marcarlos otra vez no
+    /// cuesta nada, salvo en una lista.
+    pub(super) fn mark_field(&self, tidx: u32) -> Option<u32> {
+        if !self.holds.get(tidx as usize).copied().unwrap_or(false) {
+            return None;
+        }
+        match self.specs[tidx as usize] {
+            GcTypeSpec::ListBox { .. } => Some(2),
+            GcTypeSpec::Struct { .. } | GcTypeSpec::EnvSub { .. } | GcTypeSpec::EnumVariant { .. } => {
+                let (first, fields) = self.fields(tidx);
+                fields.iter().any(|f| *f != Type::Str && self.holds_text(f)).then_some(first + fields.len() as u32)
+            }
+            _ => None,
+        }
+    }
+
+    /// `struct.new`, con los campos del programa ya en la pila.
+    fn struct_new(&self, code: &mut Vec<u8>, tidx: u32) {
+        if self.mark_field(tidx).is_some() {
+            code.extend_from_slice(&[0x41, 0x00]);
+        }
+        code.extend_from_slice(&[0xFB, 0x00]);
+        write_u32(code, tidx);
     }
 
     fn alloc_spec(&mut self, spec: GcTypeSpec) -> u32 {
@@ -531,46 +641,21 @@ impl GcTypeRegistry {
             Type::I64 => out.push(0x7E),
             Type::F32 => out.push(0x7D),
             Type::F64 => out.push(0x7C),
-            Type::Struct(sid) => {
-                out.push(0x63);
-                write_i32(out, self.struct_indices[*sid as usize] as i32);
-            }
-            Type::Tuple(elems) => {
-                if let Some(&tidx) = self.tuple_map.get(elems) {
+            _ => match self.ref_idx(ty) {
+                Some(tidx) => {
                     out.push(0x63);
                     write_i32(out, tidx as i32);
-                } else {
-                    out.push(0x7F);
                 }
-            }
-            Type::Enum(_) | Type::Option(_) | Type::Result(_, _) => {
-                if let Some(&tidx) = self.enum_base_map.get(ty) {
-                    out.push(0x63);
-                    write_i32(out, tidx as i32);
-                } else {
-                    out.push(0x7F);
-                }
-            }
-            Type::List(inner) => {
-                if let Some(&tidx) = self.list_box_map.get(inner.as_ref()) {
-                    out.push(0x63);
-                    write_i32(out, tidx as i32);
-                } else {
-                    out.push(0x7F);
-                }
-            }
-            Type::Fn { .. } => {
-                out.push(0x63);
-                write_i32(out, self.env_base_idx as i32);
-            }
-            _ => out.push(0x7F),
+                None => out.push(0x7F),
+            },
         }
     }
 
     fn encode_rec_group(&self, out: &mut Vec<u8>) {
         out.push(0x4E); // rec
         write_u32(out, self.specs.len() as u32);
-        for spec in &self.specs {
+        for (i, spec) in self.specs.iter().enumerate() {
+            let mark = self.mark_field(i as u32).is_some();
             match spec {
                 GcTypeSpec::EnvBase | GcTypeSpec::EnumBase => {
                     out.extend_from_slice(&[0x50, 0x00, 0x5F, 0x01, 0x7F, 0x00]);
@@ -580,7 +665,7 @@ impl GcTypeRegistry {
                     write_u32(out, 1);
                     write_u32(out, *base);
                     out.push(0x5F);
-                    write_u32(out, 1 + caps.len() as u32);
+                    write_u32(out, 1 + caps.len() as u32 + u32::from(mark));
                     out.push(0x7F);
                     out.push(0x00);
                     for c in caps {
@@ -590,7 +675,7 @@ impl GcTypeRegistry {
                 }
                 GcTypeSpec::Struct { fields } => {
                     out.push(0x5F);
-                    write_u32(out, fields.len() as u32);
+                    write_u32(out, fields.len() as u32 + u32::from(mark));
                     for f in fields {
                         self.encode_val_type(f, out);
                         out.push(0x00);
@@ -601,7 +686,7 @@ impl GcTypeRegistry {
                     write_u32(out, 1);
                     write_u32(out, *base);
                     out.push(0x5F);
-                    write_u32(out, 1 + fields.len() as u32);
+                    write_u32(out, 1 + fields.len() as u32 + u32::from(mark));
                     out.push(0x7F);
                     out.push(0x00);
                     for f in fields {
@@ -616,13 +701,21 @@ impl GcTypeRegistry {
                 }
                 GcTypeSpec::ListBox { arr_tidx } => {
                     out.push(0x5F);
-                    write_u32(out, 2);
+                    write_u32(out, 2 + u32::from(mark));
                     out.push(0x7F);
                     out.push(0x01);
                     out.push(0x63);
                     write_i32(out, *arr_tidx as i32);
                     out.push(0x01);
                 }
+                GcTypeSpec::Work => {
+                    out.extend_from_slice(&[0x5F, 0x03, 0x6E, 0x00, 0x7F, 0x00, 0x63]);
+                    write_i32(out, i as i32);
+                    out.push(0x00);
+                }
+            }
+            if mark {
+                out.extend_from_slice(&[0x7F, 0x01]);
             }
         }
     }
@@ -676,8 +769,8 @@ pub fn emit(module: &TypedModule, options: &CompileOptions) -> Vec<u8> {
 
 /// Emisor WebAssembly GC con metadatos de llamadas y códigos de error para `--release` y `CALLS`.
 pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> WasmOutput {
-    let reg = GcTypeRegistry::build(module);
     let needs = GcNeeds::analyze(module, options.release);
+    let reg = GcTypeRegistry::build(module, needs.gc);
     let mut sites = Sites::default();
     let mut calls = Vec::new();
     let mut sm_entries = Vec::new();
@@ -735,6 +828,7 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         list_slot_globals.insert(*ptr, global_idx);
         global_idx += 1;
     }
+    let gc_globals = global_idx;
 
     let mut layout = GcLayout {
         heap_ptr_global,
@@ -918,6 +1012,46 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         layout.fn_list_remove.insert(inner.clone(), idx);
     }
 
+    let main_heap_start = (module.string_pool.end_offset() + 7) & !7;
+    let temp_base = main_heap_start + 512 * 1024;
+    let min_bytes = if needs.dual_arena {
+        temp_base + 512 * 1024
+    } else {
+        main_heap_start
+    };
+    let min_pages = (min_bytes as usize).div_ceil(65536).max(1) as u32;
+    let max_pages = options.max_memory.saturating_mul(16).max(min_pages);
+
+    // Recolector de textos: va después de las demás funciones auxiliares.
+    let first_gc_func = next_func_idx;
+    let linear = gc_linear::GcLayout {
+        top: heap_ptr_global.unwrap_or(0),
+        base: gc_globals,
+        start: main_heap_start as i32,
+        max: max_pages * 65536,
+        trap: layout.fn_trap,
+        bulk_memory: options.features.bulk_memory,
+        texts_only: true,
+    };
+    let gc_helpers = if needs.gc {
+        let slots = gc_trace::Slots {
+            linear,
+            first_func: first_gc_func,
+            epoch: gc_globals + gc_linear::GLOBAL_COUNT,
+            work: gc_globals + gc_linear::GLOBAL_COUNT + 1,
+        };
+        let lists = needs.list_slots.iter().map(|(ptr, inner)| (layout.list_slot_globals[ptr], Type::List(Box::new(inner.clone()))));
+        let globals: Vec<(u32, Type)> =
+            module.globals.iter().enumerate().map(|(i, g)| (i as u32, g.ty.clone())).chain(lists).filter(|(_, ty)| reg.holds_text(ty)).collect();
+        gc_trace::helpers(module, &reg, &slots, &globals)
+    } else {
+        Vec::new()
+    };
+    for (h, idx) in gc_helpers.iter().zip(first_gc_func..) {
+        helper_sigs.push((h.params.clone(), h.ret.clone()));
+        layout.helper_names.push((idx, h.name.clone()));
+    }
+
     // Construir firmas de función (después del rec group en Type Section)
     let mut func_sigs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut func_sig_map: HashMap<(Vec<u8>, Vec<u8>), u32> = HashMap::new();
@@ -1003,9 +1137,6 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         None
     };
 
-    let main_heap_start = (module.string_pool.end_offset() + 7) & !7;
-    let temp_base = main_heap_start + 512 * 1024;
-
     // Generar cuerpos de helpers runtime
     if needs.arena {
         if needs.dual_arena {
@@ -1016,6 +1147,8 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
                 temp_base + 512 * 1024,
                 layout.fn_trap,
             ));
+        } else if needs.gc {
+            runtime_bodies.push(gc_linear::body_alloc(linear, first_gc_func));
         } else {
             runtime_bodies.push(body_alloc(layout.heap_ptr_global.unwrap(), layout.fn_trap));
         }
@@ -1084,7 +1217,7 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
     if let Some(job_sub) = task_job_sub {
         let work_sub = reg.env_sub_map.get(&Vec::new()).copied().unwrap_or(reg.env_base_idx);
         runtime_bodies.push(body_gc_task_pack(reg.env_base_idx, job_sub));
-        runtime_bodies.push(body_gc_task_run(work_sub, job_sub, invoke_str_sig.unwrap()));
+        runtime_bodies.push(body_gc_task_run(&reg, work_sub, job_sub, invoke_str_sig.unwrap()));
     }
     for inner in &needs.list_push {
         let arr_tidx = reg.list_arr_map[inner];
@@ -1097,13 +1230,14 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         let box_tidx = reg.list_box_map[inner];
         let none_tidx = reg.enum_variant_map[&(opt_ty.clone(), 0)];
         let some_tidx = reg.enum_variant_map[&(opt_ty, 1)];
-        runtime_bodies.push(body_gc_list_pop(arr_tidx, box_tidx, none_tidx, some_tidx));
+        runtime_bodies.push(body_gc_list_pop(&reg, arr_tidx, box_tidx, none_tidx, some_tidx));
     }
     for inner in &needs.list_remove {
         let arr_tidx = reg.list_arr_map[inner];
         let box_tidx = reg.list_box_map[inner];
         runtime_bodies.push(body_gc_list_remove(arr_tidx, box_tidx));
     }
+    runtime_bodies.extend(gc_helpers.iter().map(|h| h.body.clone()));
 
     let mut out = Vec::new();
     out.extend_from_slice(b"\0asm");
@@ -1169,13 +1303,6 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
     }
 
     // 5. Memory Section
-    let min_bytes = if needs.dual_arena {
-        temp_base + 512 * 1024
-    } else {
-        main_heap_start
-    };
-    let min_pages = (min_bytes as usize).div_ceil(65536).max(1) as u32;
-    let max_pages = options.max_memory.saturating_mul(16).max(min_pages);
     {
         let mut sec = Vec::new();
         write_u32(&mut sec, 1);
@@ -1189,7 +1316,8 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
     let extra_globals = usize::from(needs.arena)
         + if needs.dual_arena { 2 } else { 0 }
         + usize::from(needs.cmd_buf)
-        + needs.list_slots.len();
+        + needs.list_slots.len()
+        + if needs.gc { gc_linear::GLOBAL_COUNT as usize + 2 } else { 0 };
     let total_globals = module.globals.len() + extra_globals;
     if total_globals > 0 {
         let mut sec = Vec::new();
@@ -1225,8 +1353,7 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
                     sec.extend_from_slice(&[0xFB, 0x08]);
                     write_u32(&mut sec, arr_tidx);
                     write_u32(&mut sec, 0);
-                    sec.extend_from_slice(&[0xFB, 0x00]);
-                    write_u32(&mut sec, box_tidx);
+                    reg.struct_new(&mut sec, box_tidx);
                 }
                 Type::Fn { .. } => {
                     sec.push(0xD0);
@@ -1284,8 +1411,19 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
             sec.extend_from_slice(&[0x41, 0x00, 0xFB, 0x08]);
             write_u32(&mut sec, arr_tidx);
             write_u32(&mut sec, 0);
-            sec.extend_from_slice(&[0xFB, 0x00]);
-            write_u32(&mut sec, box_tidx);
+            reg.struct_new(&mut sec, box_tidx);
+            sec.push(0x0B);
+        }
+        if needs.gc {
+            for v in linear.global_inits().into_iter().chain([0]) {
+                sec.extend_from_slice(&[0x7F, 0x01, 0x41]);
+                write_i32(&mut sec, v);
+                sec.push(0x0B);
+            }
+            sec.push(0x63);
+            write_i32(&mut sec, reg.work_idx as i32);
+            sec.extend_from_slice(&[0x01, 0xD0]);
+            write_i32(&mut sec, reg.work_idx as i32);
             sec.push(0x0B);
         }
         write_section(&mut out, 6, &sec);
@@ -1311,6 +1449,9 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         }
         if let Some(idx) = layout.fn_task_run {
             extra_exports.push(("__rt_task_run", idx));
+        }
+        for (h, idx) in gc_helpers.iter().zip(first_gc_func..).filter(|(h, _)| h.exported) {
+            extra_exports.push((&h.name, idx));
         }
 
         let mut sec = Vec::new();
@@ -1637,16 +1778,15 @@ fn body_gc_task_pack(env_base_idx: u32, job_sub: u32) -> Vec<u8> {
     c
 }
 
-fn body_gc_task_run(work_sub: u32, job_sub: u32, invoke_str_sig: u32) -> Vec<u8> {
+fn body_gc_task_run(reg: &GcTypeRegistry, work_sub: u32, job_sub: u32, invoke_str_sig: u32) -> Vec<u8> {
     let mut c = Vec::new();
     write_u32(&mut c, 1);
     write_u32(&mut c, 1);
     c.push(0x7F);
     c.extend_from_slice(&[0x20, 0x00, 0xA7, 0x22, 0x02]);
-    c.extend_from_slice(&[0x20, 0x00, 0x42, 0x20, 0x88, 0xA7, 0xFB, 0x00]);
-    write_u32(&mut c, work_sub);
-    c.extend_from_slice(&[0xFB, 0x00]);
-    write_u32(&mut c, job_sub);
+    c.extend_from_slice(&[0x20, 0x00, 0x42, 0x20, 0x88, 0xA7]);
+    reg.struct_new(&mut c, work_sub);
+    reg.struct_new(&mut c, job_sub);
     c.extend_from_slice(&[0x20, 0x01, 0x20, 0x02, 0x11]);
     write_u32(&mut c, invoke_str_sig);
     write_u32(&mut c, 0);
@@ -1732,7 +1872,7 @@ fn body_gc_list_push(reg: &GcTypeRegistry, elem_ty: &Type, arr_tidx: u32, box_ti
     c
 }
 
-fn body_gc_list_pop(arr_tidx: u32, box_tidx: u32, none_tidx: u32, some_tidx: u32) -> Vec<u8> {
+fn body_gc_list_pop(reg: &GcTypeRegistry, arr_tidx: u32, box_tidx: u32, none_tidx: u32, some_tidx: u32) -> Vec<u8> {
     // params: 0=list; locals: 1=len(i32), 2=arr(ref null arr_tidx)
     let mut c = Vec::new();
     write_u32(&mut c, 2);
@@ -1762,8 +1902,7 @@ fn body_gc_list_pop(arr_tidx: u32, box_tidx: u32, none_tidx: u32, some_tidx: u32
     write_u32(&mut c, 1);
     c.extend_from_slice(&[0x20, 0x01, 0xFB, 0x0B]);
     write_u32(&mut c, arr_tidx);
-    c.extend_from_slice(&[0xFB, 0x00]);
-    write_u32(&mut c, some_tidx);
+    reg.struct_new(&mut c, some_tidx);
     c.push(0x0B);
     c
 }
@@ -2262,8 +2401,7 @@ impl<'a> GcEmitter<'a> {
                     let none_tidx = self.reg.enum_variant_map[&(expr.ty.clone(), 0)];
                     self.code.push(0x41);
                     write_i32(self.code, 0);
-                    self.code.extend_from_slice(&[0xFB, 0x00]);
-                    write_u32(self.code, none_tidx);
+                    self.reg.struct_new(self.code, none_tidx);
                 } else if matches!(expr.ty, Type::List(_)) {
                     let g = self.layout.list_slot_globals[v];
                     self.code.push(0x23);
@@ -2312,8 +2450,7 @@ impl<'a> GcEmitter<'a> {
                 } else {
                     self.reg.struct_indices[*struct_id as usize]
                 };
-                self.code.extend_from_slice(&[0xFB, 0x00]); // struct.new
-                write_u32(self.code, tidx);
+                self.reg.struct_new(self.code, tidx);
             }
             TypedExprKind::FieldGet {
                 target,
@@ -2351,8 +2488,7 @@ impl<'a> GcEmitter<'a> {
                     self.emit_expr(fe);
                 }
                 let tidx = self.reg.enum_variant_map[&(expr.ty.clone(), *tag)];
-                self.code.extend_from_slice(&[0xFB, 0x00]); // struct.new
-                write_u32(self.code, tidx);
+                self.reg.struct_new(self.code, tidx);
             }
             TypedExprKind::ListNew { elem_ty, elems } => {
                 let arr_tidx = self.reg.list_arr_map[elem_ty];
@@ -2364,8 +2500,7 @@ impl<'a> GcEmitter<'a> {
                 write_i32(self.code, elems.len() as i32);
                 self.code.push(0xD0);
                 write_i32(self.code, arr_tidx as i32);
-                self.code.extend_from_slice(&[0xFB, 0x00]);
-                write_u32(self.code, box_tidx);
+                self.reg.struct_new(self.code, box_tidx);
                 self.code.push(0x22);
                 write_u32(self.code, box_local);
 
@@ -2438,8 +2573,7 @@ impl<'a> GcEmitter<'a> {
                     self.emit_expr(ce);
                 }
                 let env_sub = self.reg.env_sub_map[&cap_tys];
-                self.code.extend_from_slice(&[0xFB, 0x00]); // struct.new
-                write_u32(self.code, env_sub);
+                self.reg.struct_new(self.code, env_sub);
             }
             TypedExprKind::CallIndirect {
                 callee,

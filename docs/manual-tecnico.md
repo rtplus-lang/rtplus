@@ -53,7 +53,7 @@ archivo.rt (+ imports + std/*)
 ### 4.1 `wasm-gc` (Por defecto, WebAssembly 3.0)
 - Emite grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`) y `array` (`0x5E`) gestionados por el recolector nativo del motor (V8).
 - Emite **`return_call`** para llamadas en posición de cola (recursión funcional sin crecer la pila).
-- Los textos (`str`) creados al ejecutar viven en memoria lineal y no se liberan hasta recargar la página. Para apps abiertas todo el día con listas largas, `wasm_gc = false`.
+- Los textos (`str`) creados al ejecutar viven en memoria lineal. RT+ los libera entre eventos: recorre las estructuras en uso, marca sus textos y reutiliza el resto.
 - Soporta `bulk-memory` (`memory.copy`/`memory.fill`) y `--simd` (operaciones vectoriales de 16 bytes en texto).
 
 ### 4.2 `wasm` (Memoria Lineal) y Recolector

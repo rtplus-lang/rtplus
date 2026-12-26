@@ -100,6 +100,6 @@ Para quien empieza de cero. Si ya programas, salta al siguiente apartado.
 | **Puente** | El archivo `.mjs` que conecta el programa con el navegador. Lo genera el compilador |
 | **`rt.toml`** | La configuración del proyecto |
 | **WebAssembly, `.wasm`** | El formato en el que RT+ entrega tu programa. Lo ejecuta el navegador |
-| **WasmGC** | La parte de WebAssembly con la que el navegador libera la memoria. RT+ la usa por defecto, [con un límite en los textos](06-problemas-y-limites.md#wasmgc) |
+| **WasmGC** | La parte de WebAssembly con la que el navegador libera la memoria. RT+ la [usa por defecto](06-problemas-y-limites.md#wasmgc) |
 
 Volver al [índice](README.md)

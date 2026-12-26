@@ -10,8 +10,8 @@ Tu aplicación funciona en Chrome y Edge 119, Firefox 121 y Safari 18.2, o versi
 
 RT+ puede compilar de dos modos. No cambian el lenguaje ni el resultado, solo cómo se guarda la memoria:
 
-- **`wasm-gc`**, el normal. El navegador libera las listas, los `struct` y las funciones con su propio recolector, WebAssembly GC, de la versión 3.0.
-- **`wasm`**, con `wasm_gc = false`. RT+ lleva su recolector dentro del programa. Admite navegadores más antiguos y también libera los textos: [cuándo elegirlo](#cuándo-elegir-el-modo-wasm).
+- **`wasm-gc`**, el normal. El navegador libera las listas, los `struct` y las funciones con su propio recolector, WebAssembly GC, de la versión 3.0. Los textos los libera RT+.
+- **`wasm`**, con `wasm_gc = false`. RT+ lleva dentro del programa un recolector para todo. Admite navegadores más antiguos: [cuándo elegirlo](#cuándo-elegir-el-modo-wasm).
 
 SIMD está apagado: [lo activas tú](#elegir-las-instrucciones).
 
@@ -79,9 +79,8 @@ Solo te hace falta si cargas el `.wasm` en un motor muy antiguo con tu propio c�
 
 ### Cuándo elegir el modo `wasm`
 
-Con `wasm_gc = false`, en tres casos:
+Con `wasm_gc = false`, en dos casos:
 
-- **La aplicación pasa muchas horas abierta y dibuja listas largas**, o cambia muchos textos a la vez. En `wasm-gc` los textos no se liberan hasta recargar la página, y al llegar al tope la aplicación deja de responder. Mira [cuánto ocupan](06-problemas-y-limites.md#wasmgc).
 - **Necesitas navegadores más antiguos** que los de la primera fila.
 - **Generas un componente** con [`--wit` o `--component`](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador).
 
@@ -115,7 +114,7 @@ Un programa sin llamadas en posición de cola no contiene `return_call`, aunque 
 
 La recolección de memoria del modo `wasm` es código propio de RT+ dentro del módulo. No usa WebAssembly GC.
 
-Los dos modos declaran un máximo de memoria, [512 MB si no indicas otro](05-comandos.md#memoria-máxima). El navegador no deja pasar de ahí. Es parte de WebAssembly 1.0, así que no cambia los navegadores mínimos. En `wasm-gc` ese tope solo cuenta los textos: lo demás lo guarda el navegador aparte.
+Los dos modos declaran un máximo de memoria, [512 MB si no indicas otro](05-comandos.md#memoria-máxima). El navegador no deja pasar de ahí. Es parte de WebAssembly 1.0, así que no cambia los navegadores mínimos. En `wasm-gc`, ese tope solo cuenta los textos: lo demás lo guarda el navegador aparte.
 
 Cada `.wasm` lleva una sección estándar, `producers`, que dice que se hizo con `rtplus` y su versión. No contiene nada de tu programa. Se quita con [`producer = false`](05-comandos.md#todas-las-claves).
 
