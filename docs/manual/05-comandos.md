@@ -44,6 +44,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 
 | Clave | Por defecto | Efecto | Para cambiarla una vez |
 |---|---|---|---|
+| `[package] lang` | `"es"` | Idioma del compilador (`"es"` o `"en"`) | `--lang es\|en` |
 | `[build] entry` | `"src/main.rt"` | Archivo principal | Escribe el archivo en el comando |
 | `[build] out_dir` | `"dist"` | Carpeta de salida | `--out-dir` |
 | `[build] js` | `false`, pero `rtplus new` pone `true` en las apps | Generar `.mjs` y `.start.js`, que la web necesita | `--js`, `--no-js` |

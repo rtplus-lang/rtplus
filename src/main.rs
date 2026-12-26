@@ -14,6 +14,55 @@ use rtplus::{CompileOptions, Target, WasmFlags};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn print_help() {
+    if rtplus::i18n::is_en() {
+        println!(
+            "rtplus {} — rt+ Compiler (Rufus & Tito Improved) to WebAssembly
+
+USAGE:
+  rtplus <command> [file.rt] [options]
+
+COMMANDS:
+  lex <file.rt>              Show lexical tokens with line and column
+  parse <file.rt>            Show parsed AST
+  check <file.rt>            Verify syntax and types without emitting binaries
+  emit-wat <file.rt>         Generate WebAssembly text format (.wat)
+  build <file.rt>            Compile to .wasm (and optionally .wat, .mjs, .map)
+  stats <file.rt>            Show size, DCE, and subsystem statistics
+  fmt <file.rt> [--write]    Format rt+ source code
+  migrate <path> [--write]   Add 'mut' to mutated lists and report remaining items
+  dev [file.rt]              Start local dev server with live reload (SSE)
+  new <name>                 Create a new project with rt.toml (--template app|lib)
+  test [path]                Run 'test \"...\" {{ ... }}' blocks in Node.js/V8
+  guide [module]             Summarize the language, or a std module's functions
+  theme [name]               List kit themes, or print a theme's CSS
+  error <code>               Explain an error code from a published build
+  prerender [file.rt]        Pre-render an app to static HTML via Node.js
+  lsp                        Start the Language Server Protocol server (stdio)
+
+BUILD OPTIONS:
+  -o <path>                  Exact output file path
+  --out-dir <dir>            Output directory
+  --wat                      Also emit <module>.wat
+  --js                       Also emit <module>.mjs bridge and <module>.start.js
+  --gzip                     Precompress generated assets (.gz) in dist/
+  --dts                      Also emit TypeScript definitions <module>.d.mts
+  --wit                      Emit WebAssembly Component Model interface <module>.wit
+  --component                Emit Component Model binary <module>.component.wasm (--target wasm)
+  --no-producer              Omit standard WebAssembly `producers` section from .wasm
+  --debug                    Include debug names (do not publish)
+  --release                  Strip debug info (default for build)
+  --no-dce                   Disable Dead Code Elimination
+  --source-map               Emit Source Map v3 (<module>.wasm.map)
+  --target wasm|wasm-gc      Backend: wasm-gc (default) or wasm
+
+GENERAL OPTIONS:
+  --lang es|en               Compiler language (Spanish default, or RTPLUS_LANG)
+  -h, --help                 Show this help
+  -V, --version              Show version",
+            VERSION
+        );
+        return;
+    }
     println!(
         "rtplus {} — Compilador rt+ (Rufus y Tito Mejorado) a WebAssembly
 
@@ -72,6 +121,7 @@ MODO ESTRICTO (los mismos comandos):
 
 OTRAS OPCIONES:
   --dir <carpeta>            Dónde buscar los errores en 'error' (por defecto logs)
+  --lang es|en               Idioma del compilador (español por defecto, o RTPLUS_LANG)
   --port <num>               Puerto para 'dev' (por defecto 8080)
   --timeout <segundos>       Tiempo máximo de cada bloque en 'test' (por defecto 30)
   -h, --help                 Mostrar esta ayuda
@@ -324,7 +374,30 @@ fn main() {
 }
 
 fn run() {
-    let args: Vec<String> = env::args().skip(1).collect();
+    rtplus::i18n::init_from_env();
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    let mut args = Vec::with_capacity(raw_args.len());
+    let mut i = 0;
+    while i < raw_args.len() {
+        if raw_args[i] == "--lang" {
+            i += 1;
+            let Some(val) = raw_args.get(i) else {
+                fail("falta el idioma tras '--lang' (usa 'es' o 'en')");
+            };
+            let Some(lang) = rtplus::i18n::parse_lang(val) else {
+                fail(format!("idioma desconocido '{}': usa 'es' o 'en'", val));
+            };
+            rtplus::i18n::set_lang(lang, true);
+        } else if let Some(val) = raw_args[i].strip_prefix("--lang=") {
+            let Some(lang) = rtplus::i18n::parse_lang(val) else {
+                fail(format!("idioma desconocido '{}': usa 'es' o 'en'", val));
+            };
+            rtplus::i18n::set_lang(lang, true);
+        } else {
+            args.push(raw_args[i].clone());
+        }
+        i += 1;
+    }
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help") {
         print_help();
         return;
@@ -463,6 +536,9 @@ fn run() {
         None
     };
     let config = project.as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
+    if let Some(lang) = config.lang {
+        rtplus::i18n::set_lang(lang, false);
+    }
     let compile_options = wasm_flags(rest).apply(config.compile_options());
     if let Some(why) = config.ignored_by(compile_options.target) {
         eprintln!("Aviso: {}", why);

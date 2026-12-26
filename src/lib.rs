@@ -8,6 +8,7 @@ pub mod diagnostic;
 pub mod fmt;
 pub mod guide;
 pub mod hints;
+pub mod i18n;
 pub mod lexer;
 pub mod lint;
 pub mod loader;

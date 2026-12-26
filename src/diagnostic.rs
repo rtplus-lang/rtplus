@@ -65,7 +65,7 @@ impl Diagnostic {
     pub fn render(&self, file: &SourceFile) -> String {
         let sev = match self.severity {
             Severity::Error => "error",
-            Severity::Warning => "aviso",
+            Severity::Warning => crate::i18n::tr("aviso", "warning"),
         };
         let mut out = format!(
             "{}:{}:{}: {}: {}\n",
@@ -88,7 +88,7 @@ impl Diagnostic {
         }
 
         if let Some(hint) = &self.hint {
-            out.push_str(&format!("nota: {}\n", hint));
+            out.push_str(&format!("{}: {}\n", crate::i18n::tr("nota", "note"), hint));
         }
 
         out

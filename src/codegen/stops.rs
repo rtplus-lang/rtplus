@@ -20,6 +20,20 @@ pub const REASONS: &[(i32, &str)] = &[
 ];
 pub const INDEX: i32 = -3;
 
+pub const REASONS_EN: &[(i32, &str)] = &[
+    (-1, "integer overflow (must fit in 32-bit 'int')"),
+    (INDEX, "list index out of bounds"),
+    (-5, "division by zero"),
+    (-6, "integer overflow (must fit in 64-bit 'i64')"),
+    (-7, "float cannot be converted to 'int' or is NaN"),
+    (-8, "float cannot be converted to 'i64' or is NaN"),
+];
+
+pub fn reason_text(code: i32) -> &'static str {
+    let table = if crate::i18n::is_en() { REASONS_EN } else { REASONS };
+    table.iter().find(|(c, _)| *c == code).map_or("", |(_, t)| t)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reason {
     /// Uno de `REASONS`.
@@ -74,7 +88,7 @@ impl ErrorCodes {
         let mut lines = String::new();
         for (i, (reason, span)) in sites.list.iter().enumerate() {
             let why = match reason {
-                Reason::Code(code) => REASONS.iter().find(|(c, _)| c == code).map_or("", |(_, t)| t),
+                Reason::Code(code) => reason_text(*code),
                 Reason::Text(at) => &module.messages[*at as usize],
             };
             let file = module.files.get(span.file_id as usize).map_or("?", String::as_str);
@@ -87,10 +101,17 @@ impl ErrorCodes {
             lines.push_str(&format!("{:X}\t{}:{}\t{}\n", sites.list.len() + i + 1, file, line, name));
         }
         let build = format!("{:06X}", fnv1a(&[wasm, lines.as_bytes()]) & 0xFF_FFFF);
-        let text = format!(
-            "# Mapa de diagnóstico de '{}', compilación {}. No son errores ocurridos: es la tabla privada para traducir códigos con 'rtplus error'. No lo publiques.\n{}",
-            module.name, build, lines
-        );
+        let text = if crate::i18n::is_en() {
+            format!(
+                "# Diagnostic map for '{}', build {}. Not actual errors: private lookup table for 'rtplus error'. Do not publish.\n{}",
+                module.name, build, lines
+            )
+        } else {
+            format!(
+                "# Mapa de diagnóstico de '{}', compilación {}. No son errores ocurridos: es la tabla privada para traducir códigos con 'rtplus error'. No lo publiques.\n{}",
+                module.name, build, lines
+            )
+        };
         Some(Self { build, text })
     }
 

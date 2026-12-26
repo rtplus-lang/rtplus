@@ -10546,3 +10546,56 @@ fn e2e_build_bundles_js_and_root_css_into_dist() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_compiler_i18n_en_cli_guide_new_and_stops() {
+    let help = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["--help", "--lang", "en"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let help_txt = String::from_utf8_lossy(&help.stdout);
+    assert!(help_txt.contains("BUILD OPTIONS:"), "{}", help_txt);
+    assert!(help_txt.contains("--lang es|en"), "{}", help_txt);
+
+    let guide = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["guide", "--lang=en"])
+        .output()
+        .unwrap();
+    assert!(guide.status.success());
+    let guide_txt = String::from_utf8_lossy(&guide.stdout);
+    assert!(guide_txt.contains("# RT+ Quick Guide"), "{}", guide_txt);
+
+    let base = temp_dir("i18n_en");
+    let new_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["new", "english_app", "--lang", "en"])
+        .current_dir(&base)
+        .output()
+        .unwrap();
+    assert!(new_out.status.success(), "{}", String::from_utf8_lossy(&new_out.stderr));
+
+    let proj = base.join("english_app");
+    let toml = fs::read_to_string(proj.join("rt.toml")).unwrap();
+    assert!(toml.contains("lang = \"en\""), "{}", toml);
+    let html = fs::read_to_string(proj.join("index.html")).unwrap();
+    assert!(html.contains("<html lang=\"en\">"), "{}", html);
+
+    let build_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(build_out.status.success(), "{}", String::from_utf8_lossy(&build_out.stderr));
+
+    let logs: Vec<String> = fs::read_dir(proj.join("logs"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|f| f.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+        .map(|p| fs::read_to_string(p).unwrap())
+        .collect();
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0].contains("Diagnostic map for"), "{}", logs[0]);
+    assert!(logs[0].contains("list index out of bounds"), "{}", logs[0]);
+
+    let _ = fs::remove_dir_all(&base);
+}

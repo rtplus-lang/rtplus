@@ -7,6 +7,7 @@ use crate::hints::{is_offered, std_items};
 use crate::loader::STD_MODULES;
 
 const CORE: &str = include_str!("../docs/ia/nucleo.md");
+const CORE_EN: &str = include_str!("../docs/ia/core.en.md");
 const REFERENCES: &[&str] = &[
     include_str!("../docs/manual/04-referencia-std.md"),
     include_str!("../docs/manual/07-aplicaciones-de-gestion.md"),
@@ -64,12 +65,17 @@ pub fn about(name: &str) -> Option<String> {
 /// La guía corta, o la de un módulo de `std`: `table` y `std/table` valen lo mismo.
 pub fn text(module: Option<&str>) -> Result<String, String> {
     let Some(module) = module else {
-        return Ok(CORE.to_string());
+        return Ok(if crate::i18n::is_en() { CORE_EN } else { CORE }.to_string());
     };
     let full = format!("std/{}", module.trim_start_matches("std/"));
     if !STD_MODULES.contains(&full.as_str()) {
         let names = STD_MODULES.iter().map(|m| m.trim_start_matches("std/"));
-        return Err(format!("no existe el módulo '{}'. Hay: {}", full, names.collect::<Vec<_>>().join(", ")));
+        let msg = if crate::i18n::is_en() {
+            format!("unknown module '{}'. Available: {}", full, names.collect::<Vec<_>>().join(", "))
+        } else {
+            format!("no existe el módulo '{}'. Hay: {}", full, names.collect::<Vec<_>>().join(", "))
+        };
+        return Err(msg);
     }
     let mut out = format!("import \"{}\"\n", full);
     for item in std_items().iter().filter(|i| i.module == full && is_offered(i)) {

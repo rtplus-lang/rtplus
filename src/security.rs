@@ -168,22 +168,34 @@ pub fn check_permissions(module: &TypedModule, options: &CompileOptions, diags: 
         let (allowed, why, instead) = match used.permission {
             Permission::Html => (
                 options.allow_html,
-                "inserta HTML sin filtrar",
-                "usa `dom_set_text`, `cmd_set_text` o `std/ui`, que muestran el texto tal cual",
+                crate::i18n::tr("inserta HTML sin filtrar", "inserts unfiltered HTML"),
+                crate::i18n::tr(
+                    "usa `dom_set_text`, `cmd_set_text` o `std/ui`, que muestran el texto tal cual",
+                    "use `dom_set_text`, `cmd_set_text`, or `std/ui`, which escape text safely",
+                ),
             ),
             Permission::Memory => (
                 options.allow_memory,
-                "accede a la memoria sin comprobaciones",
-                "usa listas, que comprueban cada índice",
+                crate::i18n::tr("accede a la memoria sin comprobaciones", "accesses raw memory without bounds checks"),
+                crate::i18n::tr(
+                    "usa listas, que comprueban cada índice",
+                    "use lists, which check bounds on every access",
+                ),
             ),
         };
         let key = if used.permission == Permission::Html { "html" } else { "memory" };
         if !allowed {
-            diags.error_with_hint(
-                format!("'{}' {} y necesita permiso", used.name, why),
-                used.span,
-                format!("{}; si de verdad la necesitas, pon en rt.toml, dentro de [security]: allow = [\"{}\"]", instead, key),
-            );
+            let msg = if crate::i18n::is_en() {
+                format!("'{}' {} and requires permission", used.name, why)
+            } else {
+                format!("'{}' {} y necesita permiso", used.name, why)
+            };
+            let hint = if crate::i18n::is_en() {
+                format!("{}; if you really need it, add to rt.toml under [security]: allow = [\"{}\"]", instead, key)
+            } else {
+                format!("{}; si de verdad la necesitas, pon en rt.toml, dentro de [security]: allow = [\"{}\"]", instead, key)
+            };
+            diags.error_with_hint(msg, used.span, hint);
         }
     }
 }

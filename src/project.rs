@@ -75,6 +75,7 @@ pub struct ModuleChunkConfig {
 pub struct ProjectConfig {
     pub name: String,
     pub version: String,
+    pub lang: Option<crate::i18n::Lang>,
     pub entry: String,
     pub out_dir: String,
     /// Carpeta de archivos estáticos (por defecto `public`, con respaldo a `static`).
@@ -130,6 +131,7 @@ impl Default for ProjectConfig {
         Self {
             name: "app".to_string(),
             version: "0.1.0".to_string(),
+            lang: None,
             entry: "src/main.rt".to_string(),
             out_dir: "dist".to_string(),
             template: "app".to_string(),
@@ -163,7 +165,7 @@ impl Default for ProjectConfig {
 
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
-    ("package", &["name", "version", "template", "entry"]),
+    ("package", &["name", "version", "lang", "template", "entry"]),
     ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "public_dir", "source_map", "release", "optimize"]),
     ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
@@ -233,6 +235,13 @@ impl ProjectConfig {
             ("dev.proxy", _) => self.add_proxy(key, value)?,
             ("package", "name") => self.name = text()?,
             ("package", "version") => self.version = text()?,
+            ("package", "lang") => {
+                let raw = text()?;
+                self.lang = Some(
+                    crate::i18n::parse_lang(&raw)
+                        .ok_or_else(|| format!("idioma inválido '{}': usa 'es' o 'en'", raw))?,
+                );
+            }
             ("package", "template") => self.template = text()?,
             ("build" | "package", "entry") => self.entry = text()?,
             ("build", "out_dir") => self.out_dir = text()?,
@@ -619,13 +628,15 @@ csp = \"strict\"
 # allow = [\"html\"]
 "
     };
+    let en = crate::i18n::is_en();
+    let lang_line = if en { "lang = \"en\"\n" } else { "" };
     let toml = format!(
         "\
 # Configuración del proyecto RT+. Descomenta las opciones que necesites.
 [package]
 name = \"{name}\"
 version = \"0.1.0\"
-template = \"{template}\"
+{lang_line}template = \"{template}\"
 
 [build]
 entry = \"{entry}\"
@@ -719,14 +730,16 @@ test "sumar y reiniciar" {
     assert(test_text(".cuenta") == "Cuenta: 0", "vuelve a cero")
 }
 "##;
+        let html_lang = if en { "en" } else { "es" };
+        let html_desc = if en { "Web application built with RT+" } else { "Aplicación web hecha con RT+" };
         let index_html = format!(
             r##"<!DOCTYPE html>
-<html lang="es">
+<html lang="{html_lang}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{name}</title>
-  <meta name="description" content="Aplicación web hecha con RT+" />
+  <meta name="description" content="{html_desc}" />
   <link rel="icon" href="/favicon.ico" />
   <!-- SEO / GEO opcional: <link rel="canonical" href="https://tudominio.com/" /> -->
   <!-- Open Graph: <meta property="og:title" content="{name}" /> <meta property="og:type" content="website" /> -->
