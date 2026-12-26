@@ -241,8 +241,9 @@ Las comprobaciones de `assert`, de los índices de listas y de los enteros sigue
 
 ### Qué se publica
 
-`build` deja en la carpeta de salida solo lo que necesita el navegador, sin nombres de funciones ni código fuente.
+`build` deja en la carpeta de salida (`dist/`) un paquete autocontenido con solo lo que necesita el navegador, sin nombres de funciones ni código fuente:
 
+- Copia el contenido de `public/` (o `static/`), genera `dist/index.html` apuntando a `./<modulo>.start.js`, copia `styles.css`, los módulos de `[js]` (en `dist/js/`) y las librerías locales de `[css] libs`, y genera `_headers` si `csp = "strict"`.
 - Lo que revela tu código va a una carpeta aparte, `logs`. No la subas al servidor ni a un sitio público. Contiene el mapa de `--source-map` y los [códigos de error](#rtplus-error).
 - `rtplus dev` y `build --debug` escriben en `dist` archivos con datos de depuración. Ejecuta `rtplus build --js` antes de publicar: los sustituye y borra el mapa.
 - `release = false` en `rt.toml` ya no cambia nada. Puedes borrar esa línea.
