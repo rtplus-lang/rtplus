@@ -790,6 +790,8 @@ const fake = {
     }, ms);
   },
   file_save(name, _m, text) { saved = readStr(name) + "\n" + readStr(text); },
+  gpu_check(cb) { instance.exports.__rt_invoke_i32(cb, 0); },
+  gpu_run(_w, _i, _o, _g, _ok, err) { instance.exports.__rt_invoke_str(err, writeStr("WebGPU no está disponible en rtplus test")); },
   http_abort(id) { cancel(running.get(id)); running.delete(id); },
   test_http: (...a) => reply(0, ...a),
   test_http_after: reply,

@@ -9301,16 +9301,22 @@ export fn ver() -> str { estado }
         r#"import assert from "node:assert/strict";
 import fs from "node:fs";
 import {{ loadRtModule }} from {:?};
-let gpuCalls = 0;
+let gpuCalls = 0, devicesCreated = 0, destroyed = 0, failNext = false;
+let resolveLost = null;
 const mockNav = {{
   gpu: {{
     async requestAdapter() {{
       return {{
         async requestDevice() {{
+          devicesCreated++;
           let stored = new Float32Array(0);
+          const lost = new Promise((r) => {{ resolveLost = r; }});
           return {{
+            lost,
+            pushErrorScope() {{}},
+            async popErrorScope() {{ return failNext ? {{ message: "shader inválido" }} : null; }},
             createShaderModule() {{ return {{ async getCompilationInfo() {{ return {{ messages: [] }}; }} }}; }},
-            createBuffer({{ size }}) {{ return {{ size, data: new ArrayBuffer(size), async mapAsync() {{}}, getMappedRange() {{ return this.data; }}, unmap() {{}}, destroy() {{}} }}; }},
+            createBuffer({{ size }}) {{ return {{ size, data: new ArrayBuffer(size), async mapAsync() {{}}, getMappedRange() {{ return this.data; }}, unmap() {{}}, destroy() {{ destroyed++; }} }}; }},
             queue: {{
               writeBuffer(buf, _off, arr) {{ stored = new Float32Array(arr); }},
               submit() {{}},
@@ -9339,6 +9345,24 @@ const {{ instance, readStr }} = await loadRtModule(fs.readFileSync({:?}), {{ nav
 instance.exports.probar();
 await new Promise((r) => setTimeout(r, 30));
 assert.equal(gpuCalls, 1);
+assert.equal(devicesCreated, 1);
+assert.equal(destroyed, 3);
+assert.equal(readStr(instance.exports.ver()), "3,8,20");
+
+// Error de validación WebGPU: devuelve Err y aun así destruye los 3 buffers.
+failNext = true;
+instance.exports.probar();
+await new Promise((r) => setTimeout(r, 30));
+assert.equal(destroyed, 6);
+assert.equal(readStr(instance.exports.ver()), "err:shader inválido");
+
+// Si se pierde el dispositivo (device.lost), la siguiente llamada crea uno nuevo y vuelve a funcionar.
+failNext = false;
+resolveLost({{ reason: "destroyed" }});
+await new Promise((r) => setTimeout(r, 10));
+instance.exports.probar();
+await new Promise((r) => setTimeout(r, 30));
+assert.equal(devicesCreated, 2);
 assert.equal(readStr(instance.exports.ver()), "3,8,20");
 console.log("OK");
 "#,
@@ -9347,4 +9371,21 @@ console.log("OK");
     );
     assert_eq!(run_node(&js), "OK");
     let _ = fs::remove_dir_all(&dir);
+
+    // En `rtplus test`, el fallback de std/gpu funciona sin WebGPU.
+    let tdir = temp_dir("gpu_rt_test");
+    let tfile = tdir.join("gpu_fallback.rt");
+    fs::write(
+        &tfile,
+        "module gpu_fallback\nimport \"std/gpu\"\nimport \"std/ref\"\nimport \"std/test\"\n\
+         test \"gpu_available es false en rtplus test\" {\n\
+           let ok = ref_new(true)\n\
+           gpu_available(|v: bool| ref_set(ok, v))\n\
+           assert(not ref_get(ok), \"sin WebGPU en rtplus test\")\n\
+         }\n",
+    )
+    .unwrap();
+    let ran = rtplus::project::run_tests(Some(&tfile), &TestOptions::default()).unwrap();
+    assert_eq!(ran, TestSummary { passed: 1, failed: 0, broken: 0 });
+    let _ = fs::remove_dir_all(&tdir);
 }
