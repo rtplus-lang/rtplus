@@ -9289,6 +9289,15 @@ export fn probar() {
         })
     })
 }
+export fn probar_malo(out_len: int) {
+    let wgsl = "@group(0) @binding(0) var<storage, read> inp: array<f32>; @group(0) @binding(1) var<storage, read_write> out: array<f32>; @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) { out[id.x] = inp[id.x]; }"
+    gpu_compute(wgsl, [1.0], out_len, 1, |r: Result<[float], str>| {
+        match r {
+            Ok(_) => { estado = "ok" },
+            Err(e) => { estado = "err:" + e },
+        }
+    })
+}
 export fn ver() -> str { estado }
 "#;
     let dir = temp_dir("gpu_test");
@@ -9301,7 +9310,7 @@ export fn ver() -> str { estado }
         r#"import assert from "node:assert/strict";
 import fs from "node:fs";
 import {{ loadRtModule }} from {:?};
-let gpuCalls = 0, devicesCreated = 0, destroyed = 0, failNext = false;
+let gpuCalls = 0, devicesCreated = 0, pipelinesCreated = 0, destroyed = 0, failNext = false;
 let resolveLost = null;
 const mockNav = {{
   gpu: {{
@@ -9313,6 +9322,7 @@ const mockNav = {{
           const lost = new Promise((r) => {{ resolveLost = r; }});
           return {{
             lost,
+            limits: {{ maxStorageBufferBindingSize: 64, maxComputeWorkgroupsPerDimension: 64 }},
             pushErrorScope() {{}},
             async popErrorScope() {{ return failNext ? {{ message: "shader inválido" }} : null; }},
             createShaderModule() {{ return {{ async getCompilationInfo() {{ return {{ messages: [] }}; }} }}; }},
@@ -9321,7 +9331,7 @@ const mockNav = {{
               writeBuffer(buf, _off, arr) {{ stored = new Float32Array(arr); }},
               submit() {{}},
             }},
-            createComputePipeline() {{ return {{ getBindGroupLayout() {{ return {{}}; }} }}; }},
+            createComputePipeline() {{ pipelinesCreated++; return {{ getBindGroupLayout() {{ return {{}}; }} }}; }},
             createBindGroup({{ entries }}) {{
               const outBuf = entries[1].resource.buffer;
               const f = new Float32Array(outBuf.data);
@@ -9349,20 +9359,31 @@ assert.equal(devicesCreated, 1);
 assert.equal(destroyed, 3);
 assert.equal(readStr(instance.exports.ver()), "3,8,20");
 
-// Error de validación WebGPU: devuelve Err y aun así destruye los 3 buffers.
+// Error de validación WebGPU: reutiliza pipeline cacheado, devuelve Err y destruye los 3 buffers.
 failNext = true;
 instance.exports.probar();
 await new Promise((r) => setTimeout(r, 30));
+assert.equal(pipelinesCreated, 1);
 assert.equal(destroyed, 6);
 assert.equal(readStr(instance.exports.ver()), "err:shader inválido");
 
-// Si se pierde el dispositivo (device.lost), la siguiente llamada crea uno nuevo y vuelve a funcionar.
+// Parámetros inválidos y límites del adaptador se rechazan antes de asignar VRAM.
+instance.exports.probar_malo(0);
+await new Promise((r) => setTimeout(r, 20));
+assert.match(readStr(instance.exports.ver()), /^err:out_len y workgroups_x/);
+instance.exports.probar_malo(100);
+await new Promise((r) => setTimeout(r, 20));
+assert.match(readStr(instance.exports.ver()), /^err:el buffer supera maxStorageBufferBindingSize/);
+assert.equal(destroyed, 6);
+
+// Si se pierde el dispositivo (device.lost), limpia caché, crea uno nuevo y recompila el pipeline.
 failNext = false;
 resolveLost({{ reason: "destroyed" }});
 await new Promise((r) => setTimeout(r, 10));
 instance.exports.probar();
 await new Promise((r) => setTimeout(r, 30));
 assert.equal(devicesCreated, 2);
+assert.equal(pipelinesCreated, 2);
 assert.equal(readStr(instance.exports.ver()), "3,8,20");
 console.log("OK");
 "#,

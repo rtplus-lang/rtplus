@@ -803,6 +803,8 @@ Cálculo paralelo en GPU con WebGPU (*compute shaders* WGSL). Si el navegador no
 | `gpu_available(on_done: fn(bool))` | Comprueba si hay un adaptador WebGPU disponible |
 | `gpu_compute(wgsl: str, input: [float], out_len: int, workgroups_x: int, on_done: fn(Result<[float], str>))` | Ejecuta un shader WGSL (`@binding(0)` entrada `array<f32>`, `@binding(1)` salida `array<f32>`) y devuelve `out_len` resultados |
 
+- **Buenas prácticas:** exige `out_len > 0` y `workgroups_x > 0`, agrupa cálculos grandes en una sola llamada (el puente cachea los shaders compilados) y usa siempre `gpu_available` / `Result` con respaldo en [`std/task`](07-aplicaciones-de-gestion.md#stdtask) para navegadores sin WebGPU (requiere Chrome/Edge 113+ o Safari 18+).
+
 ## std/test
 
 Controla el navegador simulado de [`rtplus test`](05-comandos.md#rtplus-test). Úsalo solo dentro de bloques `test`: en la página estas funciones dan un error.
