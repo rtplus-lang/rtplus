@@ -4,6 +4,8 @@
 
 RT+ es un lenguaje con tipos estáticos para desarrollar el frontend de aplicaciones empresariales. Compila a WebAssembly e incluye una biblioteca estándar con formularios, tablas, permisos y componentes.
 
+> **¿Por qué RT+?** El nombre viene de **Rufus y Tito Mejorado** (*Rufus & Tito Improved*), como homenaje a su inspiración original y su evolución hacia un compilador completo a WebAssembly.
+
 El compilador, `rtplus`, está escrito en Rust sin dependencias externas. Incluye también el servidor de desarrollo, el ejecutor de pruebas, el formateador y el servidor de lenguaje.
 
 ```rust

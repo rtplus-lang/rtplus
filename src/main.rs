@@ -16,7 +16,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn print_help() {
     if rtplus::i18n::is_en() {
         println!(
-            "rtplus {} — rt+ Compiler (Rufus & Tito Improved) to WebAssembly
+            "RTPLUS {} — RT+ Compiler to WebAssembly
 
 USAGE:
   rtplus <command> [file.rt] [options]
@@ -65,7 +65,7 @@ GENERAL OPTIONS:
         return;
     }
     println!(
-        "rtplus {} — Compilador rt+ (Rufus y Tito Mejorado) a WebAssembly
+        "RTPLUS {} — RT+ Compiler to WebAssembly
 
 USO:
   rtplus <comando> [archivo.rt] [opciones]
