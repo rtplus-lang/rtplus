@@ -6937,7 +6937,7 @@ export fn cancela(n: int) { let mut i = 0 while i < n { task_cancel("e${i}") i =
     let checks = format!("{NODE_WORKER}{}", r#"
 app.init();
 const log = () => root.kids[0].kids.map((k) => k.textContent);
-const haz = async (k) => { const n = log().length; app.haz(mod.writeStr(k)); assert.equal(log().length, n, "nunca responde dentro de la llamada"); await hasta(() => log().some((t) => t.startsWith(k + ": "))); return log().find((t) => t.startsWith(k + ": ")).slice(k.length + 2); };
+const haz = async (k) => { const n = log().length; app.haz(mod.writeStr(k)); assert.equal(log().length, n, "nunca responde dentro de la llamada"); await hasta(() => log().slice(n).some((t) => t.startsWith(k + ": "))); return log().slice(n).find((t) => t.startsWith(k + ": ")).slice(k.length + 2); };
 // Cada tarea empieza con las variables globales en su valor inicial.
 assert.equal(await haz("doble"), "ñandú|ñandú|8");
 assert.equal(await haz("vacio"), "");
@@ -6966,8 +6966,10 @@ await new Promise((r) => setTimeout(r, 100));
 assert.ok(masVivos >= 1 && masVivos <= 4 && vivos === masVivos, `${vivos} ${masVivos}`);
 app.cancela(9);
 assert.equal(vivos, 0);
-assert.equal(await haz("vacio"), "");
 assert.equal(log().length, n);
+assert.equal(await haz("vacio"), "");
+assert.equal(log().length, n + 1);
+await hasta(() => vivos === 0);
 // Sin Workers se dice, no se congela la página.
 globalThis.Worker = undefined;
 n = log().length; app.repite(1);
@@ -9471,6 +9473,7 @@ export fn ver() -> str {
     fs::write(dir.join("std_hardening.wasm"), &out.wasm_bytes).unwrap();
     fs::write(dir.join("std_hardening.mjs"), &out.js_bridge).unwrap();
 
+    let wasm_lit = format!("{:?}", dir.join("std_hardening.wasm").to_string_lossy());
     let js = format!(
         r##"import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -9559,7 +9562,7 @@ assert.equal(readStr(instance.exports.ver()), "dos:#nueva");
 console.log("OK");
 "##,
         rtplus::paths::to_url(&dir.join("std_hardening.mjs")),
-        format!("{:?}", dir.join("std_hardening.wasm").to_string_lossy())
+        wasm_lit
     );
     assert_eq!(run_node(&js), "OK");
     let _ = fs::remove_dir_all(&dir);
@@ -9606,6 +9609,7 @@ export fn ver_gpu() -> str {
     fs::write(dir.join("num_precision.wasm"), &out.wasm_bytes).unwrap();
     fs::write(dir.join("num_precision.mjs"), &out.js_bridge).unwrap();
 
+    let wasm_lit = format!("{:?}", dir.join("num_precision.wasm").to_string_lossy());
     let js = format!(
         r##"import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -9674,7 +9678,7 @@ assert.notEqual(gpuInputSeen.split(",")[0], "0");
 console.log("OK");
 "##,
         rtplus::paths::to_url(&dir.join("num_precision.mjs")),
-        format!("{:?}", dir.join("num_precision.wasm").to_string_lossy())
+        wasm_lit
     );
     assert_eq!(run_node(&js), "OK");
     let _ = fs::remove_dir_all(&dir);
@@ -9717,6 +9721,7 @@ export fn ver() -> str { visto }
     fs::write(dir.join("gc_parity.mjs"), &out.js_bridge).unwrap();
 
     let helper = decoded_exports(&dir, &out);
+    let wasm_lit = format!("{:?}", dir.join("gc_parity.wasm").to_string_lossy());
     let js = format!(
         r##"import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -9749,7 +9754,7 @@ assert.equal(bridge.readStr(instance.exports.memory, e.ver()), "ok:ok");
 console.log("OK");
 "##,
         rtplus::paths::to_url(&dir.join("gc_parity.mjs")),
-        format!("{:?}", dir.join("gc_parity.wasm").to_string_lossy()),
+        wasm_lit,
     );
     assert_eq!(run_node(&js), "OK");
     let _ = fs::remove_dir_all(&dir);

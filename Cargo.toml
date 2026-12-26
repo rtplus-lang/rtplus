@@ -3,7 +3,10 @@ name = "rtplus"
 version = "0.1.0"
 edition = "2024"
 authors = ["Jorge Hernandez"]
-license-file = "LICENSE"
+description = "Functional, typed WebAssembly 3.0 (WasmGC) language and compiler with zero external Rust dependencies"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/jorgehc1/rtplus"
 publish = false
 
 [dependencies]

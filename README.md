@@ -53,7 +53,7 @@ test "increment adds one" {
 RT+ is at version 0.1.0 and has no public release yet. The language and the standard library may still change.
 
 - `wasm-gc` is the default compilation target, and `wasm` (linear-memory GC) is available via `--no-wasm-gc` or `wasm_gc = false`.
-- The manual, the specification, and the compiler messages are in Spanish.
+- The compiler, CLI (`--help`, `guide`, `new`, `error`, diagnostics, and runtime error maps) are **bilingual (`es` / `en`)**, selectable via `--lang es|en`, `RTPLUS_LANG`, or `lang = "en"` in `rt.toml`. The full user manual and specification are in Spanish.
 - [Known limitations](docs/manual/06-problemas-y-limites.md#límites-conocidos) are documented in the manual.
 
 ## Features
@@ -83,7 +83,7 @@ RT+ draws on three languages: Gleam for its functional style, `|>`, and exhausti
 
 Requirements:
 
-- Rust 1.85 or later, with Cargo.
+- Rust 1.97 or later, with Cargo.
 - Node.js 22 or later, for `rtplus test`, `rtplus prerender`, and the compiler's test suite.
 
 From the root of the repository:
@@ -100,10 +100,10 @@ To run the compiler without installing it, replace `rtplus <command>` with `carg
 
 ## Getting started
 
-Create a project and start the development server:
+Create a project (add `--lang en` for an English project template) and start the development server:
 
 ```bash
-rtplus new my_app
+rtplus new my_app --lang en
 ```
 
 ```bash
@@ -148,7 +148,7 @@ In a project with an `rt.toml` file, the source file is optional for `check`, `b
 
 | Command | Description |
 |---|---|
-| `rtplus new <name> [--template app\|lib]` | Creates a project |
+| `rtplus new <name> [--template app\|lib] [--lang es\|en]` | Creates a project |
 | `rtplus dev [file.rt] [--port 8080]` | Starts the development server with live reload |
 | `rtplus check [file.rt]` | Checks syntax, modules, and types |
 | `rtplus test [path] [--timeout 30]` | Runs `test` blocks in Node.js |
@@ -178,6 +178,7 @@ Main `build` options:
 | `--wat` | Also generates WebAssembly text |
 | `--debug` | Includes debugging data. Do not publish the result |
 | `--no-tail-calls` | Supports [older browsers](#browser-support) |
+| `--lang es\|en` | Selects compiler and CLI language (also via `RTPLUS_LANG` or `rt.toml`) |
 
 `rtplus --help` lists every option. The [commands chapter](docs/manual/05-comandos.md) covers them together with the `rt.toml` settings.
 
@@ -217,7 +218,7 @@ The documentation is in Spanish.
 
 ## Contributing
 
-The repository is private, and contributing requires access. [CONTRIBUTING.md](CONTRIBUTING.md) (in Spanish) describes the environment, the project rules, and the review process. Before requesting a review, run:
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) (in Spanish) describes the environment, the project rules, and the review process. Before opening a pull request, run:
 
 ```bash
 cargo build --all-targets
@@ -235,4 +236,4 @@ The build must finish without warnings, and all tests must pass.
 
 ## License
 
-Copyright (c) 2026 Jorge Hernandez. All rights reserved. The current license is provisional and does not permit use, copying, modification, or distribution without prior written authorization. See [LICENSE](LICENSE).
+Dual-licensed under either the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), at your option. See [LICENSE](LICENSE).

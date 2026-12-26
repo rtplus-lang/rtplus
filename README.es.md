@@ -53,7 +53,7 @@ test "sumar añade uno" {
 RT+ está en la versión 0.1.0 y todavía no se ha publicado. El lenguaje y la biblioteca estándar pueden cambiar.
 
 - `wasm-gc` es el modo de compilación por defecto, y `wasm` (recolector en memoria lineal) está disponible con `--no-wasm-gc` o `wasm_gc = false`.
-- El manual, la especificación y los mensajes del compilador están en español.
+- El compilador y la CLI (`--help`, `guide`, `new`, `error`, diagnósticos y mapas de errores en ejecución) son **bilingües (`es` / `en`)**, seleccionables con `--lang es|en`, `RTPLUS_LANG` o `lang = "en"` en `rt.toml`. El manual completo y la especificación están en español.
 - Los [límites conocidos](docs/manual/06-problemas-y-limites.md#límites-conocidos) están documentados en el manual.
 
 ## Características
@@ -83,7 +83,7 @@ RT+ toma ideas de tres lenguajes: de Gleam, el estilo funcional, `|>` y el `matc
 
 Requisitos:
 
-- Rust 1.85 o posterior, con Cargo.
+- Rust 1.97 o posterior, con Cargo.
 - Node.js 22 o posterior, para `rtplus test`, `rtplus prerender` y las pruebas del compilador.
 
 Desde la raíz del repositorio:
@@ -100,7 +100,7 @@ Para usar el compilador sin instalarlo, sustituye `rtplus <comando>` por `cargo 
 
 ## Primeros pasos
 
-Crea un proyecto e inicia el servidor de desarrollo:
+Crea un proyecto (añade `--lang en` si lo quieres con plantilla en inglés) e inicia el servidor de desarrollo:
 
 ```bash
 rtplus new mi_app
@@ -148,7 +148,7 @@ En un proyecto con `rt.toml`, el archivo es opcional en `check`, `build`, `dev`,
 
 | Comando | Descripción |
 |---|---|
-| `rtplus new <nombre> [--template app\|lib]` | Crea un proyecto |
+| `rtplus new <nombre> [--template app\|lib] [--lang es\|en]` | Crea un proyecto |
 | `rtplus dev [archivo.rt] [--port 8080]` | Inicia el servidor de desarrollo con recarga automática |
 | `rtplus check [archivo.rt]` | Comprueba sintaxis, módulos y tipos |
 | `rtplus test [ruta] [--timeout 30]` | Ejecuta los bloques `test` en Node.js |
@@ -178,6 +178,7 @@ Opciones principales de `build`:
 | `--wat` | Genera también el texto WebAssembly |
 | `--debug` | Incluye datos de depuración. No publiques el resultado |
 | `--no-tail-calls` | Admite [navegadores anteriores](#navegadores-compatibles) |
+| `--lang es\|en` | Elige el idioma del compilador y la CLI (también con `RTPLUS_LANG` o `rt.toml`) |
 
 `rtplus --help` muestra todas las opciones. El [capítulo de comandos](docs/manual/05-comandos.md) las explica junto con las claves de `rt.toml`.
 
@@ -215,7 +216,7 @@ Los mínimos de Firefox, Safari y Edge proceden de los datos de compatibilidad d
 
 ## Contribuir
 
-El repositorio es privado y para contribuir se necesita acceso. [CONTRIBUTING.md](CONTRIBUTING.md) describe el entorno, las reglas del proyecto y el proceso de revisión. Antes de pedir una revisión, ejecuta:
+Las contribuciones son bienvenidas. [CONTRIBUTING.md](CONTRIBUTING.md) describe el entorno, las reglas del proyecto y el proceso de revisión. Antes de abrir un pull request, ejecuta:
 
 ```bash
 cargo build --all-targets
@@ -233,4 +234,4 @@ La compilación debe terminar sin advertencias y todas las pruebas deben pasar.
 
 ## Licencia
 
-Copyright (c) 2026 Jorge Hernandez. Todos los derechos reservados. La licencia actual es provisional y no permite usar, copiar, modificar ni distribuir el software sin autorización previa y por escrito. Consulta [LICENSE](LICENSE).
+Licencia dual bajo [Apache License, Version 2.0](LICENSE-APACHE) o [MIT License](LICENSE-MIT), a tu elección. Consulta [LICENSE](LICENSE).
