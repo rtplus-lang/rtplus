@@ -37,7 +37,7 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
         let mut own: Vec<&Diagnostic> =
             diags.items().iter().filter(|d| d.severity == Severity::Warning && d.span.file_id == 0).collect();
         own.sort_by_key(|d| d.span.start);
-        let mut src = fs::read_to_string(&file).map_err(|e| format!("error: no se pudo leer '{}': {}\n", file.display(), e))?;
+        let mut src = fs::read_to_string(&file).map_err(|e| crate::trf!("error: no se pudo leer '{}': {}\n", "error: could not read '{}': {}\n", file.display(), e))?;
         let mut edits = Vec::new();
         let mut imports: Vec<&str> = Vec::new();
         for d in &own {
@@ -48,7 +48,7 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
                 imports.extend(fix.import);
                 fixed += 1;
             } else {
-                let _ = writeln!(out, "{}: a mano: {}", place, d.message);
+                let _ = writeln!(out, "{}: {}: {}", place, crate::i18n::tr("a mano", "by hand"), d.message);
                 if let Some(hint) = &d.hint {
                     let _ = writeln!(out, "    {}", hint);
                 }
@@ -71,13 +71,13 @@ pub fn run(path: &Path, write: bool) -> Result<String, String> {
 
     if write {
         for (file, src) in &changes {
-            fs::write(file, src).map_err(|e| format!("error: no se pudo escribir '{}': {}\n", file.display(), e))?;
+            fs::write(file, src).map_err(|e| crate::trf!("error: no se pudo escribir '{}': {}\n", "error: could not write '{}': {}\n", file.display(), e))?;
         }
     }
-    let state = if write { "arreglados" } else { "se arreglan con --write" };
-    let _ = writeln!(out, "Resumen: {} {}, {} a mano", fixed, state, pending);
+    let state = if write { crate::i18n::tr("arreglados", "fixed") } else { crate::i18n::tr("se arreglan con --write", "can be fixed with --write") };
+    let _ = writeln!(out, "{}", crate::trf!("Resumen: {} {}, {} a mano", "Summary: {} {}, {} by hand", fixed, state, pending));
     if pending == 0 && (write || fixed == 0) && could_be_strict(path) {
-        out.push_str("No queda ningún aviso. Puedes poner `strict = true` en [check] de rt.toml, para que un aviso nuevo sea un error\n");
+        out.push_str(crate::i18n::tr("No queda ningún aviso. Puedes poner `strict = true` en [check] de rt.toml, para que un aviso nuevo sea un error\n", "No warnings left. You can set `strict = true` in [check] of rt.toml, so that a new warning is an error\n"));
     }
     Ok(out)
 }

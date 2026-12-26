@@ -197,8 +197,9 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
 
     if let Some(theme) = &cfg.css_theme
         && !has_kit_start {
-            out.warnings.push_str(&format!(
+            out.warnings.push_str(&crate::trf!(
                 "rt.toml: aviso: el tema '{}' está configurado en [css], pero el programa no llama a kit_start() de std/kit\nnota: añade `import \"std/kit\"` y llama a `kit_start()` en `init()`\n",
+                "rt.toml: warning: theme '{}' is set in [css], but the program does not call kit_start() from std/kit\nnote: add `import \"std/kit\"` and call `kit_start()` in `init()`\n",
                 theme
             ));
         }
@@ -210,14 +211,15 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
 
     if out.start_fn.is_none() {
         out.warnings.push_str(
-            "rt.toml: aviso: la aplicación no tiene 'export fn init()' ni 'main()'\nnota: sin ella, la página carga el módulo pero no arranca\n",
+            crate::i18n::tr("rt.toml: aviso: la aplicación no tiene 'export fn init()' ni 'main()'\nnota: sin ella, la página carga el módulo pero no arranca\n", "rt.toml: warning: the application has no 'export fn init()' or 'main()'\nnote: without it, the page loads the module but does not start\n"),
         );
     }
 
     let Ok(entry_src) = std::fs::read_to_string(path) else { return };
     if out.start_fn.is_some() && !has_kit_start && entry_src.contains("\"std/kit\"") {
-        out.warnings.push_str(&format!(
+        out.warnings.push_str(&crate::trf!(
             "{}: aviso: el programa importa 'std/kit', pero no llama a 'kit_start()'\nnota: llama a `kit_start()` al principio de `init()` para aplicar sus estilos\n",
+            "{}: warning: the program imports 'std/kit', but does not call 'kit_start()'\nnote: call `kit_start()` at the start of `init()` to apply its styles\n",
             cfg.entry
         ));
     }
@@ -227,21 +229,23 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
             let dq = format!("id=\"{}\"", id);
             let sq = format!("id='{}'", id);
             if !index_html.contains(&dq) && !index_html.contains(&sq) {
-                out.warnings.push_str(&format!(
+                out.warnings.push_str(&crate::trf!(
                     "index.html: aviso: la aplicación busca '#{}', pero no existe id=\"{}\" en index.html\n",
+                    "index.html: warning: the application looks for '#{}', but there is no id=\"{}\" in index.html\n",
                     id, id
                 ));
             }
         }
         if entry_src.contains("\"std/router\"") && (index_html.contains("\"./dist/") || index_html.contains("'./dist/")) {
             out.warnings.push_str(
-                "index.html: aviso: 'index.html' usa './dist/' relativo junto con 'std/router'\nnota: al recargar una subruta como '/nuevo', cambia './dist/' por '/dist/'\n",
+                crate::i18n::tr("index.html: aviso: 'index.html' usa './dist/' relativo junto con 'std/router'\nnota: al recargar una subruta como '/nuevo', cambia './dist/' por '/dist/'\n", "index.html: warning: 'index.html' uses the relative './dist/' together with 'std/router'\nnote: so that reloading a subroute such as '/new' works, change './dist/' to '/dist/'\n"),
             );
         }
         for lib in &cfg.css_libs {
             if !index_html.contains(lib.as_str()) {
-                out.warnings.push_str(&format!(
+                out.warnings.push_str(&crate::trf!(
                     "index.html: aviso: rt.toml declara '{}' en [css] libs, pero no está enlazada en index.html\nnota: añade `<link rel=\"stylesheet\" href=\"{}\" />` en `<head>`\n",
+                    "index.html: warning: rt.toml declares '{}' in [css] libs, but it is not linked in index.html\nnote: add `<link rel=\"stylesheet\" href=\"{}\" />` in `<head>`\n",
                     lib, lib
                 ));
             }
@@ -268,14 +272,14 @@ pub fn check_target(module: &TypedModule, options: &CompileOptions, diags: &mut 
     for imp in module.imports.iter().filter(|i| options.js_modules.contains(&i.module)) {
         let kind = codegen::js_bridge::js_kind;
         let bad = match imp.params.iter().position(|p| kind(p).is_none()) {
-            Some(i) => format!("el parámetro {} de", i + 1),
-            None if imp.ret != sema::Type::Void && kind(&imp.ret).is_none_or(|k| k.starts_with('(')) => "el resultado de".to_string(),
+            Some(i) => crate::trf!("el parámetro {} de", "parameter {} of", i + 1),
+            None if imp.ret != sema::Type::Void && kind(&imp.ret).is_none_or(|k| k.starts_with('(')) => crate::i18n::tr("el resultado de", "the result of").to_string(),
             None => continue,
         };
         diags.error_with_hint(
-            format!("{} '{}.{}' tiene un tipo que no puede pasar a JavaScript", bad, imp.module, imp.field),
+            crate::trf!("{} '{}.{}' tiene un tipo que no puede pasar a JavaScript", "{} '{}.{}' has a type that cannot be passed to JavaScript", bad, imp.module, imp.field),
             imp.span,
-            "usa int, i64, float, bool, str, o una función sin resultado y con un int, bool o str como mucho. Lo demás, envíalo como texto JSON",
+            crate::i18n::tr("usa int, i64, float, bool, str, o una función sin resultado y con un int, bool o str como mucho. Lo demás, envíalo como texto JSON", "use int, i64, float, bool, str, or a function with no result and at most one int, bool or str. Send anything else as JSON text"),
         );
     }
 }
@@ -285,11 +289,11 @@ fn emit_wasm(module: &TypedModule, options: &CompileOptions, diags: &mut Diagnos
     let out = codegen::wasm_binary::emit_with_options(module, options);
     for &(func, locals) in &out.too_many_locals {
         let f = &module.funcs[func];
-        let name = if f.is_closure_fn { "una función anónima".to_string() } else { format!("la función '{}'", f.label) };
+        let name = if f.is_closure_fn { crate::i18n::tr("una función anónima", "an anonymous function").to_string() } else { crate::trf!("la función '{}'", "function '{}'", f.label) };
         diags.error_with_hint(
-            format!("{} tiene {} variables, contando sus parámetros y las que añade el compilador; el máximo es {}", name, locals, MAX_LOCALS),
+            crate::trf!("{} tiene {} variables, contando sus parámetros y las que añade el compilador; el máximo es {}", "{} has {} variables, counting its parameters and those added by the compiler; the maximum is {}", name, locals, MAX_LOCALS),
             f.span,
-            "divídela en varias funciones o guarda los datos en una lista",
+            crate::i18n::tr("divídela en varias funciones o guarda los datos en una lista", "split it into several functions or keep the data in a list"),
         );
     }
     out
@@ -330,7 +334,7 @@ fn compile_loaded(
         }
     }
     if (options.wit || options.component) && options.target != Target::Wasm {
-        return Err("WIT y Component Model requieren `--target wasm` (memoria lineal)".to_string());
+        return Err(crate::i18n::tr("WIT y Component Model requieren `--target wasm` (memoria lineal)", "WIT and Component Model require `--target wasm` (linear memory)").to_string());
     }
     let dts_text = codegen::dts::generate(&tmod, options);
     let wit_text = if options.wit || options.component {
@@ -350,11 +354,11 @@ fn compile_loaded(
                 let out = codegen::wasm_gc::emit_with_options(&tmod, &opts);
                 for &(func, locals) in &out.too_many_locals {
                     let f = &tmod.funcs[func];
-                    let name = if f.is_closure_fn { "una función anónima".to_string() } else { format!("la función '{}'", f.label) };
+                    let name = if f.is_closure_fn { crate::i18n::tr("una función anónima", "an anonymous function").to_string() } else { crate::trf!("la función '{}'", "function '{}'", f.label) };
                     diags.error_with_hint(
-                        format!("{} tiene {} variables, contando sus parámetros y las que añade el compilador; el máximo es {}", name, locals, MAX_LOCALS),
+                        crate::trf!("{} tiene {} variables, contando sus parámetros y las que añade el compilador; el máximo es {}", "{} has {} variables, counting its parameters and those added by the compiler; the maximum is {}", name, locals, MAX_LOCALS),
                         f.span,
-                        "divídela en varias funciones o guarda los datos en una lista",
+                        crate::i18n::tr("divídela en varias funciones o guarda los datos en una lista", "split it into several functions or keep the data in a list"),
                     );
                 }
                 out
@@ -368,7 +372,8 @@ fn compile_loaded(
             .then(|| codegen::sourcemap::generate_v3(wasm_filename, &sources, &tmod.files, &out.source_map));
         (out, sm)
     };
-    let mut js_bridge = codegen::js_bridge::generate_with_calls(&tmod, options, &wasm.calls, &mut wasm.sites);
+    let js_bridge = codegen::js_bridge::generate_with_calls(&tmod, options, &wasm.calls, &mut wasm.sites);
+    let mut js_bridge = codegen::bridge_en::localize(js_bridge);
     // Después del puente, que añade a `sites` los lugares de su tabla de llamadas.
     let error_codes = if options.release {
         ErrorCodes::new(&tmod, &wasm.sites, &wasm.bytes)

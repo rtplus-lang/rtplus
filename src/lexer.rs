@@ -276,7 +276,7 @@ impl<'a> Lexer<'a> {
                 }
                 if depth > 0 {
                     self.diags.error(
-                        "comentario de bloque '/*' sin cerrar",
+                        crate::i18n::tr("comentario de bloque '/*' sin cerrar", "unclosed block comment '/*'"),
                         self.span(start, line, col),
                     );
                 }
@@ -412,9 +412,9 @@ impl<'a> Lexer<'a> {
                         if self.peek() == Some(b'=') {
                             self.advance_ascii();
                             self.diags.error_with_hint(
-                                "operador inválido '==='",
+                                crate::i18n::tr("operador inválido '==='", "invalid operator '==='"),
                                 self.span(start, line, col),
-                                "usa `==` (no hay `===`)",
+                                crate::i18n::tr("usa `==` (no hay `===`)", "use `==` (there is no `===`)"),
                             );
                         }
                         self.push_token(TokenKind::EqEq, start, line, col);
@@ -432,17 +432,17 @@ impl<'a> Lexer<'a> {
                         if self.peek() == Some(b'=') {
                             self.advance_ascii();
                             self.diags.error_with_hint(
-                                "operador inválido '!=='",
+                                crate::i18n::tr("operador inválido '!=='", "invalid operator '!=='"),
                                 self.span(start, line, col),
-                                "usa `!=` (no hay `!==`)",
+                                crate::i18n::tr("usa `!=` (no hay `!==`)", "use `!=` (there is no `!==`)"),
                             );
                         }
                         self.push_token(TokenKind::NotEq, start, line, col);
                     } else {
                         self.diags.error_with_hint(
-                            "carácter inesperado '!'",
+                            crate::i18n::tr("carácter inesperado '!'", "unexpected character '!'"),
                             self.span(start, line, col),
-                            "usa 'not' para negación lógica o '!=' para desigualdad",
+                            crate::i18n::tr("usa 'not' para negación lógica o '!=' para desigualdad", "use 'not' for logical negation or '!=' for inequality"),
                         );
                     }
                 }
@@ -476,13 +476,13 @@ impl<'a> Lexer<'a> {
                 _ => {
                     let ch = self.advance_char();
                     let hint = match ch {
-                        '\'' | '`' => Some("los textos van entre comillas dobles: \"Hola ${nombre}\""),
-                        '?' => Some("no hay operador `?`: usa `if a { b } else { c }`, y `match` para leer un `Option` o un `Result`"),
-                        '#' | '@' => Some("los comentarios empiezan por `//` y no hay anotaciones"),
+                        '\'' | '`' => Some(crate::i18n::tr("los textos van entre comillas dobles: \"Hola ${nombre}\"", "texts go in double quotes: \"Hello ${name}\"")),
+                        '?' => Some(crate::i18n::tr("no hay operador `?`: usa `if a { b } else { c }`, y `match` para leer un `Option` o un `Result`", "there is no `?` operator: use `if a { b } else { c }`, and `match` to read an `Option` or a `Result`")),
+                        '#' | '@' => Some(crate::i18n::tr("los comentarios empiezan por `//` y no hay anotaciones", "comments start with `//` and there are no annotations")),
                         _ => None,
                     };
                     let mut diag = Diagnostic::error(
-                        format!("carácter inesperado '{}'", ch),
+                        crate::trf!("carácter inesperado '{}'", "unexpected character '{}'", ch),
                         self.span(start, line, col),
                     );
                     diag.hint = hint.map(str::to_string);
@@ -512,7 +512,7 @@ impl<'a> Lexer<'a> {
             }
             if b == b'\n' {
                 self.diags.error(
-                    "literal de cadena sin cerrar antes del fin de línea",
+                    crate::i18n::tr("literal de cadena sin cerrar antes del fin de línea", "string literal not closed before the end of the line"),
                     self.span(start, line, col),
                 );
                 self.push_token(TokenKind::Str(out), start, line, col);
@@ -562,7 +562,7 @@ impl<'a> Lexer<'a> {
                         self.advance_ascii();
                     } else if ch == b'\n' {
                         self.diags.error(
-                            "interpolación '${...}' sin cerrar antes del fin de línea",
+                            crate::i18n::tr("interpolación '${...}' sin cerrar antes del fin de línea", "interpolation '${...}' not closed before the end of the line"),
                             self.span(e_start, e_line, e_col),
                         );
                         break;
@@ -610,7 +610,7 @@ impl<'a> Lexer<'a> {
                         self.advance_ascii();
                         if self.peek() != Some(b'{') {
                             self.diags.error(
-                                "se esperaba '{' tras '\\u' en escape Unicode",
+                                crate::i18n::tr("se esperaba '{' tras '\\u' en escape Unicode", "expected '{' after '\\u' in Unicode escape"),
                                 self.span(esc_start, esc_line, esc_col),
                             );
                             continue;
@@ -628,14 +628,14 @@ impl<'a> Lexer<'a> {
                             self.advance_ascii();
                         } else {
                             self.diags.error(
-                                "escape Unicode '\\u{...}' sin cerrar",
+                                crate::i18n::tr("escape Unicode '\\u{...}' sin cerrar", "unclosed Unicode escape '\\u{...}'"),
                                 self.span(esc_start, esc_line, esc_col),
                             );
                             continue;
                         }
                         if hex.is_empty() || hex.len() > 6 {
                             self.diags.error(
-                                "escape Unicode debe tener entre 1 y 6 dígitos hexadecimales",
+                                crate::i18n::tr("escape Unicode debe tener entre 1 y 6 dígitos hexadecimales", "a Unicode escape must have between 1 and 6 hexadecimal digits"),
                                 self.span(esc_start, esc_line, esc_col),
                             );
                             continue;
@@ -643,7 +643,7 @@ impl<'a> Lexer<'a> {
                         match u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) {
                             Some(ch) => out.push(ch),
                             None => self.diags.error(
-                                format!("código Unicode inválido '\\u{{{}}}'", hex),
+                                crate::trf!("código Unicode inválido '\\u{{{}}}'", "invalid Unicode code '\\u{{{}}}'", hex),
                                 self.span(esc_start, esc_line, esc_col),
                             ),
                         }
@@ -651,7 +651,7 @@ impl<'a> Lexer<'a> {
                     Some(_) => {
                         let ch = self.advance_char();
                         self.diags.error(
-                            format!("secuencia de escape desconocida '\\{}'", ch),
+                            crate::trf!("secuencia de escape desconocida '\\{}'", "unknown escape sequence '\\{}'", ch),
                             self.span(esc_start, esc_line, esc_col),
                         );
                     }
@@ -662,7 +662,7 @@ impl<'a> Lexer<'a> {
             }
         }
         self.diags.error(
-            "literal de cadena sin cerrar al final del archivo",
+            crate::i18n::tr("literal de cadena sin cerrar al final del archivo", "string literal not closed at the end of the file"),
             self.span(start, line, col),
         );
         self.push_token(TokenKind::Str(out), start, line, col);
@@ -690,7 +690,7 @@ impl<'a> Lexer<'a> {
             let suffix = self.lex_int_suffix(start, line, col);
             if digits.is_empty() {
                 self.diags.error(
-                    "literal numérico sin dígitos después del prefijo",
+                    crate::i18n::tr("literal numérico sin dígitos después del prefijo", "numeric literal without digits after the prefix"),
                     self.span(start, line, col),
                 );
                 self.push_token(TokenKind::Int(0, suffix), start, line, col);
@@ -700,7 +700,7 @@ impl<'a> Lexer<'a> {
                 Ok(v) => self.push_token(TokenKind::Int(v, suffix), start, line, col),
                 Err(_) => {
                     self.diags.error(
-                        "literal entero fuera de rango (64 bits)",
+                        crate::i18n::tr("literal entero fuera de rango (64 bits)", "integer literal out of range (64 bits)"),
                         self.span(start, line, col),
                     );
                     self.push_token(TokenKind::Int(0, suffix), start, line, col);
@@ -764,7 +764,7 @@ impl<'a> Lexer<'a> {
             }
             if num_buf.len() == exp_start {
                 self.diags.error(
-                    "exponente vacío en literal flotante",
+                    crate::i18n::tr("exponente vacío en literal flotante", "empty exponent in float literal"),
                     self.span(start, line, col),
                 );
                 self.push_token(
@@ -785,7 +785,7 @@ impl<'a> Lexer<'a> {
                 }
                 _ => {
                     self.diags.error(
-                        "literal flotante inválido o fuera de rango",
+                        crate::i18n::tr("literal flotante inválido o fuera de rango", "invalid or out-of-range float literal"),
                         self.span(start, line, col),
                     );
                     self.push_token(TokenKind::Float(0.0, suffix), start, line, col);
@@ -801,7 +801,7 @@ impl<'a> Lexer<'a> {
                 }
                 Err(_) => {
                     self.diags.error(
-                        "literal entero fuera de rango (64 bits)",
+                        crate::i18n::tr("literal entero fuera de rango (64 bits)", "integer literal out of range (64 bits)"),
                         self.span(start, line, col),
                     );
                     self.push_token(TokenKind::Int(0, suffix), start, line, col);
@@ -821,7 +821,7 @@ impl<'a> Lexer<'a> {
             "i64" => IntSuffix::I64,
             other => {
                 self.diags.error(
-                    format!("sufijo entero inválido '{}'; se esperaba 'i32' o 'i64'", other),
+                    crate::trf!("sufijo entero inválido '{}'; se esperaba 'i32' o 'i64'", "invalid integer suffix '{}'; expected 'i32' or 'i64'", other),
                     self.span(start, line, col),
                 );
                 IntSuffix::Default
@@ -840,7 +840,7 @@ impl<'a> Lexer<'a> {
             "f64" => FloatSuffix::F64,
             other => {
                 self.diags.error(
-                    format!("sufijo flotante inválido '{}'; se esperaba 'f32' o 'f64'", other),
+                    crate::trf!("sufijo flotante inválido '{}'; se esperaba 'f32' o 'f64'", "invalid float suffix '{}'; expected 'f32' or 'f64'", other),
                     self.span(start, line, col),
                 );
                 FloatSuffix::Default

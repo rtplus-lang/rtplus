@@ -17,7 +17,7 @@ pub fn format(src: &str) -> Result<String, String> {
     let out = layout(&src, &tokens);
     // Red de seguridad: ante cualquier diferencia no se devuelve nada.
     if signature(&out, &lex(&out)?) != signature(&src, &tokens) {
-        return Err("fmt: el resultado cambiaría el programa; no se modificó nada\n".to_string());
+        return Err(crate::i18n::tr("fmt: el resultado cambiaría el programa; no se modificó nada\n", "fmt: the result would change the program; nothing was modified\n").to_string());
     }
     Ok(out)
 }
@@ -26,7 +26,7 @@ fn lex(src: &str) -> Result<Vec<Token>, String> {
     let mut diags = Diagnostics::new();
     let tokens = lexer::tokenize(src, &mut diags);
     if diags.has_errors() {
-        return Err("fmt: el archivo tiene errores léxicos\n".to_string());
+        return Err(crate::i18n::tr("fmt: el archivo tiene errores léxicos\n", "fmt: the file has lexical errors\n").to_string());
     }
     Ok(tokens)
 }

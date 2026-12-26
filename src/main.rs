@@ -206,8 +206,9 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
 /// Comprueba las opciones y devuelve el archivo o carpeta de entrada, si lo hay.
 fn check_args(cmd: &str, args: &[String]) -> Option<String> {
     let Some(known) = known_options(cmd) else {
-        fail(format!(
+        fail(rtplus::trf!(
             "comando desconocido '{}'\nUsa 'rtplus --help' para ver los comandos.",
+            "unknown command '{}'\nUse 'rtplus --help' to see the commands.",
             cmd
         ));
     };
@@ -217,15 +218,15 @@ fn check_args(cmd: &str, args: &[String]) -> Option<String> {
         if arg.starts_with('-') {
             let wasm = WASM_COMMANDS.contains(&cmd) && WASM_OPTIONS.contains(&arg.as_str());
             if !wasm && !known.contains(&arg.as_str()) {
-                fail(format!("opción desconocida '{}' en '{}'", arg, cmd));
+                fail(rtplus::trf!("opción desconocida '{}' en '{}'", "unknown option '{}' in '{}'", arg, cmd));
             }
             if VALUE_OPTIONS.contains(&arg.as_str()) && args.next().is_none() {
-                fail(format!("falta el valor de '{}'", arg));
+                fail(rtplus::trf!("falta el valor de '{}'", "missing value for '{}'", arg));
             }
         } else if input.is_none() {
             input = Some(arg.clone());
         } else {
-            fail(format!("argumento inesperado '{}'", arg));
+            fail(rtplus::trf!("argumento inesperado '{}'", "unexpected argument '{}'", arg));
         }
     }
     input
@@ -266,8 +267,9 @@ fn wasm_flags(args: &[String]) -> WasmFlags {
                 flags.target = Some(match args.next().map(String::as_str) {
                     Some("wasm") => Target::Wasm,
                     Some("wasm-gc") => Target::WasmGc,
-                    other => fail(format!(
+                    other => fail(rtplus::trf!(
                         "target desconocido '{}': usa 'wasm' o 'wasm-gc'",
+                        "unknown target '{}': use 'wasm' or 'wasm-gc'",
                         other.unwrap_or_default()
                     )),
                 });
@@ -302,25 +304,31 @@ fn read_input(path: &str) -> String {
     match fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("error: no se pudo leer '{}': {}", path, e);
+            eprintln!("{}", rtplus::trf!("error: no se pudo leer '{}': {}", "error: could not read '{}': {}", path, e));
             process::exit(1);
         }
     }
+}
+
+/// Los errores de compilación ya traen su archivo y su línea; los demás son una frase.
+fn print_error(e: &str) {
+    if e.ends_with('\n') { eprint!("{e}") } else { eprintln!("error: {}", e.strip_prefix("error: ").unwrap_or(e)) }
 }
 
 fn write_output(path: &Path, data: &[u8]) {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
             && let Err(e) = fs::create_dir_all(parent) {
-                eprintln!(
+                eprintln!("{}", rtplus::trf!(
                     "error: no se pudo crear el directorio '{}': {}",
+                    "error: could not create directory '{}': {}",
                     parent.display(),
                     e
-                );
+                ));
                 process::exit(1);
             }
     if let Err(e) = fs::write(path, data) {
-        eprintln!("error: no se pudo escribir '{}': {}", path.display(), e);
+        eprintln!("{}", rtplus::trf!("error: no se pudo escribir '{}': {}", "error: could not write '{}': {}", path.display(), e));
         process::exit(1);
     }
 }
@@ -340,8 +348,8 @@ fn remove_public_map(path: &Path) {
         return;
     }
     match fs::remove_file(path) {
-        Ok(()) => println!("Borrado {}: contenía tu código fuente", path.display()),
-        Err(e) => fail(format!("no se pudo borrar '{}', que contiene tu código fuente: {}", path.display(), e)),
+        Ok(()) => println!("{}", rtplus::trf!("Borrado {}: contenía tu código fuente", "Deleted {}: it contained your source code", path.display())),
+        Err(e) => fail(rtplus::trf!("no se pudo borrar '{}', que contiene tu código fuente: {}", "could not delete '{}', which contains your source code: {}", path.display(), e)),
     }
 }
 
@@ -357,16 +365,17 @@ fn install_panic_hook() {
         } else if let Some(s) = info.payload().downcast_ref::<String>() {
             s.as_str()
         } else {
-            "fallo inesperado"
+            rtplus::i18n::tr("fallo inesperado", "unexpected failure")
         };
         let loc = info
             .location()
             .map(|l| format!(" ({}:{})", l.file(), l.line()))
             .unwrap_or_default();
-        eprintln!(
+        eprintln!("{}", rtplus::trf!(
             "error interno del compilador rtplus {}{}: {}\nPor favor reporta este fallo con el fragmento mínimo que lo produce.",
+            "internal error in the rtplus compiler {}{}: {}\nPlease report this bug with the smallest snippet that causes it.",
             VERSION, loc, msg
-        );
+        ));
     }));
 }
 
@@ -384,15 +393,15 @@ fn run() {
         if raw_args[i] == "--lang" {
             i += 1;
             let Some(val) = raw_args.get(i) else {
-                fail("falta el idioma tras '--lang' (usa 'es' o 'en')");
+                fail(rtplus::i18n::tr("falta el idioma tras '--lang' (usa 'es' o 'en')", "missing language after '--lang' (use 'es' or 'en')"));
             };
             let Some(lang) = rtplus::i18n::parse_lang(val) else {
-                fail(format!("idioma desconocido '{}': usa 'es' o 'en'", val));
+                fail(rtplus::trf!("idioma desconocido '{}': usa 'es' o 'en'", "unknown language '{}': use 'es' or 'en'", val));
             };
             rtplus::i18n::set_lang(lang, true);
         } else if let Some(val) = raw_args[i].strip_prefix("--lang=") {
             let Some(lang) = rtplus::i18n::parse_lang(val) else {
-                fail(format!("idioma desconocido '{}': usa 'es' o 'en'", val));
+                fail(rtplus::trf!("idioma desconocido '{}': usa 'es' o 'en'", "unknown language '{}': use 'es' or 'en'", val));
             };
             rtplus::i18n::set_lang(lang, true);
         } else {
@@ -432,19 +441,19 @@ fn run() {
                     name_arg = Some(arg.to_string());
                 }
                 other => {
-                    eprintln!("error: argumento inesperado '{}'", other);
+                    eprintln!("error: {} '{}'", rtplus::i18n::tr("argumento inesperado", "unexpected argument"), other);
                     process::exit(1);
                 }
             }
             i += 1;
         }
         let Some(proj_name) = name_arg else {
-            eprintln!("error: falta el nombre del proyecto\nUso: rtplus new <nombre> [--template app|lib]");
+            eprintln!("{}", rtplus::i18n::tr("error: falta el nombre del proyecto\nUso: rtplus new <nombre> [--template app|lib]", "error: missing project name\nUsage: rtplus new <name> [--template app|lib]"));
             process::exit(1);
         };
         match rtplus::project::create_new_project(Path::new("."), &proj_name, &template) {
             Ok(dir) => {
-                println!("Proyecto creado en {}", dir.display());
+                println!("{}", rtplus::trf!("Proyecto creado en {}", "Project created in {}", dir.display()));
                 return;
             }
             Err(e) => {
@@ -456,11 +465,11 @@ fn run() {
 
     let positional = check_args(cmd, rest);
     if cmd == "migrate" {
-        let Some(path) = positional else { fail("falta el archivo o la carpeta\nUso: rtplus migrate <ruta> [--write]") };
+        let Some(path) = positional else { fail(rtplus::i18n::tr("falta el archivo o la carpeta\nUso: rtplus migrate <ruta> [--write]", "missing file or folder\nUsage: rtplus migrate <path> [--write]")) };
         match rtplus::migrate::run(Path::new(&path), rest.iter().any(|a| a == "--write")) {
             Ok(report) => print!("{}", report),
             Err(e) => {
-                eprint!("{}", e);
+                print_error(&e);
                 process::exit(1);
             }
         }
@@ -485,13 +494,13 @@ fn run() {
                 .ok()
                 .filter(|s| *s > 0.0)
                 .and_then(|s| Duration::try_from_secs_f64(s).ok())
-                .unwrap_or_else(|| fail(format!("tiempo inválido '{}' en --timeout", raw)));
+                .unwrap_or_else(|| fail(rtplus::trf!("tiempo inválido '{}' en --timeout", "invalid time '{}' in --timeout", raw)));
         }
         match rtplus::project::run_tests(positional.as_deref().map(Path::new), &opts) {
             Ok(sum) => {
-                print!("Resumen: {} pasaron, {} fallaron", sum.passed, sum.failed);
+                print!("{}", rtplus::trf!("Resumen: {} pasaron, {} fallaron", "Summary: {} passed, {} failed", sum.passed, sum.failed));
                 if sum.broken > 0 {
-                    print!(", {} archivo(s) con errores", sum.broken);
+                    print!("{}", rtplus::trf!(", {} archivo(s) con errores", ", {} file(s) with errors", sum.broken));
                 }
                 println!();
                 if sum.failed + sum.broken > 0 {
@@ -505,7 +514,7 @@ fn run() {
 
     if cmd == "error" {
         let Some(code) = positional else {
-            fail("falta el código\nUso: rtplus error 4F2-A91C3F [--dir carpeta]");
+            fail(rtplus::i18n::tr("falta el código\nUso: rtplus error 4F2-A91C3F [--dir carpeta]", "missing code\nUsage: rtplus error 4F2-A91C3F [--dir folder]"));
         };
         let dir = option(rest, "--dir").map(PathBuf::from).unwrap_or_else(|| {
             let cfg = ProjectConfig::load(Path::new("")).unwrap_or_else(|e| fail(e));
@@ -528,7 +537,7 @@ fn run() {
         cfg.map(|(c, _)| c.entry_path(Path::new("")).unwrap_or_else(|e| fail(e)).to_string_lossy().into_owned())
     });
     let Some(ref input_path_str) = owned_input else {
-        fail("falta el archivo de entrada .rt\nUsa 'rtplus --help' para más información.");
+        fail(rtplus::i18n::tr("falta el archivo de entrada .rt\nUsa 'rtplus --help' para más información.", "missing input .rt file\nUse 'rtplus --help' for more information."));
     };
     let input_path = input_path_str.as_str();
     // La configuración es la del proyecto que contiene el archivo de entrada.
@@ -557,7 +566,7 @@ fn run() {
                     }
                 }
                 Err(e) => {
-                    eprint!("{}", e);
+                    print_error(&e);
                     process::exit(1);
                 }
             }
@@ -567,7 +576,7 @@ fn run() {
             match rtplus::parse_source(input_path, &src) {
                 Ok(prog) => println!("{:#?}", prog),
                 Err(e) => {
-                    eprint!("{}", e);
+                    print_error(&e);
                     process::exit(1);
                 }
             }
@@ -592,8 +601,9 @@ fn run() {
             }
             eprint!("{}", diags.render_all_files(&sources));
             let tmod = rtplus::sema::check(&prog, &mut diags);
-            println!(
+            println!("{}", rtplus::trf!(
                 "OK: módulo '{}' ({} funciones, {} structs, {} enums, {} globales, {} imports, {} exports)",
+                "OK: module '{}' ({} functions, {} structs, {} enums, {} globals, {} imports, {} exports)",
                 tmod.name,
                 tmod.funcs.len(),
                 tmod.structs.len(),
@@ -601,7 +611,7 @@ fn run() {
                 tmod.globals.len(),
                 tmod.imports.len(),
                 tmod.exports.len()
-            );
+            ));
         }
         "fmt" => {
             let src = read_input(input_path);
@@ -616,7 +626,7 @@ fn run() {
                     }
                 }
                 Err(e) => {
-                    eprint!("{}", e);
+                    print_error(&e);
                     process::exit(1);
                 }
             }
@@ -628,7 +638,7 @@ fn run() {
             ) {
                 Ok(o) => o,
                 Err(e) => {
-                    eprint!("{}", e);
+                    print_error(&e);
                     process::exit(1);
                 }
             };
@@ -639,19 +649,21 @@ fn run() {
             let rel_out = match rtplus::compile_file_with_options(Path::new(input_path), &rel_opts) {
                 Ok(o) => o,
                 Err(e) => {
-                    eprint!("{}", e);
+                    print_error(&e);
                     process::exit(1);
                 }
             };
 
             println!("=== rt+ stats: {} ===", debug_out.module_name);
-            println!(
+            let line = rtplus::trf!(
                 "Funciones:   {} antes DCE -> {} vivas ({} expresiones plegadas, {} llamadas inlined)",
+                "Functions:   {} before DCE -> {} live ({} folded expressions, {} inlined calls)",
                 debug_out.stats.opt.funcs_before,
                 debug_out.stats.opt.funcs_after,
                 debug_out.stats.opt.folded_exprs,
                 debug_out.stats.opt.inlined_calls
             );
+            println!("{line}");
             println!(
                 "WASM debug:  {} bytes | release: {} bytes",
                 debug_out.stats.wasm_bytes, rel_out.stats.wasm_bytes
@@ -662,7 +674,8 @@ fn run() {
             );
             println!("StringPool:  {} bytes", debug_out.stats.string_pool_bytes);
             println!(
-                "Subsistemas: arena={}, str_concat={}, str_eq={}, cmd_buf={}, trap={}",
+                "{}: arena={}, str_concat={}, str_eq={}, cmd_buf={}, trap={}",
+                rtplus::i18n::tr("Subsistemas", "Subsystems"),
                 debug_out.stats.needs.arena,
                 debug_out.stats.needs.str_concat,
                 debug_out.stats.needs.str_eq,
@@ -682,7 +695,7 @@ fn run() {
                     }
                 }
                 Err(e) => {
-                    eprint!("{}", e);
+                    print_error(&e);
                     process::exit(1);
                 }
             }
@@ -692,7 +705,7 @@ fn run() {
             let port = match option(rest, "--port") {
                 Some(raw) => raw
                     .parse()
-                    .unwrap_or_else(|_| fail(format!("puerto inválido '{}' en --port", raw))),
+                    .unwrap_or_else(|_| fail(rtplus::trf!("puerto inválido '{}' en --port", "invalid port '{}' in --port", raw))),
                 None => project.as_ref().map_or(8080, |(c, _)| c.port),
             };
             let out_dir = option(rest, "--out-dir").map(PathBuf::from).or(project_out_dir);
@@ -754,12 +767,12 @@ fn run() {
             let has_out_file = out_file.is_some();
             let flag = |name: &str| rest.iter().any(|a| a == name);
             if flag("--debug") && flag("--release") {
-                fail("usa '--debug' o '--release', no las dos");
+                fail(rtplus::i18n::tr("usa '--debug' o '--release', no las dos", "use '--debug' or '--release', not both"));
             }
             let configured = project.as_ref().and_then(|(c, _)| c.release);
             let release = !flag("--debug");
             if release && configured == Some(false) && !flag("--release") {
-                eprintln!("Aviso: 'release = false' de rt.toml ya no cambia 'build'. Bórralo, y usa '--debug' si necesitas datos de depuración");
+                eprintln!("{}", rtplus::i18n::tr("Aviso: 'release = false' de rt.toml ya no cambia 'build'. Bórralo, y usa '--debug' si necesitas datos de depuración", "Warning: 'release = false' in rt.toml no longer changes 'build'. Delete it, and use '--debug' if you need debug data"));
             }
             let opts = CompileOptions {
                 release,
@@ -841,7 +854,7 @@ fn run() {
                                     let root = project.as_ref().map(|(_, root)| root.as_path()).unwrap_or(Path::new(""));
                                     let js = config.bundle_js_for(root, &base_dir, &out.foreign);
                                     if let Err(why) = &js {
-                                        eprintln!("Aviso: {} no puede arrancar la página: {}", start_path.display(), why);
+                                        eprintln!("{}", rtplus::trf!("Aviso: {} no puede arrancar la página: {}", "Warning: {} cannot start the page: {}", start_path.display(), why));
                                     }
                                     let js = js.as_deref().map_err(String::as_str);
                                     let mut text = start_script(stem, wasm_file, out.start_fn, version.as_deref(), js);
@@ -852,19 +865,21 @@ fn run() {
                                     println!("INIT: {}", start_path.display());
                                     write_gz(&start_path, text.as_bytes());
                                 }
-                                None => println!(
+                                None => println!("{}", rtplus::trf!(
                                     "Aviso: no se genera {}.start.js porque el .wasm está en otra carpeta",
+                                    "Warning: {}.start.js is not generated because the .wasm is in another folder",
                                     stem
-                                ),
+                                )),
                             }
                         }
                     }
                     let old_bridge = base_dir.join(format!("{}.mjs", stem));
                     if !emit_js && old_bridge.is_file() {
-                        eprintln!(
+                        eprintln!("{}", rtplus::trf!(
                             "Aviso: {} es de otra compilación y la página seguiría usándolo. Compila con --js, o pon js = true en [build] de rt.toml",
+                            "Warning: {} is from another build and the page would keep using it. Build with --js, or set js = true in [build] of rt.toml",
                             old_bridge.display()
-                        );
+                        ));
                     }
                     if emit_dts {
                         let dts_path = base_dir.join(format!("{}.d.mts", stem));
@@ -896,18 +911,16 @@ fn run() {
                         }
                     }
                     if let Some((cfg, root)) = &project {
-                        let candidates: Vec<PathBuf> = if let Some(custom) = &cfg.public_dir {
-                            vec![root.join(custom)]
-                        } else {
-                            vec![root.join("public"), root.join("static")]
-                        };
-                        if let Some(src_pub) = candidates.into_iter().find(|p| p.is_dir()) {
-                            let same = rtplus::paths::canonical(&src_pub).ok()
+                        let public = cfg.public_dirs(root).into_iter().find(|p| p.is_dir());
+                        if let Some(src_pub) = &public {
+                            let same = rtplus::paths::canonical(src_pub).ok()
                                 == rtplus::paths::canonical(&base_dir).ok();
                             if !same {
-                                copy_public_dir(&src_pub, &base_dir);
+                                copy_public_dir(src_pub, &base_dir);
                             }
                         }
+                        // Lo que está en `public/` gana a lo que se copia de la raíz del proyecto.
+                        let in_public = |rel: &str| public.as_ref().is_some_and(|p| p.join(rel).is_file());
                         if cfg.security.should_emit_headers_file() {
                             let hdr_path = base_dir.join("_headers");
                             write_output(&hdr_path, cfg.security.static_headers_file().as_bytes());
@@ -917,15 +930,15 @@ fn run() {
                             let dist_html = base_dir.join("index.html");
                             let same_dir = rtplus::paths::canonical(root).ok()
                                 == rtplus::paths::canonical(&base_dir).ok();
-                            if !same_dir && !dist_html.is_file()
-                                && let Some(html) = build_dist_index_html(root, &cfg.out_dir, stem, out.start_fn.is_some(), release) {
+                            if !same_dir && !in_public("index.html")
+                                && let Some(html) = build_dist_index_html(root, &cfg.out_dir, release) {
                                     write_output(&dist_html, html.as_bytes());
                                     println!("HTML: {}", dist_html.display());
                                     write_gz(&dist_html, html.as_bytes());
                                 }
                             let root_css = root.join("styles.css");
                             let dist_css = base_dir.join("styles.css");
-                            if !same_dir && root_css.is_file() && !dist_css.is_file() {
+                            if !same_dir && root_css.is_file() && !in_public("styles.css") {
                                 let _ = std::fs::copy(&root_css, &dist_css);
                             }
                             for lib in &cfg.css_libs {
@@ -933,7 +946,7 @@ fn run() {
                                     let rel = lib.trim_start_matches("./").trim_start_matches('/');
                                     let src_lib = root.join(rel);
                                     let dst_lib = base_dir.join(rel);
-                                    if src_lib.is_file() && !dst_lib.is_file() {
+                                    if !same_dir && src_lib.is_file() && !in_public(rel) {
                                         if let Some(p) = dst_lib.parent() {
                                             let _ = std::fs::create_dir_all(p);
                                         }
@@ -955,7 +968,7 @@ fn run() {
                     if let Some(codes) = &out.error_codes {
                         let path = logs_dir.join(codes.file_name(stem));
                         write_output(&path, codes.text.as_bytes());
-                        println!("MAPA: {} (privado para 'rtplus error': guárdalo, no lo publiques)", path.display());
+                        println!("{}", rtplus::trf!("MAPA: {} (privado para 'rtplus error': guárdalo, no lo publiques)", "MAP:  {} (private, for 'rtplus error': keep it, do not publish it)", path.display()));
                     }
                     if let Some(sm) = &out.source_map {
                         let map_dir = if release { logs_dir.clone() } else { base_dir.clone() };
@@ -965,7 +978,7 @@ fn run() {
                     }
                 }
                 Err(e) => {
-                    eprint!("{}", e);
+                    print_error(&e);
                     process::exit(1);
                 }
             }
@@ -974,27 +987,42 @@ fn run() {
     }
 }
 
-fn build_dist_index_html(root: &Path, out_dir: &str, stem: &str, _has_start: bool, release: bool) -> Option<String> {
-    let root_html = root.join("index.html");
-    let start_name = format!("{}.start.js", stem);
-    if let Ok(raw) = std::fs::read_to_string(&root_html) {
-        let out_trim = out_dir.trim_matches(['/', '\\']);
-        let mut html = raw;
-        if !out_trim.is_empty() {
-            for pat in [
-                format!("./{}/{}", out_trim, start_name),
-                format!("/{}/{}", out_trim, start_name),
-                format!("{}/{}", out_trim, start_name),
-            ] {
-                html = html.replace(&pat, &format!("./{}", start_name));
-            }
-        }
-        if release {
-            html = rtplus::codegen::minify::minify_html(&html);
-        }
-        return Some(html);
+/// El `index.html` de la raíz, con las direcciones de `dist/` vistas desde dentro de ella.
+fn build_dist_index_html(root: &Path, out_dir: &str, release: bool) -> Option<String> {
+    let html = std::fs::read_to_string(root.join("index.html")).ok()?;
+    let html = drop_out_dir(&html, out_dir);
+    Some(if release { rtplus::codegen::minify::minify_html(&html) } else { html })
+}
+
+/// `/dist/x` pasa a `/x`, y `./dist/x` y `dist/x`, a `./x`. Una dirección que empieza por `/` lo
+/// sigue haciendo: así la página arranca también al recargar en una ruta como `/envios/7`.
+fn drop_out_dir(html: &str, out_dir: &str) -> String {
+    let out_dir = out_dir.trim_start_matches("./").trim_matches(['/', '\\']).replace('\\', "/");
+    if out_dir.is_empty() || out_dir == "." {
+        return html.to_string();
     }
-    None
+    let folder = format!("{out_dir}/");
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find(&folder) {
+        let before = &rest[..at];
+        let (head, start) = match before.strip_suffix("./") {
+            Some(head) => (head, "./"),
+            None => match before.strip_suffix('/') {
+                Some(head) => (head, "/"),
+                None => (before, "./"),
+            },
+        };
+        // Solo al principio de una dirección: `https://otro.com/dist/x` se queda igual.
+        if head.ends_with(['"', '\'', '`', '=', '(']) {
+            out.push_str(head);
+            out.push_str(start);
+        } else {
+            out.push_str(&rest[..at + folder.len()]);
+        }
+        rest = &rest[at + folder.len()..];
+    }
+    out + rest
 }
 
 fn copy_public_dir(src: &Path, dst: &Path) {

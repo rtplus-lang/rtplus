@@ -153,7 +153,7 @@ export function quitar() {
 
 ## De dónde sacar la biblioteca
 
-Lo más sencillo es copiar en tu proyecto el archivo que publica la biblioteca, en `public/js/vendor`, y guardarlo en Git. Desde `js/avisos.js` se importa como `./vendor/...`, aunque esté en `public`: `rtplus dev` y `build` lo ponen en su sitio. Así sabes qué versión usas y no dependes de otro sitio.
+Lo más sencillo es copiar en tu proyecto el archivo que publica la biblioteca, en `js/vendor`, y guardarlo en Git. Desde `js/avisos.js` se importa como `./vendor/...`, y `build` lo copia a `dist`. Si lo cargas con una etiqueta `<script>`, guárdalo en `public/js/vendor`. Así sabes qué versión usas y no dependes de otro sitio.
 
 Hay dos formatos:
 

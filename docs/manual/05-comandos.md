@@ -56,7 +56,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] gzip` | `false` | Guardar también una [copia comprimida](#comprimir-los-archivos) de cada archivo | `--gzip`, `--no-gzip` |
 | `[build] dts` | `false` | Generar los tipos de TypeScript | `--dts`, `--no-dts` |
 | `[build] wit` | `false` | Describir las funciones exportadas en un [`.wit`](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador). Pide `wasm_gc = false` | `--wit`, `--no-wit` |
-| `[build] component` | `false` | Generar un `.component.wasm`. En pruebas: mira [sus límites](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador). Pide `wasm_gc = false` | `--component`, `--no-component` |
+| `[build] component` | `false` | Generar un `.component.wasm`: mira [sus límites](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador). Pide `wasm_gc = false` | `--component`, `--no-component` |
 | `[build] producer` | `true` | Anotar en el `.wasm` que se hizo con `rtplus` y su versión | `--producer`, `--no-producer` |
 | `[build] obfuscate` | `false` | [Acortar los nombres del `.mjs`](#ofuscar-el-puente) para que cueste más leerlo | `--obfuscate`, `--no-obfuscate` |
 | `[build] public_dir` | `"public"`, o `"static"` si no existe | [Archivos fijos de tu sitio](#la-carpeta-public), como el icono o el CSS | |
@@ -134,9 +134,11 @@ rtplus new my_app --lang en
 
 La opción vale en todos los comandos. Para no repetirla, usa la variable de entorno `RTPLUS_LANG=en`.
 
-En inglés están `rtplus --help`, `rtplus guide`, la plantilla de `rtplus new` y lo que explica [`rtplus error`](#rtplus-error). Lo último depende del idioma con el que compilaste: ahí cuenta también `lang = "en"` en `[package]`, que `rtplus new --lang en` ya escribe.
+En inglés salen la ayuda, `rtplus guide`, la plantilla de `rtplus new`, los errores y avisos al compilar y al probar, y lo que tu programa escribe en la consola si se detiene.
 
-**Los demás mensajes siguen en español**: los errores al compilar y al probar, y `rtplus guide <módulo>`.
+- Esto último, y lo que explica [`rtplus error`](#rtplus-error), depende del idioma con el que compilaste.
+- En un proyecto, `check`, `build` y `dev` usan también `lang = "en"` de `[package]`, que `rtplus new --lang en` ya escribe.
+- **Siguen en español** `rtplus guide <módulo>`, este manual y los textos que da `std`, como `task_error_text`.
 
 ### Nivel de optimización
 
@@ -274,7 +276,7 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | `--release` | Sin datos de depuración. Es lo normal en `build` |
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
 | `--wit` | Descripción de tus funciones para otros lenguajes, en `<nombre>.wit`. Mira [Usar un módulo fuera del navegador](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador) |
-| `--component` | El programa como componente, en `<nombre>.component.wasm`. En pruebas |
+| `--component` | El programa como componente, en `<nombre>.component.wasm`. Mira [sus límites](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador) |
 | `--obfuscate` | Acorta los nombres internos del `.mjs`. Mira [Ofuscar el puente](#ofuscar-el-puente) |
 | `--no-producer` | No anota en el `.wasm` que se hizo con `rtplus` |
 | `--source-map` | Mapa con tu código fuente, para depurar. Mira [Qué se publica](#qué-se-publica) |
@@ -304,11 +306,11 @@ En un proyecto con `rt.toml`, `build` añade a `dist`:
 
 | Archivo | Qué es |
 |---|---|
-| `index.html` | Una copia de tu página, sin comentarios ni espacios de más y con la dirección del programa cambiada a `./main.start.js` |
+| `index.html` | Una copia de tu página, sin comentarios ni espacios de más y con las direcciones vistas desde `dist`: `/dist/main.start.js` pasa a `/main.start.js`, y `./dist/main.start.js`, a `./main.start.js` |
 | `_headers` | [Las cabeceras de seguridad](#seguridad), para servicios como Netlify y Cloudflare Pages |
 | Lo que haya en `public` | [Tus archivos fijos](#la-carpeta-public) |
-| `styles.css` y los archivos locales de `[css] libs` | Copias, si existen en tu proyecto |
-| `js/` | Una copia de cada archivo de la sección [`[js]`](17-bibliotecas-de-javascript.md) |
+| `styles.css` y los archivos locales de `[css] libs` | Copias, si existen en tu proyecto. Si hay uno igual en `public`, gana ese |
+| `js/` | Una copia de cada archivo de la sección [`[js]`](17-bibliotecas-de-javascript.md) y de los que importa con una dirección como `./vendor/mapa.js` |
 
 ### La carpeta `public`
 
@@ -320,21 +322,17 @@ Guarda ahí lo que se publica tal cual: el icono, imágenes, tu CSS. `rtplus dev
 
 - No copia lo que empieza por punto, salvo `.well-known`.
 - Lo que borras de `public` sigue en `dist` hasta que lo borres también ahí.
-- `rtplus dev` solo busca en `public` y `static`. Si pones otro nombre en `public_dir`, `build` lo copia, pero `dev` no lo encuentra en `/`.
+- Para usar otra carpeta, pon su nombre en `public_dir`, dentro de `[build]`.
 
 ### Qué subir
 
-Lo normal es subir **el contenido de `dist`**. Antes de compilar, borra esa carpeta: `build` no cambia `index.html`, `styles.css` ni las librerías de CSS si ya están ahí, y publicarías los anteriores.
-
-```bash
-rm -r dist
-```
+Sube **el contenido de `dist`**. Cada `build` pone al día lo que hay en la tabla de arriba.
 
 - Lo que no esté en la tabla de arriba, como otro CSS o tus imágenes, va en `public`. Si no, falta al publicar.
-- Un archivo de `[js]` se copia solo, sin lo que importa. Si contiene `import ... from "./vendor/mapa.js"`, guarda ese otro en `public/js/vendor/mapa.js`.
-- Dos archivos de `[js]` no pueden llamarse igual, aunque estén en carpetas distintas: se copiaría uno encima del otro.
+- `build` avisa si un archivo de `[js]` importa otro que no está en tu proyecto.
+- `build` no borra de `dist` lo que ya no usas. Si quieres empezar de cero, borra la carpeta antes de compilar.
 
-**Si tienes direcciones con más de un nivel**, como `/envios/7`, sube `index.html` y la carpeta `dist` completa, con el contenido de `public` y tu CSS al lado de `index.html`. La copia que hay en `dist` carga el programa con `./` y no lo encuentra al recargar ahí.
+**Si tienes direcciones con más de un nivel**, como `/envios/7`, empieza por `/` las direcciones de tu `index.html`: `/dist/main.start.js` y no `./dist/main.start.js`. Con `./`, la página no encuentra el programa al recargar ahí.
 
 ### Configurar tu servidor
 
@@ -344,7 +342,7 @@ Con esto la página carga antes, sobre todo a partir de la segunda visita:
 - **Compresión**: actívala también para `application/wasm`. Un `.wasm` comprimido ocupa menos de la tercera parte. Brotli comprime algo más que gzip, si tu servidor lo tiene.
 - **Caché**: `.start.js` pide los otros dos archivos con una huella de su contenido, como `app.wasm?v=16ea34cd79`. Lo que lleva `?v=` se puede guardar un año, porque al publicar un cambio la dirección es otra. `index.html`, `.start.js` y tus `.css` se deben comprobar en cada visita (`no-cache`).
 
-Ejemplo para nginx, con `index.html` y `dist` en `/var/www/app`:
+Ejemplo para nginx, con el contenido de `dist` en `/var/www/app`:
 
 ```nginx
 map $arg_v $cache_rt {
@@ -364,8 +362,8 @@ server {
     add_header Cache-Control $cache_rt;
 
     location / { try_files $uri /index.html; }
-    location /dist/ { try_files $uri =404; }
-    location ~ \.mjs$ { default_type text/javascript; }
+    location ~ \.(wasm|js|css)$ { try_files $uri =404; }
+    location ~ \.mjs$ { try_files $uri =404; default_type text/javascript; }
 }
 ```
 

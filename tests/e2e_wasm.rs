@@ -10874,3 +10874,138 @@ fn e2e_build_minifies_html_js_and_obfuscate_bridge_in_v8() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+fn build_in(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).arg("build").args(args).current_dir(dir).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{text}");
+    text
+}
+
+/// Un segundo `build` publica lo que ha cambiado, y `public/` gana a la raíz del proyecto.
+#[test]
+fn e2e_build_refreshes_the_page_and_its_styles() {
+    let dir = temp_dir("dist_al_dia");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("vendor")).unwrap();
+    fs::write(
+        dir.join("rt.toml"),
+        "[package]\nname = \"d\"\n[build]\nentry = \"src/main.rt\"\njs = true\n[css]\nlibs = [\"./vendor/kit.css\"]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rt"), "module d\nexport fn init() { }\n").unwrap();
+    let page = |title: &str| {
+        format!("<!doctype html><title>{title}</title><a href=\"https://x.com/dist/a\">a</a><script type=\"module\" src=\"/dist/main.start.js\"></script><script src='dist/otro.js'></script>")
+    };
+    for version in ["uno", "dos"] {
+        fs::write(dir.join("index.html"), page(version)).unwrap();
+        fs::write(dir.join("styles.css"), format!("/* {version} */")).unwrap();
+        fs::write(dir.join("vendor/kit.css"), format!("/* kit {version} */")).unwrap();
+        build_in(&dir, &[]);
+        let html = fs::read_to_string(dir.join("dist/index.html")).unwrap();
+        assert!(html.contains(&format!("<title>{version}</title>")), "{html}");
+        // `/dist/` sigue siendo absoluta: la página arranca al recargar en `/envios/7`.
+        assert!(html.contains("src=\"/main.start.js\""), "{html}");
+        assert!(html.contains("src='./otro.js'"), "{html}");
+        assert!(html.contains("https://x.com/dist/a"), "{html}");
+        assert_eq!(fs::read_to_string(dir.join("dist/styles.css")).unwrap(), format!("/* {version} */"));
+        assert_eq!(fs::read_to_string(dir.join("dist/vendor/kit.css")).unwrap(), format!("/* kit {version} */"));
+    }
+    fs::create_dir_all(dir.join("public")).unwrap();
+    fs::write(dir.join("public/index.html"), "publica").unwrap();
+    fs::write(dir.join("public/styles.css"), "publica").unwrap();
+    build_in(&dir, &[]);
+    assert_eq!(fs::read_to_string(dir.join("dist/index.html")).unwrap(), "publica");
+    assert_eq!(fs::read_to_string(dir.join("dist/styles.css")).unwrap(), "publica");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `dist/` lleva también los archivos que importa un `[js]`, sin que se pisen los del mismo nombre.
+#[test]
+fn e2e_build_copies_what_js_modules_import() {
+    let dir = temp_dir("dist_js_importados");
+    for folder in ["src", "js/uno", "js/dos", "js/vendor", "public/js/vendor"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    fs::write(
+        dir.join("rt.toml"),
+        "[package]\nname = \"d\"\n[build]\nentry = \"src/main.rt\"\njs = true\n[js]\nuno = \"js/uno/x.js\"\ndos = \"js/dos/x.js\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.rt"),
+        "module d\nimport uno.a() -> int\nimport dos.b() -> int\nexport fn init() { let _x = a() + b() }\nexport fn suma() -> int { a() + b() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("js/uno/x.js"),
+        "// import \"./comentado.js\"\nimport { base } from \"../vendor/base.js?v=1\";\nexport { otro } from './otro.mjs';\nexport const a = () => base;\n",
+    )
+    .unwrap();
+    fs::write(dir.join("js/uno/otro.mjs"), "import\"./x.js\";export const otro = () => import(\"./tarde.js\");\n").unwrap();
+    fs::write(dir.join("js/uno/tarde.js"), "export const t = new URL(\"./dato.json\", import.meta.url);\n").unwrap();
+    fs::write(dir.join("js/uno/dato.json"), "{}").unwrap();
+    fs::write(dir.join("js/vendor/base.js"), "export const base = 40;\n").unwrap();
+    fs::write(dir.join("js/dos/x.js"), "export const b = () => 2;\nexport const c = () => import('./no-esta.js');\nimport \"../vendor/publica.js\";\n").unwrap();
+    fs::write(dir.join("public/js/vendor/publica.js"), "").unwrap();
+    let text = build_in(&dir, &[]);
+    assert!(text.contains("'js/dos/x.js' importa './no-esta.js'"), "{text}");
+    assert!(!text.contains("comentado") && !text.contains("publica.js"), "{text}");
+    let js = dir.join("dist/js");
+    for file in ["uno/x.js", "uno/otro.mjs", "uno/tarde.js", "uno/dato.json", "vendor/base.js", "dos/x.js"] {
+        assert!(js.join(file).is_file(), "falta {file}");
+    }
+    let start = fs::read_to_string(dir.join("dist/main.start.js")).unwrap();
+    assert!(start.contains("./js/uno/x.js") && start.contains("./js/dos/x.js"), "{start}");
+    // Los de `dist/` se cargan entre sí.
+    let node = Command::new("node")
+        .args(["--input-type=module", "-e"])
+        .arg(format!(
+            "const u = await import({:?}); const d = await import({:?}); console.log(u.a() + d.b())",
+            rtplus::paths::to_url(&js.join("uno/x.js")),
+            rtplus::paths::to_url(&js.join("dos/x.js"))
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&node.stdout).trim(), "42", "{}", String::from_utf8_lossy(&node.stderr));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Con `--lang en` los errores, los avisos y sus notas salen en inglés; sin él, como siempre.
+#[test]
+fn e2e_diagnostics_in_english() {
+    let dir = temp_dir("diagnostics_en");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rtplus")).args(args).current_dir(&dir).env_remove("RTPLUS_LANG").output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    let cases = [
+        ("fn f() -> int { x }", "undefined identifier 'x'", "identificador no definido 'x'"),
+        ("fn f() -> int { \"a\" }", "the body of function 'f' returns 'str', but 'int' was expected\n", "el cuerpo de la función 'f' devuelve 'str'"),
+        ("fn f() -> int { null }", "note: there is no `null`: a value that may be missing is `Option<T>`", "nota: no hay `null`"),
+        ("fn f( -> int { 1 }", "expected the parameter name (identifier)", "se esperaba el nombre del parámetro (identificador)"),
+        ("fn f() -> str { \"a }", "string literal not closed", "literal de cadena sin cerrar"),
+        ("import \"std/nada\"", "the standard library has no module 'std/nada'", "la biblioteca estándar no tiene el módulo"),
+        ("enum E { A, B, C }\nfn f(e: E) -> int { match e { E::A => 1, } }", "missing 'E::B' and 'E::C'; add those cases or an arm '_ => ...'", "faltan 'E::B' y 'E::C'; añade esos casos"),
+        ("export fn f(l: [int]) { push(l, 1) }", "'push' changes a list that was not created in this function\n", "'push' cambia una lista que no se creó en esta función"),
+        ("export fn f() -> int { let l = [1]\n push(l, 2)\n len(l) }", "'push' changes list 'l', which is not declared with 'mut'", "que no está declarada con 'mut'"),
+        ("export fn f() -> str { int_to_str(3) }", "'int_to_str' is not needed: a number is turned into text", "'int_to_str' sobra"),
+    ];
+    for (i, (code, en, es)) in cases.iter().enumerate() {
+        let file = format!("m{i}.rt");
+        fs::write(dir.join(&file), format!("module m\n{code}\n")).unwrap();
+        let text = run(&["check", &file, "--lang", "en"]);
+        assert!(text.contains(en), "{code}\n{text}");
+        // La primera línea del programa puede llevar lo que sea; los mensajes, solo inglés.
+        assert!(!text.contains(['á', 'é', 'í', 'ó', 'ú', 'ñ', '¿']) && !text.contains("nota:") && !text.contains("aviso:"), "{text}");
+        let text = run(&["check", &file]);
+        assert!(text.contains(es), "{code}\n{text}");
+    }
+    let text = run(&["build", "m9.rt", "--target", "nada", "--lang", "en"]);
+    assert!(text.contains("unknown target 'nada': use 'wasm' or 'wasm-gc'"), "{text}");
+    fs::write(dir.join("t.rt"), "module t\ntest \"a\" { let l = [1]\n let i = 3\n assert(l[i] == 1, \"no\") }\n").unwrap();
+    let text = run(&["test", "t.rt", "--lang", "en"]);
+    assert!(text.contains("FAIL a: list index out of bounds (t.rt:4:9)"), "{text}");
+    assert!(text.contains("Summary: 0 passed, 1 failed"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}

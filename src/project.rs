@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::codegen::bridge_en;
 use crate::codegen::js_bridge::{self, JsFile};
 use crate::codegen::stops::content_version;
 use crate::codegen::text_ops::Features;
@@ -34,10 +35,10 @@ pub struct ProxyRule {
 impl ProxyRule {
     fn parse(prefix: &str, target: &str) -> Result<Self, String> {
         if !prefix.starts_with('/') {
-            return Err(format!("la ruta '{}' de proxy debe empezar por '/'", prefix));
+            return Err(crate::trf!("la ruta '{}' de proxy debe empezar por '/'", "the proxy path '{}' must start with '/'", prefix));
         }
         let Some(rest) = target.strip_prefix("http://") else {
-            return Err(format!("el destino '{}' de proxy debe empezar por 'http://'", target));
+            return Err(crate::trf!("el destino '{}' de proxy debe empezar por 'http://'", "the proxy target '{}' must start with 'http://'", target));
         };
         let (host, base) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         let port = host.rsplit_once(':').filter(|(h, _)| !h.is_empty() && !h.ends_with(':'));
@@ -45,7 +46,7 @@ impl ProxyRule {
             && !rest.contains(|c: char| c.is_whitespace() || matches!(c, '@' | '?' | '#'))
             && port.map_or(!host.contains(':') || host.ends_with(']'), |(_, p)| p.parse::<u16>().is_ok());
         if !valid {
-            return Err(format!("destino de proxy inválido '{}'", target));
+            return Err(crate::trf!("destino de proxy inválido '{}'", "invalid proxy target '{}'", target));
         }
         let has_port = port.is_some_and(|(h, _)| !h.contains(':') || h.ends_with(']'));
         Ok(Self {
@@ -189,7 +190,7 @@ impl ProjectConfig {
             cfg.set(entry).map_err(|e| at_line(entry.line, e))?;
         }
         if !cfg.modules.is_empty() && cfg.shell.is_none() {
-            return Err("rt.toml: `[[modules]]` requiere definir `[shell]`".into());
+            return Err(crate::i18n::tr("rt.toml: `[[modules]]` requiere definir `[shell]`", "rt.toml: `[[modules]]` requires `[shell]` to be defined").into());
         }
         if let Some(shell) = &cfg.shell && shell.entry.trim().is_empty() {
             return Err("rt.toml: `[shell]` requiere `entry`".into());
@@ -197,10 +198,10 @@ impl ProjectConfig {
         let mut seen_mods = std::collections::HashSet::new();
         for (idx, m) in cfg.modules.iter().enumerate() {
             if m.name.trim().is_empty() || m.entry.trim().is_empty() {
-                return Err(format!("rt.toml: `[[modules]]` #{} requiere `name` y `entry`", idx + 1));
+                return Err(crate::trf!("rt.toml: `[[modules]]` #{} requiere `name` y `entry`", "rt.toml: `[[modules]]` #{} requires `name` and `entry`", idx + 1));
             }
             if !seen_mods.insert(m.name.as_str()) {
-                return Err(format!("rt.toml: módulo duplicado '{}' en `[[modules]]`", m.name));
+                return Err(crate::trf!("rt.toml: módulo duplicado '{}' en `[[modules]]`", "rt.toml: duplicate module '{}' in `[[modules]]`", m.name));
             }
         }
         // Estas claves admiten también su sección antigua; con las dos, una se ignoraría.
@@ -212,7 +213,7 @@ impl ProjectConfig {
                     && !e.section.starts_with("modules#")
             });
             if let (Some(first), Some(second)) = (places.next(), places.next()) {
-                return Err(at_line(second.line, format!("'{}' ya está en la línea {}: deja solo la de [{}]", key, first.line, home)));
+                return Err(at_line(second.line, crate::trf!("'{}' ya está en la línea {}: deja solo la de [{}]", "'{}' is already on line {}: leave only the one in [{}]", key, first.line, home)));
             }
         }
         Ok(cfg)
@@ -228,10 +229,10 @@ impl ProjectConfig {
                 let table = value
                     .strip_prefix('{')
                     .and_then(|v| v.strip_suffix('}'))
-                    .ok_or("proxy debe ser { \"/ruta\" = \"http://servidor\" }")?;
+                    .ok_or(crate::i18n::tr("proxy debe ser { \"/ruta\" = \"http://servidor\" }", "proxy must be { \"/path\" = \"http://server\" }"))?;
                 for item in manifest::split_items(table) {
                     let (prefix, target) = manifest::pair(item)
-                        .ok_or_else(|| format!("se esperaba \"/ruta\" = \"http://servidor\" y hay '{}'", item))?;
+                        .ok_or_else(|| crate::trf!("se esperaba \"/ruta\" = \"http://servidor\" y hay '{}'", "expected \"/path\" = \"http://server\", found '{}'", item))?;
                     self.add_proxy(&prefix, target)?;
                 }
             }
@@ -242,7 +243,7 @@ impl ProjectConfig {
                 let raw = text()?;
                 self.lang = Some(
                     crate::i18n::parse_lang(&raw)
-                        .ok_or_else(|| format!("idioma inválido '{}': usa 'es' o 'en'", raw))?,
+                        .ok_or_else(|| crate::trf!("idioma inválido '{}': usa 'es' o 'en'", "invalid language '{}': use 'es' or 'en'", raw))?,
                 );
             }
             ("package", "template") => self.template = text()?,
@@ -256,25 +257,26 @@ impl ProjectConfig {
                     "speed" => crate::opt::OptLevel::Speed,
                     "extreme" => crate::opt::OptLevel::Extreme,
                     other => {
-                        return Err(format!(
+                        return Err(crate::trf!(
                             "optimize inválido '{}': usa \"standard\", \"size\", \"speed\" o \"extreme\"",
+                            "invalid optimize '{}': use \"standard\", \"size\", \"speed\" or \"extreme\"",
                             other
                         ));
                     }
                 };
             }
             ("dev" | "build", "port") => {
-                self.port = plain()?.parse().map_err(|_| format!("puerto inválido '{}'", value))?;
+                self.port = plain()?.parse().map_err(|_| crate::trf!("puerto inválido '{}'", "invalid port '{}'", value))?;
             }
             ("build", "max_memory") => {
                 let mb = plain()?.parse().ok().filter(|mb| (16..=4095).contains(mb));
                 self.max_memory = Some(mb.ok_or_else(|| {
-                    format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", value)
+                    crate::trf!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", "max_memory must be a number of MB between 16 and 4095, found '{}'", value)
                 })?);
             }
             ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "gzip" | "dts" | "wit" | "component" | "producer" | "obfuscate" | "source_map" | "release")
             | ("check", "strict") => {
-                let on = plain()?.parse().map_err(|_| format!("booleano inválido '{}'", value))?;
+                let on = plain()?.parse().map_err(|_| crate::trf!("booleano inválido '{}'", "invalid boolean '{}'", value))?;
                 match key {
                     "bulk_memory" => self.features.bulk_memory = on,
                     "simd" => self.features.simd = on,
@@ -295,11 +297,11 @@ impl ProjectConfig {
             ("security", "allow") => self.security.set(key, value)?,
             ("security", "headers") => self.security.set(key, &plain()?)?,
             ("security", "csp" | "csp_add") => self.security.set(key, &text()?)?,
-            ("js", "rt") => return Err("'rt' es el módulo de RT+: usa otro nombre en [js]".to_string()),
+            ("js", "rt") => return Err(crate::i18n::tr("'rt' es el módulo de RT+: usa otro nombre en [js]", "'rt' is the RT+ module: use another name in [js]").to_string()),
             ("js", _) => {
                 let file = text()?;
                 if !file.ends_with(".js") && !file.ends_with(".mjs") {
-                    return Err(format!("'{}' debe ser un archivo .js o .mjs del proyecto", file));
+                    return Err(crate::trf!("'{}' debe ser un archivo .js o .mjs del proyecto", "'{}' must be a .js or .mjs file of the project", file));
                 }
                 self.js_files.push((key.to_string(), file));
             }
@@ -307,7 +309,7 @@ impl ProjectConfig {
                 let list = value
                     .strip_prefix('[')
                     .and_then(|v| v.strip_suffix(']'))
-                    .ok_or("ignore debe ser una lista de clases, como [\"mi-clase\"]")?;
+                    .ok_or(crate::i18n::tr("ignore debe ser una lista de clases, como [\"mi-clase\"]", "ignore must be a list of classes, such as [\"my-class\"]"))?;
                 self.css_ignore = manifest::split_items(list).into_iter().map(manifest::text).collect::<Result<_, _>>()?;
             }
             ("css", "theme") => {
@@ -319,7 +321,7 @@ impl ProjectConfig {
                 let list = value
                     .strip_prefix('[')
                     .and_then(|v| v.strip_suffix(']'))
-                    .ok_or("libs debe ser una lista de rutas o URLs, como [\"/vendor/estilo.css\"]")?;
+                    .ok_or(crate::i18n::tr("libs debe ser una lista de rutas o URLs, como [\"/vendor/estilo.css\"]", "libs must be a list of paths or URLs, such as [\"/vendor/style.css\"]"))?;
                 for item in manifest::split_items(list).into_iter().map(manifest::text) {
                     let url = item?;
                     if !url.starts_with('/')
@@ -327,8 +329,9 @@ impl ProjectConfig {
                         && !url.starts_with("https://")
                         && !url.starts_with("http://")
                     {
-                        return Err(format!(
+                        return Err(crate::trf!(
                             "'{}' en [css] libs debe empezar por '/', './', 'https://' o 'http://'",
+                            "'{}' in [css] libs must start with '/', './', 'https://' or 'http://'",
                             url
                         ));
                     }
@@ -347,7 +350,7 @@ impl ProjectConfig {
                         let list = value
                             .strip_prefix('[')
                             .and_then(|s| s.strip_suffix(']'))
-                            .ok_or_else(|| "events debe ser una lista [...]".to_string())?;
+                            .ok_or_else(|| crate::i18n::tr("events debe ser una lista [...]", "events must be a list [...]").to_string())?;
                         for item in manifest::split_items(list) {
                             shell.events.push(manifest::text(item)?);
                         }
@@ -355,7 +358,7 @@ impl ProjectConfig {
                 }
             }
             (sec, "name" | "entry" | "route" | "component") if sec.starts_with("modules#") => {
-                let idx: usize = sec["modules#".len()..].parse().map_err(|_| "índice de módulo inválido".to_string())?;
+                let idx: usize = sec["modules#".len()..].parse().map_err(|_| crate::i18n::tr("índice de módulo inválido", "invalid module index").to_string())?;
                 while self.modules.len() <= idx {
                     self.modules.push(ModuleChunkConfig::default());
                 }
@@ -367,7 +370,7 @@ impl ProjectConfig {
                     _ => {
                         m.component = plain()?
                             .parse()
-                            .map_err(|_| format!("booleano inválido '{}'", value))?;
+                            .map_err(|_| crate::trf!("booleano inválido '{}'", "invalid boolean '{}'", value))?;
                     }
                 }
             }
@@ -379,7 +382,7 @@ impl ProjectConfig {
     fn add_proxy(&mut self, prefix: &str, target: &str) -> Result<(), String> {
         let rule = ProxyRule::parse(prefix, &manifest::text(target)?)?;
         if self.proxy.iter().any(|r| r.prefix == rule.prefix) {
-            return Err(format!("la ruta '{}' de proxy está repetida", prefix));
+            return Err(crate::trf!("la ruta '{}' de proxy está repetida", "the proxy path '{}' is repeated", prefix));
         }
         self.proxy.push(rule);
         Ok(())
@@ -406,12 +409,12 @@ fn css_origin(url: &str) -> Option<String> {
             .filter(|_| self.entry == "src/main.rt")
             .map_or(self.entry.as_str(), |s| s.entry.as_str());
         let path = dir.join(entry);
-        let fail = |why: &str| Err(format!("{}: la entrada '{}' {}", dir.join("rt.toml").display(), entry, why));
+        let fail = |why: &str| Err(crate::trf!("{}: la entrada '{}' {}", "{}: the entry '{}' {}", dir.join("rt.toml").display(), entry, why));
         let root = crate::paths::canonical(if dir.as_os_str().is_empty() { Path::new(".") } else { dir });
         match (crate::paths::canonical(&path), root) {
-            (Ok(file), Ok(root)) if !file.starts_with(&root) => fail("está fuera de la carpeta del proyecto"),
+            (Ok(file), Ok(root)) if !file.starts_with(&root) => fail(crate::i18n::tr("está fuera de la carpeta del proyecto", "is outside the project folder")),
             (Ok(file), _) if file.is_file() => Ok(path),
-            _ => fail("no existe o no es un archivo: corrige entry en [build]"),
+            _ => fail(crate::i18n::tr("no existe o no es un archivo: corrige entry en [build]", "does not exist or is not a file: fix entry in [build]")),
         }
     }
 
@@ -423,17 +426,18 @@ fn css_origin(url: &str) -> Option<String> {
             .iter()
             .map(|module| {
                 let Some((_, file)) = self.js_files.iter().find(|(name, _)| name == module) else {
-                    return Err(format!(
-                        "el programa usa funciones de JavaScript de '{module}': di cuál es su archivo en la sección [js] de rt.toml, como {module} = \"js/{module}.js\", o carga la página con loadRtModule y extraImports"
+                    return Err(crate::trf!(
+                        "el programa usa funciones de JavaScript de '{module}': di cuál es su archivo en la sección [js] de rt.toml, como {module} = \"js/{module}.js\", o carga la página con loadRtModule y extraImports",
+                        "the program uses JavaScript functions from '{module}': say which file it is in the [js] section of rt.toml, such as {module} = \"js/{module}.js\", or load the page with loadRtModule and extraImports"
                     ));
                 };
-                let fail = |why: &str| format!("el archivo '{file}' de [js] en rt.toml {why}");
+                let fail = |why: &str| crate::trf!("el archivo '{file}' de [js] en rt.toml {why}", "file '{file}' of [js] in rt.toml {why}");
                 let path = match crate::paths::canonical(dir.join(file)) {
-                    Ok(path) if !path.starts_with(real(dir)?) => return Err(fail("está fuera de la carpeta del proyecto")),
+                    Ok(path) if !path.starts_with(real(dir)?) => return Err(fail(crate::i18n::tr("está fuera de la carpeta del proyecto", "is outside the project folder"))),
                     Ok(path) if path.is_file() => path,
-                    _ => return Err(fail("no existe")),
+                    _ => return Err(fail(crate::i18n::tr("no existe", "does not exist"))),
                 };
-                let body = fs::read(&path).map_err(|e| fail(&format!("no se pudo leer: {e}")))?;
+                let body = fs::read(&path).map_err(|e| fail(&crate::trf!("no se pudo leer: {e}", "could not be read: {e}")))?;
                 let out = real(out_dir)?;
                 let shared = path.components().zip(out.components()).take_while(|(a, b)| a == b).count();
                 let up = out.components().count() - shared;
@@ -444,8 +448,16 @@ fn css_origin(url: &str) -> Option<String> {
             .collect()
     }
 
-    /// Como `js_for`, pero copia los módulos `[js]` dentro de `<out_dir>/js/` para que `dist/`
-    /// sea autocontenido al publicarlo.
+    /// Carpetas cuyos archivos se publican tal cual, por orden de preferencia.
+    pub fn public_dirs(&self, root: &Path) -> Vec<PathBuf> {
+        match &self.public_dir {
+            Some(custom) => vec![root.join(custom)],
+            None => vec![root.join("public"), root.join("static")],
+        }
+    }
+
+    /// Como `js_for`, pero copia los módulos `[js]`, y los archivos del proyecto que importan,
+    /// dentro de `<out_dir>/js/` para que `dist/` sea autocontenido al publicarlo.
     pub fn bundle_js_for(
         &self,
         dir: &Path,
@@ -453,28 +465,63 @@ fn css_origin(url: &str) -> Option<String> {
         foreign: &[String],
     ) -> Result<Vec<JsFile>, String> {
         let mut items = self.js_for(dir, out_dir, foreign)?;
-        let out_real = crate::paths::canonical(out_dir).ok();
-        let dir_real = crate::paths::canonical(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }).ok();
-        for item in &mut items {
+        let real = |p: &Path| crate::paths::canonical(p).map_err(|e| format!("{}: {}", p.display(), e));
+        let root = real(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })?;
+        let out = real(out_dir)?;
+        // La ruta canónica de cada módulo que hay que copiar; los que ya están en `out_dir`, no.
+        let mut entries = Vec::new();
+        for (i, item) in items.iter().enumerate() {
             let Some((_, file)) = self.js_files.iter().find(|(name, _)| name == &item.module) else {
                 continue;
             };
-            let src_path = dir_real.as_deref().unwrap_or(dir).join(file);
-            let src_real = crate::paths::canonical(&src_path).ok();
-            let already_in_out = match (&src_real, &out_real) {
-                (Some(s), Some(o)) => s.starts_with(o),
-                _ => false,
-            };
-            if !already_in_out
-                && let Some(fname) = src_path.file_name().and_then(|n| n.to_str())
-            {
-                let js_dir = out_dir.join("js");
-                let _ = fs::create_dir_all(&js_dir);
-                let dst = js_dir.join(fname);
-                if fs::copy(&src_path, &dst).is_ok() {
-                    item.path = format!("./js/{}", fname);
+            let path = real(&root.join(file))?;
+            if !path.starts_with(&out) {
+                entries.push((i, path));
+            }
+        }
+        let public = self.public_dirs(&root);
+        let in_public = |path: &Path, spec: &str| {
+            let folder = path.parent().and_then(|p| p.strip_prefix(&root).ok()).unwrap_or(Path::new(""));
+            public.iter().any(|p| [folder, Path::new("js")].iter().any(|f| p.join(without_dots(&f.join(spec))).is_file()))
+        };
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut pending: Vec<PathBuf> = entries.iter().map(|(_, path)| path.clone()).collect();
+        while let Some(path) = pending.pop() {
+            if files.contains(&path) {
+                continue;
+            }
+            for spec in imported_files(&path) {
+                let target = path.parent().unwrap_or(&root).join(&spec);
+                match crate::paths::canonical(&target) {
+                    Ok(found) if found.is_file() && found.starts_with(&root) => pending.push(found),
+                    // Un archivo de `public/` llega a su sitio por su cuenta.
+                    _ if in_public(&path, &spec) => {}
+                    _ => eprintln!("{}", crate::trf!(
+                        "Aviso: '{}' importa '{}', que no está en la carpeta del proyecto: no se copia a '{}' y la página no podrá cargarlo",
+                        "Warning: '{}' imports '{}', which is not in the project folder: it is not copied to '{}' and the page will not be able to load it",
+                        slashes(path.strip_prefix(&root).unwrap_or(&path)),
+                        spec,
+                        out_dir.display()
+                    )),
                 }
             }
+            files.push(path);
+        }
+        // Se copian desde la carpeta que los contiene a todos: las direcciones relativas entre
+        // ellos siguen valiendo, y dos archivos con el mismo nombre no se pisan.
+        let Some(mut base) = files.first().and_then(|p| p.parent()).map(Path::to_path_buf) else {
+            return Ok(items);
+        };
+        while !files.iter().all(|p| p.starts_with(&base)) {
+            base.pop();
+        }
+        for path in &files {
+            let dst = out_dir.join("js").join(path.strip_prefix(&base).unwrap_or(path));
+            let copied = fs::create_dir_all(dst.parent().unwrap_or(out_dir)).and_then(|()| fs::copy(path, &dst));
+            copied.map_err(|e| crate::trf!("no se pudo copiar '{}': {}", "could not copy '{}': {}", dst.display(), e))?;
+        }
+        for (i, path) in entries {
+            items[i].path = format!("./js/{}", slashes(path.strip_prefix(&base).unwrap_or(&path)));
         }
         Ok(items)
     }
@@ -509,7 +556,7 @@ fn css_origin(url: &str) -> Option<String> {
             return Ok(None);
         }
         let src = fs::read_to_string(&toml_path)
-            .map_err(|e| format!("no se pudo leer '{}': {}", toml_path.display(), e))?;
+            .map_err(|e| crate::trf!("no se pudo leer '{}': {}", "could not read '{}': {}", toml_path.display(), e))?;
         let cfg = Self::parse(&src).map_err(|e| {
             // `parse` nombra el archivo sin su carpeta.
             e.replacen("rt.toml", &toml_path.display().to_string(), 1)
@@ -527,6 +574,68 @@ fn css_origin(url: &str) -> Option<String> {
         let root = if cwd.as_ref() == Some(&root) { PathBuf::new() } else { root };
         Ok(Self::load(&root)?.map(|(cfg, _)| (cfg, root)))
     }
+}
+
+/// Una ruta relativa como se escribe en una dirección web.
+fn slashes(path: &Path) -> String {
+    path.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
+/// Resuelve `.` y `..` sin mirar el disco: la carpeta que se deja con `..` puede no existir.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// Archivos que un módulo de JavaScript pide con una dirección relativa: `from "./x.js"`,
+/// `import "./x.js"`, `import("./x.js")` y `new URL("./x.wasm", import.meta.url)`.
+fn imported_files(path: &Path) -> Vec<String> {
+    let is_js = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "js" | "mjs"));
+    let Some(text) = is_js.then(|| fs::read_to_string(path).ok()).flatten() else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = Vec::new();
+    for quote in ['"', '\'', '`'] {
+        for (at, _) in text.match_indices(quote) {
+            let rest = &text[at + 1..];
+            if !rest.starts_with("./") && !rest.starts_with("../") {
+                continue;
+            }
+            let line = text[..at].rsplit('\n').next().unwrap_or_default().trim_start();
+            if line.starts_with("//") || line.starts_with('*') || line.starts_with("/*") {
+                continue;
+            }
+            let before = text[..at].trim_end();
+            let call = before.strip_suffix('(').map(str::trim_end);
+            let asks = match call {
+                Some(call) => ends_with_word(call, "import") || ends_with_word(call, "URL"),
+                None => ends_with_word(before, "from") || ends_with_word(before, "import"),
+            };
+            let Some(end) = rest.find([quote, '\n']).filter(|_| asks) else {
+                continue;
+            };
+            let spec = rest[..end].split(['?', '#']).next().unwrap_or_default();
+            // `${…}` se decide al ejecutar.
+            if !spec.contains("${") && !spec.ends_with('/') && !found.iter().any(|f| f == spec) {
+                found.push(spec.to_string());
+            }
+        }
+    }
+    found
+}
+
+fn ends_with_word(text: &str, word: &str) -> bool {
+    text.strip_suffix(word)
+        .is_some_and(|head| !head.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.')))
 }
 
 /// Opciones de compilación que da el `rt.toml` del proyecto de `entry`, o las normales.
@@ -567,22 +676,23 @@ fn module_ident(name: &str) -> String {
 
 pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result<PathBuf, String> {
     if template != "app" && template != "lib" {
-        return Err(format!(
+        return Err(crate::trf!(
             "plantilla desconocida '{}': usa 'app' o 'lib'",
+            "unknown template '{}': use 'app' or 'lib'",
             template
         ));
     }
     let proj_dir = base_dir.join(name);
     // `apps/tienda` crea las carpetas, pero el proyecto se llama `tienda`.
     let Some(name) = Path::new(name).file_name().and_then(|n| n.to_str()) else {
-        return Err(format!("'{}' no sirve como nombre de proyecto", name));
+        return Err(crate::trf!("'{}' no sirve como nombre de proyecto", "'{}' is not valid as a project name", name));
     };
     if proj_dir.exists() {
-        return Err(format!("el directorio '{}' ya existe", proj_dir.display()));
+        return Err(crate::trf!("el directorio '{}' ya existe", "directory '{}' already exists", proj_dir.display()));
     }
     let src_dir = proj_dir.join("src");
     fs::create_dir_all(&src_dir)
-        .map_err(|e| format!("no se pudo crear '{}': {}", src_dir.display(), e))?;
+        .map_err(|e| crate::trf!("no se pudo crear '{}': {}", "could not create '{}': {}", src_dir.display(), e))?;
 
     let entry = if template == "app" {
         "src/main.rt"
@@ -793,7 +903,7 @@ strict = true
         )
     };
     fs::write(proj_dir.join("rt.toml"), toml)
-        .map_err(|e| format!("error escribiendo rt.toml: {}", e))?;
+        .map_err(|e| crate::trf!("error escribiendo rt.toml: {}", "error writing rt.toml: {}", e))?;
 
     if template == "app" {
         let main_rt = if en {
@@ -952,7 +1062,7 @@ test "sumar y reiniciar" {
         };
         let public_dir = proj_dir.join("public");
         fs::create_dir_all(&public_dir)
-            .map_err(|e| format!("error creando public/: {}", e))?;
+            .map_err(|e| crate::trf!("error creando public/: {}", "error creating public/: {}", e))?;
         const DEFAULT_FAVICON_ICO: &[u8] = &[
             0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
             0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x30, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
@@ -963,15 +1073,15 @@ test "sumar y reiniciar" {
             0x00, 0x00, 0x00, 0x00,
         ];
         fs::write(src_dir.join("main.rt"), main_rt)
-            .map_err(|e| format!("error escribiendo src/main.rt: {}", e))?;
+            .map_err(|e| crate::trf!("error escribiendo src/main.rt: {}", "error writing src/main.rt: {}", e))?;
         fs::write(proj_dir.join("index.html"), index_html)
-            .map_err(|e| format!("error escribiendo index.html: {}", e))?;
+            .map_err(|e| crate::trf!("error escribiendo index.html: {}", "error writing index.html: {}", e))?;
         fs::write(public_dir.join("favicon.ico"), DEFAULT_FAVICON_ICO)
-            .map_err(|e| format!("error escribiendo public/favicon.ico: {}", e))?;
+            .map_err(|e| crate::trf!("error escribiendo public/favicon.ico: {}", "error writing public/favicon.ico: {}", e))?;
         fs::write(public_dir.join("robots.txt"), robots_txt)
-            .map_err(|e| format!("error escribiendo public/robots.txt: {}", e))?;
+            .map_err(|e| crate::trf!("error escribiendo public/robots.txt: {}", "error writing public/robots.txt: {}", e))?;
         fs::write(public_dir.join("llms.txt"), llms_txt)
-            .map_err(|e| format!("error escribiendo public/llms.txt: {}", e))?;
+            .map_err(|e| crate::trf!("error escribiendo public/llms.txt: {}", "error writing public/llms.txt: {}", e))?;
     } else {
         let lib_rt = if en {
             format!(
@@ -1023,7 +1133,7 @@ test "sumar y es_par" {{
             )
         };
         fs::write(src_dir.join("lib.rt"), lib_rt)
-            .map_err(|e| format!("error escribiendo src/lib.rt: {}", e))?;
+            .map_err(|e| crate::trf!("error escribiendo src/lib.rt: {}", "error writing src/lib.rt: {}", e))?;
     }
 
     Ok(proj_dir)
@@ -1085,7 +1195,7 @@ pub fn run_tests(path_opt: Option<&Path>, opts: &TestOptions) -> Result<TestSumm
             }
         }
         Some(p) => {
-            return Err(format!("no existe la ruta '{}'", p.display()));
+            return Err(crate::trf!("no existe la ruta '{}'", "path '{}' does not exist", p.display()));
         }
         None => {
             let cwd = Path::new(".");
@@ -1099,13 +1209,13 @@ pub fn run_tests(path_opt: Option<&Path>, opts: &TestOptions) -> Result<TestSumm
     }
 
     if files.is_empty() {
-        return Err("no se encontraron archivos .rt para probar".to_string());
+        return Err(crate::i18n::tr("no se encontraron archivos .rt para probar", "no .rt files to test were found").to_string());
     }
 
     let mut summary = TestSummary::default();
     for file in &files {
         if let Err(e) = run_file_tests(file, opts, &mut summary) {
-            eprintln!("Error en {}:\n{}", file.display(), e.trim_end());
+            eprintln!("{}", crate::trf!("Error en {}:\n{}", "Error in {}:\n{}", file.display(), e.trim_end()));
             summary.broken += 1;
         }
     }
@@ -1315,7 +1425,7 @@ fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSumma
         summary.passed + summary.failed
     ));
     fs::write(&tmp_wasm, &wasm.bytes)
-        .map_err(|e| format!("no se pudo escribir wasm temporal: {}", e))?;
+        .map_err(|e| crate::trf!("no se pudo escribir wasm temporal: {}", "could not write the temporary wasm: {}", e))?;
 
     let extra_mods: String = import_mods
         .iter()
@@ -1326,8 +1436,9 @@ fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSumma
 
     let exports: Vec<String> = tests.iter().map(|(_, exp)| format!("{:?}", exp)).collect();
     let tmp_mjs = tmp_wasm.with_extension("mjs");
-    fs::write(&tmp_mjs, js_bridge::generate_with_calls(&tmod, &compile_opts, &wasm.calls, &mut wasm.sites))
-        .map_err(|e| format!("no se pudo escribir el puente temporal: {}", e))?;
+    let bridge = js_bridge::generate_with_calls(&tmod, &compile_opts, &wasm.calls, &mut wasm.sites);
+    fs::write(&tmp_mjs, bridge_en::localize(bridge))
+        .map_err(|e| crate::trf!("no se pudo escribir el puente temporal: {}", "could not write the temporary bridge: {}", e))?;
 
     let runner_js = format!(
         "const STUB = new Proxy({{}}, {{ get: () => () => 0 }});\nconst WASM = {:?}, BRIDGE = {:?}, TESTS = [{}], OTHER = {{ {} }};\n{}{}",
@@ -1339,7 +1450,7 @@ fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSumma
         TEST_RUNNER
     );
 
-    println!("Tests en {}:", file.display());
+    println!("{}", crate::trf!("Tests en {}:", "Tests in {}:", file.display()));
     let result = run_in_node(&runner_js, &tests, opts.timeout, summary);
     let _ = fs::remove_file(&tmp_wasm);
     let _ = fs::remove_file(&tmp_mjs);
@@ -1364,7 +1475,7 @@ fn run_in_node(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("no se pudo ejecutar node: {}", e))?;
+            .map_err(|e| crate::trf!("no se pudo ejecutar node: {}", "could not run node: {}", e))?;
 
         let (send, lines) = mpsc::channel();
         let stdout = BufReader::new(child.stdout.take().expect("stdout está redirigido"));
@@ -1397,7 +1508,7 @@ fn run_in_node(
                     }
                 },
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    println!("  FAIL {}: no terminó en {} s", name, timeout.as_secs_f64());
+                    println!("{}", crate::trf!("  FAIL {}: no terminó en {} s", "  FAIL {}: did not finish in {} s", name, timeout.as_secs_f64()));
                     summary.failed += 1;
                     timed_out = true;
                 }
@@ -1411,10 +1522,10 @@ fn run_in_node(
         if timed_out {
             let _ = child.kill();
         }
-        let status = child.wait().map_err(|e| format!("error esperando a node: {}", e))?;
+        let status = child.wait().map_err(|e| crate::trf!("error esperando a node: {}", "error waiting for node: {}", e))?;
         if next < tests.len() && !timed_out {
             let text = errors.join().unwrap_or_default();
-            return Err(format!("la ejecución se interrumpió ({}):\n{}", status, text));
+            return Err(crate::trf!("la ejecución se interrumpió ({}):\n{}", "the run was interrupted ({}):\n{}", status, text));
         }
     }
     Ok(())

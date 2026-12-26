@@ -406,6 +406,21 @@ interface exports {
 
 Hace falta el modo `wasm`: en un proyecto, pon `wasm_gc = false` y `wit = true` en `[build]`.
 
-**`--component` está en pruebas.** Genera además un `.component.wasm`, pero las herramientas habituales aún lo rechazan: comprobado el 2026-12-26 con `jco` 1. No lo uses todavía para publicar. Mientras tanto, otro programa de JavaScript puede [llamar a tus funciones](05-comandos.md#llamar-a-tus-funciones-desde-javascript) con el `.wasm` y el `.mjs` de siempre.
+Con `--component` obtienes además `precios.component.wasm`, un archivo que otros lenguajes pueden usar sin el puente `.mjs`. Por ejemplo, para llamarlo desde Node.js con [`jco`](https://github.com/bytecodealliance/jco):
+
+```bash
+rtplus build precios.rt --target wasm --component
+npx @bytecodealliance/jco transpile precios.component.wasm -o precios
+```
+
+```js
+import { conIva, saludo } from "./precios/precios.component.js";
+
+console.log(conIva(100), saludo("Ana")); // 116 Hola, Ana
+```
+
+- Las funciones exportadas solo pueden recibir y devolver números, `bool` y `str`.
+- El programa no puede usar el navegador ni JavaScript: nada de `import rt.…`, `std/app` ni `[js]`. Si lo hace, `rtplus` dice qué función sobra.
+- Para lo demás, otro programa de JavaScript puede [llamar a tus funciones](05-comandos.md#llamar-a-tus-funciones-desde-javascript) con el `.wasm` y el `.mjs` de siempre.
 
 Volver al [índice](README.md)

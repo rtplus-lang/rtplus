@@ -181,7 +181,7 @@ impl Diagnostics {
             out.push_str(&d.render(f));
         }
         if self.strict {
-            out.push_str("nota: en modo estricto los avisos son errores; con `--no-strict` compila esta vez sin él\n");
+            out.push_str(crate::i18n::tr("nota: en modo estricto los avisos son errores; con `--no-strict` compila esta vez sin él\n", "note: in strict mode warnings are errors; with `--no-strict` it compiles this time without it\n"));
         }
         out
     }

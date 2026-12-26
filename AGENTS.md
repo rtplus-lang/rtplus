@@ -73,7 +73,7 @@ archivo.rt (y sus imports)
 | `src/codegen/shrink.rs` | Reduce el código ya generado en `--release`: código que no se ejecuta, locales compartidas y funciones idénticas |
 | `src/codegen/stops.rs` | Motivos por los que se detiene un programa, números de las comprobaciones en `--release`, archivo `.errores.txt` y `rtplus error` |
 | `src/codegen/wit.rs` | Contrato `.wit` (`--wit`): tipos y funciones exportadas, con los nombres en `kebab-case`. Solo con `--target wasm` |
-| `src/codegen/component.rs` | Envoltorio Component Model (`--component`, `.component.wasm`). **En pruebas**: ninguna prueba lo valida todavía con una herramienta externa |
+| `src/codegen/component.rs` | Envoltorio Component Model (`--component`, `.component.wasm`). Escalares y `str`, sin importaciones. Los bytes de cada tipo tienen prueba unitaria; si cambias el formato, compruébalo además con `jco transpile` |
 | `src/codegen/gzip.rs` | Compresor gzip propio para `--gzip` |
 | `src/codegen/dts.rs` | Generador TypeScript `.d.mts` (`--dts`) para integración en Astro/React/Angular/Vite |
 | `src/codegen/js_bridge.rs` | Generador ES Module `.mjs` con tree-shaking estricto por imports, DOM handles, `dom_flush`, `http_get`, `__rt_trap`, tabla de llamadas (`call_table`), filas visibles, tareas en Workers y modo `--release`. También `<modulo>.start.js` (`start_function`, `start_script`), que carga la página y llama a `init` o `main` |
@@ -83,7 +83,8 @@ archivo.rt (y sus imports)
 | `src/lint.rs`, `src/migrate.rs` | Avisos sobre estado que cambia desde fuera, valores que se pierden y código que no se ejecuta, y `rtplus migrate`, que aplica los que llevan `Diagnostic.fix` |
 | `src/paths.rs` | Rutas y direcciones `file://` iguales en Linux, macOS y Windows (`canonical`, `to_url`, `from_url`) |
 | `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |
-| `src/i18n.rs` | Idioma de la CLI: `--lang`, `RTPLUS_LANG` y `[package] lang`. Cambia `--help`, `guide`, las plantillas de `new` y la tabla de `rtplus error`; los mensajes de `sema`, `parser`, `lint`, `loader` y del puente aún salen solo en español |
+| `src/i18n.rs` | Idioma de la CLI: `--lang`, `RTPLUS_LANG` y `[package] lang`. Todo mensaje nuevo lleva los dos textos: `tr("es", "en")`, o `trf!("es {}", "en {}", x)` si tiene datos |
+| `src/codegen/bridge_en.rs` | Textos en inglés del puente `.mjs`. Si añades o cambias uno en `js_bridge.rs`, cambia aquí su pareja: una prueba lo comprueba |
 | `src/shell.rs` | Aplicaciones divididas en módulos (`[shell]` y `[[modules]]`): compila cada módulo en `chunks/` y escribe `manifest.json`, `shell.wit` y `rt-shell.mjs` |
 | `src/prerender.rs` | Pre-renderizado SSR (`rtplus prerender`) sobre DOM virtual serializable en Node.js |
 | `src/manifest.rs` | Lectura de `rt.toml` línea a línea y errores de secciones y claves desconocidas |
@@ -108,7 +109,7 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (171 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (176 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref`, `breve` (rangos y funciones anónimas sin tipos), `fechas` (`std/date`) y `piezas` (`std/part`) |
 
 ---
@@ -252,7 +253,7 @@ Diferencias que siguen abiertas:
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 39 unitarias + 171 E2E en Node.js / V8
+# Suite completa: 42 unitarias + 176 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+

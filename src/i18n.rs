@@ -57,6 +57,14 @@ pub fn tr<'a>(es: &'a str, en: &'a str) -> &'a str {
     if is_en() { en } else { es }
 }
 
+/// Como `format!`, con el texto en cada idioma y los mismos datos para los dos.
+#[macro_export]
+macro_rules! trf {
+    ($es:literal, $en:literal $($args:tt)*) => {
+        if $crate::i18n::is_en() { format!($en $($args)*) } else { format!($es $($args)*) }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

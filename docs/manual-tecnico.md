@@ -62,7 +62,7 @@ archivo.rt (+ imports + std/*)
 ### 4.3 WebAssembly Component Model (`--wit` y `--component`)
 - Sobre `--target wasm`:
   - `--wit`: genera `<modulo>.wit` (`package`, `interface exports`, `world`) mapeando escalares, `string`, `record`, `variant`/`enum`, `option`, `result`, `list` y `tuple`.
-  - `--component`: exporta `cabi_realloc` + wrappers Canonical ABI `__wit_*` y emite el binario Component Model (`\0asm\x0d\x00\x01\x00`) sin herramientas externas. **En pruebas**: `jco` 1.44.0 todavía rechaza ese binario; el `.wit` es válido.
+  - `--component`: exporta `cabi_realloc` + wrappers Canonical ABI `__wit_*` y emite el binario Component Model (`\0asm\x0d\x00\x01\x00`) sin herramientas externas. Solo funciones con números, `bool` y `str`, en módulos sin importaciones; comprobado con `jco` 1.44.0.
 - **Sección `producers`**: todos los `.wasm` emiten la Custom Section estándar `"producers"` (`"processed-by": "rtplus <versión>"`), desactivable con `--no-producer` o `[build] producer = false`.
 
 ---
@@ -122,5 +122,5 @@ Cuando `rt.toml` define `[shell]` y `[[modules]]`:
 
 - **SSR y SEO/GEO (`rtplus prerender`)**: ejecuta la app sobre un DOM virtual en Node.js e inyecta `<title>`, `<meta name="description">`, Open Graph, `<link rel="canonical">` y `<script type="application/ld+json">` (`page_title`, `page_meta`, `page_canonical`, `page_json_ld`).
 - **Contenido estático (`public/` / `static/`)**: `rtplus new` crea `public/favicon.ico`, `public/robots.txt` y `public/llms.txt`. `rtplus dev` los sirve en `/` y `rtplus build` los copia a `dist/`.
-- **Paquete `dist/` autocontenido**: `rtplus build` genera `dist/index.html` (reescribiendo `./dist/<modulo>.start.js` a `./<modulo>.start.js`), copia `styles.css`, empaqueta los módulos `[js]` en `dist/js/` y las librerías CSS locales, y precomprime `.gz` con `--gzip`.
+- **Paquete `dist/` autocontenido**: `rtplus build` genera `dist/index.html` (quitando `dist/` de las direcciones: `/dist/x` pasa a `/x`, y `./dist/x`, a `./x`), copia `styles.css`, copia los módulos `[js]` y lo que importan a `dist/js/` y las librerías CSS locales, y precomprime `.gz` con `--gzip`.
 - **CLI y editores**: `new`, `dev` (SSE live-reload + proxy HTTP/WS), `build`, `test` (DOM simulado + HTTP mock), `check`, `fmt`, `migrate`, `stats`, `prerender`, `guide`, `theme`, `error` y `lsp` (VS Code, Zed, Emacs y Tree-sitter).

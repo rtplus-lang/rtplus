@@ -176,20 +176,20 @@ impl<'a> Checker<'a> {
         // El módulo siempre exporta su memoria con ese nombre.
         if alias == "memory" {
             self.diags.error_with_hint(
-                "no se puede exportar con el nombre 'memory': lo usa la memoria del módulo",
+                crate::i18n::tr("no se puede exportar con el nombre 'memory': lo usa la memoria del módulo", "cannot export with the name 'memory': it is used by the module's memory"),
                 span,
-                "elige otro nombre con 'export nombre as \"otro\"'",
+                crate::i18n::tr("elige otro nombre con 'export nombre as \"otro\"'", "choose another name with 'export name as \"other\"'"),
             );
         } else if alias.starts_with("__rt_") && !alias.starts_with("__rt_test_") {
             // Los backends añaden exportaciones como `__rt_invoke_void`. Las `__rt_test_` son
             // los bloques `test`, que llegan aquí como funciones.
             self.diags.error(
-                format!("no se puede exportar con el nombre '{}': '__rt_' está reservado", alias),
+                crate::trf!("no se puede exportar con el nombre '{}': '__rt_' está reservado", "cannot export with the name '{}': '__rt_' is reserved", alias),
                 span,
             );
         } else if self.exports.iter().any(|e| e.alias == alias) {
             self.diags
-                .error(format!("ya hay una exportación llamada '{}'", alias), span);
+                .error(crate::trf!("ya hay una exportación llamada '{}'", "there is already an export named '{}'", alias), span);
         }
         self.exports.push(TypedExport {
             alias: alias.to_string(),
@@ -252,9 +252,9 @@ impl<'a> Checker<'a> {
         if let Some((ty, span)) = culprit {
             let name = self.type_label(ty);
             self.diags.error_with_hint(
-                format!("no se puede construir ningún valor de '{}': siempre contiene otro '{}'", name, name),
+                crate::trf!("no se puede construir ningún valor de '{}': siempre contiene otro '{}'", "no value of '{}' can ever be built: it always contains another '{}'", name, name),
                 *span,
-                format!("usa 'Option<{}>' o '[{}]' en el campo que lo repite", name, name),
+                crate::trf!("usa 'Option<{}>' o '[{}]' en el campo que lo repite", "use 'Option<{}>' or '[{}]' in the field that repeats it", name, name),
             );
         }
     }
@@ -317,12 +317,12 @@ impl<'a> Checker<'a> {
             Some((true, mangled)) => Some(mangled.clone()),
             Some((false, _)) => {
                 let hint = if hints::is_internal(member) {
-                    "es una pieza interna de `std`: `rtplus guide` muestra lo que puedes usar".to_string()
+                    crate::i18n::tr("es una pieza interna de `std`: `rtplus guide` muestra lo que puedes usar", "it is an internal part of `std`: `rtplus guide` shows what you can use").to_string()
                 } else {
-                    format!("añade 'pub' delante de la definición de '{}' para exportarlo", member)
+                    crate::trf!("añade 'pub' delante de la definición de '{}' para exportarlo", "add 'pub' before the definition of '{}' to export it", member)
                 };
                 self.diags.error_with_hint(
-                    format!("el símbolo '{}' en el módulo '{}' es privado", member, alias),
+                    crate::trf!("el símbolo '{}' en el módulo '{}' es privado", "symbol '{}' in module '{}' is private", member, alias),
                     span,
                     hint,
                 );
@@ -330,7 +330,7 @@ impl<'a> Checker<'a> {
             }
             None => {
                 self.diags.error(
-                    format!("el módulo '{}' no contiene '{}'", alias, member),
+                    crate::trf!("el módulo '{}' no contiene '{}'", "module '{}' does not contain '{}'", alias, member),
                     span,
                 );
                 None
@@ -397,9 +397,9 @@ impl<'a> Checker<'a> {
         {
             self.generic_overflow = true;
             self.diags.error_with_hint(
-                format!("'{}' se usa a sí mismo con un tipo cada vez mayor", source_name(name)),
+                crate::trf!("'{}' se usa a sí mismo con un tipo cada vez mayor", "'{}' uses itself with an ever-growing type", source_name(name)),
                 span,
-                "un genérico recursivo debe volver a usarse con los mismos tipos".to_string(),
+                crate::i18n::tr("un genérico recursivo debe volver a usarse con los mismos tipos", "a recursive generic must be used again with the same types").to_string(),
             );
             return false;
         }
@@ -502,13 +502,14 @@ impl<'a> Checker<'a> {
         }
         let Some(decl) = self.generic_structs.get(&name).cloned() else {
             self.diags
-                .error(format!("struct genérico desconocido '{}'", name), span);
+                .error(crate::trf!("struct genérico desconocido '{}'", "unknown generic struct '{}'", name), span);
             return None;
         };
         if decl.type_params.len() != args.len() {
             self.diags.error(
-                format!(
+                crate::trf!(
                     "'{}' espera {} parámetro(s) de tipo, se recibieron {}",
+                    "'{}' expects {} type parameter(s), got {}",
                     source_name(&name),
                     decl.type_params.len(),
                     args.len()
@@ -552,13 +553,14 @@ impl<'a> Checker<'a> {
         }
         let Some(decl) = self.generic_enums.get(&name).cloned() else {
             self.diags
-                .error(format!("enum genérico desconocido '{}'", name), span);
+                .error(crate::trf!("enum genérico desconocido '{}'", "unknown generic enum '{}'", name), span);
             return None;
         };
         if decl.type_params.len() != args.len() {
             self.diags.error(
-                format!(
+                crate::trf!(
                     "'{}' espera {} parámetro(s) de tipo, se recibieron {}",
+                    "'{}' expects {} type parameter(s), got {}",
                     source_name(&name),
                     decl.type_params.len(),
                     args.len()
@@ -604,8 +606,9 @@ impl<'a> Checker<'a> {
         let decl = self.generic_funcs.get(name)?.clone();
         if decl.type_params.len() != args.len() {
             self.diags.error(
-                format!(
+                crate::trf!(
                     "la función '{}' espera {} argumento(s) de tipo, se recibieron {}",
+                    "function '{}' expects {} type argument(s), got {}",
                     source_name(name),
                     decl.type_params.len(),
                     args.len()
@@ -692,7 +695,7 @@ impl<'a> Checker<'a> {
                     Type::Enum(id)
                 } else {
                     let hint = hints::unknown_type(raw_name, self.type_names());
-                    self.error_unknown("tipo desconocido", raw_name, span, hint);
+                    self.error_unknown(crate::i18n::tr("tipo desconocido", "unknown type"), raw_name, span, hint);
                     Type::Unknown
                 }
             }
@@ -708,7 +711,7 @@ impl<'a> Checker<'a> {
                     self.instantiate_enum(&qname, resolved_args, span).map_or(Type::Unknown, Type::Enum)
                 } else {
                     let hint = hints::unknown_type(name, self.type_names());
-                    self.error_unknown("tipo genérico desconocido", name, span, hint);
+                    self.error_unknown(crate::i18n::tr("tipo genérico desconocido", "unknown generic type"), name, span, hint);
                     Type::Unknown
                 }
             }
@@ -756,8 +759,9 @@ impl<'a> Checker<'a> {
             None
         } else if !types_compatible(ty, &init.ty) {
             self.diags.error(
-                format!(
+                crate::trf!(
                     "incompatibilidad de tipos en la global '{}': se esperaba '{}', se encontró '{}'",
+                    "type mismatch in global '{}': expected '{}', found '{}'",
                     source_name(&g.name),
                     self.type_label(ty),
                     self.type_label(&init.ty)
@@ -769,7 +773,7 @@ impl<'a> Checker<'a> {
             let value = self.eval_const(&init);
             if let Err((message, span)) = &value {
                 self.diags.error(
-                    format!("inicializador global inválido para '{}': {}", self.type_label(ty), message),
+                    crate::trf!("inicializador global inválido para '{}': {}", "invalid initializer for global '{}': {}", self.type_label(ty), message),
                     *span,
                 );
             }
@@ -794,12 +798,12 @@ impl<'a> Checker<'a> {
         let num = |v: ConstValue| Ok(Const::Num(v));
         let whole = |v: Option<ConstValue>| match v {
             Some(v) => num(v),
-            None => fail("el resultado se sale del rango"),
+            None => fail(crate::i18n::tr("el resultado se sale del rango", "the result is out of range")),
         };
         let flag = |b: bool| Ok(Const::Num(I32(i32::from(b))));
         match &e.kind {
             TypedExprKind::I32Const(_) if !matches!(e.ty, Type::I32 | Type::Bool) => {
-                fail("se requiere una expresión constante")
+                fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required"))
             }
             TypedExprKind::I32Const(v) => num(I32(*v)),
             TypedExprKind::I64Const(v) => num(I64(*v)),
@@ -807,12 +811,12 @@ impl<'a> Checker<'a> {
             TypedExprKind::F64Const(v) => num(F64(*v)),
             TypedExprKind::StrPtr(ptr) => Ok(Const::Str(self.string_pool.read(*ptr))),
             TypedExprKind::GlobalGet(idx) => match self.globals.get(*idx as usize) {
-                None => fail("usa una constante que se declara más abajo"),
-                Some(g) if g.mutable => fail("usa una variable 'mut', que no es constante"),
+                None => fail(crate::i18n::tr("usa una constante que se declara más abajo", "it uses a constant declared further down")),
+                Some(g) if g.mutable => fail(crate::i18n::tr("usa una variable 'mut', que no es constante", "it uses a 'mut' variable, which is not constant")),
                 Some(g) => match (&g.init, &g.ty) {
                     (I32(ptr), Type::Str) => Ok(Const::Str(self.string_pool.read(*ptr as u32))),
                     (v, t) if t.is_numeric() || *t == Type::Bool => num(*v),
-                    _ => fail("se requiere una expresión constante"),
+                    _ => fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required")),
                 },
             },
             TypedExprKind::Unary { op, expr } => match (op, self.eval_const(expr)?) {
@@ -821,11 +825,11 @@ impl<'a> Checker<'a> {
                 (UnaryOp::Neg, Const::Num(F32(v))) => num(F32(-v)),
                 (UnaryOp::Neg, Const::Num(F64(v))) => num(F64(-v)),
                 (UnaryOp::Not, Const::Num(I32(v))) => flag(v == 0),
-                _ => fail("se requiere una expresión constante"),
+                _ => fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required")),
             },
             TypedExprKind::Cast { expr, to, .. } => {
                 let Const::Num(v) = self.eval_const(expr)? else {
-                    return fail("se requiere una expresión constante");
+                    return fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required"));
                 };
                 // De decimal a entero se trunca. Como en ejecución, no puede salirse del rango.
                 let (int, float) = match v {
@@ -848,35 +852,35 @@ impl<'a> Checker<'a> {
                     (Type::F32, Some(v)) => num(F32(v as f32)),
                     (Type::F32, None) => num(F32(float as f32)),
                     (Type::F64, _) => num(F64(float)),
-                    _ => fail("la conversión se sale del rango"),
+                    _ => fail(crate::i18n::tr("la conversión se sale del rango", "the conversion is out of range")),
                 }
             }
             TypedExprKind::StrConcat { lhs, rhs } => match (self.eval_const(lhs)?, self.eval_const(rhs)?) {
                 (Const::Str(a), Const::Str(b)) => Ok(Const::Str(a + &b)),
-                _ => fail("se requiere una expresión constante"),
+                _ => fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required")),
             },
             TypedExprKind::StrEq { lhs, rhs, negate } => {
                 match (self.eval_const(lhs)?, self.eval_const(rhs)?) {
                     (Const::Str(a), Const::Str(b)) => flag((a == b) != *negate),
-                    _ => fail("se requiere una expresión constante"),
+                    _ => fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required")),
                 }
             }
             TypedExprKind::IntrinsicCall { intrinsic: Intrinsic::IntToStr, args } => {
                 match self.eval_const(&args[0])? {
                     Const::Num(I32(v)) => Ok(Const::Str(v.to_string())),
-                    _ => fail("se requiere una expresión constante"),
+                    _ => fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required")),
                 }
             }
             TypedExprKind::Binary { op, lhs, rhs, .. } => {
                 let (Const::Num(a), Const::Num(b)) = (self.eval_const(lhs)?, self.eval_const(rhs)?) else {
-                    return fail("se requiere una expresión constante");
+                    return fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required"));
                 };
                 match (a, b) {
                     (I32(_), I32(0)) | (I64(_), I64(0)) if matches!(op, BinaryOp::Div | BinaryOp::Mod) => {
-                        fail("división entre cero")
+                        fail(crate::i18n::tr("división entre cero", "division by zero"))
                     }
                     (I32(i32::MIN), I32(-1)) | (I64(i64::MIN), I64(-1)) if *op == BinaryOp::Div => {
-                        fail("el resultado se sale del rango")
+                        fail(crate::i18n::tr("el resultado se sale del rango", "the result is out of range"))
                     }
                     (I32(a), I32(b)) => num(match op {
                         BinaryOp::Add => return whole(a.checked_add(b).map(I32)),
@@ -918,10 +922,10 @@ impl<'a> Checker<'a> {
                         BinaryOp::Div => F64(a / b),
                         _ => return flag(ordered(*op, a.partial_cmp(&b))),
                     }),
-                    _ => fail("se requiere una expresión constante"),
+                    _ => fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required")),
                 }
             }
-            _ => fail("se requiere una expresión constante"),
+            _ => fail(crate::i18n::tr("se requiere una expresión constante", "a constant expression is required")),
         }
     }
 
@@ -934,7 +938,7 @@ impl<'a> Checker<'a> {
             let ty = self.resolve_type(&p.ty, p.span);
             if ty == Type::Void {
                 self.diags
-                    .error("un parámetro no puede tener tipo 'void'", p.span);
+                    .error(crate::i18n::tr("un parámetro no puede tener tipo 'void'", "a parameter cannot have type 'void'"), p.span);
             }
             scope0.insert(
                 p.name.clone(),
@@ -967,13 +971,14 @@ impl<'a> Checker<'a> {
         }
         if ret_type != Type::Void && !types_compatible(&ret_type, &body.ty) {
             let hint = if body.ty == Type::Void && !f.body.stmts.is_empty() {
-                Some("la última expresión sin `;` es el valor de retorno, o usa `return`".into())
+                Some(crate::i18n::tr("la última expresión sin `;` es el valor de retorno, o usa `return`", "the last expression without `;` is the return value, or use `return`").into())
             } else {
                 fctx.checker.conversion_hint(&ret_type, &body.ty)
             };
             fctx.checker.error_maybe_hint(
-                format!(
+                crate::trf!(
                     "el cuerpo de la función '{}' devuelve '{}', pero se esperaba '{}'",
+                    "the body of function '{}' returns '{}', but '{}' was expected",
                     source_name(&f.name),
                     fctx.checker.type_label(&body.ty),
                     fctx.checker.type_label(&ret_type)
@@ -1106,7 +1111,7 @@ impl<'a> Checker<'a> {
         }
         let label = self.type_label(ty);
         let text = if cases[0] == "_" {
-            format!("'match' sobre '{}' no es exhaustivo: no cubre todos sus valores; añade un brazo '_ => ...'", label)
+            crate::trf!("'match' sobre '{}' no es exhaustivo: no cubre todos sus valores; añade un brazo '_ => ...'", "'match' on '{}' is not exhaustive: it does not cover all its values; add an arm '_ => ...'", label)
         } else {
             let total = cases.len();
             if total > SHOWN {
@@ -1115,19 +1120,20 @@ impl<'a> Checker<'a> {
             let quoted: Vec<String> = cases.iter().map(|c| format!("'{}'", c)).collect();
             let list = match total - cases.len() {
                 0 if total == 1 => quoted[0].clone(),
-                0 => format!("{} y {}", quoted[..total - 1].join(", "), quoted[total - 1]),
-                n => format!("{} y {}{} más", quoted.join(", "), if total == MAX { "al menos " } else { "" }, n),
+                0 => crate::trf!("{} y {}", "{} and {}", quoted[..total - 1].join(", "), quoted[total - 1]),
+                n => crate::trf!("{} y {}{} más", "{} and {}{} more", quoted.join(", "), if total == MAX { crate::i18n::tr("al menos ", "at least ") } else { "" }, n),
             };
-            format!(
+            crate::trf!(
                 "'match' sobre '{}' no es exhaustivo: falta{} {}; añade {} o un brazo '_ => ...'",
+                "'match' on '{}' is not exhaustive: missing{} {}; add {} or an arm '_ => ...'",
                 label,
-                if total == 1 { "" } else { "n" },
+                if total == 1 || crate::i18n::is_en() { "" } else { "n" },
                 list,
-                if total == 1 { "ese caso" } else { "esos casos" }
+                if total == 1 { crate::i18n::tr("ese caso", "that case") } else { crate::i18n::tr("esos casos", "those cases") }
             )
         };
         if guarded {
-            self.diags.error_with_hint(text, span, "un brazo con condición ('if') no cuenta: puede no cumplirse");
+            self.diags.error_with_hint(text, span, crate::i18n::tr("un brazo con condición ('if') no cuenta: puede no cumplirse", "an arm with a condition ('if') does not count: it may not hold"));
         } else {
             self.diags.error(text, span);
         }
@@ -1305,9 +1311,9 @@ impl Checker<'_> {
         if let Some((module, name)) = loader::internal_item(name) {
             let guide = module.trim_start_matches("std/");
             self.diags.error_with_hint(
-                format!("'{}' es una pieza interna de `{}`", name, module),
+                crate::trf!("'{}' es una pieza interna de `{}`", "'{}' is an internal part of `{}`", name, module),
                 span,
-                format!("`rtplus guide {}` muestra lo que puedes usar", guide),
+                crate::trf!("`rtplus guide {}` muestra lo que puedes usar", "`rtplus guide {}` shows what you can use", guide),
             );
             return;
         }
@@ -1325,29 +1331,29 @@ impl Checker<'_> {
     pub(super) fn conversion_hint(&self, want: &Type, got: &Type) -> Option<String> {
         let number = |t: &Type| t.is_numeric();
         match (want, got) {
-            (Type::Str, t) if number(t) || *t == Type::Bool => Some("para pasarlo a texto escribe `\"${valor}\"`".into()),
-            (t, Type::Str) if number(t) => Some("un texto se lee con `str_to_int` o `str_to_float`, que dan un `Option`".into()),
-            (a, b) if number(a) && number(b) => Some(format!("conviértelo con `valor as {}`", self.type_label(a))),
-            (Type::Option(inner), t) if types_compatible(inner, t) => Some("envuélvelo en `Some(...)`".into()),
+            (Type::Str, t) if number(t) || *t == Type::Bool => Some(crate::i18n::tr("para pasarlo a texto escribe `\"${valor}\"`", "to turn it into text write `\"${value}\"`").into()),
+            (t, Type::Str) if number(t) => Some(crate::i18n::tr("un texto se lee con `str_to_int` o `str_to_float`, que dan un `Option`", "read a text with `str_to_int` or `str_to_float`, which return an `Option`").into()),
+            (a, b) if number(a) && number(b) => Some(crate::trf!("conviértelo con `valor as {}`", "convert it with `value as {}`", self.type_label(a))),
+            (Type::Option(inner), t) if types_compatible(inner, t) => Some(crate::i18n::tr("envuélvelo en `Some(...)`", "wrap it in `Some(...)`").into()),
             (t, Type::Option(inner)) if types_compatible(t, inner) => {
-                Some("puede faltar: léelo con `match` y sus casos `Some(x)` y `None`".into())
+                Some(crate::i18n::tr("puede faltar: léelo con `match` y sus casos `Some(x)` y `None`", "it may be missing: read it with `match` and its cases `Some(x)` and `None`").into())
             }
             (t, Type::Result(ok, _)) if types_compatible(t, ok) => {
-                Some("puede haber fallado: léelo con `match` y sus casos `Ok(x)` y `Err(e)`".into())
+                Some(crate::i18n::tr("puede haber fallado: léelo con `match` y sus casos `Ok(x)` y `Err(e)`", "it may have failed: read it with `match` and its cases `Ok(x)` and `Err(e)`").into())
             }
             (Type::Fn { ret, .. }, Type::Fn { ret: got, .. }) if **ret == Type::Void && **got != Type::Void => {
-                Some("no debe devolver nada: encierra el cuerpo en `{ ... }` y acaba en `;`".into())
+                Some(crate::i18n::tr("no debe devolver nada: encierra el cuerpo en `{ ... }` y acaba en `;`", "it must not return anything: wrap the body in `{ ... }` and end it with `;`").into())
             }
             (Type::Struct(_), Type::List(inner))
                 if self.type_label(want) == "VNode" && self.type_label(inner) == "VNode" =>
             {
-                Some("envuelve la lista en `ui_div([], hijos)` o `ui_frag(hijos)`".into())
+                Some(crate::i18n::tr("envuelve la lista en `ui_div([], hijos)` o `ui_frag(hijos)`", "wrap the list in `ui_div([], children)` or `ui_frag(children)`").into())
             }
             (Type::Fn { ret, .. }, Type::Fn { ret: got, .. })
                 if self.type_label(ret) == "VNode"
                     && matches!(&**got, Type::List(inner) if self.type_label(inner) == "VNode") =>
             {
-                Some("la vista debe devolver un solo `VNode`: envuelve la lista en `ui_div([], hijos)` o `ui_frag(hijos)`".into())
+                Some(crate::i18n::tr("la vista debe devolver un solo `VNode`: envuelve la lista en `ui_div([], hijos)` o `ui_frag(hijos)`", "the view must return a single `VNode`: wrap the list in `ui_div([], children)` or `ui_frag(children)`").into())
             }
             _ => None,
         }
@@ -1357,8 +1363,9 @@ impl Checker<'_> {
     pub(super) fn argument_error(&mut self, name: &str, params: &[Type], i: usize, got: &Type, span: Span) {
         let want = &params[i];
         let hint = self.conversion_hint(want, got).or_else(|| hints::usage(source_name(name), params.len()));
-        let message = format!(
+        let message = crate::trf!(
             "argumento {} de '{}': se esperaba '{}', se encontró '{}'",
+            "argument {} of '{}': expected '{}', found '{}'",
             i + 1,
             source_name(name),
             self.type_label(want),
