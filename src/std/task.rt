@@ -1,4 +1,6 @@
 import "std/file"
+import "std/list"
+import "std/ref"
 import "std/text"
 
 import rt.task_start(key: str, work: fn(str), input: str, on_progress: fn(int), on_ok: fn(str), on_fail: fn(str))
@@ -58,5 +60,38 @@ pub fn task_error_text(e: TaskError) -> str {
         TaskError::Failed(cause, line, _) => if line > 0 { "${cause} (línea ${line})" } else { cause },
         TaskError::OutOfMemory => "la tarea se quedó sin memoria",
         TaskError::Unavailable(cause) => "no se pudo crear la tarea: ${cause}",
+    }
+}
+
+// Ejecuta `work` sobre cada elemento de `inputs` en paralelo (usando el pool de Workers)
+// y entrega todos los resultados en el mismo orden en `on_done`.
+pub fn task_all(prefix: str, work: fn(str) -> str, inputs: [str], on_done: fn([Result<str, TaskError>])) {
+    let total = len(inputs)
+    if total == 0 {
+        on_done([])
+        return
+    }
+    let mut init_res: [Result<str, TaskError>] = []
+    for _i in 0..total {
+        push(init_res, Err(TaskError::Unavailable("")))
+    }
+    let results = ref_new(init_res)
+    let done = ref_new(0)
+    for i in 0..total {
+        task_start("${prefix}#${i}", task_job(work), inputs[i], |_p: int| {}, |text: str| {
+            ref_set(results, list_set(ref_get(results), i, Ok(text)))
+            let n = ref_get(done) + 1
+            ref_set(done, n)
+            if n == total {
+                on_done(ref_get(results))
+            }
+        }, |raw: str| {
+            ref_set(results, list_set(ref_get(results), i, Err(task_failure(raw))))
+            let n = ref_get(done) + 1
+            ref_set(done, n)
+            if n == total {
+                on_done(ref_get(results))
+            }
+        })
     }
 }

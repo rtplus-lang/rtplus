@@ -1,5 +1,7 @@
 # 7. Aplicaciones de gestión
 
+> **En pocas palabras.** Las piezas para una aplicación de trabajo: entrar con usuario, formularios que comprueban lo que se escribe, tablas, permisos y conexión con un servidor. Haz antes los dos tutoriales, y luego lee solo la pieza que necesites.
+
 Este capítulo reúne lo que necesita una herramienta interna: acceso, permisos, rutas, llamadas a tu API, formularios, tablas, diálogos, idiomas, archivos y componentes. Todo se combina con [`std/app`](04-referencia-std.md#stdapp). Para verlo paso a paso, haz antes el [tutorial de la app de gastos](09-tutorial-gastos.md).
 
 El ejemplo completo está en [`examples/envios`](../../examples/envios/): envíos, clientes, facturas con adjuntos, usuarios y ajustes, en dos idiomas y con pruebas de pantalla. Para verlo, arranca su servidor de demostración:
@@ -941,6 +943,7 @@ Con un CSV de 7,6 MB y 300 000 filas, la página estuvo congelada unos 460 ms si
 | `task_run(key, work, input, on_done)` | Ejecuta `work(input)` y entrega un `Result<str, TaskError>` |
 | `task_run_progress(key, work, input, on_progress, on_done)` | Lo mismo, con avisos de avance |
 | `task_run_file(key, work, f, on_progress, on_done)` | Lo mismo, con el texto de un `FileRef`. El archivo se lee en la tarea |
+| `task_all(prefix, work, inputs, on_done)` | Ejecuta `work` sobre cada elemento de `inputs` en paralelo y entrega `[Result<str, TaskError>]` en orden |
 | `task_progress(percent)` | Dentro de `work`, anuncia el avance, de 0 a 100. Repetir el mismo número no cuesta casi nada |
 | `task_cancel(key)` | La corta en el acto, aunque esté en un bucle. `on_done` ya no se llama |
 | `task_error_text(e) -> str` | Texto del error, en español |

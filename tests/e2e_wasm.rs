@@ -9219,3 +9219,46 @@ fn e2e_external_css_libs_csp_and_warnings() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_task_all_runs_in_parallel_and_keeps_order() {
+    let src = r#"module lote
+import "std/task"
+import "std/list"
+import "std/ref"
+import "std/test"
+
+fn doblar(s: str) -> str {
+    "${s}:${s}"
+}
+
+test "task_all procesa en orden y soporta lista vacía" {
+    let vacio_ok = ref_new(false)
+    task_all("v", doblar, [], |rs: [Result<str, TaskError>]| {
+        ref_set(vacio_ok, len(rs) == 0)
+    })
+    assert(ref_get(vacio_ok), "lista vacía responde al instante")
+
+    let vacio_xs: [str] = []
+    let salida = ref_new(vacio_xs)
+    task_all("lote", doblar, ["a", "b", "c", "d", "e", "f"], |rs: [Result<str, TaskError>]| {
+        let mut xs: [str] = []
+        for r in rs {
+            match r {
+                Ok(t) => push(xs, t),
+                Err(_) => push(xs, "ERR"),
+            }
+        }
+        ref_set(salida, xs)
+    })
+    test_wait(1)
+    assert(ref_get(salida) == ["a:a", "b:b", "c:c", "d:d", "e:e", "f:f"], "mantiene el orden")
+}
+"#;
+    let dir = temp_dir("task_all");
+    let file = dir.join("lote.rt");
+    fs::write(&file, src).unwrap();
+    let ran = rtplus::project::run_tests(Some(&file), &TestOptions::default()).unwrap();
+    assert_eq!(ran, TestSummary { passed: 1, failed: 0, broken: 0 });
+    let _ = fs::remove_dir_all(&dir);
+}

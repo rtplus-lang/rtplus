@@ -1856,7 +1856,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
     /// Una tarea de `std/task` corre con su propia memoria: allí no existen las variables que
     /// capture una lambda, ni se sabe qué función guarda una variable.
     fn check_task_work(&mut self, name: &str, args: &[TypedExpr]) {
-        if !matches!(source_name(name), "task_run" | "task_run_progress" | "task_run_file")
+        if !matches!(source_name(name), "task_run" | "task_run_progress" | "task_run_file" | "task_all")
             || !self.checker.imports.iter().any(|i| i.module == "rt" && i.field == "task_result")
         {
             return;

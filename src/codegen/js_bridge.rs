@@ -438,17 +438,26 @@ const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
   let running = 0;
   const bytesAt = (p) => { const b = mem().buffer; return b.slice(p + 4, p + 4 + new DataView(b).getUint32(p, true)); };
   const taskCode = (p) => { const dv = new DataView(mem().buffer); return [dv.getInt32(p, true), dv.getInt32(dv.getInt32(p + 4, true), true)]; };
-  const taskDrop = (t) => {
+  const taskDrop = (t, reuse = false) => {
     if (t.over) return false;
     t.over = true;
     t.job = null;
     if (tasks.get(t.key) === t) tasks.delete(t.key);
-    if (t.worker) { t.worker.terminate(); t.worker = null; running--; }
-    else if (waiting.includes(t)) waiting.splice(waiting.indexOf(t), 1);
+    if (t.worker) {
+      if (reuse && waiting.length) {
+        const w = t.worker;
+        t.worker = null;
+        const next = waiting.shift();
+        next.worker = w;
+        taskSend(next, w);
+        return true;
+      }
+      t.worker.terminate(); t.worker = null; running--;
+    } else if (waiting.includes(t)) waiting.splice(waiting.indexOf(t), 1);
     {{T}}taskNext();
     return true;
   };
-  const taskFail = (t, kind, line, col, cause) => { if (taskDrop(t)) { const i = getInstance(); i.exports.__rt_invoke_str(t.fail, writeStr(i, `${kind}\n${line}\n${col}\n${cause}`)); } };
+  const taskFail = (t, kind, line, col, cause) => { if (taskDrop(t, false)) { const i = getInstance(); i.exports.__rt_invoke_str(t.fail, writeStr(i, `${kind}\n${line}\n${col}\n${cause}`)); } };
   const taskDone = (t, bytes) => {
     const i = getInstance();
     let p;
@@ -457,8 +466,22 @@ const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
       if (!e.rtMemory) throw e;
       {{C}}try { p = writeBytes(i, bytes); } catch (e2) { if (!e2.rtMemory) throw e2; {{C}}return taskFail(t, "memory", 0, 0, ""); }
     }
-    taskDrop(t);
+    taskDrop(t, true);
     i.exports.__rt_invoke_str(t.ok, p);
+  };
+  const taskSend = (t, w) => {
+    try {
+      const module = taskModules.get(getInstance());
+      if (!module && !env.Worker) throw new Error("hay que cargar el programa con loadRtModule");
+      if (!t.job.input && !t.job.file) throw new Error("el archivo ya no está disponible");
+      w.onmessage = ({ data: m }) => { if (t.over) return; if (m.p != null) getInstance().exports.__rt_invoke_i32(t.prog, m.p); else if (m.err) taskFail(t, ...m.err); else taskDone(t, m.ok); };
+      w.onerror = (e) => { e.preventDefault?.(); taskFail(t, "start", 0, 0, e.message || "el navegador no pudo cargar el archivo .mjs en un Worker"); };
+      w.postMessage({ module, ...t.job }, t.job.input ? [t.job.input] : []);
+      t.job = null;
+    } catch (e) {
+      const why = /TrustedScriptURL/.test(e.message) ? "la política de seguridad no lo permite; añade `rt-task` a su directiva trusted-types" : e.message;
+      (env.queueMicrotask ?? queueMicrotask)(() => taskFail(t, "start", 0, 0, why));
+    }
   };
   const taskOpen = (t) => {
     try {
@@ -468,10 +491,7 @@ const TASK_BRIDGE: &str = r#"  const tasks = new Map(), waiting = [];
       if (!t.job.input && !t.job.file) throw new Error("el archivo ya no está disponible");
       const w = t.worker = new W(taskUrl(), { type: "module", name: "rt-task" });
       running++;
-      w.onmessage = ({ data: m }) => { if (t.over) return; if (m.p != null) getInstance().exports.__rt_invoke_i32(t.prog, m.p); else if (m.err) taskFail(t, ...m.err); else taskDone(t, m.ok); };
-      w.onerror = (e) => { e.preventDefault?.(); taskFail(t, "start", 0, 0, e.message || "el navegador no pudo cargar el archivo .mjs en un Worker"); };
-      w.postMessage({ module, ...t.job }, t.job.input ? [t.job.input] : []);
-      t.job = null;
+      taskSend(t, w);
     } catch (e) {
       const why = /TrustedScriptURL/.test(e.message) ? "la política de seguridad no lo permite; añade `rt-task` a su directiva trusted-types" : e.message;
       (env.queueMicrotask ?? queueMicrotask)(() => taskFail(t, "start", 0, 0, why));
