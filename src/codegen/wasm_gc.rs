@@ -474,11 +474,10 @@ impl GcTypeRegistry {
                 for a in args {
                     self.scan_expr(module, a);
                 }
-                if matches!(intrinsic, Intrinsic::ListPop) {
-                    if let Some(Type::List(inner)) = args.first().map(|a| &a.ty) {
+                if matches!(intrinsic, Intrinsic::ListPop)
+                    && let Some(Type::List(inner)) = args.first().map(|a| &a.ty) {
                         self.ensure_type(module, &Type::Option(inner.clone()));
                     }
-                }
             }
             TypedExprKind::Match {
                 scrutinee, arms, ..
@@ -863,7 +862,7 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
     if needs.invoke_void {
         layout.fn_invoke_void = Some(alloc_helper(
             "__rt_invoke_void",
-            &[env_fn_ty.clone()],
+            std::slice::from_ref(&env_fn_ty),
             &Type::Void,
         ));
     }
@@ -890,7 +889,7 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
     }];
     let task_job_sub = needs.tasks.then(|| reg.env_sub_map.get(&task_job_caps).copied()).flatten();
     if task_job_sub.is_some() {
-        layout.fn_task_pack = Some(alloc_helper("__rt_task_pack", &[env_fn_ty.clone()], &Type::I64));
+        layout.fn_task_pack = Some(alloc_helper("__rt_task_pack", std::slice::from_ref(&env_fn_ty), &Type::I64));
         layout.fn_task_run = Some(alloc_helper("__rt_task_run", &[Type::I64, Type::I32], &Type::Void));
     }
 
@@ -986,7 +985,7 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         );
     }
     let invoke_void_sig = if needs.invoke_void {
-        let (p, r) = encode_sig(&[env_fn_ty.clone()], &Type::Void);
+        let (p, r) = encode_sig(std::slice::from_ref(&env_fn_ty), &Type::Void);
         Some(intern_sig(p, r))
     } else {
         None
@@ -1464,14 +1463,13 @@ pub fn emit_with_options(module: &TypedModule, options: &CompileOptions) -> Wasm
         write_section(&mut out, 0, &payload);
     }
 
-    if options.source_map && !options.release {
-        if let Some(url) = &options.source_map_url {
+    if options.source_map && !options.release
+        && let Some(url) = &options.source_map_url {
             let mut payload = Vec::new();
             write_name(&mut payload, "sourceMappingURL");
             write_name(&mut payload, url);
             write_section(&mut out, 0, &payload);
         }
-    }
     if options.producer {
         crate::codegen::wasm_binary::emit_producers_section(&mut out);
     }
@@ -1560,10 +1558,10 @@ fn collect_expr_indirect_sigs(
                 reg.encode_val_type(ret, &mut r);
             }
             let key = (p.clone(), r.clone());
-            if !map.contains_key(&key) {
-                let idx = intern_sig(p, r);
-                map.insert(key, idx);
-            }
+            map.entry(key).or_insert_with(|| {
+                
+                intern_sig(p, r)
+            });
         }
         TypedExprKind::Unary { expr: e, .. }
         | TypedExprKind::Cast { expr: e, .. }

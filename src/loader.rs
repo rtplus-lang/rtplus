@@ -289,7 +289,7 @@ pub fn load_program_from_str(
 ) -> (Program, Vec<SourceFile>) {
     let mut loader = Loader::new(diags);
     // El archivo puede no estar guardado todavía: cuenta la carpeta.
-    loader.root = base_dir.and_then(|dir| project_root_from(dir));
+    loader.root = base_dir.and_then(project_root_from);
     loader.load_source(name, src, base_dir);
     loader.finish()
 }
@@ -430,11 +430,10 @@ impl<'a> Loader<'a> {
     }
 
     fn load_import(&mut self, path: &str, base_dir: Option<&Path>, span: Span) -> Option<usize> {
-        if path == "std/kit" {
-            if let Some(theme) = self.theme() {
+        if path == "std/kit"
+            && let Some(theme) = self.theme() {
                 return Some(self.load_virtual(path, &kit_source(&theme)));
             }
-        }
         if let Some(std_src) = std_source(path) {
             return Some(self.load_virtual(path, std_src));
         }
@@ -647,7 +646,7 @@ type Names = HashMap<(DefKind, String), String>;
 /// con otro archivo: el nombre original se lo queda la función exportada, si la hay, o si
 /// no el archivo de entrada, luego el que lo marca `pub` y luego el primero cargado.
 fn final_names(modules: &[Module], plain: &HashSet<usize>) -> Vec<Names> {
-    let defs: Vec<Vec<Def>> = modules.iter().map(|m| module_defs(m)).collect();
+    let defs: Vec<Vec<Def>> = modules.iter().map(module_defs).collect();
     let mut host_owner: HashMap<(&str, &str, &str), usize> = HashMap::new();
     // Quién define cada nombre original: (preferencia, dueño).
     let mut claims: HashMap<(DefKind, &str), Vec<(u8, usize)>> = HashMap::new();
@@ -982,11 +981,10 @@ fn mangle_block(blk: &mut Block, map: &HashMap<String, String>, locals: &HashSet
                 locals.extend(names.iter().cloned());
             }
             Stmt::Assign { name, value, .. } => {
-                if !locals.contains(name) {
-                    if let Some(m) = map.get(name) {
+                if !locals.contains(name)
+                    && let Some(m) = map.get(name) {
                         *name = m.clone();
                     }
-                }
                 mangle_expr(value, map, &locals);
             }
             Stmt::Expr(e) => mangle_expr(e, map, &locals),

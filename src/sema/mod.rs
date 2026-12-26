@@ -451,19 +451,18 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     );
                 }
                 let final_ty = expected.clone().unwrap_or_else(|| init_expr.ty.clone());
-                if let Some(exp) = &expected {
-                    if !types_compatible(exp, &init_expr.ty) {
+                if let Some(exp) = &expected
+                    && !types_compatible(exp, &init_expr.ty) {
                         self.checker.diags.error(
                             format!(
                                 "incompatibilidad de tipos en 'let {}': se esperaba '{}', se encontró '{}'",
                                 name,
-                                self.checker.type_label(&exp),
+                                self.checker.type_label(exp),
                                 self.checker.type_label(&init_expr.ty)
                             ),
                             init.span,
                         );
                     }
-                }
                 let idx = self.alloc_local(name.clone(), *mutable, final_ty);
                 TypedStmt::LocalSet {
                     idx,
@@ -479,7 +478,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         self.checker.diags.error(
                             format!(
                                 "desestructuración de tupla esperaba '(...)', se encontró '{}'",
-                                self.checker.type_label(&other)
+                                self.checker.type_label(other)
                             ),
                             init.span,
                         );
@@ -747,8 +746,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 TypedStmt::Continue(*span)
             }
             Stmt::Return { value, span } => {
-                if self.infer_ret {
-                    if let Some(v) = value {
+                if self.infer_ret
+                    && let Some(v) = value {
                         let ve = self.check_expr(v, None);
                         if ve.ty != Type::Never {
                             self.infer_ret = false;
@@ -756,7 +755,6 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         }
                         return TypedStmt::Return(Some(ve), *span);
                     }
-                }
                 let ret_ty = self.ret_type.clone();
                 match (value, &ret_ty) {
                     (None, Type::Void) => TypedStmt::Return(None, *span),
@@ -1121,8 +1119,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             } => self.check_struct_lit(name, type_args, spread.as_deref(), fields, expected, span),
             ExprKind::FieldAccess { target, field } => {
                 // Soporte para `alias.global` / `alias.fn`
-                if let ExprKind::Var(alias) = &target.kind {
-                    if self.checker.is_module_alias(alias, span)
+                if let ExprKind::Var(alias) = &target.kind
+                    && self.checker.is_module_alias(alias, span)
                         && self.lookup_local(alias).is_none()
                     {
                         let qual = format!("{}.{}", alias, field);
@@ -1155,7 +1153,6 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         self.checker.diags.error(format!("'{}' es un tipo, no un valor", qual), span);
                         return failed(span);
                     }
-                }
 
                 let tgt = self.check_expr(target, None);
                 if let Type::Struct(sid) = tgt.ty {
@@ -1283,18 +1280,17 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     let te = self.check_expr(el, elem_ty.as_ref());
                     if elem_ty.is_none() {
                         elem_ty = Some(te.ty.clone());
-                    } else if let Some(et) = &elem_ty {
-                        if !types_compatible(et, &te.ty) {
+                    } else if let Some(et) = &elem_ty
+                        && !types_compatible(et, &te.ty) {
                             self.checker.diags.error(
                                 format!(
                                     "elemento de lista incompatible: se esperaba '{}', se encontró '{}'",
-                                    self.checker.type_label(&et),
+                                    self.checker.type_label(et),
                                     self.checker.type_label(&te.ty)
                                 ),
                                 el.span,
                             );
                         }
-                    }
                     typed_elems.push(te);
                 }
                 let final_elem = elem_ty.unwrap_or(Type::I32);
@@ -1709,11 +1705,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     let from_user = !self.checker.std_files.contains(&span.file_id);
                     let is_run = from_std && matches!(source_name(&name), "app_run" | "app_run_fx");
                     let place = |i: usize| args.get(i).map_or(span, |a| a.span);
-                    if is_run && from_user {
-                        if let Some(model) = typed_args.get(1) {
+                    if is_run && from_user
+                        && let Some(model) = typed_args.get(1) {
                             self.warn_ref_in_model(&model.ty, false, place(1));
                         }
-                    }
                     if let Some(state) = part_state.filter(|_| from_user) {
                         self.warn_ref_in_model(&state, true, place(0));
                     }
@@ -1756,19 +1751,18 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 for (i, arg) in args.iter().enumerate() {
                     let exp = params.get(i);
                     let ta = self.check_expr(arg, exp);
-                    if let Some(e) = exp {
-                        if !types_compatible(e, &ta.ty) {
+                    if let Some(e) = exp
+                        && !types_compatible(e, &ta.ty) {
                             self.checker.diags.error(
                                 format!(
                                     "argumento {} de clausura: se esperaba '{}', se encontró '{}'",
                                     i + 1,
-                                    self.checker.type_label(&e),
+                                    self.checker.type_label(e),
                                     self.checker.type_label(&ta.ty)
                                 ),
                                 arg.span,
                             );
                         }
-                    }
                     typed_args.push(ta);
                 }
                 TypedExpr {
@@ -1834,11 +1828,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         for (i, arg) in args.iter().enumerate() {
             let exp = sig.params.get(i);
             let ta = self.check_expr(arg, exp);
-            if let Some(e) = exp {
-                if !types_compatible(e, &ta.ty) {
+            if let Some(e) = exp
+                && !types_compatible(e, &ta.ty) {
                     self.checker.argument_error(name, &sig.params, i, &ta.ty, arg.span);
                 }
-            }
             typed_args.push(ta);
         }
         self.check_task_work(name, &typed_args);
@@ -1929,15 +1922,15 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     Type::List(inner) => Some(inner.as_ref().clone()),
                     other => {
                         self.checker.diags.error(
-                            format!("'push' espera una lista, se encontró '{}'", self.checker.type_label(&other)),
+                            format!("'push' espera una lista, se encontró '{}'", self.checker.type_label(other)),
                             args[0].span,
                         );
                         None
                     }
                 };
                 let val_e = self.check_expr(&args[1], elem_ty.as_ref());
-                if let Some(et) = elem_ty {
-                    if !types_compatible(&et, &val_e.ty) {
+                if let Some(et) = elem_ty
+                    && !types_compatible(&et, &val_e.ty) {
                         self.checker.diags.error(
                             format!(
                                 "'push' tipo incompatible: se esperaba '{}', se encontró '{}'",
@@ -1947,7 +1940,6 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             args[1].span,
                         );
                     }
-                }
                 return TypedExpr {
                     kind: TypedExprKind::IntrinsicCall {
                         intrinsic: intr,
@@ -1976,7 +1968,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         self.checker.diags.error(
                             format!(
                                 "'set_at' espera una lista, se encontró '{}'",
-                                self.checker.type_label(&other)
+                                self.checker.type_label(other)
                             ),
                             args[0].span,
                         );
@@ -1984,8 +1976,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     }
                 };
                 let val_e = self.check_expr(&args[2], elem_ty.as_ref());
-                if let Some(et) = elem_ty {
-                    if !types_compatible(&et, &val_e.ty) {
+                if let Some(et) = elem_ty
+                    && !types_compatible(&et, &val_e.ty) {
                         self.checker.diags.error(
                             format!(
                                 "'set_at' tipo incompatible: se esperaba '{}', se encontró '{}'",
@@ -1995,7 +1987,6 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             args[2].span,
                         );
                     }
-                }
                 return TypedExpr {
                     kind: TypedExprKind::IntrinsicCall {
                         intrinsic: intr,
@@ -2021,7 +2012,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     Type::List(inner) => inner.as_ref().clone(),
                     other => {
                         self.checker.diags.error(
-                            format!("'pop' espera una lista, se encontró '{}'", self.checker.type_label(&other)),
+                            format!("'pop' espera una lista, se encontró '{}'", self.checker.type_label(other)),
                             args[0].span,
                         );
                         Type::Unknown
@@ -2186,20 +2177,19 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         for (i, arg) in args.iter().enumerate() {
             let exp = param_tys.get(i);
             let ta = self.check_expr(arg, exp);
-            if let Some(e) = exp {
-                if !types_compatible(e, &ta.ty) {
+            if let Some(e) = exp
+                && !types_compatible(e, &ta.ty) {
                     self.checker.diags.error(
                         format!(
                             "argumento {} de '{}': se esperaba '{}', se encontró '{}'",
                             i + 1,
                             source_name(name),
-                            self.checker.type_label(&e),
+                            self.checker.type_label(e),
                             self.checker.type_label(&ta.ty)
                         ),
                         arg.span,
                     );
                 }
-            }
             typed_args.push(ta);
         }
         let lowered = match intr {
@@ -2336,7 +2326,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             "campo '{}.{}': se esperaba '{}', se encontró '{}'",
                             source_name(raw_name),
                             fname,
-                            self.checker.type_label(&exp),
+                            self.checker.type_label(exp),
                             self.checker.type_label(&val_t.ty)
                         ),
                         fexpr.span,
@@ -2631,7 +2621,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             i + 1,
                             source_name(raw_enum_name),
                             variant,
-                            self.checker.type_label(&fty),
+                            self.checker.type_label(fty),
                             self.checker.type_label(&ta.ty)
                         ),
                         arg.span,
@@ -2696,7 +2686,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 }
                 if !ty.is_int() {
                     self.checker.diags.error(
-                        format!("patrón entero inválido para tipo '{}'", self.checker.type_label(&ty)),
+                        format!("patrón entero inválido para tipo '{}'", self.checker.type_label(ty)),
                         span,
                     );
                 }
@@ -2706,7 +2696,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             Pattern::Bool(b) => {
                 if *ty != Type::Bool {
                     self.checker.diags.error(
-                        format!("patrón booleano inválido para tipo '{}'", self.checker.type_label(&ty)),
+                        format!("patrón booleano inválido para tipo '{}'", self.checker.type_label(ty)),
                         span,
                     );
                 }
@@ -2718,7 +2708,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     self.checker.diags.error(
                         format!(
                             "patrón de cadena inválido para tipo '{}'",
-                            self.checker.type_label(&ty)
+                            self.checker.type_label(ty)
                         ),
                         span,
                     );
@@ -2857,7 +2847,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         self.checker.diags.error(
                             format!(
                                 "patrón de variante inválido para tipo '{}'",
-                                self.checker.type_label(&ty)
+                                self.checker.type_label(ty)
                             ),
                             span,
                         );

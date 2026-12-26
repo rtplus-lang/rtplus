@@ -95,11 +95,10 @@ pub fn shrink(types: &[(Vec<u8>, Vec<u8>)], funcs: &[(u32, Vec<u8>)], imports: u
         }
         for f in &mut decoded {
             for i in &mut f.code {
-                if let Op::Call(to, _) = &mut i.op {
-                    if *to >= imports {
+                if let Op::Call(to, _) = &mut i.op
+                    && *to >= imports {
                         *to = target[(*to - imports) as usize] as u32 + imports;
                     }
-                }
             }
         }
     }
@@ -470,11 +469,10 @@ fn remove_unreachable(code: &mut Vec<Instr>) {
 fn remove_dead_writes(code: &mut Vec<Instr>, locals: usize) {
     let mut dead = Vec::new();
     if liveness(code, locals, |i, live| {
-        if let Op::Set(x) | Op::Tee(x) = code[i].op {
-            if !live.has(x) {
+        if let Op::Set(x) | Op::Tee(x) = code[i].op
+            && !live.has(x) {
                 dead.push(i);
             }
-        }
     })
     .is_none()
     {
@@ -629,11 +627,10 @@ fn share_locals(f: &mut Func) {
     }
     f.locals = sorted.iter().map(|&s| slots[s].ty).collect();
     for i in &mut f.code {
-        if let Op::Get(x) | Op::Set(x) | Op::Tee(x) = &mut i.op {
-            if let Some(Some(slot)) = slot_of.get(*x as usize) {
+        if let Op::Get(x) | Op::Set(x) | Op::Tee(x) = &mut i.op
+            && let Some(Some(slot)) = slot_of.get(*x as usize) {
                 *x = number[*slot];
             }
-        }
     }
 }
 

@@ -309,9 +309,9 @@ fn read_input(path: &str) -> String {
 }
 
 fn write_output(path: &Path, data: &[u8]) {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            if let Err(e) = fs::create_dir_all(parent) {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+            && let Err(e) = fs::create_dir_all(parent) {
                 eprintln!(
                     "error: no se pudo crear el directorio '{}': {}",
                     parent.display(),
@@ -319,8 +319,6 @@ fn write_output(path: &Path, data: &[u8]) {
                 );
                 process::exit(1);
             }
-        }
-    }
     if let Err(e) = fs::write(path, data) {
         eprintln!("error: no se pudo escribir '{}': {}", path.display(), e);
         process::exit(1);
@@ -753,6 +751,7 @@ fn run() {
         }
         "build" => {
             let out_file = option(rest, "-o").map(PathBuf::from);
+            let has_out_file = out_file.is_some();
             let flag = |name: &str| rest.iter().any(|a| a == name);
             if flag("--debug") && flag("--release") {
                 fail("usa '--debug' o '--release', no las dos");
@@ -918,13 +917,12 @@ fn run() {
                             let dist_html = base_dir.join("index.html");
                             let same_dir = rtplus::paths::canonical(root).ok()
                                 == rtplus::paths::canonical(&base_dir).ok();
-                            if !same_dir && !dist_html.is_file() {
-                                if let Some(html) = build_dist_index_html(root, &cfg.out_dir, stem, out.start_fn.is_some(), release) {
+                            if !same_dir && !dist_html.is_file()
+                                && let Some(html) = build_dist_index_html(root, &cfg.out_dir, stem, out.start_fn.is_some(), release) {
                                     write_output(&dist_html, html.as_bytes());
                                     println!("HTML: {}", dist_html.display());
                                     write_gz(&dist_html, html.as_bytes());
                                 }
-                            }
                             let root_css = root.join("styles.css");
                             let dist_css = base_dir.join("styles.css");
                             if !same_dir && root_css.is_file() && !dist_css.is_file() {
@@ -949,13 +947,18 @@ fn run() {
                     if release {
                         remove_public_map(&base_dir.join(&map_name));
                     }
+                    let logs_dir = if project.is_none() && has_out_file {
+                        base_dir.join("logs")
+                    } else {
+                        private_dir(&base_dir)
+                    };
                     if let Some(codes) = &out.error_codes {
-                        let path = private_dir(&base_dir).join(codes.file_name(stem));
+                        let path = logs_dir.join(codes.file_name(stem));
                         write_output(&path, codes.text.as_bytes());
                         println!("MAPA: {} (privado para 'rtplus error': guárdalo, no lo publiques)", path.display());
                     }
                     if let Some(sm) = &out.source_map {
-                        let map_dir = if release { private_dir(&base_dir) } else { base_dir.clone() };
+                        let map_dir = if release { logs_dir.clone() } else { base_dir.clone() };
                         let map_path = map_dir.join(map_name);
                         write_output(&map_path, sm.as_bytes());
                         println!("MAP:  {}", map_path.display());

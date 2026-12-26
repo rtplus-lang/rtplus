@@ -54,15 +54,14 @@ pub fn run_stdio_lsp() {
         let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             dispatch_lsp_message(&method, &root, id.as_deref(), &mut docs, &mut writer);
         }));
-        if handled.is_err() {
-            if let Some(req_id) = id {
+        if handled.is_err()
+            && let Some(req_id) = id {
                 let resp = format!(
                     "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32603,\"message\":\"error interno en rtplus lsp\"}}}}",
                     req_id
                 );
                 write_lsp_message(&mut writer, &resp);
             }
-        }
     }
 }
 
@@ -90,8 +89,8 @@ fn dispatch_lsp_message(
             }
         }
         "textDocument/didOpen" | "textDocument/didChange" => {
-            if let Some(uri) = msg.str_deep("uri") {
-                if let Some(text) = msg.str_deep("text") {
+            if let Some(uri) = msg.str_deep("uri")
+                && let Some(text) = msg.str_deep("text") {
                     let uri = uri.to_string();
                     let text = text.to_string();
                     let diags_json = compute_diagnostics_json(&uri, &text);
@@ -103,7 +102,6 @@ fn dispatch_lsp_message(
                     );
                     write_lsp_message(writer, &notif);
                 }
-            }
         }
         "textDocument/hover" => {
             if let Some(req_id) = id {
@@ -371,7 +369,7 @@ fn handle_code_action(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
                 "{{\"title\":{},\"kind\":\"quickfix\",\"isPreferred\":true,\"diagnostics\":[{}],\"edit\":{{\"changes\":{{{}:[{}]}}}}}}",
                 json_str(&title),
                 diagnostic_json(src, d.span, d, ""),
-                json_str(&uri),
+                json_str(uri),
                 edits.join(",")
             ))
         })
@@ -751,16 +749,14 @@ fn resolve_symbol<'a>(
     prefix: Option<&str>,
     word: &str,
 ) -> Option<&'a SymbolInfo> {
-    if let Some(alias) = prefix {
-        if let Some(mod_syms) = doc_aliases(prog).and_then(|m| m.get(alias)) {
-            if let Some((is_pub, mangled)) = mod_syms.get(word) {
-                if *is_pub {
+    if let Some(alias) = prefix
+        && let Some(mod_syms) = doc_aliases(prog).and_then(|m| m.get(alias)) {
+            if let Some((is_pub, mangled)) = mod_syms.get(word)
+                && *is_pub {
                     return index.get(mangled);
                 }
-            }
             return None;
         }
-    }
     if let Some(loc) = locals.get(word) {
         return Some(loc);
     }
@@ -894,9 +890,9 @@ fn handle_completion(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
             return format!("[{}]", items.join(","));
         }
 
-        if let Some(loc) = locals.get(&ident).or_else(|| index.get(&ident)) {
-            if let Some((_, ty_name)) = loc.fields.iter().find(|(k, _)| k == "__type") {
-                if let Some(st) = index.get(ty_name) {
+        if let Some(loc) = locals.get(&ident).or_else(|| index.get(&ident))
+            && let Some((_, ty_name)) = loc.fields.iter().find(|(k, _)| k == "__type")
+                && let Some(st) = index.get(ty_name) {
                     for (fn_name, fty) in &st.fields {
                         items.push(format!(
                             "{{\"label\":{},\"kind\":5,\"detail\":{}}}",
@@ -906,8 +902,6 @@ fn handle_completion(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
                     }
                     return format!("[{}]", items.join(","));
                 }
-            }
-        }
     }
 
     for word in WORDS {
@@ -1196,21 +1190,6 @@ fn parse_json(input: &str) -> Option<JsonVal> {
     p.parse_val()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn json_parser_ignores_keys_inside_string_values() {
-        let msg = r#"{"jsonrpc":"2.0","id":7,"method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///real.rt"},"contentChanges":[{"text":"\"uri\": \"file:///falso.rt\", \"line\": 99"}]}}"#;
-        let val = parse_json(msg).unwrap();
-        assert_eq!(val.get_deep("id").and_then(JsonVal::raw_scalar).as_deref(), Some("7"));
-        assert_eq!(val.str_deep("uri"), Some("file:///real.rt"));
-        assert_eq!(val.str_deep("method"), Some("textDocument/didChange"));
-        assert!(val.pos_deep("position").is_none());
-    }
-}
-
 fn read_lsp_message(reader: &mut impl BufRead) -> Option<String> {
     let mut content_len = 0usize;
     loop {
@@ -1258,6 +1237,21 @@ fn json_str(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_parser_ignores_keys_inside_string_values() {
+        let msg = r#"{"jsonrpc":"2.0","id":7,"method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///real.rt"},"contentChanges":[{"text":"\"uri\": \"file:///falso.rt\", \"line\": 99"}]}}"#;
+        let val = parse_json(msg).unwrap();
+        assert_eq!(val.get_deep("id").and_then(JsonVal::raw_scalar).as_deref(), Some("7"));
+        assert_eq!(val.str_deep("uri"), Some("file:///real.rt"));
+        assert_eq!(val.str_deep("method"), Some("textDocument/didChange"));
+        assert!(val.pos_deep("position").is_none());
+    }
 }
 
 

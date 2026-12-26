@@ -191,15 +191,13 @@ pub fn minify_html(html: &str) -> String {
                     && bytes
                         .get(i + open.len())
                         .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
-                {
-                    if let Some(gt) = html[i..].find('>') {
+                    && let Some(gt) = html[i..].find('>') {
                         let end = i + gt + 1;
                         out.push_str(&html[i..end]);
                         i = end;
                         in_raw = Some(close);
                         break;
                     }
-                }
             }
             if in_raw.is_some() {
                 continue;
@@ -231,7 +229,6 @@ pub fn minify_html(html: &str) -> String {
 const BRIDGE_PRIVATES: &[(&str, &str)] = &[
     ("getInstance", "_a"),
     ("writeStr", "_b"),
-    ("readStr", "_c"),
     ("handles", "_d"),
     ("safeTag", "_e"),
     ("evValue", "_f"),
@@ -351,11 +348,12 @@ mod tests {
 
     #[test]
     fn obfuscates_private_bridge_symbols_without_breaking_api() {
-        let js = "const readStr=(m,p)=>m;export async function loadRtModule(){return{readStr:(p)=>readStr(mem,p),x:obj.readStr};}";
+        let js = "const writeStr=(m,p)=>m;export function readStr(m,p){return m;}export async function loadRtModule(){return{readStr:(p)=>readStr(mem,p),writeStr:(s)=>writeStr(mem,s),x:obj.writeStr};}";
         let obf = obfuscate_bridge(js);
-        assert!(obf.contains("const _c=(m,p)=>m;"), "{obf}");
-        assert!(obf.contains("readStr:(p)=>_c(mem,p)"), "{obf}");
-        assert!(obf.contains("obj.readStr"), "{obf}");
+        assert!(obf.contains("const _b=(m,p)=>m;"), "{obf}");
+        assert!(obf.contains("export function readStr(m,p)"), "{obf}");
+        assert!(obf.contains("writeStr:(s)=>_b(mem,s)"), "{obf}");
+        assert!(obf.contains("obj.writeStr"), "{obf}");
     }
 
     #[test]

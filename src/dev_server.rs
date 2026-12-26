@@ -235,14 +235,12 @@ fn collect_watched(dir: &Path, skip: Option<&Path>, snap: &mut Snapshot) {
             if !ignored && (skip.is_none() || crate::paths::canonical(&p).ok().as_deref() != skip) {
                 collect_watched(&p, skip, snap);
             }
-        } else if p.extension().is_some_and(|e| e == "rt")
+        } else if (p.extension().is_some_and(|e| e == "rt")
             || p.file_name().is_some_and(|n| n == "rt.toml")
-            || is_watched_asset(&p)
-        {
-            if let Ok(meta) = fs::metadata(&p) {
+            || is_watched_asset(&p))
+            && let Ok(meta) = fs::metadata(&p) {
                 snap.insert(p, (meta.modified().ok(), meta.len()));
             }
-        }
     }
 }
 

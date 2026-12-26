@@ -65,7 +65,7 @@ archivo.rt (y sus imports)
 | `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
 | `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con `Asm` |
 | `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + `memory.copy`/`memory.fill` + llamadas de cola (`return_call`) + máximo de memoria + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
-| `src/codegen/wasm_gc.rs` | Backend experimental `--target wasm-gc` (congelado, ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
+| `src/codegen/wasm_gc.rs` | Backend por defecto (`--target wasm-gc`, WebAssembly 3.0) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
 | `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
 | `src/codegen/minify.rs` | Quita comentarios y espacios del `.mjs` publicado |
@@ -144,9 +144,9 @@ archivo.rt (y sus imports)
 - **Listas `[T]`**: cabecera de 12 bytes `[u32 len][u32 cap][u32 data_ptr]`; `push` duplica capacidad (`max(4, cap * 2)`).
 - **Clausuras `fn(...) -> ...`**: `[u32 table_idx][capturas...]`. Toda función en `fn_table` recibe `env_ptr: i32` como parámetro `0` (tanto lambdas lifted `__rt_lambda_*` como wrappers de funciones nombradas `__rt_wrap_*`).
 
-### 3.3 Modelo Híbrido WasmGC (`--target wasm-gc`, experimental)
+### 3.3 Modelo Híbrido WasmGC (`--target wasm-gc`, por defecto)
 
-`wasm` es el target oficial. `wasm-gc` está congelado desde el 2026-12-23: las mejoras nuevas se hacen solo en `wasm`, y las pruebas actuales de `wasm-gc` deben seguir pasando.
+`wasm-gc` es el target por defecto para aplicaciones WebAssembly 3.0; `wasm` (memoria lineal) sigue activo para compatibilidad ampliada, `shrink`, WIT y Component Model (`--wit` / `--component`). Ambos targets deben pasar las pruebas de paridad.
 
 - **Heap GC nativo (grupo `rec` `0x4E` + subtipado `0x50`/`0x4F`)**: todos los `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`$list_T = (struct (mut i32) (mut (ref null $arr_T)))`) y entornos de clausura (`$EnvBase` + subtipos finales) viven en el heap GC de V8.
 - **Memoria lineal compartida**: `StringPool`, cadenas dinámicas `str` y el Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con `js_bridge.rs` y `dom_flush`.

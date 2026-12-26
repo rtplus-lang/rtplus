@@ -239,14 +239,13 @@ fn check_file(sources: &[Source], file: usize, returned: &[HashMap<&str, Returne
     let mut lint = Lint::new(sources, file, returned);
     let items = &sources[file].prog.items;
     for item in items {
-        if let TopLevel::Global(g) = item {
-            if g.mutable {
+        if let TopLevel::Global(g) = item
+            && g.mutable {
                 lint.out.push(
                     Diagnostic::warning(format!("cualquier función puede cambiar la variable global '{}'", g.name), g.span)
                         .with_hint("guarda el estado en el modelo de `std/app`: mira `rtplus guide`"),
                 );
             }
-        }
     }
     for item in items {
         match item {
@@ -357,8 +356,8 @@ impl<'a> Lint<'a> {
     fn declare(&mut self, name: &str, origin: Origin, immutable: Option<Span>) {
         let (id, depth) = (self.stored.len(), self.depth);
         self.stored.push(None);
-        if let Some(scope) = self.scopes.last_mut() {
-            if let Some(prev) = scope.insert(
+        if let Some(scope) = self.scopes.last_mut()
+            && let Some(prev) = scope.insert(
                 name.to_string(),
                 Local {
                     id,
@@ -373,7 +372,6 @@ impl<'a> Lint<'a> {
             ) {
                 self.check_unused_mut(prev);
             }
-        }
     }
 
     fn lookup(&self, name: &str) -> Option<&Local> {

@@ -96,11 +96,10 @@ impl Out {
         for t in &mut toks {
             t.span = at;
             // Piezas internas de `std/json`: el programa no las ve, y puede tener otra igual.
-            if let TokenKind::Ident(n) = &mut t.kind {
-                if n == "json_field" || n.starts_with("json_read_") || n.starts_with("json_write_") {
+            if let TokenKind::Ident(n) = &mut t.kind
+                && (n == "json_field" || n.starts_with("json_read_") || n.starts_with("json_write_")) {
                     n.insert_str(0, STD_PREFIX);
                 }
-            }
         }
         if let Some(t) = toks.first_mut() {
             t.preceded_by_newline = true;

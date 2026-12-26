@@ -7193,7 +7193,7 @@ fn e2e_disabled_wasm_features_leave_no_instructions() {
             if name == "envios" && target == Target::WasmGc {
                 continue;
             }
-            for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
+            for (features, release) in all_features().flat_map(|f| [(f, false), (f, true)]) {
                 let opts = CompileOptions { target, features, release, ..CompileOptions::default() };
                 let out = rtplus::compile_file_with_options(&root.join(name).join(format!("{}.rt", name)), &opts).unwrap();
                 let tag = format!("{} {:?} {:?} release: {}", name, target, features, release);
@@ -7294,7 +7294,7 @@ const enie = m.writeStr("ñandú y cigüeña"), g = m.writeStr("güeña");
 assert.equal(e.busca(enie, g), Buffer.from("ñandú y ci").length);
 "#;
     for target in [Target::Wasm, Target::WasmGc] {
-        for (features, release) in all_features().into_iter().flat_map(|f| [(f, false), (f, true)]) {
+        for (features, release) in all_features().flat_map(|f| [(f, false), (f, true)]) {
             let opts = CompileOptions { target, features, release, ..CompileOptions::default() };
             check_with_options("resultados", src, &opts, "const env = {};", checks);
         }
@@ -9711,7 +9711,7 @@ export fn ver() -> str { visto }
         ..CompileOptions::default()
     };
     let out = rtplus::compile_source_with_options("gc_parity.rt", src, &opts).unwrap();
-    assert!(out.wasm_bytes.len() > 0 && out.js_bridge.contains("__rt_task_pack"));
+    assert!(!out.wasm_bytes.is_empty() && out.js_bridge.contains("__rt_task_pack"));
     assert!(out.wat_text.contains("call_ref ") || out.wat_text.contains("return_call_ref "), "{}", out.wat_text);
     fs::write(dir.join("gc_parity.wasm"), &out.wasm_bytes).unwrap();
     fs::write(dir.join("gc_parity.mjs"), &out.js_bridge).unwrap();
@@ -10656,18 +10656,19 @@ fn e2e_build_minifies_html_js_and_obfuscate_bridge_in_v8() {
     assert!(dist_js.contains("/https?:\\/\\//.test"), "user [js] regex must stay intact: {dist_js}");
 
     let dist_mjs = fs::read_to_string(base.join("dist/main.mjs")).expect("read dist/main.mjs");
-    assert!(!dist_mjs.contains("function readStr"), "mjs should mangle internal readStr");
+    assert!(dist_mjs.contains("export function readStr"), "mjs must preserve public export readStr");
     assert!(dist_mjs.contains("loadRtModule"), "mjs must preserve public loadRtModule");
 
     let runner = format!(
         "import {{ readFileSync }} from 'node:fs';\n\
-         import {{ loadRtModule }} from '{}/dist/main.mjs';\n\
+         import {{ loadRtModule, readStr, createRtImports }} from '{}/dist/main.mjs';\n\
          import * as helper from '{}/dist/js/helper.js';\n\
          const wasm = readFileSync('{}/dist/main.wasm');\n\
          const rt = await loadRtModule(wasm, {{ extraImports: {{ helper }} }});\n\
          const ptr = rt.exports.saludo();\n\
-         const text = rt.readStr(ptr);\n\
+         const text = readStr(rt.memory, ptr);\n\
          if (text !== 'Hola Mundo') throw new Error('unexpected: ' + text);\n\
+         if (typeof createRtImports !== 'function') throw new Error('missing createRtImports');\n\
          if (helper.ping() !== 42) throw new Error('unexpected ping');\n",
         base.display(),
         base.display(),

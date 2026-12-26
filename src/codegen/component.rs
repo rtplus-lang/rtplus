@@ -49,7 +49,7 @@ pub fn emit_component(
         let Some(f) = module.funcs.get(fidx as usize) else {
             continue;
         };
-        let uses_str = f.params.iter().any(|p| *p == Type::Str) || f.ret == Type::Str;
+        let uses_str = f.params.contains(&Type::Str) || f.ret == Type::Str;
         let wit_name = to_kebab(&exp.alias);
         let core_name = if uses_str {
             format!("__wit_{}", wit_name)

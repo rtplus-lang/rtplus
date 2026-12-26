@@ -549,8 +549,8 @@ impl<'a> Parser<'a> {
 
     fn parse_import_item(&mut self) -> Option<TopLevel> {
         let start = self.advance().span; // import
-        if let TokenKind::Str(path) = &self.current().kind {
-            if !matches!(self.peek_next().kind, TokenKind::Dot) {
+        if let TokenKind::Str(path) = &self.current().kind
+            && !matches!(self.peek_next().kind, TokenKind::Dot) {
                 let path = path.clone();
                 let mut end = self.advance().span;
                 let alias = if self.eat(&TokenKind::KwAs) {
@@ -567,7 +567,6 @@ impl<'a> Parser<'a> {
                     span: start.merge(end),
                 });
             }
-        }
 
         let (module, _) = self.parse_name_part("el nombre del módulo")?;
         if !self.expect_token(&TokenKind::Dot, ".") {

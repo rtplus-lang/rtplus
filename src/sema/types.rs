@@ -193,6 +193,12 @@ pub struct StringPool {
     pub empty_list_ptr: Option<u32>,
 }
 
+impl Default for StringPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl StringPool {
     pub fn new() -> Self {
         Self {
@@ -213,7 +219,7 @@ impl StringPool {
         let len = raw.len() as u32;
         self.bytes.extend_from_slice(&len.to_le_bytes());
         self.bytes.extend_from_slice(raw);
-        while self.bytes.len() % 4 != 0 {
+        while !self.bytes.len().is_multiple_of(4) {
             self.bytes.push(0);
         }
         self.map.insert(s.to_string(), ptr);

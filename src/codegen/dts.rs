@@ -41,8 +41,8 @@ pub fn generate(module: &TypedModule, options: &CompileOptions) -> String {
     for exp in &module.exports {
         match exp.kind {
             ExportKind::Func(idx) => {
-                if let Some(fidx) = idx.checked_sub(imp_count) {
-                    if let Some(f) = module.funcs.get(fidx as usize) {
+                if let Some(fidx) = idx.checked_sub(imp_count)
+                    && let Some(f) = module.funcs.get(fidx as usize) {
                         let params: Vec<String> = f
                             .params
                             .iter()
@@ -66,7 +66,6 @@ pub fn generate(module: &TypedModule, options: &CompileOptions) -> String {
                             ret
                         );
                     }
-                }
             }
             ExportKind::Global(_) => {
                 let _ = writeln!(out, "  readonly {}: WebAssembly.Global;", exp.alias);

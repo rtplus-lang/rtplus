@@ -248,8 +248,8 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
                         _ => {}
                     }
                 }
-            } else if *operand_ty == Type::F64 {
-                if let (TypedExprKind::F64Const(a), TypedExprKind::F64Const(b)) =
+            } else if *operand_ty == Type::F64
+                && let (TypedExprKind::F64Const(a), TypedExprKind::F64Const(b)) =
                     (&lhs.kind, &rhs.kind)
                 {
                     match op {
@@ -266,7 +266,6 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
                         _ => {}
                     }
                 }
-            }
         }
         TypedExprKind::StrConcat { lhs, rhs } | TypedExprKind::StrEq { lhs, rhs, .. } => {
             count += fold_expr(lhs);
@@ -367,11 +366,10 @@ fn eliminate_dead_code(module: &mut TypedModule, prune_rt_import: impl Fn(&str) 
     let mut queue: VecDeque<u32> = VecDeque::new();
 
     for exp in &module.exports {
-        if let ExportKind::Func(idx) = exp.kind {
-            if live_funcs.insert(idx) {
+        if let ExportKind::Func(idx) = exp.kind
+            && live_funcs.insert(idx) {
                 queue.push_back(idx);
             }
-        }
     }
 
     while let Some(fidx) = queue.pop_front() {
@@ -421,11 +419,10 @@ fn eliminate_dead_code(module: &mut TypedModule, prune_rt_import: impl Fn(&str) 
     module.funcs = new_funcs;
 
     for exp in &mut module.exports {
-        if let ExportKind::Func(idx) = &mut exp.kind {
-            if let Some(&new_idx) = remap.get(idx) {
+        if let ExportKind::Func(idx) = &mut exp.kind
+            && let Some(&new_idx) = remap.get(idx) {
                 *idx = new_idx;
             }
-        }
     }
     // La tabla también se poda: una entrada muerta apuntaría a una función que ya no existe.
     let mut table_remap: HashMap<u32, u32> = HashMap::new();
@@ -686,8 +683,8 @@ fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
         if protected.contains(&fidx) || f.is_closure_fn {
             continue;
         }
-        if f.body.stmts.is_empty() {
-            if let Some(tail) = &f.body.tail {
+        if f.body.stmts.is_empty()
+            && let Some(tail) = &f.body.tail {
                 let nodes = expr_node_count(tail);
                 let calls = call_counts.get(&fidx).copied().unwrap_or(0);
                 if level != OptLevel::Standard && calls == 0 {
@@ -708,7 +705,6 @@ fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
                     candidates.insert(fidx, (f.clone(), nodes));
                 }
             }
-        }
     }
 
     if candidates.is_empty() {
@@ -963,8 +959,8 @@ fn inline_in_expr(
                 );
             }
             let fidx = *func_idx;
-            if fidx != caller_idx {
-                if let Some((callee, callee_nodes)) = candidates.get(&fidx) {
+            if fidx != caller_idx
+                && let Some((callee, callee_nodes)) = candidates.get(&fidx) {
                     let next_locals = caller_param_len as usize
                         + caller_locals.len()
                         + callee.params.len()
@@ -1012,7 +1008,6 @@ fn inline_in_expr(
                         count += 1;
                     }
                 }
-            }
         }
         TypedExprKind::CallIndirect { callee, args, .. } => {
             count += inline_in_expr(
@@ -1558,15 +1553,13 @@ fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
     match &mut expr.kind {
         TypedExprKind::Unary { op, expr: inner } => {
             count += simplify_algebraic_expr(inner);
-            if *op == UnaryOp::Not && expr.ty == Type::Bool {
-                if let TypedExprKind::Unary { op: UnaryOp::Not, expr: orig } = &mut inner.kind {
-                    if orig.ty == Type::Bool {
+            if *op == UnaryOp::Not && expr.ty == Type::Bool
+                && let TypedExprKind::Unary { op: UnaryOp::Not, expr: orig } = &mut inner.kind
+                    && orig.ty == Type::Bool {
                         let replaced = orig.as_ref().clone();
                         *expr = replaced;
                         return count + 1;
                     }
-                }
-            }
         }
         TypedExprKind::Binary { op, lhs, rhs, operand_ty } => {
             count += simplify_algebraic_expr(lhs);
@@ -1592,15 +1585,13 @@ fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
                     *expr = rep;
                     return count + 1;
                 }
-                if *op == BinaryOp::Mul {
-                    if let TypedExprKind::I32Const(k) = rhs.kind {
-                        if k > 1 && (k as u32).is_power_of_two() {
+                if *op == BinaryOp::Mul
+                    && let TypedExprKind::I32Const(k) = rhs.kind
+                        && k > 1 && (k as u32).is_power_of_two() {
                             *op = BinaryOp::Shl;
                             rhs.kind = TypedExprKind::I32Const(k.trailing_zeros() as i32);
                             count += 1;
                         }
-                    }
-                }
             } else if *operand_ty == Type::I64 {
                 let replacement = match (*op, &lhs.kind, &rhs.kind) {
                     (BinaryOp::Add, _, TypedExprKind::I64Const(0))
@@ -1618,15 +1609,13 @@ fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
                     *expr = rep;
                     return count + 1;
                 }
-                if *op == BinaryOp::Mul {
-                    if let TypedExprKind::I64Const(k) = rhs.kind {
-                        if k > 1 && (k as u64).is_power_of_two() {
+                if *op == BinaryOp::Mul
+                    && let TypedExprKind::I64Const(k) = rhs.kind
+                        && k > 1 && (k as u64).is_power_of_two() {
                             *op = BinaryOp::Shl;
                             rhs.kind = TypedExprKind::I64Const(k.trailing_zeros() as i64);
                             count += 1;
                         }
-                    }
-                }
             }
         }
         TypedExprKind::Call { args, .. }
@@ -1889,14 +1878,13 @@ fn propagate_constants_in_func(f: &mut TypedFunc) -> usize {
     for s in &f.body.stmts {
         if let TypedStmt::LocalSet { idx, value, .. } = s {
             collect_reads_expr(value, &mut seen_reads);
-            if *idx >= params_len && sets.get(idx).copied() == Some(1) && !seen_reads.contains(idx) {
-                if matches!(
+            if *idx >= params_len && sets.get(idx).copied() == Some(1) && !seen_reads.contains(idx)
+                && matches!(
                     value.kind,
                     TypedExprKind::I32Const(_) | TypedExprKind::I64Const(_) | TypedExprKind::F64Const(_)
                 ) {
                     consts.insert(*idx, value.kind.clone());
                 }
-            }
         } else {
             collect_reads_stmt(s, &mut seen_reads);
         }
@@ -1934,9 +1922,9 @@ fn devirtualize_module(module: &mut TypedModule) -> usize {
             TypedExprKind::CallIndirect { callee, args, .. } => {
                 count += walk_expr(callee, fn_table);
                 args.iter_mut().for_each(|a| count += walk_expr(a, fn_table));
-                if let TypedExprKind::ClosureNew { table_idx, captures } = &callee.kind {
-                    if captures.is_empty() {
-                        if let Some(&fidx) = fn_table.get(*table_idx as usize) {
+                if let TypedExprKind::ClosureNew { table_idx, captures } = &callee.kind
+                    && captures.is_empty()
+                        && let Some(&fidx) = fn_table.get(*table_idx as usize) {
                             let mut direct_args = Vec::with_capacity(args.len() + 1);
                             direct_args.push(TypedExpr {
                                 kind: TypedExprKind::I32Const(0),
@@ -1947,8 +1935,6 @@ fn devirtualize_module(module: &mut TypedModule) -> usize {
                             e.kind = TypedExprKind::Call { func_idx: fidx, args: direct_args };
                             return count + 1;
                         }
-                    }
-                }
             }
             TypedExprKind::Unary { expr: x, .. }
             | TypedExprKind::Cast { expr: x, .. }

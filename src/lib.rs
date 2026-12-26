@@ -195,16 +195,15 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
     let Ok(Some((cfg, _))) = project::ProjectConfig::load(&root) else { return };
     let has_kit_start = out.js_bridge.contains("page_style(");
 
-    if let Some(theme) = &cfg.css_theme {
-        if !has_kit_start {
+    if let Some(theme) = &cfg.css_theme
+        && !has_kit_start {
             out.warnings.push_str(&format!(
                 "rt.toml: aviso: el tema '{}' está configurado en [css], pero el programa no llama a kit_start() de std/kit\nnota: añade `import \"std/kit\"` y llama a `kit_start()` en `init()`\n",
                 theme
             ));
         }
-    }
 
-    let is_entry = paths::canonical(path).ok() == paths::canonical(&root.join(&cfg.entry)).ok();
+    let is_entry = paths::canonical(path).ok() == paths::canonical(root.join(&cfg.entry)).ok();
     if cfg.template != "app" || !is_entry {
         return;
     }
@@ -252,13 +251,11 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
 
 fn find_app_selector(src: &str) -> Option<String> {
     for fn_name in ["app_run(\"#", "app_run_fx(\"#"] {
-        if let Some((_, rest)) = src.split_once(fn_name) {
-            if let Some((id, _)) = rest.split_once('"') {
-                if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        if let Some((_, rest)) = src.split_once(fn_name)
+            && let Some((id, _)) = rest.split_once('"')
+                && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
                     return Some(id.to_string());
                 }
-            }
-        }
     }
     None
 }

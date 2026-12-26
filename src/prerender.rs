@@ -337,8 +337,8 @@ pub fn inject_into_template(template_html: &str, root_selector: &str, rendered_h
     }
     if let Some(id_name) = root_selector.strip_prefix('#') {
         for needle in [format!("id=\"{}\"", id_name), format!("id='{}'", id_name)] {
-            if let Some(id_pos) = template_html.find(&needle) {
-                if let Some(gt_rel) = template_html[id_pos..].find('>') {
+            if let Some(id_pos) = template_html.find(&needle)
+                && let Some(gt_rel) = template_html[id_pos..].find('>') {
                     let insert_at = id_pos + gt_rel + 1;
                     let mut out = String::with_capacity(template_html.len() + rendered_html.len());
                     out.push_str(&template_html[..insert_at]);
@@ -346,7 +346,6 @@ pub fn inject_into_template(template_html: &str, root_selector: &str, rendered_h
                     out.push_str(&template_html[insert_at..]);
                     return out;
                 }
-            }
         }
     }
     format!("{}\n{}", template_html, rendered_html)

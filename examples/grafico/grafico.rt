@@ -69,6 +69,7 @@ fn effect(m: Modelo, _msg: Msg, send: fn(Msg)) {
 }
 
 export fn init() {
+    kit_start()
     let ventas = [
         Venta { nombre: "Centro", total: 120 },
         Venta { nombre: "Norte", total: 80 },

@@ -427,7 +427,7 @@ pub fn emit_with_options(
     let mut type_map: HashMap<(Vec<u8>, Vec<u8>), u32> = HashMap::new();
 
     let mut intern_sig = |params: &[Type], ret: &Type| -> u32 {
-        let p: Vec<u8> = params.iter().filter_map(|t| val_type(t)).collect();
+        let p: Vec<u8> = params.iter().filter_map(val_type).collect();
         let r: Vec<u8> = val_type(ret).into_iter().collect();
         let key = (p.clone(), r.clone());
         if let Some(&idx) = type_map.get(&key) {
@@ -699,7 +699,7 @@ pub fn emit_with_options(
             let Some(f) = module.funcs.get(fidx as usize) else {
                 continue;
             };
-            let uses_str = f.params.iter().any(|p| *p == Type::Str) || f.ret == Type::Str;
+            let uses_str = f.params.contains(&Type::Str) || f.ret == Type::Str;
             let all_wit_basic = f
                 .params
                 .iter()
@@ -999,14 +999,13 @@ pub fn emit_with_options(
 
     // 0. Custom Section "sourceMappingURL"
     // En `--release` el mapa no se publica, así que el programa no lo nombra.
-    if options.source_map && !options.release {
-        if let Some(url) = &options.source_map_url {
+    if options.source_map && !options.release
+        && let Some(url) = &options.source_map_url {
             let mut payload = Vec::new();
             write_name(&mut payload, "sourceMappingURL");
             write_name(&mut payload, url);
             write_section(&mut out, 0, &payload);
         }
-    }
     if options.producer {
         emit_producers_section(&mut out);
     }
@@ -1304,12 +1303,11 @@ fn emit_func_body(
     for ty in &all_locals {
         // Una local `never` también ocupa su índice; si no, se desplazan las demás.
         let vt = val_type(ty).unwrap_or(0x7F);
-        if let Some(last) = local_groups.last_mut() {
-            if last.1 == vt {
+        if let Some(last) = local_groups.last_mut()
+            && last.1 == vt {
                 last.0 += 1;
                 continue;
             }
-        }
         local_groups.push((1, vt));
     }
 
@@ -2766,7 +2764,7 @@ fn add_sig(
     params: &[Type],
     ret: &Type,
 ) -> u32 {
-    let p: Vec<u8> = params.iter().filter_map(|t| val_type(t)).collect();
+    let p: Vec<u8> = params.iter().filter_map(val_type).collect();
     let r: Vec<u8> = val_type(ret).into_iter().collect();
     let key = (p.clone(), r.clone());
     if let Some(&idx) = type_map.get(&key) {
