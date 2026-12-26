@@ -170,6 +170,8 @@ Main `build` options:
 | `--js` | Generates the `.mjs` bridge and the `.start.js` loader, both required on a web page |
 | `--out-dir <folder>`, `-o <path>` | Output folder, or exact path of the `.wasm` file |
 | `--dts` | Generates TypeScript definitions (`.d.mts`) |
+| `--wit` | Generates WebAssembly Component Model interface (`.wit`, requires `--target wasm`) |
+| `--component` | Generates WebAssembly Component Model binary (`.component.wasm`, requires `--target wasm`) |
 | `--source-map` | Generates a source map, which contains the source code |
 | `--wat` | Also generates WebAssembly text |
 | `--debug` | Includes debugging data. Do not publish the result |

@@ -1023,6 +1023,9 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     if used.contains("router_push") {
         out.push_str("    router_push(p) { const path = readStr(mem(), p); (env.history ?? globalThis.history)?.pushState?.({}, \"\", path); const l = env.location; if (l && typeof l === \"object\") { const q = path.indexOf(\"?\"); l.pathname = q >= 0 ? path.slice(0, q) : path; l.search = q >= 0 ? path.slice(q) : \"\"; } },\n");
     }
+    if used.contains("router_back_history") {
+        out.push_str("    router_back_history() { (env.history ?? globalThis.history)?.back?.(); },\n");
+    }
     if used.contains("router_on_popstate") {
         let hold_swap = if gc {
             "if (routerPopK) held.delete(routerPopK); routerPopK = hold(cb); "
@@ -1031,6 +1034,22 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         };
         out.push_str(&format!(
             "    router_on_popstate(cb) {{ {hold_swap}const w = env.window ?? globalThis.window, l = env.location ?? globalThis.location; if (w) {{ if (routerPopFn) w.removeEventListener?.(\"popstate\", routerPopFn); routerPopFn = () => {{ const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, (l?.pathname ?? \"/\") + (l?.search ?? \"\"))); }}; w.addEventListener?.(\"popstate\", routerPopFn); }} }},\n"
+        ));
+    }
+    if used.contains("shell_get_session") {
+        out.push_str("    shell_get_session() { const s = env.shell ?? globalThis.__rtShell; return writeStr(getInstance(), s?.getSession?.() ?? \"\"); },\n");
+    }
+    if used.contains("shell_emit_event") {
+        out.push_str("    shell_emit_event(t, p) { const m = mem(), s = env.shell ?? globalThis.__rtShell; s?.emit?.(readStr(m, t), readStr(m, p)); },\n");
+    }
+    if used.contains("shell_on_context") {
+        out.push_str(&hold(
+            "    shell_on_context(cb) { {{H:cb}}const s = env.shell ?? globalThis.__rtShell; s?.onContext?.((ctx) => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, String(ctx ?? \"\"))); }); },\n",
+        ));
+    }
+    if used.contains("shell_on_event") {
+        out.push_str(&hold(
+            "    shell_on_event(t, cb) { {{H:cb}}const s = env.shell ?? globalThis.__rtShell; s?.onEvent?.(readStr(mem(), t), (p) => { const i = getInstance(); i?.exports?.__rt_invoke_str(cb, writeStr(i, String(p ?? \"\"))); }); },\n",
         ));
     }
     if used.contains("dom_flush") {

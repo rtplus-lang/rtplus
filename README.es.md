@@ -170,6 +170,8 @@ Opciones principales de `build`:
 | `--js` | Genera el puente `.mjs` y el cargador `.start.js`, necesarios en una página web |
 | `--out-dir <carpeta>`, `-o <ruta>` | Carpeta de salida, o ruta exacta del archivo `.wasm` |
 | `--dts` | Genera definiciones de TypeScript (`.d.mts`) |
+| `--wit` | Genera interfaz WebAssembly Component Model (`.wit`, requiere `--target wasm`) |
+| `--component` | Genera binario WebAssembly Component Model (`.component.wasm`, requiere `--target wasm`) |
 | `--source-map` | Genera un mapa de código fuente, que contiene el código |
 | `--wat` | Genera también el texto WebAssembly |
 | `--debug` | Incluye datos de depuración. No publiques el resultado |

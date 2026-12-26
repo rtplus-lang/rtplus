@@ -372,8 +372,14 @@ Hay un ejemplo en [Datos](#ejemplo-de-datos) y otro más completo en el [tutoria
 |---|---|
 | `router_get_path() -> str` | Ruta actual con sus parámetros, como `/producto?id=7` |
 | `router_push(path: str)` | Cambia la ruta sin recargar |
+| `router_back_history()` | Vuelve atrás en el historial del navegador |
+| `router_navigate(path: str, on_change: fn(str))` | Cambia la ruta si es distinta y llama a `on_change` |
 | `router_on_popstate(cb: fn(str))` | Avisa al usar atrás y adelante |
+| `router_parse_url(raw: str) -> UrlParts` | Separa `path`, `query` y `hash` |
 | `router_query(path: str, key: str) -> Option<str>` | Lee un parámetro, ya descodificado: `+` y `%20` son espacios |
+| `router_query_all(path: str) -> [RouteParam]` | Lista todos los parámetros de consulta descodificados |
+| `router_build_url(path: str, params: [RouteParam]) -> str` | Construye una URL codificando sus parámetros |
+| `router_resolve(routes: [Route], path: str) -> Option<RouteHit>` | Resuelve la primera ruta (`Route`) que coincide, con sus `params` |
 | `router_get_hash() -> str` | Parte `#...` de la dirección |
 | `router_set_hash(hash: str)` | La cambia |
 | `router_on_change(cb: fn(str))` | Avisa cuando cambia |
@@ -856,5 +862,16 @@ Disponibles siempre, sin `import`. También puedes insertar valores en un texto 
 | `set_at(xs, i, v)` | Reemplaza. Si la posición no existe, detiene el programa |
 | `remove_at(xs, i)` | Quita el de esa posición; no lo devuelve |
 | `clear_list(xs)` | La vacía |
+
+## `std/shell`
+
+Comunicación ligera entre el Shell principal y los módulos (*chunks*) en aplicaciones modulares (`[shell]` y `[[modules]]` en `rt.toml`).
+
+| Función | Qué hace |
+|---|---|
+| `shell_get_session() -> str` | Lee el contexto o sesión actual del Shell |
+| `shell_emit_event(topic: str, payload: str)` | Envía un evento global al bus del Shell |
+| `shell_on_context(cb: fn(str))` | Escucha cambios de sesión o contexto desde el Shell |
+| `shell_on_event(topic: str, cb: fn(str))` | Escucha eventos globales de un tema |
 
 Siguiente: [Comandos](05-comandos.md)

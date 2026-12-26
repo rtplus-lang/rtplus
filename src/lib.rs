@@ -22,6 +22,7 @@ pub mod prerender;
 pub mod project;
 pub mod security;
 pub mod sema;
+pub mod shell;
 pub mod span;
 pub mod themes;
 

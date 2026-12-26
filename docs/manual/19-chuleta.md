@@ -138,7 +138,13 @@ Cuando `update` debe disparar red, almacenamiento o navegación sin ensuciar la 
 | `rtplus dev` | Servidor local en `:8080` con recarga automática |
 | `rtplus check` | Comprueba sintaxis, tipos y avisos |
 | `rtplus test` | Ejecuta todos los bloques `test` en Node.js |
-| `rtplus build --js --out-dir dist` | Genera `.wasm`, `.mjs` y `.start.js` para publicar |
+| `rtplus build --js --out-dir dist` | Genera `.wasm`, `.mjs` y `.start.js` para publicar (admite `--wit`, `--component`, `--gzip`) |
 | `rtplus fmt --write archivo.rt` | Formatea el código |
 | `rtplus guide [módulo]` | Muestra la ayuda rápida o las firmas de `std/<módulo>` |
 | `rtplus error <código>` | Traduce un código de error de producción |
+
+## Novedades rápidas: HTML5 (`std/kit`), Router HTTP (`std/router`) y Micro-Frontends (`std/shell`)
+
+- **HTML5 en `std/kit`**: `kit_html`, `kit_html_leaf`, `kit_attr`, `kit_bool_attr`, `kit_data`, `kit_aria`, regiones (`kit_header`, `kit_nav`, `kit_main`, `kit_aside`, `kit_footer`, `kit_article`) y componentes (`kit_details`, `kit_figure`, `kit_meter`, `kit_video`, `kit_audio`, `kit_code`, `kit_pre`, `kit_kbd`, `kit_blockquote`).
+- **Router HTTP (`std/router`)**: `router_parse_url`, `router_query_all`, `router_build_url`, `router_resolve`, `router_navigate`, `router_back_history`.
+- **Micro-Frontends (`std/shell` + `[shell]` / `[[modules]]` en `rt.toml`)**: `shell_get_session`, `shell_emit_event`, `shell_on_context`, `shell_on_event`, y `rt-shell.mjs` con `createShell` / `startRouter` para carga bajo demanda.

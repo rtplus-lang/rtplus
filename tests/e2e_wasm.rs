@@ -10052,3 +10052,287 @@ assert.equal(outStr, "Hola, Mundo");
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_modular_shell_and_chunks_lazy_mount_unmount_in_v8() {
+    assert!(rtplus::project::ProjectConfig::parse("[[modules]]\nname = \"a\"\nentry = \"a.rt\"\n").is_err());
+    assert!(
+        rtplus::project::ProjectConfig::parse(
+            "[shell]\nentry = \"s.rt\"\n[[modules]]\nname = \"a\"\nentry = \"a.rt\"\n[[modules]]\nname = \"a\"\nentry = \"b.rt\"\n"
+        )
+        .is_err()
+    );
+
+    let dir = temp_dir("modular_shell");
+    let src_dir = dir.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        dir.join("rt.toml"),
+        r#"
+[package]
+name = "erp"
+version = "0.1.0"
+
+[build]
+out_dir = "dist"
+
+[shell]
+entry = "src/shell.rt"
+events = ["toast"]
+
+[[modules]]
+name = "facturas"
+entry = "src/facturas.rt"
+route = "/facturas"
+
+[[modules]]
+name = "inventario"
+entry = "src/inventario.rt"
+route = "/inventario"
+component = true
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        src_dir.join("shell.rt"),
+        r#"
+module shell
+import "std/kit"
+export fn init() {
+    let _v = kit_title("ERP")
+}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        src_dir.join("facturas.rt"),
+        r#"
+module facturas
+import "std/app"
+import "std/kit"
+import "std/shell"
+
+export fn mount(container: str) {
+    let initial = shell_get_session()
+    let send = app_run(container, initial, |_m: str, next: str| next, |m: str, _s: fn(str)| {
+        kit_card("Facturas", [kit_badge(Tone::Good, m)])
+    })
+    shell_on_context(|ctx: str| send(ctx))
+    shell_emit_event("toast", "facturas-listas")
+}
+
+export fn unmount() {}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        src_dir.join("inventario.rt"),
+        r#"
+module inventario
+export fn stock(n: int) -> int { n + 1 }
+"#,
+    )
+    .unwrap();
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let dist = dir.join("dist");
+    let chunks = dist.join("chunks");
+    assert!(dist.join("shell.wasm").is_file());
+    assert!(chunks.join("facturas.wasm").is_file());
+    assert!(chunks.join("facturas.mjs").is_file());
+    assert!(chunks.join("inventario.wasm").is_file());
+    assert!(chunks.join("inventario.wit").is_file());
+    assert!(chunks.join("inventario.component.wasm").is_file());
+    assert!(chunks.join("shell.wit").is_file());
+    assert!(chunks.join("manifest.json").is_file());
+    assert!(chunks.join("rt-shell.mjs").is_file());
+
+    let rt_shell_url = rtplus::paths::to_url(&chunks.join("rt-shell.mjs"));
+    let js = format!(
+        r##"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {{ pathToFileURL }} from 'node:url';
+import {{ createShell }} from {rt_shell_url:?};
+
+function makeEl(tag) {{
+  return {{
+    tagName: tag.toUpperCase(),
+    localName: tag,
+    children: [],
+    attrs: {{}},
+    style: {{ setProperty() {{}}, removeProperty() {{}} }},
+    classList: {{ add() {{}}, remove() {{}} }},
+    setAttribute(k, v) {{ this.attrs[k] = v; }},
+    removeAttribute(k) {{ delete this.attrs[k]; }},
+    appendChild(c) {{ this.children.push(c); }},
+    get textContent() {{ return this._text ?? this.children.map((c) => c.textContent).join(""); }},
+    set textContent(v) {{ this._text = String(v); this.children = []; }},
+    get isConnected() {{ return true; }},
+  }};
+}}
+
+const slot = makeEl("div");
+const doc = {{
+  querySelector: (s) => (s === "#slot" ? slot : null),
+  createElement: (t) => makeEl(t),
+  createElementNS: (_ns, t) => makeEl(t),
+}};
+
+const chunksDir = {chunks_dir:?};
+const events = [];
+const shell = createShell({{
+  session: "user:ana",
+  doc,
+  importBridge: (u) => import(u),
+  readWasm: async (rel) => fs.readFileSync(path.join(chunksDir, rel)),
+}});
+shell.onEvent("toast", (p) => events.push(p));
+
+assert.equal(shell.resolveRoute("/facturas/1")?.name, "facturas");
+await shell.mount("facturas", "#slot");
+assert.equal(shell.mountedCount(), 1);
+assert(slot.textContent.includes("user:ana"), slot.textContent);
+assert.deepEqual(events, ["facturas-listas"]);
+
+shell.setSession("user:luis");
+assert(slot.textContent.includes("user:luis"), slot.textContent);
+
+    assert.equal(shell.unmount("facturas"), true);
+    assert.equal(shell.mountedCount(), 0);
+    assert.equal(slot.textContent, "");
+"##,
+        rt_shell_url = rt_shell_url,
+        chunks_dir = chunks
+    );
+    let node = std::process::Command::new("node")
+        .args(["--input-type=module", "-e", &js])
+        .output()
+        .unwrap();
+    assert!(
+        node.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&node.stdout),
+        String::from_utf8_lossy(&node.stderr)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_std_router_http_api_and_shell_router_in_v8() {
+    let dir = temp_dir("router_http");
+    let src_path = dir.join("app.rt");
+    let out_dir = dir.join("dist");
+    fs::write(
+        &src_path,
+        r#"
+module router_http
+import "std/router"
+
+export fn check() -> bool {
+    let u = router_parse_url("/pedidos/42?filtro=a+b&orden=1#top")
+    if u.path != "/pedidos/42" or u.query != "filtro=a+b&orden=1" or u.hash != "top" {
+        return false
+    }
+    let qs = router_query_all("/pedidos/42?filtro=a+b&orden=1")
+    if len(qs) != 2 or route_param(qs, "filtro") != "a b" or route_param(qs, "orden") != "1" {
+        return false
+    }
+    let built = router_build_url("/buscar", [RouteParam { name: "q", val: "hola mundo" }])
+    if built != "/buscar?q=hola%20mundo" {
+        return false
+    }
+    let routes = [
+        Route { name: "pedido", pattern: "/pedidos/:id" },
+        Route { name: "not_found", pattern: "*" },
+    ]
+    match router_resolve(routes, "/pedidos/42?x=1") {
+        Some(hit) => {
+            if hit.name != "pedido" or hit.path != "/pedidos/42" or route_param(hit.params, "id") != "42" {
+                return false
+            }
+        },
+        None => return false,
+    }
+    match router_resolve(routes, "/otra/cosa") {
+        Some(hit) => hit.name == "not_found",
+        None => false,
+    }
+}
+
+export fn nav_demo() -> str {
+    let seen = [""]
+    router_navigate("/inicio", |p: str| { set_at(seen, 0, p) })
+    router_back_history()
+    seen[0]
+}
+"#,
+    )
+    .unwrap();
+
+    let st = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args([
+            "build",
+            src_path.to_str().unwrap(),
+            "--js",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(st.success());
+
+    let bridge_url = rtplus::paths::to_url(&out_dir.join("app.mjs"));
+    let wasm_path = out_dir.join("app.wasm");
+    let js = format!(
+        r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {{ loadRtModule }} from {bridge_url:?};
+
+let backCalls = 0;
+let pushed = [];
+const loc = {{ pathname: "/", search: "" }};
+const hist = {{
+  pushState(_s, _t, u) {{ pushed.push(u); loc.pathname = u; }},
+  back() {{ backCalls++; }},
+}};
+const rt = await loadRtModule(fs.readFileSync({wasm_path:?}), {{
+  location: loc,
+  history: hist,
+}});
+assert.equal(rt.exports.check(), 1);
+assert.equal(rt.readStr(rt.exports.nav_demo()), "/inicio");
+assert.deepEqual(pushed, ["/inicio"]);
+assert.equal(backCalls, 1);
+"#,
+        bridge_url = bridge_url,
+        wasm_path = wasm_path
+    );
+    let node = std::process::Command::new("node")
+        .args(["--input-type=module", "-e", &js])
+        .output()
+        .unwrap();
+    assert!(
+        node.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&node.stdout),
+        String::from_utf8_lossy(&node.stderr)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

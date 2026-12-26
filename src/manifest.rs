@@ -102,6 +102,7 @@ pub fn pair(src: &str) -> Option<(String, &str)> {
 pub fn entries(src: &str) -> Result<Vec<Entry>, (usize, String)> {
     let mut out: Vec<Entry> = Vec::new();
     let mut section = String::new();
+    let mut array_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     // Algunos editores de Windows empiezan el archivo con esta marca.
     let mut lines = src.trim_start_matches('\u{feff}').lines().enumerate();
     while let Some((idx, raw)) = lines.next() {
@@ -111,6 +112,16 @@ pub fn entries(src: &str) -> Result<Vec<Entry>, (usize, String)> {
             continue;
         }
         let at = |message: String| (idx + 1, message);
+        if first.starts_with("[[") {
+            let Some(name) = first.strip_prefix("[[").and_then(|l| l.strip_suffix("]]")) else {
+                return Err(at(format!("línea inválida '{}': una lista de secciones se escribe [[modules]]", first)));
+            };
+            let base = name.trim().to_string();
+            let count = array_counts.entry(base.clone()).or_insert(0);
+            section = format!("{}#{}", base, *count);
+            *count += 1;
+            continue;
+        }
         if first.starts_with('[') {
             let Some(name) = first.strip_prefix('[').and_then(|l| l.strip_suffix(']')) else {
                 return Err(at(format!("línea inválida '{}': una sección se escribe [build]", first)));
@@ -141,16 +152,17 @@ pub fn entries(src: &str) -> Result<Vec<Entry>, (usize, String)> {
 
 /// Explica una sección o clave que no existe. `known` son las secciones con sus claves.
 pub fn unknown(section: &str, key: &str, known: &[(&str, &[&str])]) -> String {
-    let own = known.iter().find(|(name, _)| *name == section).map(|(_, keys)| *keys);
+    let base_section = section.split('#').next().unwrap_or(section);
+    let own = known.iter().find(|(name, _)| *name == base_section).map(|(_, keys)| *keys);
     let home = known.iter().find(|(_, keys)| keys.contains(&key)).map(|(name, _)| *name);
-    if own.is_none() && !section.is_empty() {
+    if own.is_none() && !base_section.is_empty() {
         let names = known.iter().map(|(name, _)| *name);
-        return match hints::closest(section, names.clone()) {
-            Some(name) => format!("sección desconocida [{}]: ¿querías decir [{}]?", section, name),
-            None => format!("sección desconocida [{}]: usa {}", section, names.map(|n| format!("[{}]", n)).collect::<Vec<_>>().join(", ")),
+        return match hints::closest(base_section, names.clone()) {
+            Some(name) => format!("sección desconocida [{}]: ¿querías decir [{}]?", base_section, name),
+            None => format!("sección desconocida [{}]: usa {}", base_section, names.map(|n| format!("[{}]", n)).collect::<Vec<_>>().join(", ")),
         };
     }
-    let place = if section.is_empty() { "fuera de una sección".to_string() } else { format!("en [{}]", section) };
+    let place = if base_section.is_empty() { "fuera de una sección".to_string() } else { format!("en [{}]", base_section) };
     let help = match (home, own) {
         (Some(home), _) => format!("va en [{}]", home),
         (None, Some(keys)) => match hints::closest(key, keys.iter().copied()) {

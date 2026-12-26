@@ -254,7 +254,7 @@ Estas funciones siguen funcionando, pero el compilador avisa y dice cuál usar. 
 
 Los módulos de `std` solo dejan ver lo que está en este manual. Si un programa usaba una pieza interna, como `json_hex_digit`, ahora da el error «es una pieza interna de `std/json`». Copia esa función en tu programa o usa una de las que muestra `rtplus guide json`.
 
-### WebAssembly Component Model (WIT)
+### WebAssembly Component Model (WIT) y Micro-Frontends (`[shell]` + `[[modules]]`)
 
 Si vas a usar un módulo de RT+ desde otro lenguaje o entorno compatible con WASI / Component Model (como Wasmtime o Spin), puedes generar su contrato `.wit` y su binario `.component.wasm` con `--target wasm` (memoria lineal):
 
@@ -263,5 +263,7 @@ rtplus build modulo.rt --target wasm --wit --component
 ```
 
 También puedes activarlo en la sección `[build]` de `rt.toml` con `wasm_gc = false`, `wit = true` y `component = true`.
+
+Para aplicaciones modulares grandes con carga bajo demanda (*lazy loading*) y memoria aislada (*shared-nothing*), define `[shell]` y `[[modules]]` en `rt.toml`. Cada módulo puede importar `std/shell` (`shell_get_session()`, `shell_emit_event(topic, payload)`, `shell_on_context(cb)`, `shell_on_event(topic, cb)`) y exportar `mount(container: str)` / `unmount()`. `rtplus build` genera `dist/chunks/rt-shell.mjs`, `manifest.json` y `shell.wit`.
 
 Volver al [índice](README.md)

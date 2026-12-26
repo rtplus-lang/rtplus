@@ -25,6 +25,7 @@ const STD_STORAGE_SRC: &str = include_str!("std/storage.rt");
 const STD_CANVAS_SRC: &str = include_str!("std/canvas.rt");
 
 const STD_ROUTER_SRC: &str = include_str!("std/router.rt");
+const STD_SHELL_SRC: &str = include_str!("std/shell.rt");
 
 const STD_MAP_SRC: &str = include_str!("std/map.rt");
 
@@ -74,6 +75,7 @@ pub const STD_MODULES: &[&str] = &[
     "std/api",
     "std/storage",
     "std/router",
+    "std/shell",
     "std/form",
     "std/table",
     "std/combo",
@@ -131,6 +133,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/storage" => STD_STORAGE_SRC,
         "std/canvas" => STD_CANVAS_SRC,
         "std/router" => STD_ROUTER_SRC,
+        "std/shell" => STD_SHELL_SRC,
         "std/map" => STD_MAP_SRC,
         "std/list" => STD_LIST_SRC,
         "std/text" => STD_TEXT_SRC,

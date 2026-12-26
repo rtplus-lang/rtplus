@@ -49,6 +49,8 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] js` | `false`, pero `rtplus new` pone `true` en las apps | Generar `.mjs` y `.start.js`, que la web necesita | `--js`, `--no-js` |
 | `[build] gzip` | `false` | Precomprimir `.wasm`, `.mjs` y `.start.js` en `.gz` dentro de `dist/` | `--gzip`, `--no-gzip` |
 | `[build] dts` | `false` | Generar los tipos de TypeScript | `--dts`, `--no-dts` |
+| `[build] wit` | `false` | Generar contrato `.wit` (requiere `wasm_gc = false`) | `--wit`, `--no-wit` |
+| `[build] component` | `false` | Generar binario Component Model `.component.wasm` (requiere `wasm_gc = false`) | `--component`, `--no-component` |
 | `[build] source_map` | `false` | Guardar el mapa de cada versión en `dist-privado` | `--source-map`, `--no-source-map` |
 | `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
 | `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `true` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
@@ -218,6 +220,8 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | `--debug` | Añade los nombres de tus funciones y variables, para depurar. **No publiques el resultado** |
 | `--release` | Sin datos de depuración. Es lo normal en `build` |
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
+| `--wit` | Contrato WIT del Component Model, en `<nombre>.wit` (requiere `--target wasm`) |
+| `--component` | Binario Component Model, en `<nombre>.component.wasm` (requiere `--target wasm`) |
 | `--source-map` | Mapa con tu código fuente, para depurar. Mira [Qué se publica](#qué-se-publica) |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
 | `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |

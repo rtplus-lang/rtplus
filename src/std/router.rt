@@ -4,6 +4,7 @@ pub import rt.router_on_change(cb: fn(str))
 pub import rt.router_get_path() -> str
 pub import rt.router_push(path: str)
 pub import rt.router_replace(path: str)
+pub import rt.router_back_history()
 import rt.text_url_encode(s: str) -> str
 import rt.text_url_decode(s: str) -> str
 import rt.text_query_decode(s: str) -> str
@@ -143,4 +144,98 @@ pub fn route_back(path: str, home: str) -> str {
         },
         None => home,
     }
+}
+
+pub struct UrlParts {
+    path: str,
+    query: str,
+    hash: str,
+}
+
+pub fn router_parse_url(raw: str) -> UrlParts {
+    let h = str_index_of(raw, "#")
+    let (before_hash, hash) = if h < 0 {
+        (raw, "")
+    } else {
+        (str_slice(raw, 0, h), str_slice(raw, h + 1, str_len(raw)))
+    }
+    let q = str_index_of(before_hash, "?")
+    let (path, query) = if q < 0 {
+        (before_hash, "")
+    } else {
+        (str_slice(before_hash, 0, q), str_slice(before_hash, q + 1, str_len(before_hash)))
+    }
+    UrlParts { path: path, query: query, hash: hash }
+}
+
+pub fn router_query_all(path: str) -> [RouteParam] {
+    let out: [RouteParam] = []
+    let q = router_parse_url(path).query
+    if q == "" {
+        return out
+    }
+    let qlen = str_len(q)
+    let mut pos = 0
+    while pos < qlen {
+        let rest = str_slice(q, pos, qlen)
+        let amp = str_index_of(rest, "&")
+        let part = if amp < 0 { rest } else { str_slice(rest, 0, amp) }
+        if part != "" {
+            let eq = str_index_of(part, "=")
+            if eq < 0 {
+                push(out, RouteParam { name: text_query_decode(part), val: "" })
+            } else {
+                let k = text_query_decode(str_slice(part, 0, eq))
+                let v = text_query_decode(str_slice(part, eq + 1, str_len(part)))
+                push(out, RouteParam { name: k, val: v })
+            }
+        }
+        if amp < 0 {
+            break
+        }
+        pos = pos + amp + 1
+    }
+    out
+}
+
+pub fn router_build_url(path: str, params: [RouteParam]) -> str {
+    if len(params) == 0 {
+        return path
+    }
+    let mut out = path
+    let mut first = str_index_of(path, "?") < 0
+    for p in params {
+        out = out + if first { "?" } else { "&" } + text_url_encode(p.name) + "=" + text_url_encode(p.val)
+        first = false
+    }
+    out
+}
+
+pub struct Route {
+    name: str,
+    pattern: str,
+}
+
+pub struct RouteHit {
+    name: str,
+    path: str,
+    params: [RouteParam],
+}
+
+pub fn router_resolve(routes: [Route], path: str) -> Option<RouteHit> {
+    let clean = router_path_only(path)
+    for r in routes {
+        match route_match(r.pattern, path) {
+            Some(params) => return Some(RouteHit { name: r.name, path: clean, params: params }),
+            None => {},
+        }
+    }
+    None
+}
+
+pub fn router_navigate(path: str, on_change: fn(str)) {
+    if router_get_path() != path {
+        router_push(path)
+    }
+    on_change(path)
 }

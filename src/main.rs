@@ -795,6 +795,20 @@ fn run() {
                         write_output(&comp_path, comp);
                         println!("COMP: {} ({} bytes)", comp_path.display(), comp.len());
                     }
+                    if let Some((cfg, root)) = &project && cfg.is_modular() {
+                        match rtplus::shell::build_modular_chunks(root, &base_dir, cfg, &opts) {
+                            Ok(chunks) => {
+                                for c in &chunks {
+                                    println!("CHUNK: {} -> chunks/{}", c.name, c.wasm_rel);
+                                }
+                                println!("SHELL: {}/chunks/rt-shell.mjs", base_dir.display());
+                            }
+                            Err(e) => {
+                                eprintln!("error: {}", e);
+                                process::exit(1);
+                            }
+                        }
+                    }
                     let map_name = format!("{}.wasm.map", stem);
                     if release {
                         remove_public_map(&base_dir.join(&map_name));

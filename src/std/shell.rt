@@ -1,0 +1,4 @@
+pub import rt.shell_get_session() -> str
+pub import rt.shell_emit_event(topic: str, payload: str)
+pub import rt.shell_on_context(cb: fn(str))
+pub import rt.shell_on_event(topic: str, cb: fn(str))

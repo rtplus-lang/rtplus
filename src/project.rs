@@ -56,6 +56,21 @@ impl ProxyRule {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShellConfig {
+    pub entry: String,
+    pub wit: Option<String>,
+    pub events: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModuleChunkConfig {
+    pub name: String,
+    pub entry: String,
+    pub route: Option<String>,
+    pub component: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectConfig {
     pub name: String,
@@ -100,6 +115,10 @@ pub struct ProjectConfig {
     pub css_libs: Vec<String>,
     /// `[js]`: nombre del módulo y su archivo, desde la carpeta del proyecto.
     pub js_files: Vec<(String, String)>,
+    /// Configuración del Shell principal para apps modulares (`[shell]`).
+    pub shell: Option<ShellConfig>,
+    /// Módulos/chunks independientes cargados bajo demanda (`[[modules]]`).
+    pub modules: Vec<ModuleChunkConfig>,
 }
 
 impl Default for ProjectConfig {
@@ -130,6 +149,8 @@ impl Default for ProjectConfig {
             css_theme: None,
             css_libs: Vec::new(),
             js_files: Vec::new(),
+            shell: None,
+            modules: Vec::new(),
         }
     }
 }
@@ -144,6 +165,8 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("security", &["allow", "csp", "csp_add"]),
     ("css", &["ignore", "theme", "libs"]),
     ("js", &[]),
+    ("shell", &["entry", "wit", "events"]),
+    ("modules", &["name", "entry", "route", "component"]),
 ];
 
 impl ProjectConfig {
@@ -154,9 +177,29 @@ impl ProjectConfig {
         for entry in &entries {
             cfg.set(entry).map_err(|e| at_line(entry.line, e))?;
         }
+        if !cfg.modules.is_empty() && cfg.shell.is_none() {
+            return Err("rt.toml: `[[modules]]` requiere definir `[shell]`".into());
+        }
+        if let Some(shell) = &cfg.shell && shell.entry.trim().is_empty() {
+            return Err("rt.toml: `[shell]` requiere `entry`".into());
+        }
+        let mut seen_mods = std::collections::HashSet::new();
+        for (idx, m) in cfg.modules.iter().enumerate() {
+            if m.name.trim().is_empty() || m.entry.trim().is_empty() {
+                return Err(format!("rt.toml: `[[modules]]` #{} requiere `name` y `entry`", idx + 1));
+            }
+            if !seen_mods.insert(m.name.as_str()) {
+                return Err(format!("rt.toml: módulo duplicado '{}' en `[[modules]]`", m.name));
+            }
+        }
         // Estas claves admiten también su sección antigua; con las dos, una se ignoraría.
         for (key, home) in [("entry", "build"), ("port", "dev")] {
-            let mut places = entries.iter().filter(|e| e.key == key && e.section != "dev.proxy");
+            let mut places = entries.iter().filter(|e| {
+                e.key == key
+                    && e.section != "dev.proxy"
+                    && e.section != "shell"
+                    && !e.section.starts_with("modules#")
+            });
             if let (Some(first), Some(second)) = (places.next(), places.next()) {
                 return Err(at_line(second.line, format!("'{}' ya está en la línea {}: deja solo la de [{}]", key, first.line, home)));
             }
@@ -273,6 +316,39 @@ impl ProjectConfig {
                     self.css_libs.push(url);
                 }
             }
+            ("shell", "entry" | "wit" | "events") => {
+                let shell = self.shell.get_or_insert_with(ShellConfig::default);
+                match key {
+                    "entry" => shell.entry = text()?,
+                    "wit" => shell.wit = Some(text()?),
+                    _ => {
+                        let list = value
+                            .strip_prefix('[')
+                            .and_then(|s| s.strip_suffix(']'))
+                            .ok_or_else(|| "events debe ser una lista [...]".to_string())?;
+                        for item in manifest::split_items(list) {
+                            shell.events.push(manifest::text(item)?);
+                        }
+                    }
+                }
+            }
+            (sec, "name" | "entry" | "route" | "component") if sec.starts_with("modules#") => {
+                let idx: usize = sec["modules#".len()..].parse().map_err(|_| "índice de módulo inválido".to_string())?;
+                while self.modules.len() <= idx {
+                    self.modules.push(ModuleChunkConfig::default());
+                }
+                let m = &mut self.modules[idx];
+                match key {
+                    "name" => m.name = text()?,
+                    "entry" => m.entry = text()?,
+                    "route" => m.route = Some(text()?),
+                    _ => {
+                        m.component = plain()?
+                            .parse()
+                            .map_err(|_| format!("booleano inválido '{}'", value))?;
+                    }
+                }
+            }
             _ => return Err(manifest::unknown(section, key, KNOWN_KEYS)),
         }
         Ok(())
@@ -296,10 +372,19 @@ fn css_origin(url: &str) -> Option<String> {
     Some(format!("{}://{}", scheme, host))
 }
 
+    pub fn is_modular(&self) -> bool {
+        self.shell.is_some() || !self.modules.is_empty()
+    }
+
     /// Archivo de `entry`, con `dir` delante. Un proyecto ajeno no debe hacer que se lea uno de fuera.
     pub fn entry_path(&self, dir: &Path) -> Result<PathBuf, String> {
-        let path = dir.join(&self.entry);
-        let fail = |why: &str| Err(format!("{}: la entrada '{}' {}", dir.join("rt.toml").display(), self.entry, why));
+        let entry = self
+            .shell
+            .as_ref()
+            .filter(|_| self.entry == "src/main.rt")
+            .map_or(self.entry.as_str(), |s| s.entry.as_str());
+        let path = dir.join(entry);
+        let fail = |why: &str| Err(format!("{}: la entrada '{}' {}", dir.join("rt.toml").display(), entry, why));
         let root = crate::paths::canonical(if dir.as_os_str().is_empty() { Path::new(".") } else { dir });
         match (crate::paths::canonical(&path), root) {
             (Ok(file), Ok(root)) if !file.starts_with(&root) => fail("está fuera de la carpeta del proyecto"),
@@ -477,6 +562,15 @@ csp = \"strict\"
 # Bibliotecas JavaScript externas importadas desde RT+:
 # [js]
 # mapa = \"js/mapa.js\"
+
+# Modo modular opcional (Micro-Frontends con carga bajo demanda y chunks aislados):
+# [shell]
+# entry = \"src/shell.rt\"
+# events = [\"session:updated\"]
+# [[modules]]
+# name = \"facturas\"
+# entry = \"src/modules/facturas.rt\"
+# route = \"/facturas\"
 "
     } else {
         "\
