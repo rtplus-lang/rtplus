@@ -55,7 +55,7 @@ test "sumar añade uno" {
 RT+ está en la versión 0.1.0 y todavía no se ha publicado. El lenguaje y la biblioteca estándar pueden cambiar.
 
 - `wasm-gc` es el modo de compilación por defecto, y `wasm` (recolector propio en memoria lineal) está disponible con `--no-wasm-gc` o `wasm_gc = false`. El manual explica [cuándo elegir cada modo](docs/manual/10-webassembly.md).
-- `--help`, `guide`, las plantillas de `new` y `error` están en español y en inglés (`--lang es|en` o `RTPLUS_LANG`; `lang = "en"` en `rt.toml` vale para las compilaciones del proyecto). Los demás mensajes del compilador, el manual y la especificación están en español.
+- El compilador habla español e inglés: ayuda, `guide`, plantillas, errores y avisos (`--lang es|en` o `RTPLUS_LANG`; `lang = "en"` en `rt.toml` vale para las compilaciones del proyecto). `guide <módulo>`, el manual y la especificación están en español.
 - Los [límites conocidos](docs/manual/06-problemas-y-limites.md#límites-conocidos) están documentados en el manual.
 
 ## Características

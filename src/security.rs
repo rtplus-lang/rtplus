@@ -52,12 +52,12 @@ impl SecurityConfig {
                 let list = value
                     .strip_prefix('[')
                     .and_then(|v| v.strip_suffix(']'))
-                    .ok_or("allow debe ser una lista, como [\"html\"]")?;
+                    .ok_or(crate::i18n::tr("allow debe ser una lista, como [\"html\"]", "allow must be a list, such as [\"html\"]"))?;
                 for item in manifest::split_items(list) {
                     match manifest::text(item).as_deref() {
                         Ok("html") => self.allow_html = true,
                         Ok("memory") => self.allow_memory = true,
-                        _ => return Err(format!("permiso desconocido {}: usa \"html\" o \"memory\"", item)),
+                        _ => return Err(crate::trf!("permiso desconocido {}: usa \"html\" o \"memory\"", "unknown permission {}: use \"html\" or \"memory\"", item)),
                     }
                 }
             }
@@ -66,19 +66,19 @@ impl SecurityConfig {
                     "strict" => CspMode::Strict,
                     "report" => CspMode::Report,
                     "off" => CspMode::Off,
-                    _ => return Err(format!("csp desconocida '{}': usa \"strict\", \"report\" o \"off\"", value)),
+                    _ => return Err(crate::trf!("csp desconocida '{}': usa \"strict\", \"report\" o \"off\"", "unknown csp '{}': use \"strict\", \"report\" or \"off\"", value)),
                 }
             }
             "csp_add" => {
                 if value.chars().any(|c| c.is_control() || c == ',') || !value.is_ascii() {
-                    return Err("csp_add solo admite directivas separadas por ';'".to_string());
+                    return Err(crate::i18n::tr("csp_add solo admite directivas separadas por ';'", "csp_add only accepts directives separated by ';'").to_string());
                 }
                 for part in value.split(';').map(str::trim).filter(|p| !p.is_empty()) {
                     let mut words = part.split_whitespace().map(str::to_string);
                     let name = words.next().unwrap_or_default();
                     let sources: Vec<String> = words.collect();
                     if sources.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
-                        return Err(format!("directiva inválida '{}' en csp_add: escribe \"connect-src https://api.ejemplo.com\"", part));
+                        return Err(crate::trf!("directiva inválida '{}' en csp_add: escribe \"connect-src https://api.ejemplo.com\"", "invalid directive '{}' in csp_add: write \"connect-src https://api.example.com\"", part));
                     }
                     self.csp_add.push((name, sources));
                 }
@@ -87,10 +87,10 @@ impl SecurityConfig {
                 self.emit_headers = Some(
                     value
                         .parse()
-                        .map_err(|_| format!("booleano inválido '{}' en [security] headers", value))?,
+                        .map_err(|_| crate::trf!("booleano inválido '{}' en [security] headers", "invalid boolean '{}' in [security] headers", value))?,
                 );
             }
-            _ => return Err(format!("clave desconocida '{}' en [security]", key)),
+            _ => return Err(crate::trf!("clave desconocida '{}' en [security]", "unknown key '{}' in [security]", key)),
         }
         Ok(())
     }

@@ -78,7 +78,7 @@ pub fn check_with_tests(
                 {
                     checker
                         .diags
-                        .error(format!("tipo duplicado '{}'", source_name(&s.name)), s.span);
+                        .error(crate::trf!("tipo duplicado '{}'", "duplicate type '{}'", source_name(&s.name)), s.span);
                     continue;
                 }
                 let id = checker.structs.len() as u32;
@@ -103,7 +103,7 @@ pub fn check_with_tests(
                 {
                     checker
                         .diags
-                        .error(format!("tipo duplicado '{}'", source_name(&e.name)), e.span);
+                        .error(crate::trf!("tipo duplicado '{}'", "duplicate type '{}'", source_name(&e.name)), e.span);
                     continue;
                 }
                 let id = checker.enums.len() as u32;
@@ -142,7 +142,7 @@ pub fn check_with_tests(
             TopLevel::Import(imp) => {
                 if checker.func_sigs.contains_key(&imp.local_name) {
                     checker.diags.error(
-                        format!("función o import duplicado '{}'", imp.local_name),
+                        crate::trf!("función o import duplicado '{}'", "duplicate function or import '{}'", imp.local_name),
                         imp.span,
                     );
                     continue;
@@ -175,7 +175,7 @@ pub fn check_with_tests(
                 if checker.globals_map.contains_key(&g.name) {
                     checker
                         .diags
-                        .error(format!("global duplicado '{}'", source_name(&g.name)), g.span);
+                        .error(crate::trf!("global duplicado '{}'", "duplicate global '{}'", source_name(&g.name)), g.span);
                     continue;
                 }
                 let idx = global_items.len() as u32;
@@ -223,7 +223,7 @@ pub fn check_with_tests(
         if checker.func_sigs.contains_key(&f.name) {
             checker
                 .diags
-                .error(format!("función duplicada '{}'", source_name(&f.name)), f.span);
+                .error(crate::trf!("función duplicada '{}'", "duplicate function '{}'", source_name(&f.name)), f.span);
             continue;
         }
         let func_idx = import_count + i as u32;
@@ -254,7 +254,7 @@ pub fn check_with_tests(
             checker.add_export(&e.alias, ExportKind::Global(idx), e.span);
         } else {
             checker.diags.error(
-                format!("no se encontró el símbolo '{}' para exportar", e.target),
+                crate::trf!("no se encontró el símbolo '{}' para exportar", "symbol '{}' to export was not found", e.target),
                 e.span,
             );
         }
@@ -371,12 +371,12 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
     fn warn_ref_in_model(&mut self, ty: &Type, state: bool, span: Span) {
         let Some(place) = self.checker.find_ref(ty, &mut Vec::new()) else { return };
         let (whose, hint) = if state {
-            ("el estado del componente", "guarda el valor en el estado y cámbialo en `update`; si no se ve en pantalla, crea la caja fuera y pásala en los `props`")
+            (crate::i18n::tr("el estado del componente", "the component state"), crate::i18n::tr("guarda el valor en el estado y cámbialo en `update`; si no se ve en pantalla, crea la caja fuera y pásala en los `props`", "store the value in the state and change it in `update`; if it is not shown on screen, create the box outside and pass it in the `props`"))
         } else {
-            ("el modelo de la app", "guarda el valor en el modelo y cámbialo en `update`; si no se ve en pantalla, crea la caja en `init()` y úsala en `effect`")
+            (crate::i18n::tr("el modelo de la app", "the app model"), crate::i18n::tr("guarda el valor en el modelo y cámbialo en `update`; si no se ve en pantalla, crea la caja en `init()` y úsala en `effect`", "store the value in the model and change it in `update`; if it is not shown on screen, create the box in `init()` and use it in `effect`"))
         };
-        let place = place.map_or(String::new(), |p| format!(" en '{}'", p));
-        self.checker.diags.push(Diagnostic::warning(format!("{} lleva una caja `Ref`{}", whose, place), span).with_hint(hint));
+        let place = place.map_or(String::new(), |p| crate::trf!(" en '{}'", " in '{}'", p));
+        self.checker.diags.push(Diagnostic::warning(crate::trf!("{} lleva una caja `Ref`{}", "{} holds a `Ref` box{}", whose, place), span).with_hint(hint));
     }
 
     /// Un `Result` que nadie lee esconde un fallo.
@@ -390,14 +390,14 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         }
         let text = match &e.kind {
             ExprKind::Call { callee, .. } => match &callee.kind {
-                ExprKind::Var(name) => format!("se pierde el resultado de '{}': si falla, no se sabrá", source_name(name)),
-                _ => "se pierde el resultado de esta llamada: si falla, no se sabrá".to_string(),
+                ExprKind::Var(name) => crate::trf!("se pierde el resultado de '{}': si falla, no se sabrá", "the result of '{}' is lost: if it fails, nobody will know", source_name(name)),
+                _ => crate::i18n::tr("se pierde el resultado de esta llamada: si falla, no se sabrá", "the result of this call is lost: if it fails, nobody will know").to_string(),
             },
-            _ => "se pierde este resultado: si es un error, no se sabrá".to_string(),
+            _ => crate::i18n::tr("se pierde este resultado: si es un error, no se sabrá", "this result is lost: if it is an error, nobody will know").to_string(),
         };
         self.checker.diags.push(
             Diagnostic::warning(text, e.span)
-                .with_hint("léelo con `match`; si de verdad no importa, guárdalo con `let _nombre = ...`"),
+                .with_hint(crate::i18n::tr("léelo con `match`; si de verdad no importa, guárdalo con `let _nombre = ...`", "read it with `match`; if it really does not matter, store it with `let _name = ...`")),
         );
     }
 
@@ -446,7 +446,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let init_expr = self.check_expr(init, expected.as_ref());
                 if init_expr.ty == Type::Void {
                     self.checker.diags.error(
-                        "no se puede asignar una expresión 'void' a una variable",
+                        crate::i18n::tr("no se puede asignar una expresión 'void' a una variable", "cannot assign a 'void' expression to a variable"),
                         *span,
                     );
                 }
@@ -454,8 +454,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if let Some(exp) = &expected
                     && !types_compatible(exp, &init_expr.ty) {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "incompatibilidad de tipos en 'let {}': se esperaba '{}', se encontró '{}'",
+                                "type mismatch in 'let {}': expected '{}', found '{}'",
                                 name,
                                 self.checker.type_label(exp),
                                 self.checker.type_label(&init_expr.ty)
@@ -476,8 +477,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     Type::Tuple(es) => es.clone(),
                     other => {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "desestructuración de tupla esperaba '(...)', se encontró '{}'",
+                                "tuple destructuring expected '(...)', found '{}'",
                                 self.checker.type_label(other)
                             ),
                             init.span,
@@ -487,8 +489,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 };
                 if elem_tys.len() != names.len() {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "la tupla tiene {} elemento(s), el patrón enlaza {}",
+                            "the tuple has {} element(s), the pattern binds {}",
                             elem_tys.len(),
                             names.len()
                         ),
@@ -545,20 +548,21 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if let Some(local) = self.lookup_local(name) {
                     if !local.mutable {
                         self.checker.diags.error_with_hint(
-                            format!("no se puede reasignar la variable inmutable '{}'", name),
+                            crate::trf!("no se puede reasignar la variable inmutable '{}'", "cannot reassign immutable variable '{}'", name),
                             *span,
                             if local.captured {
-                                format!("una función anónima usa una copia de '{}'; para cambiarla desde dentro, guárdala en una caja con 'ref_new' (std/ref)", name)
+                                crate::trf!("una función anónima usa una copia de '{}'; para cambiarla desde dentro, guárdala en una caja con 'ref_new' (std/ref)", "an anonymous function uses a copy of '{}'; to change it from inside, keep it in a box with 'ref_new' (std/ref)", name)
                             } else {
-                                format!("declárala como 'let mut {} = ...' si necesita cambiar", name)
+                                crate::trf!("declárala como 'let mut {} = ...' si necesita cambiar", "declare it as 'let mut {} = ...' if it needs to change", name)
                             },
                         );
                     }
                     let val_expr = self.check_assigned(name, *op, value, &local.ty);
                     if !types_compatible(&local.ty, &val_expr.ty) {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "incompatibilidad de tipos al asignar '{}': se esperaba '{}', se encontró '{}'",
+                                "type mismatch assigning '{}': expected '{}', found '{}'",
                                 name,
                                 self.checker.type_label(&local.ty),
                                 self.checker.type_label(&val_expr.ty)
@@ -574,16 +578,17 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 } else if let Some(glob) = self.checker.globals_map.get(name).cloned() {
                     if !glob.mutable {
                         self.checker.diags.error_with_hint(
-                            format!("no se puede reasignar la constante global '{}'", source_name(name)),
+                            crate::trf!("no se puede reasignar la constante global '{}'", "cannot reassign global constant '{}'", source_name(name)),
                             *span,
-                            format!("declárala como 'mut {}: ...' en el nivel superior", name),
+                            crate::trf!("declárala como 'mut {}: ...' en el nivel superior", "declare it as 'mut {}: ...' at the top level", name),
                         );
                     }
                     let val_expr = self.check_assigned(name, *op, value, &glob.ty);
                     if !types_compatible(&glob.ty, &val_expr.ty) {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "incompatibilidad de tipos al asignar global '{}': se esperaba '{}', se encontró '{}'",
+                                "type mismatch assigning global '{}': expected '{}', found '{}'",
                                 source_name(name),
                                 self.checker.type_label(&glob.ty),
                                 self.checker.type_label(&val_expr.ty)
@@ -598,9 +603,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     }
                 } else {
                     self.checker.diags.error_with_hint(
-                        format!("variable '{}' no declarada", name),
+                        crate::trf!("variable '{}' no declarada", "variable '{}' is not declared", name),
                         *span,
-                        format!("la primera vez se escribe `let mut {} = ...`", name),
+                        crate::trf!("la primera vez se escribe `let mut {} = ...`", "the first time, write `let mut {} = ...`", name),
                     );
                     // En `x += y`, `x` ya tiene su error.
                     let val_expr = self.check_expr(assigned_operand(*op, value), None);
@@ -611,8 +616,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let cond_expr = self.check_expr(cond, Some(&Type::Bool));
                 if !types_compatible(&Type::Bool, &cond_expr.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "la condición de 'while' debe ser 'bool', se encontró '{}'",
+                            "the condition of 'while' must be 'bool', found '{}'",
                             self.checker.type_label(&cond_expr.ty)
                         ),
                         cond.span,
@@ -649,10 +655,11 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     let elem_ty = match &iter_t.ty {
                         Type::List(inner) => (**inner).clone(),
                         other => {
-                            let hint = (*other == Type::I32).then(|| "para contar escribe `for i in 0..n`".to_string());
+                            let hint = (*other == Type::I32).then(|| crate::i18n::tr("para contar escribe `for i in 0..n`", "to count, write `for i in 0..n`").to_string());
                             self.checker.error_maybe_hint(
-                                format!(
+                                crate::trf!(
                                     "'for .. in' requiere una lista '[T]', se encontró '{}'",
+                                    "'for .. in' requires a list '[T]', found '{}'",
                                     self.checker.type_label(other)
                                 ),
                                 iter.span,
@@ -733,7 +740,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if self.loop_depth == 0 {
                     self.checker
                         .diags
-                        .error("'break' solo puede usarse dentro de un ciclo", *span);
+                        .error(crate::i18n::tr("'break' solo puede usarse dentro de un ciclo", "'break' can only be used inside a loop"), *span);
                 }
                 TypedStmt::Break(*span)
             }
@@ -741,7 +748,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if self.loop_depth == 0 {
                     self.checker
                         .diags
-                        .error("'continue' solo puede usarse dentro de un ciclo", *span);
+                        .error(crate::i18n::tr("'continue' solo puede usarse dentro de un ciclo", "'continue' can only be used inside a loop"), *span);
                 }
                 TypedStmt::Continue(*span)
             }
@@ -760,8 +767,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     (None, Type::Void) => TypedStmt::Return(None, *span),
                     (None, _) => {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "se esperaba un valor de retorno de tipo '{}'",
+                                "expected a return value of type '{}'",
                                 self.checker.type_label(&ret_ty)
                             ),
                             *span,
@@ -771,7 +779,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     (Some(v), Type::Void) => {
                         let ve = self.check_expr(v, None);
                         self.checker.diags.error(
-                            "una función 'void' no debe devolver un valor en 'return'",
+                            crate::i18n::tr("una función 'void' no debe devolver un valor en 'return'", "a 'void' function must not return a value in 'return'"),
                             v.span,
                         );
                         TypedStmt::Return(Some(ve), *span)
@@ -780,8 +788,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         let ve = self.check_expr(v, Some(&ret_ty));
                         if !types_compatible(&ret_ty, &ve.ty) {
                             self.checker.diags.error(
-                                format!(
+                                crate::trf!(
                                     "tipo de retorno inválido: se esperaba '{}', se encontró '{}'",
+                                    "invalid return type: expected '{}', found '{}'",
                                     self.checker.type_label(&ret_ty),
                                     self.checker.type_label(&ve.ty)
                                 ),
@@ -864,8 +873,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
             other => {
                 self.checker.diags.error(
-                    format!(
+                    crate::trf!(
                         "no se puede interpolar tipo '{}' en cadena (usa números, bool o str)",
+                        "cannot interpolate type '{}' in a string (use numbers, bool or str)",
                         self.checker.type_label(&other)
                     ),
                     span,
@@ -902,7 +912,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         if *v < i32::MIN as i64 || *v > i32::MAX as i64 {
                             self.checker
                                 .diags
-                                .error("literal entero fuera de rango para int (i32)", span);
+                                .error(crate::i18n::tr("literal entero fuera de rango para int (i32)", "integer literal out of range for int (i32)"), span);
                         }
                         TypedExpr {
                             kind: TypedExprKind::I32Const(*v as i32),
@@ -976,7 +986,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
             ExprKind::Placeholder => {
                 self.checker.diags.error(
-                    "el marcador '_' solo puede usarse dentro de una llamada con '|>'",
+                    crate::i18n::tr("el marcador '_' solo puede usarse dentro de una llamada con '|>'", "the '_' placeholder can only be used inside a call with '|>'"),
                     span,
                 );
                 failed(span)
@@ -1013,11 +1023,11 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 } else {
                     if name.ends_with("_to_json") || name.ends_with("_from_json") {
                         // Suele venir de un campo de un tipo `json` cuyo tipo no lo es.
-                        let hint = "esa función la crea `json` delante de `struct` o `enum`";
-                        self.checker.error_unknown("identificador no definido", name, span, Some(hint.into()));
+                        let hint = crate::i18n::tr("esa función la crea `json` delante de `struct` o `enum`", "that function is created by `json` before `struct` or `enum`");
+                        self.checker.error_unknown(crate::i18n::tr("identificador no definido", "undefined identifier"), name, span, Some(hint.into()));
                     } else {
                         let hint = hints::unknown_name(name, self.visible_names());
-                        self.checker.error_unknown("identificador no definido", name, span, hint);
+                        self.checker.error_unknown(crate::i18n::tr("identificador no definido", "undefined identifier"), name, span, hint);
                     }
                     failed(span)
                 }
@@ -1039,8 +1049,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     UnaryOp::Neg => {
                         if !inner_t.ty.is_numeric() && inner_t.ty != Type::Never {
                             self.checker.diags.error(
-                                format!(
+                                crate::trf!(
                                     "operador unario '-' requiere tipo numérico, se encontró '{}'",
+                                    "unary operator '-' requires a numeric type, found '{}'",
                                     self.checker.type_label(&inner_t.ty)
                                 ),
                                 span,
@@ -1059,8 +1070,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     UnaryOp::Not => {
                         if !types_compatible(&Type::Bool, &inner_t.ty) {
                             self.checker.diags.error(
-                                format!(
+                                crate::trf!(
                                     "operador 'not' requiere 'bool', se encontró '{}'",
+                                    "operator 'not' requires 'bool', found '{}'",
                                     self.checker.type_label(&inner_t.ty)
                                 ),
                                 span,
@@ -1088,8 +1100,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     || (from == Type::I32 && to == Type::Bool);
                 if !valid && from != Type::Never {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "conversión inválida de '{}' a '{}'",
+                            "invalid conversion from '{}' to '{}'",
                             self.checker.type_label(&from),
                             self.checker.type_label(&to)
                         ),
@@ -1150,7 +1163,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         } else if self.checker.generic_funcs.contains_key(&mangled) {
                             return self.generic_fn_value(&mangled, expected, span);
                         }
-                        self.checker.diags.error(format!("'{}' es un tipo, no un valor", qual), span);
+                        self.checker.diags.error(crate::trf!("'{}' es un tipo, no un valor", "'{}' is a type, not a value", qual), span);
                         return failed(span);
                     }
 
@@ -1176,24 +1189,25 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     } else {
                         let names: Vec<&str> = layout.fields.iter().map(|(n, _, _)| n.as_str()).collect();
                         let hint = match hints::closest(field, names.iter().copied()) {
-                            Some(near) => format!("¿querías decir `{}`?", near),
-                            None => format!("sus campos son: {}", names.join(", ")),
+                            Some(near) => crate::trf!("¿querías decir `{}`?", "did you mean `{}`?", near),
+                            None => crate::trf!("sus campos son: {}", "its fields are: {}", names.join(", ")),
                         };
-                        let text = format!("el struct '{}' no tiene el campo '{}'", layout.label, field);
+                        let text = crate::trf!("el struct '{}' no tiene el campo '{}'", "struct '{}' has no field '{}'", layout.label, field);
                         self.checker.diags.error_with_hint(text, span, hint);
                         failed(span)
                     }
                 } else {
                     let hint = match &tgt.ty {
-                        Type::List(_) => Some(hints::method("list", var_name(target).unwrap_or("lista"), field)),
-                        Type::Str => Some(hints::method("str", var_name(target).unwrap_or("texto"), field)),
-                        Type::Option(_) => Some("puede faltar: léelo con `match` y sus casos `Some(x)` y `None`".into()),
-                        Type::Result(..) => Some("puede haber fallado: léelo con `match` y sus casos `Ok(x)` y `Err(e)`".into()),
-                        Type::Enum(_) => Some("lo que lleva un enum se lee con `match`".into()),
+                        Type::List(_) => Some(hints::method("list", var_name(target).unwrap_or(crate::i18n::tr("lista", "list")), field)),
+                        Type::Str => Some(hints::method("str", var_name(target).unwrap_or(crate::i18n::tr("texto", "text")), field)),
+                        Type::Option(_) => Some(crate::i18n::tr("puede faltar: léelo con `match` y sus casos `Some(x)` y `None`", "it may be missing: read it with `match` and its cases `Some(x)` and `None`").into()),
+                        Type::Result(..) => Some(crate::i18n::tr("puede haber fallado: léelo con `match` y sus casos `Ok(x)` y `Err(e)`", "it may have failed: read it with `match` and its cases `Ok(x)` and `Err(e)`").into()),
+                        Type::Enum(_) => Some(crate::i18n::tr("lo que lleva un enum se lee con `match`", "what an enum carries is read with `match`").into()),
                         _ => None,
                     };
-                    let text = format!(
+                    let text = crate::trf!(
                         "acceso a campo '.{}' requiere un struct, se encontró '{}'",
+                        "accessing field '.{}' requires a struct, found '{}'",
                         field,
                         self.checker.type_label(&tgt.ty)
                     );
@@ -1246,15 +1260,16 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         }
                     } else {
                         self.checker.diags.error(
-                            format!("índice de tupla '{}' fuera de rango", index),
+                            crate::trf!("índice de tupla '{}' fuera de rango", "tuple index '{}' out of range", index),
                             span,
                         );
                         failed(span)
                     }
                 } else {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "acceso '.{}' requiere una tupla, se encontró '{}'",
+                            "access '.{}' requires a tuple, found '{}'",
                             index,
                             self.checker.type_label(&tgt.ty)
                         ),
@@ -1283,8 +1298,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     } else if let Some(et) = &elem_ty
                         && !types_compatible(et, &te.ty) {
                             self.checker.diags.error(
-                                format!(
+                                crate::trf!(
                                     "elemento de lista incompatible: se esperaba '{}', se encontró '{}'",
+                                    "incompatible list element: expected '{}', found '{}'",
                                     self.checker.type_label(et),
                                     self.checker.type_label(&te.ty)
                                 ),
@@ -1308,8 +1324,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let idx = self.check_expr(index, Some(&Type::I32));
                 if !types_compatible(&Type::I32, &idx.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "el índice de lista debe ser 'int', se encontró '{}'",
+                            "the list index must be 'int', found '{}'",
                             self.checker.type_label(&idx.ty)
                         ),
                         index.span,
@@ -1327,7 +1344,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     },
                     other => {
                         self.checker.diags.error(
-                            format!("no se puede indexar el tipo '{}'", self.checker.type_label(&other)),
+                            crate::trf!("no se puede indexar el tipo '{}'", "cannot index type '{}'", self.checker.type_label(&other)),
                             span,
                         );
                         failed(span)
@@ -1349,8 +1366,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let c = self.check_expr(cond, Some(&Type::Bool));
                 if !types_compatible(&Type::Bool, &c.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "'assert' espera condición 'bool', se encontró '{}'",
+                            "'assert' expects a 'bool' condition, found '{}'",
                             self.checker.type_label(&c.ty)
                         ),
                         cond.span,
@@ -1361,7 +1379,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     _ => {
                         self.checker
                             .diags
-                            .error("'assert' requiere un literal de cadena como mensaje", msg.span);
+                            .error(crate::i18n::tr("'assert' requiere un literal de cadena como mensaje", "'assert' requires a string literal as its message"), msg.span);
                         0
                     }
                 };
@@ -1382,7 +1400,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     _ => {
                         self.checker
                             .diags
-                            .error("'panic' requiere un literal de cadena como mensaje", msg.span);
+                            .error(crate::i18n::tr("'panic' requiere un literal de cadena como mensaje", "'panic' requires a string literal as its message"), msg.span);
                         0
                     }
                 };
@@ -1404,8 +1422,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let cond_t = self.check_expr(cond, Some(&Type::Bool));
                 if !types_compatible(&Type::Bool, &cond_t.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "la condición de 'if' debe ser 'bool', se encontró '{}'",
+                            "the condition of 'if' must be 'bool', found '{}'",
                             self.checker.type_label(&cond_t.ty)
                         ),
                         cond.span,
@@ -1426,8 +1445,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         }
                     } else {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "las ramas 'if' y 'else' tienen tipos incompatibles: '{}' vs '{}'",
+                                "the 'if' and 'else' branches have incompatible types: '{}' vs '{}'",
                                 self.checker.type_label(&then_t.ty),
                                 self.checker.type_label(&else_t.ty)
                             ),
@@ -1446,8 +1466,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 } else {
                     if then_t.ty != Type::Void && then_t.ty != Type::Never {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "un 'if' sin 'else' debe evaluar a 'void', se encontró '{}'",
+                                "an 'if' without 'else' must evaluate to 'void', found '{}'",
                                 self.checker.type_label(&then_t.ty)
                             ),
                             then_branch.span,
@@ -1514,9 +1535,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let args: Option<Vec<Type>> = decl.type_params.iter().map(|tp| bindings.get(tp).cloned()).collect();
         let Some(args) = args else {
             self.checker.diags.error_with_hint(
-                format!("no se sabe con qué tipos usar la función genérica '{}'", source_name(name)),
+                crate::trf!("no se sabe con qué tipos usar la función genérica '{}'", "cannot tell which types to use for generic function '{}'", source_name(name)),
                 span,
-                "indica el tipo de la función, por ejemplo 'let f: fn(int) -> int = ...', o usa '|x: int| ...'",
+                crate::i18n::tr("indica el tipo de la función, por ejemplo 'let f: fn(int) -> int = ...', o usa '|x: int| ...'", "state the type of the function, for example 'let f: fn(int) -> int = ...', or use '|x: int| ...'"),
             );
             return failed;
         };
@@ -1687,8 +1708,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     if typed_args.len() != sig.params.len() {
                         let hint = hints::usage(source_name(&name), sig.params.len());
                         self.checker.error_maybe_hint(
-                            format!(
+                            crate::trf!(
                                 "la función '{}' espera {} argumento(s), se recibieron {}",
+                                "function '{}' expects {} argument(s), got {}",
                                 source_name(&name),
                                 sig.params.len(),
                                 typed_args.len()
@@ -1739,8 +1761,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             Type::Fn { params, ret } => {
                 if args.len() != params.len() {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "la clausura espera {} argumento(s), se recibieron {}",
+                            "the closure expects {} argument(s), got {}",
                             params.len(),
                             args.len()
                         ),
@@ -1754,8 +1777,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     if let Some(e) = exp
                         && !types_compatible(e, &ta.ty) {
                             self.checker.diags.error(
-                                format!(
+                                crate::trf!(
                                     "argumento {} de clausura: se esperaba '{}', se encontró '{}'",
+                                    "closure argument {}: expected '{}', found '{}'",
                                     i + 1,
                                     self.checker.type_label(e),
                                     self.checker.type_label(&ta.ty)
@@ -1778,7 +1802,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             }
             other => {
                 self.checker.diags.error(
-                    format!("'{}' no es invocable", self.checker.type_label(&other)),
+                    crate::trf!("'{}' no es invocable", "'{}' is not callable", self.checker.type_label(&other)),
                     callee.span,
                 );
                 self.fail_with(args, span)
@@ -1791,7 +1815,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let te = self.check_expr(e, Some(&Type::I32));
         if !types_compatible(&Type::I32, &te.ty) {
             let ty = self.checker.type_label(&te.ty);
-            self.checker.diags.error(format!("un rango va de 'int' a 'int', se encontró '{}'", ty), e.span);
+            self.checker.diags.error(crate::trf!("un rango va de 'int' a 'int', se encontró '{}'", "a range goes from 'int' to 'int', found '{}'", ty), e.span);
         }
         te
     }
@@ -1814,8 +1838,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         if args.len() != sig.params.len() {
             let hint = hints::usage(source_name(name), sig.params.len());
             self.checker.error_maybe_hint(
-                format!(
+                crate::trf!(
                     "la función '{}' espera {} argumento(s), se recibieron {}",
+                    "function '{}' expects {} argument(s), got {}",
                     source_name(name),
                     sig.params.len(),
                     args.len()
@@ -1856,13 +1881,13 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let Some(work) = args.get(1).filter(|a| matches!(a.ty, Type::Fn { .. })) else { return };
         let why = match &work.kind {
             TypedExprKind::ClosureNew { captures, .. } if captures.is_empty() => return,
-            TypedExprKind::ClosureNew { .. } => "la función de una tarea no puede usar variables de fuera",
-            _ => "la función de una tarea debe escribirse en la propia llamada",
+            TypedExprKind::ClosureNew { .. } => crate::i18n::tr("la función de una tarea no puede usar variables de fuera", "the function of a task cannot use outside variables"),
+            _ => crate::i18n::tr("la función de una tarea debe escribirse en la propia llamada", "the function of a task must be written in the call itself"),
         };
         self.checker.diags.error_with_hint(
             why,
             work.span,
-            "pon el nombre de una función y pásale los datos en el texto de entrada, por ejemplo como JSON",
+            crate::i18n::tr("pon el nombre de una función y pásale los datos en el texto de entrada, por ejemplo como JSON", "put the name of a function and pass it the data in the input text, for example as JSON"),
         );
     }
 
@@ -1883,7 +1908,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         match intr {
             Intrinsic::ListLen => {
                 if args.len() != 1 {
-                    self.checker.diags.error("'len' espera 1 argumento", span);
+                    self.checker.diags.error(crate::i18n::tr("'len' espera 1 argumento", "'len' expects 1 argument"), span);
                     return TypedExpr {
                         kind: TypedExprKind::I32Const(0),
                         ty: Type::I32,
@@ -1893,7 +1918,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let a0 = self.check_expr(&args[0], None);
                 if !matches!(a0.ty, Type::List(_)) {
                     self.checker.diags.error(
-                        format!("'len' espera una lista, se encontró '{}'", self.checker.type_label(&a0.ty)),
+                        crate::trf!("'len' espera una lista, se encontró '{}'", "'len' expects a list, found '{}'", self.checker.type_label(&a0.ty)),
                         args[0].span,
                     );
                 }
@@ -1910,7 +1935,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if args.len() != 2 {
                     self.checker
                         .diags
-                        .error("'push' espera 2 argumentos (lista, valor)", span);
+                        .error(crate::i18n::tr("'push' espera 2 argumentos (lista, valor)", "'push' expects 2 arguments (list, value)"), span);
                     return TypedExpr {
                         kind: TypedExprKind::I32Const(0),
                         ty: Type::Void,
@@ -1922,7 +1947,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     Type::List(inner) => Some(inner.as_ref().clone()),
                     other => {
                         self.checker.diags.error(
-                            format!("'push' espera una lista, se encontró '{}'", self.checker.type_label(other)),
+                            crate::trf!("'push' espera una lista, se encontró '{}'", "'push' expects a list, found '{}'", self.checker.type_label(other)),
                             args[0].span,
                         );
                         None
@@ -1932,8 +1957,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if let Some(et) = elem_ty
                     && !types_compatible(&et, &val_e.ty) {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "'push' tipo incompatible: se esperaba '{}', se encontró '{}'",
+                                "'push' incompatible type: expected '{}', found '{}'",
                                 self.checker.type_label(&et),
                                 self.checker.type_label(&val_e.ty)
                             ),
@@ -1953,7 +1979,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if args.len() != 3 {
                     self.checker
                         .diags
-                        .error("'set_at' espera 3 argumentos (lista, indice, valor)", span);
+                        .error(crate::i18n::tr("'set_at' espera 3 argumentos (lista, indice, valor)", "'set_at' expects 3 arguments (list, index, value)"), span);
                     return TypedExpr {
                         kind: TypedExprKind::I32Const(0),
                         ty: Type::Void,
@@ -1966,8 +1992,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     Type::List(inner) => Some(inner.as_ref().clone()),
                     other => {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "'set_at' espera una lista, se encontró '{}'",
+                                "'set_at' expects a list, found '{}'",
                                 self.checker.type_label(other)
                             ),
                             args[0].span,
@@ -1979,8 +2006,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if let Some(et) = elem_ty
                     && !types_compatible(&et, &val_e.ty) {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "'set_at' tipo incompatible: se esperaba '{}', se encontró '{}'",
+                                "'set_at' incompatible type: expected '{}', found '{}'",
                                 self.checker.type_label(&et),
                                 self.checker.type_label(&val_e.ty)
                             ),
@@ -2000,7 +2028,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if args.len() != 1 {
                     self.checker
                         .diags
-                        .error("'pop' espera 1 argumento (lista)", span);
+                        .error(crate::i18n::tr("'pop' espera 1 argumento (lista)", "'pop' expects 1 argument (list)"), span);
                     return TypedExpr {
                         kind: TypedExprKind::I32Const(0),
                         ty: Type::Option(Box::new(Type::I32)),
@@ -2012,7 +2040,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     Type::List(inner) => inner.as_ref().clone(),
                     other => {
                         self.checker.diags.error(
-                            format!("'pop' espera una lista, se encontró '{}'", self.checker.type_label(other)),
+                            crate::trf!("'pop' espera una lista, se encontró '{}'", "'pop' expects a list, found '{}'", self.checker.type_label(other)),
                             args[0].span,
                         );
                         Type::Unknown
@@ -2032,7 +2060,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if args.len() != 2 {
                     self.checker
                         .diags
-                        .error("'remove_at' espera 2 argumentos (lista, indice)", span);
+                        .error(crate::i18n::tr("'remove_at' espera 2 argumentos (lista, indice)", "'remove_at' expects 2 arguments (list, index)"), span);
                     return TypedExpr {
                         kind: TypedExprKind::I32Const(0),
                         ty: Type::Void,
@@ -2042,8 +2070,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let list_e = self.check_expr(&args[0], None);
                 if !matches!(list_e.ty, Type::List(_)) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "'remove_at' espera una lista, se encontró '{}'",
+                            "'remove_at' expects a list, found '{}'",
                             self.checker.type_label(&list_e.ty)
                         ),
                         args[0].span,
@@ -2052,8 +2081,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let idx_e = self.check_expr(&args[1], Some(&Type::I32));
                 if !types_compatible(&Type::I32, &idx_e.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "el índice en 'remove_at' debe ser 'int', se encontró '{}'",
+                            "the index in 'remove_at' must be 'int', found '{}'",
                             self.checker.type_label(&idx_e.ty)
                         ),
                         args[1].span,
@@ -2072,7 +2102,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if args.len() != 1 {
                     self.checker
                         .diags
-                        .error("'clear_list' espera 1 argumento (lista)", span);
+                        .error(crate::i18n::tr("'clear_list' espera 1 argumento (lista)", "'clear_list' expects 1 argument (list)"), span);
                     return TypedExpr {
                         kind: TypedExprKind::I32Const(0),
                         ty: Type::Void,
@@ -2082,8 +2112,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let list_e = self.check_expr(&args[0], None);
                 if !matches!(list_e.ty, Type::List(_)) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "'clear_list' espera una lista, se encontró '{}'",
+                            "'clear_list' expects a list, found '{}'",
                             self.checker.type_label(&list_e.ty)
                         ),
                         args[0].span,
@@ -2164,8 +2195,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
 
         if args.len() != param_tys.len() {
             self.checker.diags.error(
-                format!(
+                crate::trf!(
                     "el intrínseco '{}' espera {} argumento(s), se recibieron {}",
+                    "intrinsic '{}' expects {} argument(s), got {}",
                     source_name(name),
                     param_tys.len(),
                     args.len()
@@ -2180,8 +2212,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             if let Some(e) = exp
                 && !types_compatible(e, &ta.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "argumento {} de '{}': se esperaba '{}', se encontró '{}'",
+                            "argument {} of '{}': expected '{}', found '{}'",
                             i + 1,
                             source_name(name),
                             self.checker.type_label(e),
@@ -2283,7 +2316,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 None => return self.fail_with(inner(), span),
             }
         } else {
-            self.checker.error_unknown("struct desconocido", raw_name, span, None);
+            self.checker.error_unknown(crate::i18n::tr("struct desconocido", "unknown struct"), raw_name, span, None);
             return self.fail_with(inner(), span);
         };
 
@@ -2292,8 +2325,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             let se = self.check_expr(s, Some(&Type::Struct(sid)));
             if !types_compatible(&Type::Struct(sid), &se.ty) {
                 self.checker.diags.error(
-                    format!(
+                    crate::trf!(
                         "spread '..' esperaba '{}', se encontró '{}'",
+                        "spread '..' expected '{}', found '{}'",
                         source_name(raw_name),
                         self.checker.type_label(&se.ty)
                     ),
@@ -2322,8 +2356,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             if let Some(exp) = &expected_ty {
                 if !types_compatible(exp, &val_t.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "campo '{}.{}': se esperaba '{}', se encontró '{}'",
+                            "field '{}.{}': expected '{}', found '{}'",
                             source_name(raw_name),
                             fname,
                             self.checker.type_label(exp),
@@ -2334,7 +2369,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 }
             } else {
                 self.checker.diags.error(
-                    format!("el struct '{}' no tiene campo '{}'", source_name(raw_name), fname),
+                    crate::trf!("el struct '{}' no tiene campo '{}'", "struct '{}' has no field '{}'", source_name(raw_name), fname),
                     fexpr.span,
                 );
             }
@@ -2394,10 +2429,11 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 ));
             } else {
                 self.checker.diags.error_with_hint(
-                    format!("falta el campo '{}' al construir '{}'", fname, source_name(raw_name)),
+                    crate::trf!("falta el campo '{}' al construir '{}'", "missing field '{}' when building '{}'", fname, source_name(raw_name)),
                     span,
-                    format!(
+                    crate::trf!(
                         "es de tipo `{}`; para copiar los demás campos de otro valor escribe antes `..otro`",
+                        "it is of type `{}`; to copy the other fields from another value, first write `..other`",
                         self.checker.type_label(fty)
                     ),
                 );
@@ -2580,7 +2616,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 None => return self.fail_with(args, span),
             }
         } else {
-            self.checker.error_unknown("enum desconocido", raw_enum_name, span, None);
+            self.checker.error_unknown(crate::i18n::tr("enum desconocido", "unknown enum"), raw_enum_name, span, None);
             return self.fail_with(args, span);
         };
 
@@ -2588,19 +2624,20 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let Some(vlayout) = layout.variants.iter().find(|v| v.name == variant) else {
             let names: Vec<&str> = layout.variants.iter().map(|v| v.name.as_str()).collect();
             self.checker.diags.error_with_hint(
-                format!("el enum '{}' no tiene variante '{}'", source_name(raw_enum_name), variant),
+                crate::trf!("el enum '{}' no tiene variante '{}'", "enum '{}' has no variant '{}'", source_name(raw_enum_name), variant),
                 span,
                 match hints::closest(variant, names.iter().copied()) {
-                    Some(near) => format!("¿querías decir `{}`?", near),
-                    None => format!("sus variantes son: {}", names.join(", ")),
+                    Some(near) => crate::trf!("¿querías decir `{}`?", "did you mean `{}`?", near),
+                    None => crate::trf!("sus variantes son: {}", "its variants are: {}", names.join(", ")),
                 },
             );
             return TypedExpr { ty: Type::Enum(eid), ..self.fail_with(args, span) };
         };
         if args.len() != vlayout.fields.len() {
             self.checker.diags.error(
-                format!(
+                crate::trf!(
                     "'{}::{}' espera {} argumento(s), se recibieron {}",
+                    "'{}::{}' expects {} argument(s), got {}",
                     source_name(raw_enum_name),
                     variant,
                     vlayout.fields.len(),
@@ -2616,8 +2653,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             if let Some((fty, off)) = expected_f {
                 if !types_compatible(fty, &ta.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "argumento {} de '{}::{}': se esperaba '{}', se encontró '{}'",
+                            "argument {} of '{}::{}': expected '{}', found '{}'",
                             i + 1,
                             source_name(raw_enum_name),
                             variant,
@@ -2662,8 +2700,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         Some(b) if b.ty == *ty => b.idx,
                         Some(b) => {
                             self.checker.diags.error(
-                                format!(
+                                crate::trf!(
                                     "'{}' tiene tipos distintos en este patrón: '{}' y '{}'",
+                                    "'{}' has different types in this pattern: '{}' and '{}'",
                                     name,
                                     self.checker.type_label(&b.ty),
                                     self.checker.type_label(ty)
@@ -2682,11 +2721,11 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if *ty == Type::I32 && i32::try_from(*v).is_err() {
                     self.checker
                         .diags
-                        .error("literal entero fuera de rango para int (i32)", span);
+                        .error(crate::i18n::tr("literal entero fuera de rango para int (i32)", "integer literal out of range for int (i32)"), span);
                 }
                 if !ty.is_int() {
                     self.checker.diags.error(
-                        format!("patrón entero inválido para tipo '{}'", self.checker.type_label(ty)),
+                        crate::trf!("patrón entero inválido para tipo '{}'", "invalid integer pattern for type '{}'", self.checker.type_label(ty)),
                         span,
                     );
                 }
@@ -2696,7 +2735,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             Pattern::Bool(b) => {
                 if *ty != Type::Bool {
                     self.checker.diags.error(
-                        format!("patrón booleano inválido para tipo '{}'", self.checker.type_label(ty)),
+                        crate::trf!("patrón booleano inválido para tipo '{}'", "invalid boolean pattern for type '{}'", self.checker.type_label(ty)),
                         span,
                     );
                 }
@@ -2706,8 +2745,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             Pattern::Str(s) => {
                 if *ty != Type::Str {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "patrón de cadena inválido para tipo '{}'",
+                            "invalid string pattern for type '{}'",
                             self.checker.type_label(ty)
                         ),
                         span,
@@ -2747,7 +2787,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         }
                         _ => {
                             self.checker.diags.error(
-                                format!("variante desconocida '{}' para Option", variant),
+                                crate::trf!("variante desconocida '{}' para Option", "unknown variant '{}' for Option", variant),
                                 span,
                             );
                             self.bind_unknown(subpats, bindings, span);
@@ -2787,7 +2827,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                         }
                         _ => {
                             self.checker.diags.error(
-                                format!("variante desconocida '{}' para Result", variant),
+                                crate::trf!("variante desconocida '{}' para Result", "unknown variant '{}' for Result", variant),
                                 span,
                             );
                             self.bind_unknown(subpats, bindings, span);
@@ -2800,7 +2840,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             let resolved = self.checker.resolve_qualified_name(en, span);
                             if resolved.is_some_and(|r| r != layout.name && !layout.name.starts_with(&format!("{}__", r))) {
                                 self.checker.diags.error(
-                                    format!("se esperaba variante de '{}'", layout.label),
+                                    crate::trf!("se esperaba variante de '{}'", "expected a variant of '{}'", layout.label),
                                     span,
                                 );
                             }
@@ -2809,8 +2849,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             checks.push(TypedMatchCheck::TagEq(tag_path, gc_path.clone(), vl.tag));
                             if subpats.len() != vl.fields.len() {
                                 self.checker.diags.error(
-                                    format!(
+                                    crate::trf!(
                                         "la variante '{}' tiene {} campo(s), el patrón enlaza {}",
+                                        "variant '{}' has {} field(s), the pattern binds {}",
                                         variant,
                                         vl.fields.len(),
                                         subpats.len()
@@ -2833,8 +2874,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                             Some(vl.tag)
                         } else {
                             self.checker.diags.error(
-                                format!(
+                                crate::trf!(
                                     "variante desconocida '{}' en enum '{}'",
+                                    "unknown variant '{}' in enum '{}'",
                                     variant, layout.label
                                 ),
                                 span,
@@ -2845,8 +2887,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     }
                     _ => {
                         self.checker.diags.error(
-                            format!(
+                            crate::trf!(
                                 "patrón de variante inválido para tipo '{}'",
+                                "invalid variant pattern for type '{}'",
                                 self.checker.type_label(ty)
                             ),
                             span,
@@ -2891,8 +2934,8 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         for arm in arms {
             if covered {
                 self.checker.diags.push(
-                    Diagnostic::warning("este caso no se usa nunca: el de arriba ya acepta cualquier valor", arm.span)
-                        .with_hint("bórralo, o ponlo antes"),
+                    Diagnostic::warning(crate::i18n::tr("este caso no se usa nunca: el de arriba ya acepta cualquier valor", "this case is never used: the one above already accepts any value"), arm.span)
+                        .with_hint(crate::i18n::tr("bórralo, o ponlo antes", "delete it, or move it before")),
                 );
             }
             self.push_scope();
@@ -2900,7 +2943,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             let Some(alts) = expand_pattern(&pattern) else {
                 self.checker
                     .diags
-                    .error("el patrón combina demasiadas alternativas con '|'", arm.span);
+                    .error(crate::i18n::tr("el patrón combina demasiadas alternativas con '|'", "the pattern combines too many alternatives with '|'"), arm.span);
                 self.pop_scope();
                 continue;
             };
@@ -2927,8 +2970,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 let gt = self.check_expr(g, Some(&Type::Bool));
                 if !types_compatible(&Type::Bool, &gt.ty) {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "la condición de un brazo debe ser 'bool', se encontró '{}'",
+                            "the condition of an arm must be 'bool', found '{}'",
                             self.checker.type_label(&gt.ty)
                         ),
                         g.span,
@@ -2948,8 +2992,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     result_ty = Some(unified);
                 } else {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "brazo de 'match' incompatible: se esperaba '{}', se encontró '{}'",
+                            "incompatible 'match' arm: expected '{}', found '{}'",
                             self.checker.type_label(rty),
                             self.checker.type_label(&body.ty)
                         ),
@@ -3005,12 +3050,12 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             if names.len() < list.len() {
                 self.checker
                     .diags
-                    .error("un patrón no puede dar el mismo nombre a dos valores", span);
+                    .error(crate::i18n::tr("un patrón no puede dar el mismo nombre a dos valores", "a pattern cannot give the same name to two values"), span);
                 return;
             }
             if first.as_ref().is_some_and(|f| *f != names) {
                 self.checker.diags.error(
-                    "las alternativas de un patrón con '|' deben dar los mismos nombres",
+                    crate::i18n::tr("las alternativas de un patrón con '|' deben dar los mismos nombres", "the alternatives of a pattern with '|' must bind the same names"),
                     span,
                 );
                 return;
@@ -3039,8 +3084,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 (TypeName::Infer, Some(Some(ty))) => ty.clone(),
                 (TypeName::Infer, None) if fits => {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "sobra el parámetro '{}': aquí la función anónima recibe {} parámetro(s)",
+                            "parameter '{}' is not needed: here the anonymous function takes {} parameter(s)",
                             p.name,
                             known.len()
                         ),
@@ -3050,9 +3096,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 }
                 (TypeName::Infer, _) => {
                     self.checker.diags.error_with_hint(
-                        format!("aquí no se puede saber el tipo de '{}'", p.name),
+                        crate::trf!("aquí no se puede saber el tipo de '{}'", "the type of '{}' cannot be inferred here", p.name),
                         p.span,
-                        format!("escríbelo: `|{}: int|`, con el tipo que corresponda", p.name),
+                        crate::trf!("escríbelo: `|{}: int|`, con el tipo que corresponda", "write it: `|{}: int|`, with the right type", p.name),
                     );
                     Type::Unknown
                 }
@@ -3181,7 +3227,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             let want = lctx.checker.type_label(&actual_ret);
             let got = lctx.checker.type_label(&body_t.ty);
             lctx.checker.diags.error(
-                format!("la función anónima devuelve '{}', pero se esperaba '{}'", got, want),
+                crate::trf!("la función anónima devuelve '{}', pero se esperaba '{}'", "the anonymous function returns '{}', but '{}' was expected", got, want),
                 body.span,
             );
         }
@@ -3250,12 +3296,12 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         }
         let name = source_name(name);
         let hint = match ty {
-            Type::Str if sign == '+' => format!("para unir textos escribe `{0} = {0} + ...`; en un bucle, guárdalos en una lista y usa `str_concat`", name),
-            Type::List(_) if sign == '+' => format!("para unir dos listas escribe `{0} = list_concat({0}, ...)`, de `std/list`", name),
-            Type::Option(_) => "puede faltar: léelo antes con `match`".to_string(),
-            _ => format!("escribe el valor nuevo entero: `{} = ...`", name),
+            Type::Str if sign == '+' => crate::trf!("para unir textos escribe `{0} = {0} + ...`; en un bucle, guárdalos en una lista y usa `str_concat`", "to join texts write `{0} = {0} + ...`; in a loop, keep them in a list and use `str_concat`", name),
+            Type::List(_) if sign == '+' => crate::trf!("para unir dos listas escribe `{0} = list_concat({0}, ...)`, de `std/list`", "to join two lists write `{0} = list_concat({0}, ...)`, from `std/list`", name),
+            Type::Option(_) => crate::i18n::tr("puede faltar: léelo antes con `match`", "it may be missing: read it first with `match`").to_string(),
+            _ => crate::trf!("escribe el valor nuevo entero: `{} = ...`", "write the whole new value: `{} = ...`", name),
         };
-        let text = format!("`{}=` solo funciona con números, y '{}' es de tipo '{}'", sign, name, self.checker.type_label(ty));
+        let text = crate::trf!("`{}=` solo funciona con números, y '{}' es de tipo '{}'", "`{}=` only works with numbers, and '{}' is of type '{}'", sign, name, self.checker.type_label(ty));
         self.checker.diags.error_with_hint(text, value.span, hint);
         let operand = self.check_expr(assigned_operand(op, value), None);
         TypedExpr { ty: Type::Unknown, ..operand }
@@ -3274,7 +3320,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             let r = self.check_expr(rhs, Some(&Type::Bool));
             if !types_compatible(&Type::Bool, &l.ty) || !types_compatible(&Type::Bool, &r.ty) {
                 self.checker.diags.error(
-                    "los operadores lógicos 'and' y 'or' requieren operandos 'bool'",
+                    crate::i18n::tr("los operadores lógicos 'and' y 'or' requieren operandos 'bool'", "the logical operators 'and' and 'or' require 'bool' operands"),
                     span,
                 );
             }
@@ -3309,12 +3355,13 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         if !types_compatible(&l.ty, &r.ty) {
             let hint = match (&l.ty, &r.ty) {
                 (Type::Str, _) | (_, Type::Str) if op == BinaryOp::Add => {
-                    Some("para unir un texto con otro valor escribe `\"texto ${valor}\"`".into())
+                    Some(crate::i18n::tr("para unir un texto con otro valor escribe `\"texto ${valor}\"`", "to join a text with another value write `\"text ${value}\"`").into())
                 }
                 (l, r) => self.checker.conversion_hint(l, r),
             };
-            let text = format!(
+            let text = crate::trf!(
                 "operandos de tipos distintos: '{}' y '{}'",
+                "operands of different types: '{}' and '{}'",
                 self.checker.type_label(&l.ty),
                 self.checker.type_label(&r.ty)
             );
@@ -3366,8 +3413,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         if matches!(op, BinaryOp::Eq | BinaryOp::NotEq) && is_compound(&op_ty) {
             if self.checker.contains_fn(&op_ty, &mut Vec::new()) {
                 self.checker.diags.error(
-                    format!(
+                    crate::trf!(
                         "no se pueden comparar valores de tipo '{}': contienen funciones",
+                        "cannot compare values of type '{}': they contain functions",
                         self.checker.type_label(&op_ty)
                     ),
                     span,
@@ -3393,12 +3441,12 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if !op_ty.is_numeric() && op_ty != Type::Never {
                     let hint = match &op_ty {
                         Type::List(_) if op == BinaryOp::Add => {
-                            Some("para unir dos listas usa `list_concat(a, b)`, de `std/list`".to_string())
+                            Some(crate::i18n::tr("para unir dos listas usa `list_concat(a, b)`, de `std/list`", "to join two lists use `list_concat(a, b)`, from `std/list`").to_string())
                         }
-                        Type::Option(_) => Some("puede faltar: léelo antes con `match`".to_string()),
+                        Type::Option(_) => Some(crate::i18n::tr("puede faltar: léelo antes con `match`", "it may be missing: read it first with `match`").to_string()),
                         _ => None,
                     };
-                    let text = format!("operador aritmético inválido para tipo '{}'", self.checker.type_label(&op_ty));
+                    let text = crate::trf!("operador aritmético inválido para tipo '{}'", "invalid arithmetic operator for type '{}'", self.checker.type_label(&op_ty));
                     self.checker.error_maybe_hint(text, span, hint);
                 }
                 op_ty.clone()
@@ -3411,8 +3459,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             | BinaryOp::Shr => {
                 if !op_ty.is_int() && op_ty != Type::Never {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "operador entero/bitwise inválido para tipo '{}'",
+                            "invalid integer/bitwise operator for type '{}'",
                             self.checker.type_label(&op_ty)
                         ),
                         span,
@@ -3424,15 +3473,16 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                 if op_ty == Type::Void {
                     self.checker
                         .diags
-                        .error("no se pueden comparar valores 'void'", span);
+                        .error(crate::i18n::tr("no se pueden comparar valores 'void'", "cannot compare 'void' values"), span);
                 }
                 Type::Bool
             }
             BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq => {
                 if !op_ty.is_numeric() && op_ty != Type::Never {
                     self.checker.diags.error(
-                        format!(
+                        crate::trf!(
                             "comparación ordenada inválida para tipo '{}'",
+                            "invalid ordered comparison for type '{}'",
                             self.checker.type_label(&op_ty)
                         ),
                         span,
@@ -3446,7 +3496,7 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         if matches!(op, BinaryOp::Div | BinaryOp::Mod)
             && matches!(r.kind, TypedExprKind::I32Const(0) | TypedExprKind::I64Const(0))
         {
-            self.checker.diags.error("división entre cero: el divisor es siempre 0", span);
+            self.checker.diags.error(crate::i18n::tr("división entre cero: el divisor es siempre 0", "division by zero: the divisor is always 0"), span);
         }
 
         TypedExpr {

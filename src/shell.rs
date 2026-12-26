@@ -274,13 +274,15 @@ fn resolve_chunk_entry(project_root: &Path, chunk: &ModuleChunkConfig) -> Result
         project_root
     });
     match (crate::paths::canonical(&path), root) {
-        (Ok(file), Ok(r)) if !file.starts_with(&r) => Err(format!(
+        (Ok(file), Ok(r)) if !file.starts_with(&r) => Err(crate::trf!(
             "el módulo '{}' ({}) está fuera de la carpeta del proyecto",
+            "module '{}' ({}) is outside the project folder",
             chunk.name, chunk.entry
         )),
         (Ok(file), _) if file.is_file() => Ok(path),
-        _ => Err(format!(
+        _ => Err(crate::trf!(
             "no existe la entrada '{}' del módulo '{}'",
+            "entry '{}' of module '{}' does not exist",
             chunk.entry, chunk.name
         )),
     }

@@ -91,7 +91,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 self.diags.error(
-                    format!("se esperaba {} (identificador)", what),
+                    crate::trf!("se esperaba {} (identificador)", "expected {} (identifier)", what),
                     self.current().span,
                 );
                 None
@@ -105,7 +105,7 @@ impl<'a> Parser<'a> {
             true
         } else {
             self.diags
-                .error(format!("se esperaba '{}'", label), self.current().span);
+                .error(crate::trf!("se esperaba '{}'", "expected '{}'", label), self.current().span);
             false
         }
     }
@@ -125,9 +125,9 @@ impl<'a> Parser<'a> {
     fn stop_too_deep(&mut self) {
         if self.too_deep.is_none() {
             self.diags.error_with_hint(
-                "el código está demasiado anidado",
+                crate::i18n::tr("el código está demasiado anidado", "the code is nested too deeply"),
                 self.current().span,
-                format!("el límite son {} niveles; repártelo en variables o funciones", MAX_DEPTH),
+                crate::trf!("el límite son {} niveles; repártelo en variables o funciones", "the limit is {} levels; split it into variables or functions", MAX_DEPTH),
             );
             self.too_deep = Some(self.diags.items().len());
         }
@@ -162,7 +162,7 @@ impl<'a> Parser<'a> {
         let mut seen = HashSet::new();
         for (name, span) in names {
             if !seen.insert(name) {
-                self.diags.error(format!("{} '{}' está repetido", what, name), span);
+                self.diags.error(crate::trf!("{} '{}' está repetido", "{} '{}' is repeated", what, name), span);
             }
         }
     }
@@ -173,10 +173,10 @@ impl<'a> Parser<'a> {
             return params;
         }
         while !self.at_type_close() && !self.is_eof() {
-            if let Some((name, span)) = self.expect_ident("el parámetro de tipo") {
+            if let Some((name, span)) = self.expect_ident(crate::i18n::tr("el parámetro de tipo", "the type parameter")) {
                 if params.contains(&name) {
                     self.diags
-                        .error(format!("el parámetro de tipo '{}' está repetido", name), span);
+                        .error(crate::trf!("el parámetro de tipo '{}' está repetido", "type parameter '{}' is repeated", name), span);
                 }
                 params.push(name);
             } else {
@@ -240,13 +240,13 @@ impl<'a> Parser<'a> {
         let mut name = match &self.current().kind {
             TokenKind::Ident(s) => s.clone(),
             _ => {
-                self.diags.error("se esperaba un nombre de tipo", span);
+                self.diags.error(crate::i18n::tr("se esperaba un nombre de tipo", "expected a type name"), span);
                 return None;
             }
         };
         self.advance();
         if self.eat(&TokenKind::Dot) {
-            let (member, _) = self.expect_ident("el tipo del módulo")?;
+            let (member, _) = self.expect_ident(crate::i18n::tr("el tipo del módulo", "the module's type"))?;
             name = format!("{}.{}", name, member);
         }
         if name == "Option" && self.eat(&TokenKind::Lt) {
@@ -317,7 +317,7 @@ impl<'a> Parser<'a> {
     fn parse_program(&mut self) -> Program {
         let mut module_name = None;
         if self.eat(&TokenKind::KwModule) {
-            if let Some((name, _)) = self.expect_ident("el nombre del módulo") {
+            if let Some((name, _)) = self.expect_ident(crate::i18n::tr("el nombre del módulo", "the module name")) {
                 module_name = Some(name);
             }
             self.eat(&TokenKind::Semi);
@@ -378,7 +378,7 @@ impl<'a> Parser<'a> {
                     }
                     _ => {
                         self.diags.error(
-                            "se esperaba struct, enum, const, mut o fn después de 'pub'",
+                            crate::i18n::tr("se esperaba struct, enum, const, mut o fn después de 'pub'", "expected struct, enum, const, mut or fn after 'pub'"),
                             self.current().span,
                         );
                         self.synchronize_top();
@@ -440,7 +440,7 @@ impl<'a> Parser<'a> {
                             self.synchronize_top();
                         }
                     } else if let Some((target, tspan)) =
-                        self.expect_ident("el símbolo a exportar")
+                        self.expect_ident(crate::i18n::tr("el símbolo a exportar", "the symbol to export"))
                     {
                         let alias = if self.eat(&TokenKind::KwAs) {
                             match &self.current().kind {
@@ -451,7 +451,7 @@ impl<'a> Parser<'a> {
                                 }
                                 _ => {
                                     self.diags.error(
-                                        "se esperaba una cadena tras 'as' en export",
+                                        crate::i18n::tr("se esperaba una cadena tras 'as' en export", "expected a string after 'as' in export"),
                                         self.current().span,
                                     );
                                     target.clone()
@@ -472,20 +472,20 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     let hint = match &self.current().kind {
-                        TokenKind::KwLet => Some("fuera de una función usa `const nombre: tipo = ...`"),
+                        TokenKind::KwLet => Some(crate::i18n::tr("fuera de una función usa `const nombre: tipo = ...`", "outside a function use `const name: type = ...`")),
                         TokenKind::Ident(w) if matches!(w.as_str(), "function" | "def" | "func" | "async") => {
-                            Some("una función se escribe `fn nombre(x: int) -> int { ... }`")
+                            Some(crate::i18n::tr("una función se escribe `fn nombre(x: int) -> int { ... }`", "a function is written `fn name(x: int) -> int { ... }`"))
                         }
                         TokenKind::Ident(w) if matches!(w.as_str(), "class" | "interface" | "type") => {
-                            Some("usa `struct Nombre { campo: tipo }`, o `enum` si puede ser varias cosas")
+                            Some(crate::i18n::tr("usa `struct Nombre { campo: tipo }`, o `enum` si puede ser varias cosas", "use `struct Name { field: type }`, or `enum` if it can be several things"))
                         }
                         TokenKind::Ident(w) if matches!(w.as_str(), "use" | "from" | "require") => {
-                            Some("un módulo se trae con `import \"std/list\"` o `import \"./archivo.rt\"`")
+                            Some(crate::i18n::tr("un módulo se trae con `import \"std/list\"` o `import \"./archivo.rt\"`", "a module is brought in with `import \"std/list\"` or `import \"./file.rt\"`"))
                         }
                         _ => None,
                     };
                     let mut diag = Diagnostic::error(
-                        "se esperaba una declaración de nivel superior (import, pub, struct, enum, const, mut, fn, export, test)",
+                        crate::i18n::tr("se esperaba una declaración de nivel superior (import, pub, struct, enum, const, mut, fn, export, test)", "expected a top-level declaration (import, pub, struct, enum, const, mut, fn, export, test)"),
                         self.current().span,
                     );
                     diag.hint = hint.map(str::to_string);
@@ -514,7 +514,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 self.diags.error(
-                    "se esperaba el nombre del test entre comillas",
+                    crate::i18n::tr("se esperaba el nombre del test entre comillas", "expected the test name in quotes"),
                     self.current().span,
                 );
                 return None;
@@ -539,7 +539,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 self.diags.error(
-                    format!("se esperaba {} (identificador o cadena)", what),
+                    crate::trf!("se esperaba {} (identificador o cadena)", "expected {} (identifier or string)", what),
                     self.current().span,
                 );
                 None
@@ -554,7 +554,7 @@ impl<'a> Parser<'a> {
                 let path = path.clone();
                 let mut end = self.advance().span;
                 let alias = if self.eat(&TokenKind::KwAs) {
-                    let (a, asp) = self.expect_ident("el alias del módulo")?;
+                    let (a, asp) = self.expect_ident(crate::i18n::tr("el alias del módulo", "the module alias"))?;
                     end = asp;
                     Some(a)
                 } else {
@@ -568,11 +568,11 @@ impl<'a> Parser<'a> {
                 });
             }
 
-        let (module, _) = self.parse_name_part("el nombre del módulo")?;
+        let (module, _) = self.parse_name_part(crate::i18n::tr("el nombre del módulo", "the module name"))?;
         if !self.expect_token(&TokenKind::Dot, ".") {
             return None;
         }
-        let (field, fspan) = self.parse_name_part("el nombre de la función importada")?;
+        let (field, fspan) = self.parse_name_part(crate::i18n::tr("el nombre de la función importada", "the name of the imported function"))?;
         let params = self.parse_param_list()?;
         let ret = if self.eat(&TokenKind::Arrow) {
             self.parse_type()?
@@ -580,7 +580,7 @@ impl<'a> Parser<'a> {
             TypeName::Void
         };
         let local_name = if self.eat(&TokenKind::KwAs) {
-            self.expect_ident("el alias local de importación")?.0
+            self.expect_ident(crate::i18n::tr("el alias local de importación", "the local alias of the import"))?.0
         } else {
             field.clone()
         };
@@ -608,12 +608,12 @@ impl<'a> Parser<'a> {
                     self.advance();
                     json = s;
                 }
-                _ => self.diags.error("se esperaba el nombre en JSON, entre comillas", self.current().span),
+                _ => self.diags.error(crate::i18n::tr("se esperaba el nombre en JSON, entre comillas", "expected the JSON name, in quotes"), self.current().span),
             }
         }
         if let Some(names) = &mut self.json_names {
             if names.contains(&json) {
-                self.diags.error(format!("el nombre '{}' ya se usa en este JSON", json), self.tokens[self.pos - 1].span);
+                self.diags.error(crate::trf!("el nombre '{}' ya se usa en este JSON", "the name '{}' is already used in this JSON", json), self.tokens[self.pos - 1].span);
             }
             names.push(json);
         }
@@ -643,14 +643,14 @@ impl<'a> Parser<'a> {
 
     fn parse_struct(&mut self, is_pub: bool) -> Option<StructDecl> {
         let start = self.advance().span; // struct
-        let (name, _) = self.expect_ident("el nombre del struct")?;
+        let (name, _) = self.expect_ident(crate::i18n::tr("el nombre del struct", "the struct name"))?;
         let type_params = self.parse_type_params();
         if !self.expect_token(&TokenKind::LBrace, "{") {
             return None;
         }
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_eof() {
-            let (fname, fspan) = self.expect_ident("el nombre del campo")?;
+            let (fname, fspan) = self.expect_ident(crate::i18n::tr("el nombre del campo", "the field name"))?;
             if !self.expect_token(&TokenKind::Colon, ":") {
                 return None;
             }
@@ -663,7 +663,7 @@ impl<'a> Parser<'a> {
             });
             self.eat(&TokenKind::Comma);
         }
-        self.reject_duplicates("el campo", fields.iter().map(|f| (f.name.as_str(), f.span)));
+        self.reject_duplicates(crate::i18n::tr("el campo", "field"), fields.iter().map(|f| (f.name.as_str(), f.span)));
         let end = self.current().span;
         self.expect_token(&TokenKind::RBrace, "}");
         Some(StructDecl {
@@ -677,14 +677,14 @@ impl<'a> Parser<'a> {
 
     fn parse_enum(&mut self, is_pub: bool) -> Option<EnumDecl> {
         let start = self.advance().span; // enum
-        let (name, _) = self.expect_ident("el nombre del enum")?;
+        let (name, _) = self.expect_ident(crate::i18n::tr("el nombre del enum", "the enum name"))?;
         let type_params = self.parse_type_params();
         if !self.expect_token(&TokenKind::LBrace, "{") {
             return None;
         }
         let mut variants = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_eof() {
-            let (vname, vspan) = self.expect_ident("el nombre de la variante")?;
+            let (vname, vspan) = self.expect_ident(crate::i18n::tr("el nombre de la variante", "the variant name"))?;
             let mut fields = Vec::new();
             if self.eat(&TokenKind::LParen) {
                 while !self.check(&TokenKind::RParen) && !self.is_eof() {
@@ -703,7 +703,7 @@ impl<'a> Parser<'a> {
             });
             self.eat(&TokenKind::Comma);
         }
-        self.reject_duplicates("la variante", variants.iter().map(|v| (v.name.as_str(), v.span)));
+        self.reject_duplicates(crate::i18n::tr("la variante", "variant"), variants.iter().map(|v| (v.name.as_str(), v.span)));
         let end = self.current().span;
         self.expect_token(&TokenKind::RBrace, "}");
         Some(EnumDecl {
@@ -718,7 +718,7 @@ impl<'a> Parser<'a> {
     fn parse_global(&mut self, is_pub: bool) -> Option<GlobalDecl> {
         let start_tok = self.advance();
         let mutable = matches!(start_tok.kind, TokenKind::KwMut);
-        let (name, _) = self.expect_ident("el nombre de la variable global")?;
+        let (name, _) = self.expect_ident(crate::i18n::tr("el nombre de la variable global", "the global variable name"))?;
         if !self.expect_token(&TokenKind::Colon, ":") {
             return None;
         }
@@ -741,7 +741,7 @@ impl<'a> Parser<'a> {
 
     fn parse_fn(&mut self, exported: bool, is_pub: bool) -> Option<FuncDecl> {
         let start = self.advance().span; // fn
-        let (name, _) = self.expect_ident("el nombre de la función")?;
+        let (name, _) = self.expect_ident(crate::i18n::tr("el nombre de la función", "the function name"))?;
         let type_params = self.parse_type_params();
         let params = self.parse_param_list()?;
         let ret = if self.eat(&TokenKind::Arrow) {
@@ -769,7 +769,7 @@ impl<'a> Parser<'a> {
         }
         let mut params = Vec::new();
         while !self.check(&TokenKind::RParen) && !self.is_eof() {
-            let (name, pspan) = self.expect_ident("el nombre del parámetro")?;
+            let (name, pspan) = self.expect_ident(crate::i18n::tr("el nombre del parámetro", "the parameter name"))?;
             if !self.expect_param_type(&name, false) {
                 return None;
             }
@@ -786,7 +786,7 @@ impl<'a> Parser<'a> {
         if !self.expect_token(&TokenKind::RParen, ")") {
             return None;
         }
-        self.reject_duplicates("el parámetro", params.iter().map(|p| (p.name.as_str(), p.span)));
+        self.reject_duplicates(crate::i18n::tr("el parámetro", "parameter"), params.iter().map(|p| (p.name.as_str(), p.span)));
         Some(params)
     }
 
@@ -808,9 +808,9 @@ impl<'a> Parser<'a> {
             }
             if self.at_foreign_let() {
                 self.diags.error_with_hint(
-                    "dentro de una función las variables empiezan por 'let'",
+                    crate::i18n::tr("dentro de una función las variables empiezan por 'let'", "inside a function, variables start with 'let'"),
                     self.current().span,
-                    "usa `let x = ...`, o `let mut x = ...` si va a cambiar",
+                    crate::i18n::tr("usa `let x = ...`, o `let mut x = ...` si va a cambiar", "use `let x = ...`, or `let mut x = ...` if it will change"),
                 );
                 match self.parse_let() {
                     // Como `mut`, para que no dé más errores al cambiarla.
@@ -827,9 +827,9 @@ impl<'a> Parser<'a> {
                 && matches!(self.peek_next().kind, TokenKind::Colon)
             {
                 self.diags.error_with_hint(
-                    "un bloque no es un objeto literal",
+                    crate::i18n::tr("un bloque no es un objeto literal", "a block is not an object literal"),
                     self.current().span,
-                    "para crear un struct escribe su nombre delante: `MiStruct { campo: valor }`",
+                    crate::i18n::tr("para crear un struct escribe su nombre delante: `MiStruct { campo: valor }`", "to create a struct write its name first: `MyStruct { field: value }`"),
                 );
                 self.synchronize_stmt();
                 continue;
@@ -912,9 +912,9 @@ impl<'a> Parser<'a> {
                 if self.eat(&TokenKind::Underscore) {
                     names.push("_".to_string());
                 } else {
-                    let (n, span) = self.expect_ident("el nombre en desestructuración")?;
+                    let (n, span) = self.expect_ident(crate::i18n::tr("el nombre en desestructuración", "the name in the destructuring"))?;
                     if names.contains(&n) {
-                        self.diags.error(format!("el nombre '{}' está repetido", n), span);
+                        self.diags.error(crate::trf!("el nombre '{}' está repetido", "the name '{}' is repeated", n), span);
                     }
                     names.push(n);
                 }
@@ -935,7 +935,7 @@ impl<'a> Parser<'a> {
         }
 
         let mutable = self.eat(&TokenKind::KwMut);
-        let (name, _) = self.expect_ident("el nombre de la variable")?;
+        let (name, _) = self.expect_ident(crate::i18n::tr("el nombre de la variable", "the variable name"))?;
         let ty = if self.eat(&TokenKind::Colon) {
             Some(self.parse_type()?)
         } else {
@@ -957,7 +957,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_assign(&mut self) -> Option<Stmt> {
-        let (name, start) = self.expect_ident("el nombre de la variable")?;
+        let (name, start) = self.expect_ident(crate::i18n::tr("el nombre de la variable", "the variable name"))?;
         let op = match self.current().kind {
             TokenKind::AssignOp(op) => Some(op),
             _ => None,
@@ -991,7 +991,7 @@ impl<'a> Parser<'a> {
 
     fn parse_for(&mut self) -> Option<Stmt> {
         let start = self.advance().span; // for
-        let (var, _) = self.expect_ident("la variable de iteración")?;
+        let (var, _) = self.expect_ident(crate::i18n::tr("la variable de iteración", "the loop variable"))?;
         if !self.expect_token(&TokenKind::KwIn, "in") {
             return None;
         }
@@ -999,9 +999,9 @@ impl<'a> Parser<'a> {
         let to = if self.eat(&TokenKind::DotDot) {
             if self.check(&TokenKind::Eq) {
                 self.diags.error_with_hint(
-                    "no hay rangos con `..=`",
+                    crate::i18n::tr("no hay rangos con `..=`", "there are no ranges with `..=`"),
                     self.current().span,
-                    "el final de `a..b` no entra: para llegar a `b`, escribe `a..b + 1`",
+                    crate::i18n::tr("el final de `a..b` no entra: para llegar a `b`, escribe `a..b + 1`", "the end of `a..b` is not included: to reach `b`, write `a..b + 1`"),
                 );
                 self.advance();
             }
@@ -1077,7 +1077,7 @@ impl<'a> Parser<'a> {
                     };
                     continue;
                 }
-                let (field, fspan) = self.expect_ident("el nombre del campo")?;
+                let (field, fspan) = self.expect_ident(crate::i18n::tr("el nombre del campo", "the field name"))?;
                 let span = lhs.span.merge(fspan);
                 lhs = Expr {
                     kind: ExprKind::FieldAccess {
@@ -1155,7 +1155,7 @@ impl<'a> Parser<'a> {
 
             let op_tok = self.advance();
             if op_tok.kind == TokenKind::Bar && self.check(&TokenKind::Bar) {
-                self.diags.error_with_hint("se esperaba una expresión", self.current().span, "la condición «o» se escribe `or`");
+                self.diags.error_with_hint(crate::i18n::tr("se esperaba una expresión", "expected an expression"), self.current().span, crate::i18n::tr("la condición «o» se escribe `or`", "the \"or\" condition is written `or`"));
                 return None;
             }
             if op_kind == InfixKind::Pipe {
@@ -1221,7 +1221,7 @@ impl<'a> Parser<'a> {
                     }
                     _ => {
                         self.diags.error(
-                            "el pipeline '|>' solo permite un marcador '_' por llamada",
+                            crate::i18n::tr("el pipeline '|>' solo permite un marcador '_' por llamada", "the '|>' pipeline allows only one '_' placeholder per call"),
                             span,
                         );
                         None
@@ -1230,7 +1230,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 self.diags.error(
-                    "el lado derecho de '|>' debe ser una función o llamada a función",
+                    crate::i18n::tr("el lado derecho de '|>' debe ser una función o llamada a función", "the right side of '|>' must be a function or a function call"),
                     pipe_span.merge(rhs.span),
                 );
                 None
@@ -1306,7 +1306,7 @@ impl<'a> Parser<'a> {
             TokenKind::Int(v, suf) => {
                 self.advance();
                 if v == i64::MIN {
-                    self.diags.error("literal entero fuera de rango (64 bits)", tok.span);
+                    self.diags.error(crate::i18n::tr("literal entero fuera de rango (64 bits)", "integer literal out of range (64 bits)"), tok.span);
                 }
                 Some(Expr {
                     kind: ExprKind::Int(v, suf),
@@ -1433,7 +1433,7 @@ impl<'a> Parser<'a> {
                         || (allow_struct_lit && matches!(self.peek_at(2).kind, TokenKind::LBrace)))
                 {
                     self.advance(); // '.'
-                    let (member, _) = self.expect_ident("el tipo del módulo")?;
+                    let (member, _) = self.expect_ident(crate::i18n::tr("el tipo del módulo", "the module's type"))?;
                     let qual = format!("{}.{}", name, member);
                     if self.eat(&TokenKind::ColonColon) {
                         return self.parse_enum_lit(qual, Vec::new(), tok.span);
@@ -1583,35 +1583,35 @@ impl<'a> Parser<'a> {
         let hint = match (before(1), &self.current().kind) {
             (Some(T::Ident(field)), T::AssignOp(op)) if before(2) == Some(&T::Dot) => {
                 let sign = op.arithmetic_sign().unwrap_or('+');
-                Some(format!("un campo no se cambia: crea otro valor con `{0} = Tipo {{ ..{0}, {1}: {0}.{1} {2} ... }}`", name(3), field, sign))
+                Some(crate::trf!("un campo no se cambia: crea otro valor con `{0} = Tipo {{ ..{0}, {1}: {0}.{1} {2} ... }}`", "a field is not changed: create another value with `{0} = Type {{ ..{0}, {1}: {0}.{1} {2} ... }}`", name(3), field, sign))
             }
             (Some(T::RBracket), T::AssignOp(op)) => {
                 let sign = op.arithmetic_sign().unwrap_or('+');
-                Some(format!("una posición no se cambia así: usa `list_set(lista, i, lista[i] {} ...)`, de `std/list`, que devuelve una lista nueva", sign))
+                Some(crate::trf!("una posición no se cambia así: usa `list_set(lista, i, lista[i] {} ...)`, de `std/list`, que devuelve una lista nueva", "a position is not changed like this: use `list_set(list, i, list[i] {} ...)`, from `std/list`, which returns a new list", sign))
             }
             (_, T::AssignOp(op)) => {
                 let sign = op.arithmetic_sign().unwrap_or('+');
-                Some(format!("`{1} {0}= ...` no da un valor: escríbelo en su propia línea, con el nombre de una variable delante", sign, name(1)))
+                Some(crate::trf!("`{1} {0}= ...` no da un valor: escríbelo en su propia línea, con el nombre de una variable delante", "`{1} {0}= ...` does not give a value: write it on its own line, with a variable name first", sign, name(1)))
             }
-            (Some(T::Plus), T::Plus) => Some(format!("no hay `++`: escribe `{} += 1`", name(2))),
+            (Some(T::Plus), T::Plus) => Some(crate::trf!("no hay `++`: escribe `{} += 1`", "there is no `++`: write `{} += 1`", name(2))),
             (Some(T::Minus), _) if before(2) == Some(&T::Minus) && matches!(before(3), Some(T::Ident(_))) && self.touching(2) => {
-                Some(format!("no hay `--`: escribe `{} -= 1`", name(3)))
+                Some(crate::trf!("no hay `--`: escribe `{} -= 1`", "there is no `--`: write `{} -= 1`", name(3)))
             }
             (Some(T::Ident(field)), T::Eq) if before(2) == Some(&T::Dot) => {
-                Some(format!("un campo no se cambia: crea otro valor con `{0} = Tipo {{ ..{0}, {1}: ... }}`", name(3), field))
+                Some(crate::trf!("un campo no se cambia: crea otro valor con `{0} = Tipo {{ ..{0}, {1}: ... }}`", "a field is not changed: create another value with `{0} = Type {{ ..{0}, {1}: ... }}`", name(3), field))
             }
             (Some(T::RBracket), T::Eq) => {
-                Some("una posición no se cambia así: usa `list_set(lista, i, valor)`, de `std/list`, que devuelve una lista nueva".into())
+                Some(crate::i18n::tr("una posición no se cambia así: usa `list_set(lista, i, valor)`, de `std/list`, que devuelve una lista nueva", "a position is not changed like this: use `list_set(list, i, value)`, from `std/list`, which returns a new list").into())
             }
-            (Some(T::Amp), T::Amp) => Some("se escribe `and`".into()),
+            (Some(T::Amp), T::Amp) => Some(crate::i18n::tr("se escribe `and`", "it is written `and`").into()),
             (Some(T::LBracket | T::Comma), T::DotDot) => {
-                Some("para una copia con un elemento más usa `list_add(lista, valor)`, y para unir dos, `list_concat(a, b)`, de `std/list`".into())
+                Some(crate::i18n::tr("para una copia con un elemento más usa `list_add(lista, valor)`, y para unir dos, `list_concat(a, b)`, de `std/list`", "for a copy with one more element use `list_add(list, value)`, and to join two, `list_concat(a, b)`, from `std/list`").into())
             }
-            (_, T::DotDot) => Some("`a..b` solo se escribe en un bucle: `for i in 0..n`".into()),
-            (_, T::KwFn) | (_, T::FatArrow) => Some("una función anónima se escribe `|x| x + 1`".into()),
+            (_, T::DotDot) => Some(crate::i18n::tr("`a..b` solo se escribe en un bucle: `for i in 0..n`", "`a..b` is only written in a loop: `for i in 0..n`").into()),
+            (_, T::KwFn) | (_, T::FatArrow) => Some(crate::i18n::tr("una función anónima se escribe `|x| x + 1`", "an anonymous function is written `|x| x + 1`").into()),
             _ => None,
         };
-        let mut diag = Diagnostic::error("se esperaba una expresión", self.current().span);
+        let mut diag = Diagnostic::error(crate::i18n::tr("se esperaba una expresión", "expected an expression"), self.current().span);
         diag.hint = hint;
         self.diags.push(diag);
     }
@@ -1623,8 +1623,8 @@ impl<'a> Parser<'a> {
             return true;
         }
         let bar = if lambda { "|" } else { "" };
-        let hint = format!("cada parámetro lleva su tipo: `{0}{1}: int{0}`", bar, name);
-        self.diags.error_with_hint("se esperaba ':'", self.current().span, hint);
+        let hint = crate::trf!("cada parámetro lleva su tipo: `{0}{1}: int{0}`", "each parameter has its type: `{0}{1}: int{0}`", bar, name);
+        self.diags.error_with_hint(crate::i18n::tr("se esperaba ':'", "expected ':'"), self.current().span, hint);
         false
     }
 
@@ -1774,7 +1774,7 @@ impl<'a> Parser<'a> {
         type_args: Vec<TypeName>,
         start: Span,
     ) -> Option<Expr> {
-        let (variant, mut end) = self.expect_ident("el nombre de la variante")?;
+        let (variant, mut end) = self.expect_ident(crate::i18n::tr("el nombre de la variante", "the variant name"))?;
         let mut args = Vec::new();
         if self.eat(&TokenKind::LParen) {
             while !self.check(&TokenKind::RParen) && !self.is_eof() {
@@ -1811,9 +1811,9 @@ impl<'a> Parser<'a> {
         }
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_eof() {
-            let (fname, span) = self.expect_ident("el nombre del campo")?;
+            let (fname, span) = self.expect_ident(crate::i18n::tr("el nombre del campo", "the field name"))?;
             if fields.iter().any(|(n, _)| *n == fname) {
-                self.diags.error(format!("el campo '{}' está repetido", fname), span);
+                self.diags.error(crate::trf!("el campo '{}' está repetido", "field '{}' is repeated", fname), span);
             }
             self.expect_token(&TokenKind::Colon, ":");
             let val = self.parse_expr()?;
@@ -1839,7 +1839,7 @@ impl<'a> Parser<'a> {
         let start = self.advance().span; // '|'
         let mut params = Vec::new();
         while !self.check(&TokenKind::Bar) && !self.is_eof() {
-            let (pname, pspan) = self.expect_ident("el nombre del parámetro de clausura")?;
+            let (pname, pspan) = self.expect_ident(crate::i18n::tr("el nombre del parámetro de clausura", "the closure parameter name"))?;
             let ty = if matches!(self.current().kind, TokenKind::Comma | TokenKind::Bar) {
                 TypeName::Infer
             } else if self.expect_param_type(&pname, true) {
@@ -1857,7 +1857,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect_token(&TokenKind::Bar, "|");
-        self.reject_duplicates("el parámetro", params.iter().map(|p| (p.name.as_str(), p.span)));
+        self.reject_duplicates(crate::i18n::tr("el parámetro", "parameter"), params.iter().map(|p| (p.name.as_str(), p.span)));
         let ret = if self.eat(&TokenKind::Arrow) {
             Some(self.parse_type()?)
         } else {
@@ -1962,7 +1962,7 @@ impl<'a> Parser<'a> {
             TokenKind::Int(v, _) => {
                 self.advance();
                 if v == i64::MIN {
-                    self.diags.error("literal entero fuera de rango (64 bits)", tok.span);
+                    self.diags.error(crate::i18n::tr("literal entero fuera de rango (64 bits)", "integer literal out of range (64 bits)"), tok.span);
                 }
                 Some(Pattern::Int(v))
             }
@@ -1973,7 +1973,7 @@ impl<'a> Parser<'a> {
                     Some(Pattern::Int(v.wrapping_neg()))
                 } else {
                     self.diags
-                        .error("se esperaba entero tras '-' en patrón", tok.span);
+                        .error(crate::i18n::tr("se esperaba entero tras '-' en patrón", "expected an integer after '-' in the pattern"), tok.span);
                     None
                 }
             }
@@ -1988,11 +1988,11 @@ impl<'a> Parser<'a> {
             TokenKind::Ident(mut first) => {
                 self.advance();
                 if self.eat(&TokenKind::Dot) {
-                    let (member, _) = self.expect_ident("el enum del módulo")?;
+                    let (member, _) = self.expect_ident(crate::i18n::tr("el enum del módulo", "the module's enum"))?;
                     first = format!("{}.{}", first, member);
                 }
                 let (enum_name, variant) = if self.eat(&TokenKind::ColonColon) {
-                    let (v, _) = self.expect_ident("el nombre de la variante")?;
+                    let (v, _) = self.expect_ident(crate::i18n::tr("el nombre de la variante", "the variant name"))?;
                     (Some(first), v)
                 } else if inside_enum_args
                     && !self.check(&TokenKind::LParen)
@@ -2019,9 +2019,9 @@ impl<'a> Parser<'a> {
                 })
             }
             _ => {
-                let mut diag = Diagnostic::error("patrón inválido en 'match'", tok.span);
+                let mut diag = Diagnostic::error(crate::i18n::tr("patrón inválido en 'match'", "invalid pattern in 'match'"), tok.span);
                 if matches!(tok.kind, TokenKind::Eq | TokenKind::AssignOp(_)) {
-                    diag.hint = Some("un brazo que cambia una variable va entre llaves: `=> { total = ... }`".into());
+                    diag.hint = Some(crate::i18n::tr("un brazo que cambia una variable va entre llaves: `=> { total = ... }`", "an arm that changes a variable goes in braces: `=> { total = ... }`").into());
                 }
                 self.diags.push(diag);
                 None

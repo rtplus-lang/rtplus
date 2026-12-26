@@ -133,7 +133,7 @@ fn fnv1a(parts: &[&[u8]]) -> u64 {
 /// `:9/3` (índice y tamaño), `:M512` (sin memoria, con el tope en MB), `:R1B` (recursión, con el
 /// número de la función) o `:E` (falta un elemento de la página).
 pub fn explain(dir: &Path, code: &str) -> Result<String, String> {
-    let bad = || format!("'{}' no es un código de error: debe ser como '4F2-A91C3F'", code);
+    let bad = || crate::trf!("'{}' no es un código de error: debe ser como '4F2-A91C3F'", "'{}' is not an error code: it must look like '4F2-A91C3F'", code);
     let (id, detail) = code.trim().split_once(':').map_or((code.trim(), None), |(a, b)| (a, Some(b)));
     let id = id.to_uppercase();
     let (site, build) = id.split_once('-').ok_or_else(bad)?;
@@ -142,40 +142,40 @@ pub fn explain(dir: &Path, code: &str) -> Result<String, String> {
         return Err(bad());
     }
     let ending = format!(".{}.errores.txt", build);
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("no se pudo leer '{}': {}", dir.display(), e))?;
+    let entries = std::fs::read_dir(dir).map_err(|e| crate::trf!("no se pudo leer '{}': {}", "could not read '{}': {}", dir.display(), e))?;
     let path = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&ending)))
         .ok_or_else(|| {
-            format!("en '{}' no están los errores de la compilación {}. Usa '--dir' con la carpeta que guardaste al publicarla", dir.display(), build)
+            crate::trf!("en '{}' no están los errores de la compilación {}. Usa '--dir' con la carpeta que guardaste al publicarla", "'{}' does not have the errors of build {}. Use '--dir' with the folder you kept when you published it", dir.display(), build)
         })?;
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("no se pudo leer '{}': {}", path.display(), e))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| crate::trf!("no se pudo leer '{}': {}", "could not read '{}': {}", path.display(), e))?;
     let find = |id: &str| {
         text.lines()
             .map(|l| l.splitn(3, '\t').collect::<Vec<_>>())
             .find(|r| r.len() == 3 && r[0] == id)
-            .ok_or_else(|| format!("'{}' no tiene el error {}", path.display(), id))
+            .ok_or_else(|| crate::trf!("'{}' no tiene el error {}", "'{}' does not have error {}", path.display(), id))
     };
     let row = find(site)?;
     let detail = detail.unwrap_or("").to_uppercase();
     let why = if let Some((index, len)) = detail.split_once('/') {
         match len {
-            "0" => format!("el índice {} está fuera de la lista, que está vacía", index),
-            _ => format!("el índice {} está fuera de la lista, que tiene {} elemento{}", index, len, if len == "1" { "" } else { "s" }),
+            "0" => crate::trf!("el índice {} está fuera de la lista, que está vacía", "index {} is outside the list, which is empty", index),
+            _ => crate::trf!("el índice {} está fuera de la lista, que tiene {} elemento{}", "index {} is outside the list, which has {} element{}", index, len, if len == "1" { "" } else { "s" }),
         }
     } else if let Some(max) = detail.strip_prefix('M') {
-        format!("sin memoria, el programa llegó a su tope de {} MB (max_memory en rt.toml). Ahí se agotó, pero lo que la ocupa puede estar en otra parte", max)
+        crate::trf!("sin memoria, el programa llegó a su tope de {} MB (max_memory en rt.toml). Ahí se agotó, pero lo que la ocupa puede estar en otra parte", "out of memory: the program reached its limit of {} MB (max_memory in rt.toml). It ran out there, but what fills it may be elsewhere", max)
     } else if let Some(func) = detail.strip_prefix('R') {
         let last = match func {
             "" => String::new(),
             _ => match find(func)?[2] {
-                "" => "; la última, a una función anónima".to_string(),
-                name => format!("; la última, a '{}'", name),
+                "" => crate::i18n::tr("; la última, a una función anónima", "; the last one, to an anonymous function").to_string(),
+                name => crate::trf!("; la última, a '{}'", "; the last one, to '{}'", name),
             },
         };
-        format!("demasiadas llamadas anidadas{}. Revisa que ninguna función se llame a sí misma sin parar", last)
+        crate::trf!("demasiadas llamadas anidadas{}. Revisa que ninguna función se llame a sí misma sin parar", "too many nested calls{}. Check that no function calls itself endlessly", last)
     } else if detail == "E" {
-        "la página no tiene el elemento que se quiere cambiar; lo que se escribe en él se pierde".to_string()
+        crate::i18n::tr("la página no tiene el elemento que se quiere cambiar; lo que se escribe en él se pierde", "the page does not have the element to change; what is written to it is lost").to_string()
     } else {
         row[2].to_string()
     };

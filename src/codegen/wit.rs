@@ -82,8 +82,8 @@ fn collect_types(
             }
             Ok(())
         }
-        Type::Fn { .. } => Err("WIT no soporta funciones o clausuras como parámetro o retorno exportado".into()),
-        Type::Never | Type::Unknown => Err("WIT no soporta tipos 'never' o desconocidos en exportaciones".into()),
+        Type::Fn { .. } => Err(crate::i18n::tr("WIT no soporta funciones o clausuras como parámetro o retorno exportado", "WIT does not support functions or closures as an exported parameter or result").into()),
+        Type::Never | Type::Unknown => Err(crate::i18n::tr("WIT no soporta tipos 'never' o desconocidos en exportaciones", "WIT does not support 'never' or unknown types in exports").into()),
     }
 }
 
@@ -113,7 +113,7 @@ pub fn wit_type(module: &TypedModule, ty: &Type) -> Result<String, String> {
         }
         Type::Tuple(elems) => {
             if elems.is_empty() {
-                return Err("WIT no soporta tuplas vacías".into());
+                return Err(crate::i18n::tr("WIT no soporta tuplas vacías", "WIT does not support empty tuples").into());
             }
             let parts: Vec<String> = elems
                 .iter()
@@ -125,15 +125,15 @@ pub fn wit_type(module: &TypedModule, ty: &Type) -> Result<String, String> {
             .structs
             .get(*id as usize)
             .map(|s| to_kebab(&s.name))
-            .ok_or_else(|| format!("struct {} no encontrado al generar WIT", id)),
+            .ok_or_else(|| crate::trf!("struct {} no encontrado al generar WIT", "struct {} not found when generating WIT", id)),
         Type::Enum(id) => module
             .enums
             .get(*id as usize)
             .map(|e| to_kebab(&e.name))
-            .ok_or_else(|| format!("enum {} no encontrado al generar WIT", id)),
-        Type::Void => Err("void no es un tipo de valor válido en WIT".into()),
-        Type::Fn { .. } => Err("WIT no soporta clausuras como tipo de dato".into()),
-        Type::Never | Type::Unknown => Err("tipo inválido para WIT".into()),
+            .ok_or_else(|| crate::trf!("enum {} no encontrado al generar WIT", "enum {} not found when generating WIT", id)),
+        Type::Void => Err(crate::i18n::tr("void no es un tipo de valor válido en WIT", "void is not a valid value type in WIT").into()),
+        Type::Fn { .. } => Err(crate::i18n::tr("WIT no soporta clausuras como tipo de dato", "WIT does not support closures as a data type").into()),
+        Type::Never | Type::Unknown => Err(crate::i18n::tr("tipo inválido para WIT", "invalid type for WIT").into()),
     }
 }
 

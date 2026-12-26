@@ -39,20 +39,20 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
                 continue;
             }
             if compiled_files(&now).eq(compiled_files(&last)) {
-                println!("[rtplus dev] Cambio en un archivo estático, recargando...");
+                println!("{}", crate::i18n::tr("[rtplus dev] Cambio en un archivo estático, recargando...", "[rtplus dev] A static file changed, reloading..."));
             } else {
-                println!("[rtplus dev] Cambio detectado, recompilando...");
+                println!("{}", crate::i18n::tr("[rtplus dev] Cambio detectado, recompilando...", "[rtplus dev] Change detected, rebuilding..."));
                 if let Some(root) = crate::project::find_project_root(&watch_entry) {
                     match ProjectConfig::load(&root) {
                         Ok(Some((new_cfg, _))) => {
                             if new_cfg.port != watch_config.port || new_cfg.proxy != watch_config.proxy {
-                                println!("[rtplus dev] rt.toml cambió 'port' o 'proxy': reinicia rtplus dev para aplicarlo");
+                                println!("{}", crate::i18n::tr("[rtplus dev] rt.toml cambió 'port' o 'proxy': reinicia rtplus dev para aplicarlo", "[rtplus dev] rt.toml changed 'port' or 'proxy': restart rtplus dev to apply it"));
                             }
                             watch_config = new_cfg;
                         }
                         Ok(None) => {}
                         Err(e) => {
-                            eprintln!("[rtplus dev] Error en rt.toml:\n{}", e);
+                            eprintln!("{}", crate::trf!("[rtplus dev] Error en rt.toml:\n{}", "[rtplus dev] Error in rt.toml:\n{}", e));
                             last = now;
                             continue;
                         }
@@ -77,7 +77,7 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
                 }))
                 .is_err()
                 {
-                    eprintln!("[rtplus dev] Error interno inesperado al recompilar; esperando nuevos cambios...");
+                    eprintln!("{}", crate::i18n::tr("[rtplus dev] Error interno inesperado al recompilar; esperando nuevos cambios...", "[rtplus dev] Unexpected internal error while rebuilding; waiting for new changes..."));
                 }
             }
             last = now;
@@ -87,17 +87,18 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
 
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(&addr)
-        .map_err(|e| format!("no se pudo iniciar servidor en {}: {}", addr, e))?;
-    println!(
+        .map_err(|e| crate::trf!("no se pudo iniciar servidor en {}: {}", "could not start the server on {}: {}", addr, e))?;
+    println!("{}", crate::trf!(
         "[rtplus dev] Sirviendo {} en http://{}/ (Ctrl+C para salir)",
+        "[rtplus dev] Serving {} at http://{}/ (Ctrl+C to stop)",
         serve_root.display(),
         addr
-    );
+    ));
     if config.security.csp == CspMode::Report {
-        println!("[rtplus dev] La política de seguridad solo avisa en la consola del navegador. Para aplicarla, pon csp = \"strict\" en la sección [security] de rt.toml");
+        println!("{}", crate::i18n::tr("[rtplus dev] La política de seguridad solo avisa en la consola del navegador. Para aplicarla, pon csp = \"strict\" en la sección [security] de rt.toml", "[rtplus dev] The security policy only warns in the browser console. To enforce it, set csp = \"strict\" in the [security] section of rt.toml"));
     }
     for rule in &config.proxy {
-        println!("[rtplus dev] {} se envía a http://{}{}", rule.prefix, rule.host, rule.base);
+        println!("{}", crate::trf!("[rtplus dev] {} se envía a http://{}{}", "[rtplus dev] {} is forwarded to http://{}{}", rule.prefix, rule.host, rule.base));
     }
 
     let proxy: Arc<[ProxyRule]> = config.proxy.as_slice().into();
@@ -142,7 +143,7 @@ fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions, config: &Project
             let root = crate::project::find_project_root(entry).unwrap_or_default();
             let js = config.js_for(&root, out_dir, &out.foreign);
             if let Err(why) = &js {
-                eprintln!("[rtplus dev] La página no puede arrancar: {}", why);
+                eprintln!("{}", crate::trf!("[rtplus dev] La página no puede arrancar: {}", "[rtplus dev] The page cannot start: {}", why));
             }
             let js = js.as_deref().map_err(String::as_str);
             let start = start_script(stem, &format!("{}.wasm", stem), out.start_fn, None, js);
@@ -158,7 +159,7 @@ fn rebuild(entry: &Path, out_dir: &Path, opts: &CompileOptions, config: &Project
             eprint!("{}", out.warnings);
         }
         Err(e) => {
-            eprintln!("[rtplus dev] Error de compilación:\n{}", e);
+            eprintln!("{}", crate::trf!("[rtplus dev] Error de compilación:\n{}", "[rtplus dev] Build error:\n{}", e));
         }
     }
 }
@@ -313,14 +314,10 @@ fn resolve_file(root: &Path, url_path: &str) -> Option<PathBuf> {
         return None;
     }
     let project_root = crate::project::project_root_from(root);
+    let base = project_root.as_deref().unwrap_or(root);
+    let config = ProjectConfig::load(base).ok().flatten().map(|(config, _)| config).unwrap_or_default();
     let mut candidates = vec![root.to_path_buf()];
-    if let Some(pr) = &project_root {
-        candidates.push(pr.join("public"));
-        candidates.push(pr.join("static"));
-    } else {
-        candidates.push(root.join("public"));
-        candidates.push(root.join("static"));
-    }
+    candidates.extend(config.public_dirs(base));
     for base in candidates {
         let target = base.join(rel);
         let target = if url_path.ends_with('/') {
@@ -434,7 +431,7 @@ fn forward(
     let mut server = match TcpStream::connect(rule.host.as_str()) {
         Ok(s) => s,
         Err(e) => {
-            let text = format!("rtplus dev: no se pudo conectar con http://{}: {}\n", rule.host, e);
+            let text = crate::trf!("rtplus dev: no se pudo conectar con http://{}: {}\n", "rtplus dev: could not connect to http://{}: {}\n", rule.host, e);
             eprint!("[rtplus dev] {} {}: {}", method, target, text);
             return write!(
                 client,

@@ -17,30 +17,31 @@ use crate::span::Span;
 #[derive(Clone, Copy)]
 struct Mutator {
     name: &'static str,
-    /// Qué usar para no cambiarlo.
+    /// Qué usar para no cambiarlo, en español y en inglés.
     instead: &'static str,
+    instead_en: &'static str,
     /// `una lista`, `un diccionario`.
     what: (&'static str, &'static str),
     /// Módulo de `std` donde está; vacío si es del lenguaje.
     module: &'static str,
 }
 
-const fn on_list(name: &'static str, instead: &'static str) -> Mutator {
-    Mutator { name, instead, what: ("una", "lista"), module: "" }
+const fn on_list(name: &'static str, instead: &'static str, instead_en: &'static str) -> Mutator {
+    Mutator { name, instead, instead_en, what: ("una", "lista"), module: "" }
 }
 
-const fn on_map(name: &'static str, instead: &'static str) -> Mutator {
-    Mutator { name, instead, what: ("un", "diccionario"), module: "std/map" }
+const fn on_map(name: &'static str, instead: &'static str, instead_en: &'static str) -> Mutator {
+    Mutator { name, instead, instead_en, what: ("un", "diccionario"), module: "std/map" }
 }
 
 const MUTATORS: &[Mutator] = &[
-    on_list("push", "crea otra con `list_add(lista, valor)`, de `std/list`"),
-    on_list("set_at", "crea otra con `list_set(lista, i, valor)`, de `std/list`"),
-    on_list("remove_at", "crea otra con `list_remove(lista, i)`, de `std/list`"),
-    on_list("pop", "crea otra con `list_slice(lista, 0, len(lista) - 1)`, de `std/list`"),
-    on_list("clear_list", "usa una lista vacía nueva, `[]`"),
-    on_map("map_set", "crea otro con `map_with(diccionario, clave, valor)`"),
-    on_map("map_remove", "crea otro con `map_without(diccionario, clave)`"),
+    on_list("push", "crea otra con `list_add(lista, valor)`, de `std/list`", "create another with `list_add(list, value)`, from `std/list`"),
+    on_list("set_at", "crea otra con `list_set(lista, i, valor)`, de `std/list`", "create another with `list_set(list, i, value)`, from `std/list`"),
+    on_list("remove_at", "crea otra con `list_remove(lista, i)`, de `std/list`", "create another with `list_remove(list, i)`, from `std/list`"),
+    on_list("pop", "crea otra con `list_slice(lista, 0, len(lista) - 1)`, de `std/list`", "create another with `list_slice(list, 0, len(list) - 1)`, from `std/list`"),
+    on_list("clear_list", "usa una lista vacía nueva, `[]`", "use a new empty list, `[]`"),
+    on_map("map_set", "crea otro con `map_with(diccionario, clave, valor)`", "create another with `map_with(map, key, value)`"),
+    on_map("map_remove", "crea otro con `map_without(diccionario, clave)`", "create another with `map_without(map, key)`"),
 ];
 
 /// Módulos de `std` cuyas funciones solo calculan: si no se usa lo que devuelven, no hacen nada.
@@ -242,8 +243,8 @@ fn check_file(sources: &[Source], file: usize, returned: &[HashMap<&str, Returne
         if let TopLevel::Global(g) = item
             && g.mutable {
                 lint.out.push(
-                    Diagnostic::warning(format!("cualquier función puede cambiar la variable global '{}'", g.name), g.span)
-                        .with_hint("guarda el estado en el modelo de `std/app`: mira `rtplus guide`"),
+                    Diagnostic::warning(crate::trf!("cualquier función puede cambiar la variable global '{}'", "any function can change global variable '{}'", g.name), g.span)
+                        .with_hint(crate::i18n::tr("guarda el estado en el modelo de `std/app`: mira `rtplus guide`", "keep the state in the `std/app` model: see `rtplus guide`")),
                 );
             }
     }
@@ -338,14 +339,14 @@ impl<'a> Lint<'a> {
         {
             return;
         }
-        let text = format!("la variable '{}' se declaró con 'mut', pero nunca cambia", name);
-        let hint = format!("escribe `let {}` sin 'mut'; `rtplus migrate --write` lo hace por ti", name);
+        let text = crate::trf!("la variable '{}' se declaró con 'mut', pero nunca cambia", "variable '{}' was declared with 'mut', but it never changes", name);
+        let hint = crate::trf!("escribe `let {}` sin 'mut'; `rtplus migrate --write` lo hace por ti", "write `let {}` without 'mut'; `rtplus migrate --write` does it for you", name);
         let mut diag = Diagnostic::warning(text, span).with_hint(hint);
         if span.end >= span.start + 7 {
             diag = diag.with_fix(Fix {
-                title: "Quitar `mut`".to_string(),
-                pending: "sobra 'mut'".to_string(),
-                done: "quitado 'mut'".to_string(),
+                title: crate::i18n::tr("Quitar `mut`", "Remove `mut`").to_string(),
+                pending: crate::i18n::tr("sobra 'mut'", "'mut' is not needed").to_string(),
+                done: crate::i18n::tr("quitado 'mut'", "'mut' removed").to_string(),
                 edits: vec![(span.start + 3, span.start + 7, String::new())],
                 import: None,
             });
@@ -793,8 +794,8 @@ impl<'a> Lint<'a> {
                     return;
                 }
                 self.out.push(
-                    Diagnostic::warning(format!("esta línea no se ejecuta nunca: está después de un '{}'", word), span)
-                        .with_hint("bórrala, o ponla antes"),
+                    Diagnostic::warning(crate::trf!("esta línea no se ejecuta nunca: está después de un '{}'", "this line never runs: it comes after a '{}'", word), span)
+                        .with_hint(crate::i18n::tr("bórrala, o ponla antes", "delete it, or move it before")),
                 );
                 return;
             }
@@ -817,13 +818,13 @@ impl<'a> Lint<'a> {
                     ExprKind::Call { callee, .. } => {
                         let (Called::Other(name) | Called::Known(_, name)) = self.called(callee);
                         (
-                            format!("se pierde el resultado de '{}', que no hace nada más", name),
-                            "guárdalo con `let`, devuélvelo o borra la línea",
+                            crate::trf!("se pierde el resultado de '{}', que no hace nada más", "the result of '{}' is lost, and it does nothing else", name),
+                            crate::i18n::tr("guárdalo con `let`, devuélvelo o borra la línea", "store it with `let`, return it or delete the line"),
                         )
                     }
                     _ => (
-                        "esta línea no hace nada: calcula un valor que nadie usa".to_string(),
-                        "guárdalo con `let` o borra la línea; si es parte de la anterior, únelas",
+                        crate::i18n::tr("esta línea no hace nada: calcula un valor que nadie usa", "this line does nothing: it computes a value nobody uses").to_string(),
+                        crate::i18n::tr("guárdalo con `let` o borra la línea; si es parte de la anterior, únelas", "store it with `let` or delete the line; if it is part of the previous one, join them"),
                     ),
                 };
                 self.out.push(Diagnostic::warning(text, e.span).with_hint(hint));
@@ -902,8 +903,8 @@ impl<'a> Lint<'a> {
                     self.split.push(p.span);
                 }
                 self.out.push(
-                    Diagnostic::warning("esta línea no continúa la resta: empieza otra expresión", e.span)
-                        .with_hint("deja el `-` al final de la línea anterior"),
+                    Diagnostic::warning(crate::i18n::tr("esta línea no continúa la resta: empieza otra expresión", "this line does not continue the subtraction: it starts another expression"), e.span)
+                        .with_hint(crate::i18n::tr("deja el `-` al final de la línea anterior", "leave the `-` at the end of the previous line")),
                 );
             }
             before = stmt;
@@ -1118,10 +1119,10 @@ impl<'a> Lint<'a> {
                     {
                         self.out.push(
                             Diagnostic::warning(
-                                "'ui_keyed' usa una clave fija dentro de un bucle",
+                                crate::i18n::tr("'ui_keyed' usa una clave fija dentro de un bucle", "'ui_keyed' uses a fixed key inside a loop"),
                                 args[0].span,
                             )
-                            .with_hint("usa una clave única de cada elemento, como \"${item.id}\""),
+                            .with_hint(crate::i18n::tr("usa una clave única de cada elemento, como \"${item.id}\"", "use a key unique to each element, such as \"${item.id}\"")),
                         );
                     }
                     let returned = self.returned;
@@ -1222,7 +1223,7 @@ impl<'a> Lint<'a> {
             None => (taken, import),
         };
         let by_hand = match import {
-            Some(module) => format!("escribe `{}`, de `{}`", old.new, module),
+            Some(module) => crate::trf!("escribe `{}`, de `{}`", "write `{}`, from `{}`", old.new, module),
             None => format!("escribe `{}`", old.new),
         };
         let (edits, hint) = match (old.change, call) {
@@ -1237,20 +1238,20 @@ impl<'a> Lint<'a> {
                 (around, by_hand)
             }
             (Change::Text, _) => (Vec::new(), by_hand),
-            (Change::ByHand(why), _) => (Vec::new(), format!("{}; {}", by_hand, why)),
+            (Change::ByHand(es, en), _) => (Vec::new(), format!("{}; {}", by_hand, crate::i18n::tr(es, en))),
         };
-        let mut warning = Diagnostic::warning(format!("'{}' es el nombre anterior de `{}`", old.old, old.new), e.span);
+        let mut warning = Diagnostic::warning(crate::trf!("'{}' es el nombre anterior de `{}`", "'{}' is the former name of `{}`", old.old, old.new), e.span);
         if old.change == Change::Text {
-            warning.message = format!("'{}' sobra: un número se pasa a texto con `{}`", old.old, old.new);
+            warning.message = crate::trf!("'{}' sobra: un número se pasa a texto con `{}`", "'{}' is not needed: a number is turned into text with `{}`", old.old, old.new);
         }
         if edits.is_empty() {
             self.out.push(warning.with_hint(hint));
             return;
         }
-        self.out.push(warning.with_hint(format!("{}; `rtplus migrate --write` lo hace por ti", hint)).with_fix(Fix {
-            title: format!("Cambiar por `{}`", old.new),
-            pending: format!("'{}' ahora es `{}`", old.old, old.new),
-            done: format!("'{}' cambiado por `{}`", old.old, old.new),
+        self.out.push(warning.with_hint(crate::trf!("{}; `rtplus migrate --write` lo hace por ti", "{}; `rtplus migrate --write` does it for you", hint)).with_fix(Fix {
+            title: crate::trf!("Cambiar por `{}`", "Change to `{}`", old.new),
+            pending: crate::trf!("'{}' ahora es `{}`", "'{}' is now `{}`", old.old, old.new),
+            done: crate::trf!("'{}' cambiado por `{}`", "'{}' changed to `{}`", old.old, old.new),
             edits,
             import,
         }));
@@ -1258,14 +1259,17 @@ impl<'a> Lint<'a> {
 
     /// Una llamada que cambia `list`.
     fn mutation(&mut self, mutator: &Mutator, list: &Expr, span: Span) {
-        let Mutator { name: function, instead, what: (one, kind), .. } = mutator;
+        let Mutator { name: function, what: (one, kind), .. } = mutator;
+        let instead = crate::i18n::tr(mutator.instead, mutator.instead_en);
+        // En inglés: `the list`, `a map`.
+        let kind_en = if *one == "una" { "list" } else { "map" };
         let (the, ending) = if *one == "una" { ("la", "a") } else { ("el", "o") };
         let origin = self.origin(list);
         // Lo que crea la propia llamada no lo tiene nadie más.
         if origin == Origin::Global || (origin == Origin::Own && matches!(list.kind, ExprKind::Call { .. })) {
             return;
         }
-        let share = "para compartir algo que cambia está `std/ref`";
+        let share = crate::i18n::tr("para compartir algo que cambia está `std/ref`", "to share something that changes there is `std/ref`");
         let depth = self.depth;
         if let ExprKind::Var(name) = &list.kind {
             if let Some(local) = self.lookup_mut(name) {
@@ -1275,22 +1279,25 @@ impl<'a> Lint<'a> {
                 if let Some(Spot { line, maybe }) = self.stored[id] {
                     if self.reported.insert(id) {
                         let place = if maybe {
-                            format!("que puede haber guardado la función llamada en la línea {line}")
+                            crate::trf!("que puede haber guardado la función llamada en la línea {line}", "which the function called on line {line} may have stored")
                         } else {
-                            format!("que está en dos sitios desde la línea {line}")
+                            crate::trf!("que está en dos sitios desde la línea {line}", "which is in two places since line {line}")
                         };
-                        let text = format!("'{function}' cambia {the} {kind} '{name}', {place}");
+                        let text = crate::trf!("'{function}' cambia {the} {kind} '{name}', {place}", "'{function}' changes {kind_en} '{name}', {place}");
                         self.out.push(Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share)));
                     }
                 } else if let Some(at) = self.lookup_mut(name).and_then(|l| l.immutable.take()) {
                     // Un aviso por variable: el arreglo está en su declaración.
                     let word = Span { end: at.start + "let".len(), ..at };
-                    let text = format!("'{function}' cambia {the} {kind} '{name}', que no está declarad{ending} con 'mut'");
-                    let hint = format!("escribe `let mut {}`; `rtplus migrate --write` lo hace por ti", name);
+                    let text = crate::trf!(
+                        "'{function}' cambia {the} {kind} '{name}', que no está declarad{ending} con 'mut'",
+                        "'{function}' changes {kind_en} '{name}', which is not declared with 'mut'"
+                    );
+                    let hint = crate::trf!("escribe `let mut {}`; `rtplus migrate --write` lo hace por ti", "write `let mut {}`; `rtplus migrate --write` does it for you", name);
                     self.out.push(Diagnostic::warning(text, word).with_hint(hint).with_fix(Fix {
-                        title: "Añadir `mut`".to_string(),
-                        pending: "falta 'mut'".to_string(),
-                        done: "añadido 'mut'".to_string(),
+                        title: crate::i18n::tr("Añadir `mut`", "Add `mut`").to_string(),
+                        pending: crate::i18n::tr("falta 'mut'", "missing 'mut'").to_string(),
+                        done: crate::i18n::tr("añadido 'mut'", "'mut' added").to_string(),
                         edits: vec![(word.end, word.end, " mut".to_string())],
                         import: None,
                     }));
@@ -1298,11 +1305,15 @@ impl<'a> Lint<'a> {
                 let links: Vec<Link> = self.links.iter().filter(|l| l.live && l.list == id).copied().collect();
                 for link in links {
                     let place = match link.via {
-                        Via::Data => "que está en dos sitios desde",
-                        Via::Closure => "que usa la función anónima de",
-                        Via::Unknown => "que puede haber guardado la función llamada en",
+                        Via::Data => crate::i18n::tr("que está en dos sitios desde", "which is in two places since"),
+                        Via::Closure => crate::i18n::tr("que usa la función anónima de", "which is used by the anonymous function on"),
+                        Via::Unknown => crate::i18n::tr("que puede haber guardado la función llamada en", "which may have been stored by the function called on"),
                     };
-                    let text = format!("'{function}' cambia {the} {kind} '{name}', {place} la línea {}", link.line);
+                    let text = crate::trf!(
+                        "'{function}' cambia {the} {kind} '{name}', {place} la línea {}",
+                        "'{function}' changes {kind_en} '{name}', {place} line {}",
+                        link.line
+                    );
                     let warning = Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share));
                     self.pending_ids += 1;
                     self.pending.push(Pending { id: self.pending_ids, link, warning });
@@ -1310,7 +1321,10 @@ impl<'a> Lint<'a> {
                 return;
             }
         }
-        let text = format!("'{}' cambia {} {} que no se creó en esta función", function, one, kind);
+        let text = crate::trf!(
+            "'{function}' cambia {one} {kind} que no se creó en esta función",
+            "'{function}' changes a {kind_en} that was not created in this function"
+        );
         self.out.push(Diagnostic::warning(text, span).with_hint(format!("{}; {}", instead, share)));
     }
 }

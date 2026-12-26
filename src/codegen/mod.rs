@@ -1,4 +1,5 @@
 pub mod asm;
+pub mod bridge_en;
 pub mod component;
 pub mod dts;
 pub mod gc_linear;

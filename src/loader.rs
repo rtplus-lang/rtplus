@@ -231,8 +231,8 @@ fn written_classes(tokens: &[lexer::Token]) -> Vec<(String, Span)> {
 }
 
 fn old_class_warning(class: &str, span: Span) -> Diagnostic {
-    Diagnostic::warning(format!("la clase '{}' ya no es del kit: ahora se llama 'rt-{}'", class, class), span)
-        .with_hint("si es una clase tuya, dale un nombre propio, como el del archivo y la parte: 'gastos-total'")
+    Diagnostic::warning(crate::trf!("la clase '{}' ya no es del kit: ahora se llama 'rt-{}'", "class '{}' is no longer in the kit: it is now called 'rt-{}'", class, class), span)
+        .with_hint(crate::i18n::tr("si es una clase tuya, dale un nombre propio, como el del archivo y la parte: 'gastos-total'", "if it is your own class, give it its own name, such as the file and the part: 'expenses-total'"))
 }
 
 /// La clase más parecida. Si comparten el inicio, como en `envios-app` y `envios-top`, solo cuenta
@@ -262,10 +262,10 @@ fn unstyled_warnings(written: &[(String, Span)], styles: &css::ProjectStyles) ->
         // El orden de un `HashSet` cambia en cada ejecución.
         options.sort_unstable();
         let hint = match closest_class(class, &options) {
-            Some(near) => format!("¿querías decir '{}'?", near),
-            None => "dale estilo en un .css, quítala o ponla en `ignore`, en la sección [css] de rt.toml".to_string(),
+            Some(near) => crate::trf!("¿querías decir '{}'?", "did you mean '{}'?", near),
+            None => crate::i18n::tr("dale estilo en un .css, quítala o ponla en `ignore`, en la sección [css] de rt.toml", "style it in a .css, remove it or put it in `ignore`, in the [css] section of rt.toml").to_string(),
         };
-        out.push(Diagnostic::warning(format!("la clase '{}' no está en ningún .css del proyecto", class), *span).with_hint(hint));
+        out.push(Diagnostic::warning(crate::trf!("la clase '{}' no está en ningún .css del proyecto", "class '{}' is not in any .css of the project", class), *span).with_hint(hint));
     }
     out
 }
@@ -349,7 +349,7 @@ impl<'a> Loader<'a> {
         }
         if self.visiting.contains(&key) {
             self.diags.error(
-                format!("ciclo de importación detectado en '{}'", path.display()),
+                crate::trf!("ciclo de importación detectado en '{}'", "import cycle detected in '{}'", path.display()),
                 import_span,
             );
             return None;
@@ -358,7 +358,7 @@ impl<'a> Loader<'a> {
             Ok(s) => s,
             Err(e) => {
                 self.diags.error(
-                    format!("no se pudo leer el módulo '{}': {}", path.display(), e),
+                    crate::trf!("no se pudo leer el módulo '{}': {}", "could not read module '{}': {}", path.display(), e),
                     import_span,
                 );
                 return None;
@@ -408,7 +408,7 @@ impl<'a> Loader<'a> {
                 });
                 if clash {
                     self.diags.error(
-                        format!("el alias '{}' ya se usa para otro módulo en este archivo", name),
+                        crate::trf!("el alias '{}' ya se usa para otro módulo en este archivo", "the alias '{}' is already used for another module in this file", name),
                         *span,
                     );
                 }
@@ -459,26 +459,26 @@ impl<'a> Loader<'a> {
         let absolute = |c| matches!(c, Component::Prefix(_) | Component::RootDir);
         if path.is_empty() || path.contains(char::is_control) {
             return Err((
-                "la ruta del import está vacía o tiene caracteres que no se ven".to_string(),
-                "escribe la ruta desde este archivo, como \"./datos.rt\"".to_string(),
+                crate::i18n::tr("la ruta del import está vacía o tiene caracteres que no se ven", "the import path is empty or has characters that cannot be seen").to_string(),
+                crate::i18n::tr("escribe la ruta desde este archivo, como \"./datos.rt\"", "write the path from this file, such as \"./data.rt\"").to_string(),
             ));
         }
         if Path::new(path).components().any(absolute) {
             return Err((
-                format!("el import '{}' usa una ruta absoluta", path),
-                "escribe la ruta desde este archivo, como \"./datos.rt\" o \"../comun/datos.rt\"".to_string(),
+                crate::trf!("el import '{}' usa una ruta absoluta", "the import '{}' uses an absolute path", path),
+                crate::i18n::tr("escribe la ruta desde este archivo, como \"./datos.rt\" o \"../comun/datos.rt\"", "write the path from this file, such as \"./data.rt\" or \"../common/data.rt\"").to_string(),
             ));
         }
         if path.contains("://") {
             return Err((
-                format!("el import '{}' es una URL", path),
-                "RT+ no descarga código: guarda el archivo en tu proyecto e impórtalo con su ruta".to_string(),
+                crate::trf!("el import '{}' es una URL", "the import '{}' is a URL", path),
+                crate::i18n::tr("RT+ no descarga código: guarda el archivo en tu proyecto e impórtalo con su ruta", "RT+ does not download code: save the file in your project and import it by its path").to_string(),
             ));
         }
         if path.starts_with("std/") {
             return Err((
-                format!("la biblioteca estándar no tiene el módulo '{}'", path),
-                format!("`rtplus guide` los lista; si es un archivo tuyo, escribe \"./{}\"", path),
+                crate::trf!("la biblioteca estándar no tiene el módulo '{}'", "the standard library has no module '{}'", path),
+                crate::trf!("`rtplus guide` los lista; si es un archivo tuyo, escribe \"./{}\"", "`rtplus guide` lists them; if it is your own file, write \"./{}\"", path),
             ));
         }
         let mut target = base_dir.unwrap_or(Path::new("")).join(path);
@@ -491,16 +491,16 @@ impl<'a> Loader<'a> {
         };
         if self.root.as_ref().is_some_and(|root| !file.starts_with(root)) {
             return Err((
-                format!("el import '{}' sale de la carpeta del proyecto", path),
-                "solo se importa lo que está en la carpeta de rt.toml, también a través de enlaces simbólicos: copia el archivo dentro, o pon rt.toml en una carpeta que contenga los dos".to_string(),
+                crate::trf!("el import '{}' sale de la carpeta del proyecto", "the import '{}' leaves the project folder", path),
+                crate::i18n::tr("solo se importa lo que está en la carpeta de rt.toml, también a través de enlaces simbólicos: copia el archivo dentro, o pon rt.toml en una carpeta que contenga los dos", "only what is in the folder of rt.toml can be imported, also through symbolic links: copy the file inside, or put rt.toml in a folder that contains both").to_string(),
             ));
         }
         // Los errores muestran líneas del archivo: uno de claves no debe llegar a leerse. Y leer
         // una tubería o un dispositivo no acabaría nunca.
         if file.extension().is_none_or(|e| e != "rt") || !file.is_file() {
             return Err((
-                format!("el import '{}' no es un archivo .rt", path),
-                "solo se importan archivos de código RT+".to_string(),
+                crate::trf!("el import '{}' no es un archivo .rt", "the import '{}' is not an .rt file", path),
+                crate::i18n::tr("solo se importan archivos de código RT+", "only RT+ code files can be imported").to_string(),
             ));
         }
         Ok(file)
@@ -796,7 +796,7 @@ fn module_renames(modules: &[Module], names: &[Names], id: usize) -> HashMap<Str
         } else {
             // No es un identificador válido, así que usarlo da un error que lo explica.
             let files: Vec<String> = top.iter().map(|c| modules[c.1].label.clone()).collect();
-            format!("{} (está en {}; usa un alias para distinguirlos)", name, files.join(" y en "))
+            crate::trf!("{} (está en {}; usa un alias para distinguirlos)", "{} (it is in {}; use an alias to tell them apart)", name, files.join(crate::i18n::tr(" y en ", " and in ")))
         };
         if target != name {
             out.insert(name, target);

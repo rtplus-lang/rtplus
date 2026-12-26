@@ -166,7 +166,7 @@ fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) 
         Err(_) => {
             let mut diags = Diagnostics::new();
             diags.error(
-                "error interno del compilador al analizar el documento",
+                crate::i18n::tr("error interno del compilador al analizar el documento", "internal compiler error while analyzing the document"),
                 Span::default(),
             );
             (
@@ -287,7 +287,7 @@ fn compute_diagnostics_json(uri: &str, src: &str) -> String {
 }
 
 fn diagnostic_json(src: &str, span: Span, d: &Diagnostic, prefix: &str) -> String {
-    let hint = d.hint.as_ref().map(|h| format!("\nnota: {}", h)).unwrap_or_default();
+    let hint = d.hint.as_ref().map(|h| format!("\n{}: {}", crate::i18n::tr("nota", "note"), h)).unwrap_or_default();
     format!(
         "{{\"range\":{},\"severity\":{},\"source\":\"rtplus\",\"message\":{}}}",
         range_json(src, span.start, span.end),
@@ -326,15 +326,15 @@ fn quick_fix(src: &str, d: &Diagnostic) -> Option<(String, Vec<(usize, usize, St
     }
     let hint = d.hint.as_deref()?;
     // Las dos ayudas de `hints` que dicen exactamente qué escribir.
-    if let Some((_, rest)) = hint.split_once("añade `import \"") {
+    if let Some((_, rest)) = hint.split_once(crate::i18n::tr("añade `import \"", "add `import \"")) {
         let module = rest.split_once("\"`")?.0;
-        return Some((format!("Añadir `import \"{}\"`", module), vec![import_edit(src, &[module])?]));
+        return Some((crate::trf!("Añadir `import \"{}\"`", "Add `import \"{}\"`", module), vec![import_edit(src, &[module])?]));
     }
-    let name = hint.strip_prefix("¿querías decir `")?.strip_suffix("`?")?;
+    let name = hint.strip_prefix(crate::i18n::tr("¿querías decir `", "did you mean `"))?.strip_suffix("`?")?;
     let wrong = src.get(d.span.start..d.span.end)?;
     // El subrayado puede abarcar más que el nombre equivocado.
     let exact = wrong.chars().all(lexer::is_ident_continue) && d.message.contains(&format!("'{}'", wrong));
-    exact.then(|| (format!("Cambiar por `{}`", name), vec![(d.span.start, d.span.end, name.to_string())]))
+    exact.then(|| (crate::trf!("Cambiar por `{}`", "Change to `{}`", name), vec![(d.span.start, d.span.end, name.to_string())]))
 }
 
 /// Byte donde acaba la línea que contiene `at`, sin su salto.

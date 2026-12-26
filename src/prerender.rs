@@ -48,14 +48,14 @@ pub fn prerender_with_head(path: &Path, opts: &PrerenderOptions) -> Result<Prere
         .unwrap_or(0);
     let tmp_dir = std::env::temp_dir().join(format!("rtplus_ssr_{}_{}", pid, stamp));
     fs::create_dir_all(&tmp_dir)
-        .map_err(|e| format!("no se pudo crear dir temporal '{}': {}", tmp_dir.display(), e))?;
+        .map_err(|e| crate::trf!("no se pudo crear dir temporal '{}': {}", "could not create temporary directory '{}': {}", tmp_dir.display(), e))?;
 
     let wasm_path = tmp_dir.join("app.wasm");
     let mjs_path = tmp_dir.join("app.mjs");
     fs::write(&wasm_path, &compiled.wasm_bytes)
-        .map_err(|e| format!("error escribiendo wasm temporal: {}", e))?;
+        .map_err(|e| crate::trf!("error escribiendo wasm temporal: {}", "error writing temporary wasm: {}", e))?;
     fs::write(&mjs_path, &compiled.js_bridge)
-        .map_err(|e| format!("error escribiendo mjs temporal: {}", e))?;
+        .map_err(|e| crate::trf!("error escribiendo mjs temporal: {}", "error writing temporary mjs: {}", e))?;
 
     let (pathname, search) = match opts.route.split_once('?') {
         Some((p, s)) => (p.to_string(), format!("?{}", s)),
@@ -241,13 +241,14 @@ process.stdout.write(payload, () => process.exit(0));
         .arg("-e")
         .arg(&runner_js)
         .output()
-        .map_err(|e| format!("no se pudo ejecutar node para prerender: {}", e))?;
+        .map_err(|e| crate::trf!("no se pudo ejecutar node para prerender: {}", "could not run node for prerender: {}", e))?;
 
     let _ = fs::remove_dir_all(&tmp_dir);
 
     if !out.status.success() {
-        return Err(format!(
+        return Err(crate::trf!(
             "prerender falló:\n{}",
+            "prerender failed:\n{}",
             String::from_utf8_lossy(&out.stderr)
         ));
     }

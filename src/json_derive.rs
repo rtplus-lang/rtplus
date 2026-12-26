@@ -118,7 +118,7 @@ pub fn functions(decl: &TopLevel, names: &[String], diags: &mut Diagnostics) -> 
     let mut out = Out { tokens: Vec::new() };
     let before = diags.error_count();
     if !params.is_empty() {
-        diags.error("un tipo 'json' no puede ser genérico", span);
+        diags.error(crate::i18n::tr("un tipo 'json' no puede ser genérico", "a 'json' type cannot be generic"), span);
     }
     let vis = if is_pub { "pub " } else { "" };
     let fname = snake(name);
@@ -129,12 +129,12 @@ pub fn functions(decl: &TopLevel, names: &[String], diags: &mut Diagnostics) -> 
             for f in &s.fields {
                 if written(&f.ty).is_none() {
                     let hint = if matches!(&f.ty, TypeName::Generic(n, _) if n.rsplit('.').next() == Some("Ref")) {
-                        "guarda el valor en lugar de la caja: 'ref_get' lo lee"
+                        crate::i18n::tr("guarda el valor en lugar de la caja: 'ref_get' lo lee", "store the value instead of the box: 'ref_get' reads it")
                     } else {
-                        "usa int, i64, float, bool, str, Json, listas, Option u otro tipo 'json'"
+                        crate::i18n::tr("usa int, i64, float, bool, str, Json, listas, Option u otro tipo 'json'", "use int, i64, float, bool, str, Json, lists, Option or another 'json' type")
                     };
                     diags.error_with_hint(
-                        format!("el campo '{}' tiene un tipo que no se puede pasar a JSON", f.name),
+                        crate::trf!("el campo '{}' tiene un tipo que no se puede pasar a JSON", "field '{}' has a type that cannot be turned into JSON", f.name),
                         f.span,
                         hint,
                     );
@@ -163,7 +163,7 @@ pub fn functions(decl: &TopLevel, names: &[String], diags: &mut Diagnostics) -> 
         }
         TopLevel::Enum(e) => {
             for v in e.variants.iter().filter(|v| !v.fields.is_empty()) {
-                diags.error(format!("la variante '{}' lleva datos y no se puede pasar a JSON", v.name), v.span);
+                diags.error(crate::trf!("la variante '{}' lleva datos y no se puede pasar a JSON", "variant '{}' carries data and cannot be turned into JSON", v.name), v.span);
             }
             if diags.error_count() == before {
                 let arms = |f: &dyn Fn(&str, &str) -> String| -> String {

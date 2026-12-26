@@ -62,9 +62,9 @@ fn find_outside(s: &str, wanted: char) -> Option<usize> {
 pub fn text(value: &str) -> Result<String, String> {
     let quote = match value.chars().next() {
         Some(q @ ('"' | '\'')) => q,
-        _ => return Err(format!("falta poner entre comillas el texto: \"{}\"", value)),
+        _ => return Err(crate::trf!("falta poner entre comillas el texto: \"{}\"", "the text must be in quotes: \"{}\"", value)),
     };
-    let unclosed = || format!("texto mal cerrado {}", value);
+    let unclosed = || crate::trf!("texto mal cerrado {}", "badly closed text {}", value);
     let mut out = String::new();
     let mut chars = value[1..].chars();
     loop {
@@ -77,7 +77,7 @@ pub fn text(value: &str) -> Result<String, String> {
                 'r' => '\r',
                 't' => '\t',
                 c @ ('"' | '\\') => c,
-                c => return Err(format!("'\\{}' no vale en {}: para una barra, escribe '\\\\'", c, value)),
+                c => return Err(crate::trf!("'\\{}' no vale en {}: para una barra, escribe '\\\\'", "'\\{}' is not valid in {}: for a backslash, write '\\\\'", c, value)),
             }),
             c => out.push(c),
         }
@@ -114,7 +114,7 @@ pub fn entries(src: &str) -> Result<Vec<Entry>, (usize, String)> {
         let at = |message: String| (idx + 1, message);
         if first.starts_with("[[") {
             let Some(name) = first.strip_prefix("[[").and_then(|l| l.strip_suffix("]]")) else {
-                return Err(at(format!("línea inválida '{}': una lista de secciones se escribe [[modules]]", first)));
+                return Err(at(crate::trf!("línea inválida '{}': una lista de secciones se escribe [[modules]]", "invalid line '{}': a list of sections is written [[modules]]", first)));
             };
             let base = name.trim().to_string();
             let count = array_counts.entry(base.clone()).or_insert(0);
@@ -124,7 +124,7 @@ pub fn entries(src: &str) -> Result<Vec<Entry>, (usize, String)> {
         }
         if first.starts_with('[') {
             let Some(name) = first.strip_prefix('[').and_then(|l| l.strip_suffix(']')) else {
-                return Err(at(format!("línea inválida '{}': una sección se escribe [build]", first)));
+                return Err(at(crate::trf!("línea inválida '{}': una sección se escribe [build]", "invalid line '{}': a section is written [build]", first)));
             };
             section = name.trim().to_string();
             continue;
@@ -132,7 +132,7 @@ pub fn entries(src: &str) -> Result<Vec<Entry>, (usize, String)> {
         let mut whole = first.to_string();
         while depth > 0 {
             let Some((_, raw)) = lines.next() else {
-                return Err(at(format!("no se cierra la lista o tabla que empieza en '{}'", first)));
+                return Err(at(crate::trf!("no se cierra la lista o tabla que empieza en '{}'", "the list or table that starts at '{}' is not closed", first)));
             };
             let (more, change) = scan(raw);
             depth += change;
@@ -140,10 +140,10 @@ pub fn entries(src: &str) -> Result<Vec<Entry>, (usize, String)> {
             whole.push_str(more.trim());
         }
         let Some((key, value)) = pair(&whole) else {
-            return Err(at(format!("línea inválida '{}': se esperaba clave = valor", first)));
+            return Err(at(crate::trf!("línea inválida '{}': se esperaba clave = valor", "invalid line '{}': expected key = value", first)));
         };
         if let Some(old) = out.iter().find(|e| e.section == section && e.key == key) {
-            return Err(at(format!("'{}' ya está en la línea {}: deja solo una", key, old.line)));
+            return Err(at(crate::trf!("'{}' ya está en la línea {}: deja solo una", "'{}' is already on line {}: leave only one", key, old.line)));
         }
         out.push(Entry { line: idx + 1, section: section.clone(), key, value: value.to_string() });
     }
@@ -158,20 +158,20 @@ pub fn unknown(section: &str, key: &str, known: &[(&str, &[&str])]) -> String {
     if own.is_none() && !base_section.is_empty() {
         let names = known.iter().map(|(name, _)| *name);
         return match hints::closest(base_section, names.clone()) {
-            Some(name) => format!("sección desconocida [{}]: ¿querías decir [{}]?", base_section, name),
-            None => format!("sección desconocida [{}]: usa {}", base_section, names.map(|n| format!("[{}]", n)).collect::<Vec<_>>().join(", ")),
+            Some(name) => crate::trf!("sección desconocida [{}]: ¿querías decir [{}]?", "unknown section [{}]: did you mean [{}]?", base_section, name),
+            None => crate::trf!("sección desconocida [{}]: usa {}", "unknown section [{}]: use {}", base_section, names.map(|n| format!("[{}]", n)).collect::<Vec<_>>().join(", ")),
         };
     }
-    let place = if base_section.is_empty() { "fuera de una sección".to_string() } else { format!("en [{}]", base_section) };
+    let place = if base_section.is_empty() { crate::i18n::tr("fuera de una sección", "outside a section").to_string() } else { crate::trf!("en [{}]", "in [{}]", base_section) };
     let help = match (home, own) {
-        (Some(home), _) => format!("va en [{}]", home),
+        (Some(home), _) => crate::trf!("va en [{}]", "it goes in [{}]", home),
         (None, Some(keys)) => match hints::closest(key, keys.iter().copied()) {
-            Some(name) => format!("¿querías decir '{}'?", name),
-            None => format!("usa {}", keys.join(", ")),
+            Some(name) => crate::trf!("¿querías decir '{}'?", "did you mean '{}'?", name),
+            None => crate::trf!("usa {}", "use {}", keys.join(", ")),
         },
-        (None, None) => "pon encima su sección, como [build]".to_string(),
+        (None, None) => crate::i18n::tr("pon encima su sección, como [build]", "put its section above it, such as [build]").to_string(),
     };
-    format!("clave desconocida '{}' {}: {}", key, place, help)
+    crate::trf!("clave desconocida '{}' {}: {}", "unknown key '{}' {}: {}", key, place, help)
 }
 
 #[cfg(test)]

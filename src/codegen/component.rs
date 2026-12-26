@@ -8,19 +8,63 @@ fn write_component_section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
     out.extend_from_slice(payload);
 }
 
+/// Byte de cada tipo en `Binary.md` del Component Model.
 fn wit_prim_byte(ty: &Type) -> Result<u8, String> {
     match ty {
         Type::Bool => Ok(0x7F),
-        Type::F64 => Ok(0x73),
-        Type::F32 => Ok(0x74),
-        Type::I64 => Ok(0x75),
-        Type::I32 => Ok(0x77),
-        Type::Str => Ok(0x72),
-        _ => Err(format!(
+        Type::F64 => Ok(0x75),
+        Type::F32 => Ok(0x76),
+        Type::I64 => Ok(0x78),
+        Type::I32 => Ok(0x7A),
+        Type::Str => Ok(0x73),
+        _ => Err(crate::trf!(
             "el emisor binario de Component Model soporta escalares y `str` en funciones exportadas (encontrado {:?})",
+            "the Component Model binary emitter supports scalars and `str` in exported functions (found {:?})",
             ty
         )),
     }
+}
+
+/// `módulo.nombre` de cada función que el módulo core pide al anfitrión.
+fn core_imports(wasm: &[u8]) -> Vec<String> {
+    fn number(wasm: &[u8], at: &mut usize) -> usize {
+        let (mut value, mut shift) = (0, 0);
+        while let Some(&byte) = wasm.get(*at) {
+            *at += 1;
+            value |= usize::from(byte & 0x7F) << shift;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        value
+    }
+    let mut at = 8;
+    while at < wasm.len() {
+        let id = wasm[at];
+        at += 1;
+        let size = number(wasm, &mut at);
+        if id != 2 {
+            at += size;
+            continue;
+        }
+        let count = number(wasm, &mut at);
+        let mut names = Vec::with_capacity(count);
+        for _ in 0..count {
+            let mut text = || {
+                let len = number(wasm, &mut at);
+                let name = String::from_utf8_lossy(wasm.get(at..at + len).unwrap_or_default()).into_owned();
+                at += len;
+                name
+            };
+            names.push(format!("{}.{}", text(), text()));
+            // Clase (0: función) e índice de su tipo.
+            at += 1;
+            number(wasm, &mut at);
+        }
+        return names;
+    }
+    Vec::new()
 }
 
 /// Emite un binario WebAssembly Component Model (`\0asm\x0d\x00\x01\x00`) que envuelve
@@ -30,6 +74,14 @@ pub fn emit_component(
     core_wasm: &[u8],
     wit_text: Option<&str>,
 ) -> Result<Vec<u8>, String> {
+    let needs = core_imports(core_wasm);
+    if !needs.is_empty() {
+        return Err(crate::trf!(
+            "un componente (`--component`) funciona sin página ni JavaScript, y este programa usa: {}. Quítalas de este módulo, o usa su .wasm normal con el .mjs",
+            "a component (`--component`) works without a page or JavaScript, and this program uses: {}. Remove them from this module, or use its normal .wasm with the .mjs",
+            needs.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+        ));
+    }
     let imp_count = module.imports.len() as u32;
     struct CompExport {
         wit_name: String,
@@ -190,5 +242,36 @@ export fn saludar(nombre: str) -> str { "Hola, " + nombre }
         let comp = out.component_bytes.expect("debe emitir binario component");
         assert_eq!(&comp[0..8], b"\0asm\x0d\x00\x01\x00");
         assert!(out.wit_text.unwrap().contains("saludar: func(nombre: string) -> string;"));
+    }
+
+    fn component(src: &str) -> Result<Vec<u8>, String> {
+        let mut opts = crate::CompileOptions::default();
+        opts.target = crate::Target::Wasm;
+        opts.component = true;
+        crate::compile_source_with_options("c.rt", src, &opts).map(|out| out.component_bytes.unwrap())
+    }
+
+    /// Los números son los de `Binary.md` del Component Model; con otros, `jco` lo rechaza.
+    #[test]
+    fn uses_the_type_bytes_of_the_component_model() {
+        let comp = component(
+            "module c\nexport fn f(b: bool, i: i32, l: i64, s: f32, d: f64, t: str) -> str { t }\n",
+        )
+        .unwrap();
+        let mut ty = vec![0x01, 0x40, 6];
+        for (name, byte) in [(b'b', 0x7F), (b'i', 0x7A), (b'l', 0x78), (b's', 0x76), (b'd', 0x75), (b't', 0x73)] {
+            ty.extend_from_slice(&[1, name, byte]);
+        }
+        ty.extend_from_slice(&[0x00, 0x73]);
+        assert!(comp.windows(ty.len()).any(|w| w == ty), "{comp:x?}");
+    }
+
+    #[test]
+    fn says_what_a_component_cannot_use() {
+        let why = component(
+            "module c\nimport rt.console_log(t: str)\nexport fn f() { console_log(\"x\") }\n",
+        )
+        .unwrap_err();
+        assert!(why.contains("`rt.console_log`"), "{why}");
     }
 }

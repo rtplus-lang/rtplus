@@ -1540,7 +1540,7 @@ pub fn start_script(stem: &str, wasm_file: &str, start: Option<&str>, version: O
     const HEAD: &str = "// Generado por rtplus: no lo edites.\n";
     let fail = |why: &str| format!("{HEAD}throw new Error({:?});\n", format!("rt+: {why}"));
     let Some(start) = start else {
-        return fail("falta una función 'export fn init()' sin parámetros para arrancar la aplicación");
+        return fail(crate::i18n::tr("falta una función 'export fn init()' sin parámetros para arrancar la aplicación", "there is no function 'export fn init()' without parameters to start the application"));
     };
     let js = match js {
         Ok(js) => js,

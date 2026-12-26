@@ -73,7 +73,7 @@ pub fn text(module: Option<&str>) -> Result<String, String> {
         let msg = if crate::i18n::is_en() {
             format!("unknown module '{}'. Available: {}", full, names.collect::<Vec<_>>().join(", "))
         } else {
-            format!("no existe el módulo '{}'. Hay: {}", full, names.collect::<Vec<_>>().join(", "))
+            crate::trf!("no existe el módulo '{}'. Hay: {}", "module '{}' does not exist. Available: {}", full, names.collect::<Vec<_>>().join(", "))
         };
         return Err(msg);
     }
