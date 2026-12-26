@@ -10664,20 +10664,21 @@ fn e2e_build_minifies_html_js_and_obfuscate_bridge_in_v8() {
     assert!(dist_mjs.contains("export function readStr"), "mjs must preserve public export readStr");
     assert!(dist_mjs.contains("loadRtModule"), "mjs must preserve public loadRtModule");
 
+    let wasm_lit = format!("{:?}", base.join("dist/main.wasm").to_string_lossy());
     let runner = format!(
         "import {{ readFileSync }} from 'node:fs';\n\
-         import {{ loadRtModule, readStr, createRtImports }} from '{}/dist/main.mjs';\n\
-         import * as helper from '{}/dist/js/helper.js';\n\
-         const wasm = readFileSync('{}/dist/main.wasm');\n\
+         import {{ loadRtModule, readStr, createRtImports }} from '{}';\n\
+         import * as helper from '{}';\n\
+         const wasm = readFileSync({});\n\
          const rt = await loadRtModule(wasm, {{ extraImports: {{ helper }} }});\n\
          const ptr = rt.exports.saludo();\n\
          const text = readStr(rt.memory, ptr);\n\
          if (text !== 'Hola Mundo') throw new Error('unexpected: ' + text);\n\
          if (typeof createRtImports !== 'function') throw new Error('missing createRtImports');\n\
          if (helper.ping() !== 42) throw new Error('unexpected ping');\n",
-        base.display(),
-        base.display(),
-        base.display()
+        rtplus::paths::to_url(&base.join("dist/main.mjs")),
+        rtplus::paths::to_url(&base.join("dist/js/helper.js")),
+        wasm_lit,
     );
     let runner_path = base.join("verify.mjs");
     fs::write(&runner_path, runner).expect("write verify.mjs");
