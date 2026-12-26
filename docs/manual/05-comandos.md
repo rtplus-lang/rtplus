@@ -480,7 +480,7 @@ Con plantilla, el contenido se coloca en `<!--rt-ssr-->` o, si no está, dentro 
     app_run("#app", modelo, update, view)
 ```
 
-`prerender` no espera respuestas de red ni temporizadores, y `localStorage` está vacío.
+`prerender` no espera respuestas de red ni temporizadores, y `localStorage` está vacío. Además, si la aplicación llama a `page_title`, `page_meta`, `page_canonical` o `page_json_ld`, `--template` actualiza también el `<head>` del HTML resultante (útil junto a `robots.txt` y `llms.txt` creados por `rtplus new` para SEO y GEO).
 
 ## Otros comandos
 

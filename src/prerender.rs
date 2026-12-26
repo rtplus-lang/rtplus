@@ -24,8 +24,20 @@ impl Default for PrerenderOptions {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct PrerenderResult {
+    pub html: String,
+    pub title: String,
+    pub head_html: String,
+}
+
 /// Compila un archivo `.rt` y ejecuta su función de entrada sobre un DOM virtual serializable en Node.js.
 pub fn prerender_file(path: &Path, opts: &PrerenderOptions) -> Result<String, String> {
+    prerender_with_head(path, opts).map(|r| r.html)
+}
+
+/// Como `prerender_file`, devolviendo también el `<title>` y metadatos de `<head>` emitidos.
+pub fn prerender_with_head(path: &Path, opts: &PrerenderOptions) -> Result<PrerenderResult, String> {
     let compile_opts = opts.wasm.apply(crate::project::options_for(path)?);
     let compiled = compile_file_with_options(path, &compile_opts)?;
 
@@ -84,6 +96,7 @@ const makeEl = (tag) => {{
     get innerHTML() {{ return inner(el); }},
     set innerHTML(v) {{ clear(); html = String(v ?? ""); }},
     get content() {{ return html !== "" ? html : escHtml(text); }},
+    get rawText() {{ return text; }},
     get className() {{ return el.attrs["class"] ?? ""; }},
     set className(v) {{ el.setAttribute("class", v); }},
     attrs: {{}},
@@ -157,6 +170,9 @@ const renderNode = (node) => {{
   if (VOID_TAGS.has(node.tag)) {{
     return `<${{node.tag}}${{attrStr}} />`;
   }}
+  if (node.tag === "script") {{
+    return `<script${{attrStr}}>${{node.rawText.replace(/<\/script/gi, "<\\/script")}}</script>`;
+  }}
   return `<${{node.tag}}${{attrStr}}>${{inner(node)}}</${{node.tag}}>`;
 }};
 
@@ -164,9 +180,21 @@ const renderNode = (node) => {{
 const inner = (node) => node.content + node.children.map(renderNode).join("");
 
 const rootEl = makeEl("div");
+const headEl = makeEl("head");
+headEl.querySelector = (sel) => {{
+  const m = String(sel).match(/^([a-z]+)\[([a-z-]+)="([^"]*)"\]$/i);
+  if (!m) return null;
+  const [, tag, attr, val] = m;
+  return headEl.children.find((c) => c.tag === tag && c.attrs[attr] === val) ?? null;
+}};
 const mockDoc = {{
+  title: "",
+  head: headEl,
   querySelector(s) {{ return s === {root_sel:?} ? rootEl : null; }},
-  getElementById(id) {{ return ("#" + id) === {root_sel:?} ? rootEl : null; }},
+  getElementById(id) {{
+    if (("#" + id) === {root_sel:?}) return rootEl;
+    return headEl.children.find((c) => c.attrs["id"] === id) ?? null;
+  }},
   createElement(tag) {{ return makeEl(tag); }},
 }};
 const mockLoc = {{ pathname: {pathname:?}, search: {search:?}, hash: "" }};
@@ -192,9 +220,13 @@ if (typeof entry !== "function") {{
   throw new Error("La función de entrada '" + {entry_fn:?} + "' no está exportada");
 }}
 entry();
-const html = inner(rootEl);
+const payload = JSON.stringify({{
+  html: inner(rootEl),
+  title: String(mockDoc.title || ""),
+  head: headEl.children.map(renderNode).join("\n  "),
+}});
 // Sin `exit`, un temporizador o un socket abiertos dejarían el proceso esperando.
-process.stdout.write(html, () => process.exit(0));
+process.stdout.write(payload, () => process.exit(0));
 "##,
         mjs_url = mjs_url,
         wasm = wasm_path.to_string_lossy(),
@@ -221,7 +253,81 @@ process.stdout.write(html, () => process.exit(0));
     }
 
     eprint!("{}", String::from_utf8_lossy(&out.stderr));
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let get_str = |key: &str| -> String {
+        let pat = format!("\"{}\":\"", key);
+        let Some(start) = raw.find(&pat) else { return String::new() };
+        let bytes = raw.as_bytes();
+        let mut i = start + pat.len();
+        let mut out = String::new();
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => break,
+                b'\\' if i + 1 < bytes.len() => {
+                    i += 1;
+                    match bytes[i] {
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'u' if i + 4 < bytes.len() => {
+                            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 5])
+                                && let Ok(cp) = u16::from_str_radix(hex, 16)
+                                && let Some(ch) = char::from_u32(u32::from(cp))
+                            {
+                                out.push(ch);
+                            }
+                            i += 4;
+                        }
+                        other => out.push(other as char),
+                    }
+                }
+                _ => {
+                    let rest = &raw[i..];
+                    let ch = rest.chars().next().unwrap();
+                    out.push(ch);
+                    i += ch.len_utf8();
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out
+    };
+    Ok(PrerenderResult {
+        html: get_str("html"),
+        title: get_str("title"),
+        head_html: get_str("head"),
+    })
+}
+
+/// Inyecta también `<title>` y etiquetas de `<head>` emitidas durante el SSR.
+pub fn inject_into_template_with_head(
+    template_html: &str,
+    root_selector: &str,
+    res: &PrerenderResult,
+) -> String {
+    let mut html = inject_into_template(template_html, root_selector, &res.html);
+    if !res.title.is_empty()
+        && let Some(t0) = html.find("<title>")
+        && let Some(t1) = html[t0..].find("</title>")
+    {
+        let esc = res.title.replace('&', "&amp;").replace('<', "&lt;");
+        html.replace_range(t0..t0 + t1 + 8, &format!("<title>{}</title>", esc));
+    }
+    if !res.head_html.is_empty() {
+        if res.head_html.contains("name=\"description\"")
+            && let Some(d0) = html.find("<meta name=\"description\"")
+            && let Some(d1) = html[d0..].find('>')
+        {
+            html.replace_range(d0..d0 + d1 + 1, "");
+        }
+        if let Some(pos) = html.find("</head>") {
+            html.insert_str(pos, &format!("  {}\n", res.head_html));
+        }
+    }
+    html
 }
 
 /// Inyecta el HTML pre-renderizado en una plantilla HTML usando `<!--rt-ssr-->` o el contenedor `id="..."`.

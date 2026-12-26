@@ -42,7 +42,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 
 ## std/ui
 
-Para poner el título de la pestaña o dar el foco a un campo desde `effect` tienes `page_title(title: str)` y `dom_focus(id: str)`.
+Para poner el título de la pestaña, metadatos SEO/GEO o dar el foco a un campo desde `effect` tienes `page_title(title: str)`, `page_meta(name: str, content: str)` (soporta `description`, `og:*`, etc.), `page_canonical(url: str)`, `page_json_ld(json: str)` (Schema.org) y `dom_focus(id: str)`. Si los llamas antes o durante `rtplus prerender --template`, pasan al `<head>` de la página generada.
 
 ### Crear elementos
 

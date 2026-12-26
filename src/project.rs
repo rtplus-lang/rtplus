@@ -575,7 +575,11 @@ test "sumar y reiniciar" {
 <html lang="es">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{name}</title>
+  <meta name="description" content="Aplicación web hecha con RT+" />
+  <!-- SEO / GEO opcional: <link rel="canonical" href="https://tudominio.com/" /> -->
+  <!-- Open Graph: <meta property="og:title" content="{name}" /> <meta property="og:type" content="website" /> -->
   <!-- Añade aquí tu hoja de estilos: <link rel="stylesheet" href="./styles.css" /> -->
 </head>
 <body>
@@ -588,10 +592,18 @@ test "sumar y reiniciar" {
 "##,
             name = name.replace('&', "&amp;").replace('<', "&lt;")
         );
+        let robots_txt = "User-agent: *\nAllow: /\n# Sitemap: https://tudominio.com/sitemap.xml\n";
+        let llms_txt = format!(
+            "# {name}\n\n> Aplicación web construida con RT+.\n\n## Páginas principales\n- /: Inicio\n"
+        );
         fs::write(src_dir.join("main.rt"), main_rt)
             .map_err(|e| format!("error escribiendo src/main.rt: {}", e))?;
         fs::write(proj_dir.join("index.html"), index_html)
             .map_err(|e| format!("error escribiendo index.html: {}", e))?;
+        fs::write(proj_dir.join("robots.txt"), robots_txt)
+            .map_err(|e| format!("error escribiendo robots.txt: {}", e))?;
+        fs::write(proj_dir.join("llms.txt"), llms_txt)
+            .map_err(|e| format!("error escribiendo llms.txt: {}", e))?;
     } else {
         let lib_rt = format!(
             r#"// Biblioteca reutilizable de RT+.

@@ -1,5 +1,8 @@
 import "std/ui"
 import rt.app_try(draw: fn(), undo: fn(), again: fn())
+pub import rt.page_meta(name: str, content: str)
+pub import rt.page_canonical(url: str)
+pub import rt.page_json_ld(json: str)
 
 // Estado del runtime: listas de un elemento usadas como celdas mutables.
 // Es la única mutación; `update` y `view` del usuario pueden ser puras.

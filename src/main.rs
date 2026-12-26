@@ -637,17 +637,17 @@ fn run() {
             }
             let template_path = option(rest, "--template").map(PathBuf::from);
             let out_file = option(rest, "-o").map(PathBuf::from);
-            match rtplus::prerender::prerender_file(Path::new(input_path), &opts) {
+            match rtplus::prerender::prerender_with_head(Path::new(input_path), &opts) {
                 Ok(rendered) => {
                     let final_html = if let Some(tp) = template_path {
                         let tpl = read_input(&tp.to_string_lossy());
-                        rtplus::prerender::inject_into_template(
+                        rtplus::prerender::inject_into_template_with_head(
                             &tpl,
                             &opts.root_selector,
                             &rendered,
                         )
                     } else {
-                        rendered
+                        rendered.html
                     };
                     if let Some(op) = out_file {
                         write_output(&op, final_html.as_bytes());

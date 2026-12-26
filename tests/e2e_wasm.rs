@@ -9805,3 +9805,60 @@ console.log("OK");
     assert_eq!(run_node(&verify_js), "OK");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_seo_geo_new_project_and_prerender() {
+    let base = temp_dir("seo_geo");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["new", "mi_web", "--template", "app"])
+        .current_dir(&base)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let proj = base.join("mi_web");
+    let html_tpl = fs::read_to_string(proj.join("index.html")).unwrap();
+    assert!(html_tpl.contains("name=\"viewport\""), "{}", html_tpl);
+    assert!(html_tpl.contains("name=\"description\""), "{}", html_tpl);
+    assert!(proj.join("robots.txt").is_file());
+    assert!(proj.join("llms.txt").is_file());
+
+    // Sobrescribir main.rt para probar page_title, page_meta, page_canonical y page_json_ld con prerender --template.
+    fs::write(
+        proj.join("src/main.rt"),
+        r##"module mi_web
+import "std/app"
+import "std/dom"
+
+export fn init() {
+    page_title("Catálogo SEO")
+    page_meta("description", "Productos optimizados para SEO y GEO")
+    page_meta("og:title", "Catálogo SEO")
+    page_canonical("https://ejemplo.com/catalogo")
+    page_json_ld("{\"@context\":\"https://schema.org\",\"@type\":\"WebPage\",\"name\":\"Catálogo\"}")
+    let _s = app_run("#app", 0, |m: int, _g: int| m, |_m: int, _s: fn(int)| ui_el("main", "", [ui_leaf("h1", "", "Hola SEO")]))
+}
+"##,
+    )
+    .unwrap();
+
+    let ssr_out = proj.join("ssr.html");
+    let pre = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["prerender", "src/main.rt", "--template", "index.html", "-o"])
+        .arg(&ssr_out)
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(pre.status.success(), "{}", String::from_utf8_lossy(&pre.stderr));
+
+    let final_html = fs::read_to_string(&ssr_out).unwrap();
+    assert!(final_html.contains("<title>Catálogo SEO</title>"), "{}", final_html);
+    assert!(final_html.contains("content=\"Productos optimizados para SEO y GEO\""), "{}", final_html);
+    assert!(!final_html.contains("Aplicación web hecha con RT+"), "{}", final_html);
+    assert!(final_html.contains("property=\"og:title\""), "{}", final_html);
+    assert!(final_html.contains("<link rel=\"canonical\" href=\"https://ejemplo.com/catalogo\" />"), "{}", final_html);
+    assert!(final_html.contains("<script id=\"rt-json-ld\" type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"WebPage\",\"name\":\"Catálogo\"}</script>"), "{}", final_html);
+    assert!(final_html.contains("<h1>Hola SEO</h1>"), "{}", final_html);
+
+    let _ = fs::remove_dir_all(&base);
+}
