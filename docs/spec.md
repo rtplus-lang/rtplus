@@ -4,6 +4,18 @@
 
 Es multiparadigma, con preferencia por la programación funcional: datos que no cambian, funciones que devuelven otros datos e interfaces declarativas. El estilo imperativo (`let mut`, `while`, `push`) se reserva para cálculos dentro de una función. El lenguaje permite más de lo que recomienda: las variables globales `mut` y los cambios en listas ajenas compilan con un aviso.
 
+### Flujo de compilación
+
+```mermaid
+flowchart LR
+    Src["archivo.rt + std/*"] --> Load["loader (módulos y namespaces)"]
+    Load --> Lex["lexer + parser (AST)"]
+    Lex --> Sema["sema (tipos, genéricos, layouts)"]
+    Sema --> Opt["opt (const folding, inline, DCE)"]
+    Opt --> Wasm["wasm / wasm-gc (.wasm)"]
+    Opt --> Js["js_bridge (.mjs + .start.js + .d.mts)"]
+```
+
 ---
 
 ## 1. Estructura Léxica

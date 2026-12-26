@@ -201,6 +201,8 @@ Los mínimos de Firefox, Safari y Edge proceden de los datos de compatibilidad d
 ## Documentación
 
 - [Manual de usuario](docs/manual/README.md): instalación, tutoriales, ejercicios y referencia.
+- [Manual en PDF (`Como-programar-en-RT+.pdf`)](docs/manual/Como-programar-en-RT+.pdf): libro completo listo para leer o imprimir.
+- [Chuleta rápida](docs/manual/19-chuleta.md) y [recetas prácticas](docs/manual/20-recetas.md).
 - [Por dónde empezar](docs/manual/12-aprender-rtplus.md): una ruta de aprendizaje por etapas.
 - [Si vienes de JavaScript, PHP o Python](docs/manual/13-desde-otros-lenguajes.md).
 - [Especificación del lenguaje](docs/spec.md): sintaxis, tipos y ABI.

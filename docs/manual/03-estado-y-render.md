@@ -6,6 +6,17 @@ Las aplicaciones con `std/app` siguen siempre el mismo ciclo:
 evento → mensaje → update → modelo nuevo → view → la página se actualiza
 ```
 
+```mermaid
+flowchart LR
+    E["Evento en la página"] -->|send(Msg)| U["update(modelo, msg)"]
+    U --> M["Modelo nuevo"]
+    M --> V["view(modelo, send)"]
+    V --> D["VNode → DOM"]
+    D -.-> E
+    U -.->|app_run_fx| FX["effect(modelo, fx, send)"]
+    FX -.->|respuesta async| U
+```
+
 ## La plantilla mínima
 
 ```rust

@@ -203,6 +203,8 @@ The Firefox, Safari, and Edge minimums come from MDN compatibility data and have
 The documentation is in Spanish.
 
 - [User manual](docs/manual/README.md): installation, tutorials, exercises, and reference.
+- [PDF manual (`Como-programar-en-RT+.pdf`)](docs/manual/Como-programar-en-RT+.pdf): complete book edition ready to read or print.
+- [Quick cheat sheet](docs/manual/19-chuleta.md) and [practical recipes](docs/manual/20-recetas.md).
 - [Where to start](docs/manual/12-aprender-rtplus.md): a learning path in stages.
 - [Coming from JavaScript, PHP, or Python](docs/manual/13-desde-otros-lenguajes.md).
 - [Language specification](docs/spec.md): syntax, types, and ABI.

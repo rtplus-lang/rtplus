@@ -147,4 +147,4 @@ test "añade una tarea" {
 }
 ```
 
-`rtplus check app.rt` comprueba los tipos y `rtplus test` ejecuta las pruebas. `rtplus new nombre` crea un proyecto y `rtplus dev` lo abre con recarga automática.
+`rtplus check` comprueba tipos, `rtplus test` ejecuta pruebas, `rtplus new` crea proyecto y `rtplus dev` recarga al guardar.

@@ -248,6 +248,12 @@ Cópialo entero y ejecuta `rtplus error 4F2-A91C3F:9/3` en la carpeta del proyec
 
 Con `std/app`, la aplicación no se queda rota: descarta ese mensaje, conserva la pantalla anterior y sigue respondiendo.
 
+### Errores frecuentes con `json struct` y `std/part`
+
+- **`clientes[2].id: falta` al leer JSON**: la función `*_from_json` generada por `json struct` indica la ruta exacta del campo que falta o tiene otro tipo. Si un campo es opcional en la respuesta, decláralo como `Option<T>`.
+- **`app_part` pide `app_run_parts`**: si usas componentes con estado propio (`std/part` o `std/combo`), cambia `app_run` por `app_run_parts` (o `app_run_parts_fx`).
+- **La pieza `std/part` pierde su estado al actualizar**: asegúrate de pasar una clave estable y única en `app_part(pieza, clave, props)`, nunca la posición de una lista que cambia.
+
 ## Si nada de esto te ayuda
 
 1. Reduce el problema a un archivo de diez líneas con un `test`. Muchas veces aparece solo.

@@ -73,6 +73,15 @@ app.rt ─► comprobar tipos ─► app.wasm        el programa
                              app.start.js    carga los dos y llama a init()
 ```
 
+```mermaid
+flowchart LR
+    RT["archivo.rt + std/*"] --> C["rtplus (loader → sema → opt)"]
+    C --> W["app.wasm (lógica + UI)"]
+    C --> M["app.mjs (puente DOM/HTTP)"]
+    C --> S["app.start.js (arranque)"]
+    W & M & S --> B["Navegador (index.html)"]
+```
+
 1. **`rtplus check`** lee tu archivo y los que importa, y comprueba los tipos. No genera nada.
 2. **`rtplus dev`** además genera los archivos, abre un servidor en tu equipo y recarga la página al guardar.
 3. **`rtplus build --js`** genera los archivos para publicar: más pequeños y sin los nombres de tus funciones.
