@@ -83,6 +83,8 @@ pub struct ProjectConfig {
     pub source_map: bool,
     /// Los avisos son errores.
     pub strict: bool,
+    /// Perfil de optimización (`standard`, `size`, `speed`, `extreme`).
+    pub optimize: crate::opt::OptLevel,
     pub security: SecurityConfig,
     /// Clases de las que no se avisa aunque no tengan CSS. Un `*` al final vale por el resto.
     pub css_ignore: Vec<String>,
@@ -111,6 +113,7 @@ impl Default for ProjectConfig {
             dts: false,
             source_map: false,
             strict: false,
+            optimize: crate::opt::OptLevel::Standard,
             security: SecurityConfig::default(),
             css_ignore: Vec::new(),
             css_theme: None,
@@ -122,7 +125,7 @@ impl Default for ProjectConfig {
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "template", "entry"]),
-    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "dts", "source_map", "release"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "dts", "source_map", "release", "optimize"]),
     ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
@@ -172,6 +175,20 @@ impl ProjectConfig {
             ("package", "template") => self.template = text()?,
             ("build" | "package", "entry") => self.entry = text()?,
             ("build", "out_dir") => self.out_dir = text()?,
+            ("build", "optimize") => {
+                self.optimize = match text()?.as_str() {
+                    "standard" => crate::opt::OptLevel::Standard,
+                    "size" => crate::opt::OptLevel::Size,
+                    "speed" => crate::opt::OptLevel::Speed,
+                    "extreme" => crate::opt::OptLevel::Extreme,
+                    other => {
+                        return Err(format!(
+                            "optimize inválido '{}': usa \"standard\", \"size\", \"speed\" o \"extreme\"",
+                            other
+                        ));
+                    }
+                };
+            }
             ("dev" | "build", "port") => {
                 self.port = plain()?.parse().map_err(|_| format!("puerto inválido '{}'", value))?;
             }
@@ -289,6 +306,7 @@ impl ProjectConfig {
             allow_html: self.security.allow_html,
             allow_memory: self.security.allow_memory,
             strict: self.strict,
+            optimize: self.optimize,
             js_modules: self.js_files.iter().map(|(name, _)| name.clone()).collect(),
             ..CompileOptions::default()
         }
@@ -443,6 +461,8 @@ out_dir = \"dist\"
 # wasm_gc = false
 # Compilar en modo publicación (sin nombres de depuración):
 # release = true
+# Nivel de optimización (\"standard\", \"size\", \"speed\" o \"extreme\"):
+# optimize = \"standard\"
 
 [check]
 # Los avisos del compilador son errores.

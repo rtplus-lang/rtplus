@@ -296,7 +296,7 @@ fn compile_loaded(
 
     tmod.files = span::display_names(&sources);
     tmod.js_modules = options.js_modules.clone();
-    let opt_stats = opt::optimize_module(&mut tmod, options.dce, |field| {
+    let opt_stats = opt::optimize_module_with_level(&mut tmod, options.dce, options.optimize, |field| {
         options.target == Target::Wasm || codegen::wasm_gc::is_optional_import(field)
     });
     let needs = RuntimeNeeds::analyze(&tmod);

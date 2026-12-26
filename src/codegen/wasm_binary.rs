@@ -88,6 +88,8 @@ pub struct CompileOptions {
     pub allow_memory: bool,
     /// Los avisos son errores (`[check] strict`).
     pub strict: bool,
+    /// Perfil de optimización (`[build] optimize`).
+    pub optimize: crate::opt::OptLevel,
     /// Nombres de `[js]` en `rt.toml`: módulos escritos en JavaScript.
     pub js_modules: Vec<String>,
 }
@@ -106,6 +108,7 @@ impl Default for CompileOptions {
             allow_html: false,
             allow_memory: false,
             strict: false,
+            optimize: crate::opt::OptLevel::Standard,
             js_modules: Vec::new(),
         }
     }

@@ -507,6 +507,10 @@ fn peephole(code: &mut Vec<Instr>) {
             (Some(Op::Get(_) | Op::Const(_)), Op::Drop) => {
                 out.pop();
             }
+            // `i32.const 0; i32.eq` equivale a `i32.eqz` (ahorra 2 bytes).
+            (Some(Op::Const(0)), Op::Raw(bytes)) if bytes.as_slice() == [0x46] => {
+                out.last_mut().unwrap().op = Op::Raw(vec![0x45]);
+            }
             // Guardar una variable en sí misma: aparece al compartir sitio.
             (Some(Op::Get(a)), Op::Set(b)) if a == b => {
                 out.pop();

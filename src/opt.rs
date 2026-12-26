@@ -5,6 +5,15 @@ use crate::sema::{
     ExportKind, TypedBlock, TypedExpr, TypedExprKind, TypedFunc, TypedModule, TypedStmt, Type,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OptLevel {
+    #[default]
+    Standard,
+    Size,
+    Speed,
+    Extreme,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct OptimizeStats {
     pub funcs_before: usize,
@@ -19,25 +28,61 @@ pub fn optimize_module(
     run_dce: bool,
     prune_rt_import: impl Fn(&str) -> bool,
 ) -> OptimizeStats {
+    optimize_module_with_level(module, run_dce, OptLevel::Standard, prune_rt_import)
+}
+
+pub fn optimize_module_with_level(
+    module: &mut TypedModule,
+    run_dce: bool,
+    level: OptLevel,
+    prune_rt_import: impl Fn(&str) -> bool,
+) -> OptimizeStats {
     let funcs_before = module.funcs.len();
     let mut folded_exprs = 0usize;
 
     for f in &mut module.funcs {
         folded_exprs += fold_block(&mut f.body);
+        if level != OptLevel::Standard {
+            folded_exprs += simplify_algebraic_block(&mut f.body);
+        }
     }
 
     let mut inlined_calls = 0usize;
     if run_dce {
-        for _ in 0..2 {
-            let inl = inline_small_funcs(module);
-            if inl == 0 {
-                break;
+        let passes = match level {
+            OptLevel::Standard => 2,
+            OptLevel::Size => 4,
+            OptLevel::Speed => 5,
+            OptLevel::Extreme => 6,
+        };
+        for _ in 0..passes {
+            let mut changed = false;
+            if level != OptLevel::Standard {
+                changed |= devirtualize_module(module) > 0;
             }
-            inlined_calls += inl;
-        }
-        if inlined_calls > 0 {
-            for f in &mut module.funcs {
-                folded_exprs += fold_block(&mut f.body);
+            let inl = inline_small_funcs(module, level);
+            if inl > 0 {
+                inlined_calls += inl;
+                changed = true;
+            }
+            if level != OptLevel::Standard {
+                for f in &mut module.funcs {
+                    let prop = propagate_constants_in_func(f);
+                    if prop > 0 {
+                        folded_exprs += prop;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                for f in &mut module.funcs {
+                    folded_exprs += fold_block(&mut f.body);
+                    if level != OptLevel::Standard {
+                        folded_exprs += simplify_algebraic_block(&mut f.body);
+                    }
+                }
+            } else {
+                break;
             }
         }
     }
@@ -596,7 +641,7 @@ fn remap_expr(expr: &mut TypedExpr, remap: &Remap) {
     }
 }
 
-fn inline_small_funcs(module: &mut TypedModule) -> usize {
+fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
     let imp_count = module.imports.len() as u32;
     let mut protected: HashSet<u32> = HashSet::new();
     for exp in &module.exports {
@@ -608,6 +653,18 @@ fn inline_small_funcs(module: &mut TypedModule) -> usize {
         protected.insert(tidx);
     }
 
+    let call_counts = if level == OptLevel::Standard {
+        HashMap::new()
+    } else {
+        count_calls_in_module(module)
+    };
+    let max_nodes = match level {
+        OptLevel::Standard => 12,
+        OptLevel::Size => 12,
+        OptLevel::Speed => 40,
+        OptLevel::Extreme => 64,
+    };
+
     let mut candidates: HashMap<u32, TypedFunc> = HashMap::new();
     for (i, f) in module.funcs.iter().enumerate() {
         let fidx = imp_count + i as u32;
@@ -616,9 +673,16 @@ fn inline_small_funcs(module: &mut TypedModule) -> usize {
         }
         if f.body.stmts.is_empty() {
             if let Some(tail) = &f.body.tail {
+                let nodes = expr_node_count(tail);
+                let calls = call_counts.get(&fidx).copied().unwrap_or(0);
+                let single_use = match level {
+                    OptLevel::Standard => false,
+                    OptLevel::Size => calls <= 1 && nodes <= 120,
+                    OptLevel::Speed | OptLevel::Extreme => calls <= 1,
+                };
                 if !expr_contains_return(tail)
                     && !expr_calls_func(tail, fidx)
-                    && expr_node_count(tail) <= 12
+                    && (nodes <= max_nodes || single_use)
                 {
                     candidates.insert(fidx, f.clone());
                 }
@@ -1181,4 +1245,467 @@ fn expr_node_count(expr: &TypedExpr) -> usize {
         TypedExprKind::Block(blk) => 1 + blk.tail.as_deref().map_or(0, expr_node_count),
         _ => 1,
     }
+}
+
+fn count_calls_in_module(module: &TypedModule) -> HashMap<u32, usize> {
+    fn walk_block(b: &TypedBlock, out: &mut HashMap<u32, usize>) {
+        for s in &b.stmts {
+            match s {
+                TypedStmt::LocalSet { value, .. }
+                | TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => walk_expr(value, out),
+                TypedStmt::While { cond, body, .. } => {
+                    walk_expr(cond, out);
+                    walk_block(body, out);
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+        }
+        if let Some(t) = &b.tail {
+            walk_expr(t, out);
+        }
+    }
+    fn walk_expr(e: &TypedExpr, out: &mut HashMap<u32, usize>) {
+        match &e.kind {
+            TypedExprKind::Call { func_idx, args } => {
+                *out.entry(*func_idx).or_insert(0) += 1;
+                args.iter().for_each(|a| walk_expr(a, out));
+            }
+            TypedExprKind::CallIndirect { callee, args, .. } => {
+                walk_expr(callee, out);
+                args.iter().for_each(|a| walk_expr(a, out));
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => walk_expr(x, out),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                walk_expr(lhs, out);
+                walk_expr(rhs, out);
+            }
+            TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter().for_each(|a| walk_expr(a, out));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter().for_each(|(_, _, x)| walk_expr(x, out));
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                walk_expr(scrutinee, out);
+                arms.iter().for_each(|a| walk_expr(&a.body, out));
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                walk_expr(cond, out);
+                walk_block(then_branch, out);
+                if let Some(eb) = else_branch {
+                    walk_expr(eb, out);
+                }
+            }
+            TypedExprKind::Block(b) => walk_block(b, out),
+            _ => {}
+        }
+    }
+    let mut out = HashMap::new();
+    for f in &module.funcs {
+        walk_block(&f.body, &mut out);
+    }
+    out
+}
+
+fn is_pure_expr(e: &TypedExpr) -> bool {
+    match &e.kind {
+        TypedExprKind::I32Const(_)
+        | TypedExprKind::I64Const(_)
+        | TypedExprKind::F64Const(_)
+        | TypedExprKind::LocalGet(_)
+        | TypedExprKind::GlobalGet(_) => true,
+        TypedExprKind::Unary { expr: x, .. } | TypedExprKind::Cast { expr: x, .. } => is_pure_expr(x),
+        TypedExprKind::Binary { op, lhs, rhs, .. } => {
+            !matches!(op, BinaryOp::Div | BinaryOp::Mod) && is_pure_expr(lhs) && is_pure_expr(rhs)
+        }
+        _ => false,
+    }
+}
+
+fn simplify_algebraic_block(block: &mut TypedBlock) -> usize {
+    let mut count = 0;
+    for s in &mut block.stmts {
+        match s {
+            TypedStmt::LocalSet { value, .. }
+            | TypedStmt::GlobalSet { value, .. }
+            | TypedStmt::Expr(value)
+            | TypedStmt::Return(Some(value), _) => count += simplify_algebraic_expr(value),
+            TypedStmt::While { cond, body, .. } => {
+                count += simplify_algebraic_expr(cond);
+                count += simplify_algebraic_block(body);
+            }
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+        }
+    }
+    if let Some(t) = &mut block.tail {
+        count += simplify_algebraic_expr(t);
+    }
+    count
+}
+
+fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
+    let mut count = 0;
+    match &mut expr.kind {
+        TypedExprKind::Unary { op, expr: inner } => {
+            count += simplify_algebraic_expr(inner);
+            if *op == UnaryOp::Not && expr.ty == Type::Bool {
+                if let TypedExprKind::Unary { op: UnaryOp::Not, expr: orig } = &mut inner.kind {
+                    if orig.ty == Type::Bool {
+                        let replaced = orig.as_ref().clone();
+                        *expr = replaced;
+                        return count + 1;
+                    }
+                }
+            }
+        }
+        TypedExprKind::Binary { op, lhs, rhs, operand_ty } => {
+            count += simplify_algebraic_expr(lhs);
+            count += simplify_algebraic_expr(rhs);
+            if *operand_ty == Type::I32 {
+                let replacement = match (*op, &lhs.kind, &rhs.kind) {
+                    (BinaryOp::Add, _, TypedExprKind::I32Const(0))
+                    | (BinaryOp::Sub, _, TypedExprKind::I32Const(0))
+                    | (BinaryOp::Mul, _, TypedExprKind::I32Const(1))
+                    | (BinaryOp::Div, _, TypedExprKind::I32Const(1))
+                    | (BinaryOp::Shl, _, TypedExprKind::I32Const(0)) => Some(lhs.as_ref().clone()),
+                    (BinaryOp::Add, TypedExprKind::I32Const(0), _)
+                    | (BinaryOp::Mul, TypedExprKind::I32Const(1), _) => Some(rhs.as_ref().clone()),
+                    (BinaryOp::Mul, _, TypedExprKind::I32Const(0)) if is_pure_expr(lhs) => {
+                        Some(TypedExpr { kind: TypedExprKind::I32Const(0), ty: expr.ty.clone(), span: expr.span })
+                    }
+                    (BinaryOp::Mul, TypedExprKind::I32Const(0), _) if is_pure_expr(rhs) => {
+                        Some(TypedExpr { kind: TypedExprKind::I32Const(0), ty: expr.ty.clone(), span: expr.span })
+                    }
+                    _ => None,
+                };
+                if let Some(rep) = replacement {
+                    *expr = rep;
+                    return count + 1;
+                }
+                if *op == BinaryOp::Mul {
+                    if let TypedExprKind::I32Const(k) = rhs.kind {
+                        if k > 1 && (k as u32).is_power_of_two() {
+                            *op = BinaryOp::Shl;
+                            rhs.kind = TypedExprKind::I32Const(k.trailing_zeros() as i32);
+                            count += 1;
+                        }
+                    }
+                }
+            } else if *operand_ty == Type::I64 {
+                let replacement = match (*op, &lhs.kind, &rhs.kind) {
+                    (BinaryOp::Add, _, TypedExprKind::I64Const(0))
+                    | (BinaryOp::Sub, _, TypedExprKind::I64Const(0))
+                    | (BinaryOp::Mul, _, TypedExprKind::I64Const(1))
+                    | (BinaryOp::Div, _, TypedExprKind::I64Const(1)) => Some(lhs.as_ref().clone()),
+                    (BinaryOp::Add, TypedExprKind::I64Const(0), _)
+                    | (BinaryOp::Mul, TypedExprKind::I64Const(1), _) => Some(rhs.as_ref().clone()),
+                    (BinaryOp::Mul, _, TypedExprKind::I64Const(0)) if is_pure_expr(lhs) => {
+                        Some(TypedExpr { kind: TypedExprKind::I64Const(0), ty: expr.ty.clone(), span: expr.span })
+                    }
+                    _ => None,
+                };
+                if let Some(rep) = replacement {
+                    *expr = rep;
+                    return count + 1;
+                }
+                if *op == BinaryOp::Mul {
+                    if let TypedExprKind::I64Const(k) = rhs.kind {
+                        if k > 1 && (k as u64).is_power_of_two() {
+                            *op = BinaryOp::Shl;
+                            rhs.kind = TypedExprKind::I64Const(k.trailing_zeros() as i64);
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        TypedExprKind::Call { args, .. }
+        | TypedExprKind::IntrinsicCall { args, .. }
+        | TypedExprKind::ListNew { elems: args, .. } => {
+            args.iter_mut().for_each(|a| count += simplify_algebraic_expr(a));
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            count += simplify_algebraic_expr(callee);
+            args.iter_mut().for_each(|a| count += simplify_algebraic_expr(a));
+        }
+        TypedExprKind::If { cond, then_branch, else_branch } => {
+            count += simplify_algebraic_expr(cond);
+            count += simplify_algebraic_block(then_branch);
+            if let Some(eb) = else_branch {
+                count += simplify_algebraic_expr(eb);
+            }
+        }
+        TypedExprKind::Block(b) => count += simplify_algebraic_block(b),
+        TypedExprKind::Match { scrutinee, arms, .. } => {
+            count += simplify_algebraic_expr(scrutinee);
+            arms.iter_mut().for_each(|a| count += simplify_algebraic_expr(&mut a.body));
+        }
+        _ => {}
+    }
+    count
+}
+
+fn propagate_constants_in_func(f: &mut TypedFunc) -> usize {
+    fn count_sets_block(b: &TypedBlock, sets: &mut HashMap<u32, usize>) {
+        for s in &b.stmts {
+            match s {
+                TypedStmt::LocalSet { idx, value, .. } => {
+                    *sets.entry(*idx).or_insert(0) += 1;
+                    count_sets_expr(value, sets);
+                }
+                TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => count_sets_expr(value, sets),
+                TypedStmt::While { cond, body, .. } => {
+                    count_sets_expr(cond, sets);
+                    count_sets_block(body, sets);
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+        }
+        if let Some(t) = &b.tail {
+            count_sets_expr(t, sets);
+        }
+    }
+    fn count_sets_expr(e: &TypedExpr, sets: &mut HashMap<u32, usize>) {
+        match &e.kind {
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => count_sets_expr(x, sets),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                count_sets_expr(lhs, sets);
+                count_sets_expr(rhs, sets);
+            }
+            TypedExprKind::Call { args, .. }
+            | TypedExprKind::IntrinsicCall { args, .. }
+            | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter().for_each(|a| count_sets_expr(a, sets));
+            }
+            TypedExprKind::CallIndirect { callee, args, .. } => {
+                count_sets_expr(callee, sets);
+                args.iter().for_each(|a| count_sets_expr(a, sets));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter().for_each(|(_, _, x)| count_sets_expr(x, sets));
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                count_sets_expr(scrutinee, sets);
+                arms.iter().for_each(|a| count_sets_expr(&a.body, sets));
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                count_sets_expr(cond, sets);
+                count_sets_block(then_branch, sets);
+                if let Some(eb) = else_branch {
+                    count_sets_expr(eb, sets);
+                }
+            }
+            TypedExprKind::Block(b) => count_sets_block(b, sets),
+            _ => {}
+        }
+    }
+    fn replace_block(b: &mut TypedBlock, consts: &HashMap<u32, TypedExprKind>) -> usize {
+        let mut count = 0;
+        let mut kept = Vec::with_capacity(b.stmts.len());
+        for mut s in std::mem::take(&mut b.stmts) {
+            match &mut s {
+                TypedStmt::LocalSet { idx, value, .. } => {
+                    if consts.contains_key(idx) {
+                        count += 1;
+                        continue;
+                    }
+                    count += replace_expr(value, consts);
+                }
+                TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => count += replace_expr(value, consts),
+                TypedStmt::While { cond, body, .. } => {
+                    count += replace_expr(cond, consts);
+                    count += replace_block(body, consts);
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+            kept.push(s);
+        }
+        b.stmts = kept;
+        if let Some(t) = &mut b.tail {
+            count += replace_expr(t, consts);
+        }
+        count
+    }
+    fn replace_expr(e: &mut TypedExpr, consts: &HashMap<u32, TypedExprKind>) -> usize {
+        if let TypedExprKind::LocalGet(local) = e.kind {
+            if let Some(k) = consts.get(&local) {
+                e.kind = k.clone();
+                return 1;
+            }
+            return 0;
+        }
+        let mut count = 0;
+        match &mut e.kind {
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => count += replace_expr(x, consts),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                count += replace_expr(lhs, consts);
+                count += replace_expr(rhs, consts);
+            }
+            TypedExprKind::Call { args, .. }
+            | TypedExprKind::IntrinsicCall { args, .. }
+            | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter_mut().for_each(|a| count += replace_expr(a, consts));
+            }
+            TypedExprKind::CallIndirect { callee, args, .. } => {
+                count += replace_expr(callee, consts);
+                args.iter_mut().for_each(|a| count += replace_expr(a, consts));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter_mut().for_each(|(_, _, x)| count += replace_expr(x, consts));
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                count += replace_expr(scrutinee, consts);
+                arms.iter_mut().for_each(|a| count += replace_expr(&mut a.body, consts));
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                count += replace_expr(cond, consts);
+                count += replace_block(then_branch, consts);
+                if let Some(eb) = else_branch {
+                    count += replace_expr(eb, consts);
+                }
+            }
+            TypedExprKind::Block(b) => count += replace_block(b, consts),
+            _ => {}
+        }
+        count
+    }
+
+    let mut sets = HashMap::new();
+    count_sets_block(&f.body, &mut sets);
+    let params_len = f.params.len() as u32;
+    let mut consts = HashMap::new();
+    for s in &f.body.stmts {
+        if let TypedStmt::LocalSet { idx, value, .. } = s {
+            if *idx >= params_len && sets.get(idx).copied() == Some(1) {
+                if matches!(
+                    value.kind,
+                    TypedExprKind::I32Const(_) | TypedExprKind::I64Const(_) | TypedExprKind::F64Const(_)
+                ) {
+                    consts.insert(*idx, value.kind.clone());
+                }
+            }
+        }
+    }
+    if consts.is_empty() {
+        return 0;
+    }
+    replace_block(&mut f.body, &consts)
+}
+
+fn devirtualize_module(module: &mut TypedModule) -> usize {
+    fn walk_block(b: &mut TypedBlock, fn_table: &[u32]) -> usize {
+        let mut count = 0;
+        for s in &mut b.stmts {
+            match s {
+                TypedStmt::LocalSet { value, .. }
+                | TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => count += walk_expr(value, fn_table),
+                TypedStmt::While { cond, body, .. } => {
+                    count += walk_expr(cond, fn_table);
+                    count += walk_block(body, fn_table);
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+        }
+        if let Some(t) = &mut b.tail {
+            count += walk_expr(t, fn_table);
+        }
+        count
+    }
+    fn walk_expr(e: &mut TypedExpr, fn_table: &[u32]) -> usize {
+        let mut count = 0;
+        match &mut e.kind {
+            TypedExprKind::CallIndirect { callee, args, .. } => {
+                count += walk_expr(callee, fn_table);
+                args.iter_mut().for_each(|a| count += walk_expr(a, fn_table));
+                if let TypedExprKind::ClosureNew { table_idx, captures } = &callee.kind {
+                    if captures.is_empty() {
+                        if let Some(&fidx) = fn_table.get(*table_idx as usize) {
+                            let mut direct_args = Vec::with_capacity(args.len() + 1);
+                            direct_args.push(TypedExpr {
+                                kind: TypedExprKind::I32Const(0),
+                                ty: Type::I32,
+                                span: e.span,
+                            });
+                            direct_args.append(args);
+                            e.kind = TypedExprKind::Call { func_idx: fidx, args: direct_args };
+                            return count + 1;
+                        }
+                    }
+                }
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => count += walk_expr(x, fn_table),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                count += walk_expr(lhs, fn_table);
+                count += walk_expr(rhs, fn_table);
+            }
+            TypedExprKind::Call { args, .. }
+            | TypedExprKind::IntrinsicCall { args, .. }
+            | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter_mut().for_each(|a| count += walk_expr(a, fn_table));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter_mut().for_each(|(_, _, x)| count += walk_expr(x, fn_table));
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                count += walk_expr(scrutinee, fn_table);
+                arms.iter_mut().for_each(|a| count += walk_expr(&mut a.body, fn_table));
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                count += walk_expr(cond, fn_table);
+                count += walk_block(then_branch, fn_table);
+                if let Some(eb) = else_branch {
+                    count += walk_expr(eb, fn_table);
+                }
+            }
+            TypedExprKind::Block(b) => count += walk_block(b, fn_table),
+            _ => {}
+        }
+        count
+    }
+    let mut total = 0;
+    let fn_table = &module.fn_table;
+    for f in &mut module.funcs {
+        total += walk_block(&mut f.body, fn_table);
+    }
+    total
 }

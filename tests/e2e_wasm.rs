@@ -9127,3 +9127,62 @@ fn e2e_lint_unused_mut_migrate_and_fixed_ui_keyed() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_extreme_optimizations_validate_and_reduce_code() {
+    use rtplus::opt::OptLevel;
+    let src = r#"module opt_ext
+fn ayuda_larga(n: int) -> int {
+    let a = n + 0
+    let b = a * 1
+    let c = b * 8
+    let d = 2
+    let e = c + d
+    let f = if not (not (e > 0)) { e } else { 0 }
+    f + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9
+}
+
+fn aplicar(f: fn(int) -> int, x: int) -> int {
+    f(x)
+}
+
+export fn calc(n: int) -> int {
+    let inc = |x: int| x + 1
+    aplicar(|k: int| ayuda_larga(k), n) + inc(n)
+}
+"#;
+    let std_out = rtplus::compile_source_with_options(
+        "opt_ext.rt",
+        src,
+        &CompileOptions { release: true, optimize: OptLevel::Standard, ..CompileOptions::default() },
+    )
+    .unwrap();
+    for level in [OptLevel::Size, OptLevel::Speed, OptLevel::Extreme] {
+        let out = rtplus::compile_source_with_options(
+            "opt_ext.rt",
+            src,
+            &CompileOptions { release: true, optimize: level, ..CompileOptions::default() },
+        )
+        .unwrap();
+        assert!(out.wasm_bytes.len() <= std_out.wasm_bytes.len(), "{level:?}: {} > {}", out.wasm_bytes.len(), std_out.wasm_bytes.len());
+        let dir = temp_dir("opt_ext");
+        let wasm_path = dir.join("m.wasm");
+        fs::write(&wasm_path, &out.wasm_bytes).unwrap();
+        let js = format!(
+            "import assert from 'node:assert/strict';\n\
+             import fs from 'node:fs';\n\
+             const bytes = fs.readFileSync({:?});\n\
+             assert.ok(WebAssembly.validate(bytes));\n\
+             const {{ instance }} = await WebAssembly.instantiate(bytes, {{ rt: {{ __rt_trap() {{}} }} }});\n\
+             assert.equal(instance.exports.calc(3), (3 * 8 + 2 + 45) + 4);\n\
+             console.log('OK');",
+            wasm_path.to_string_lossy()
+        );
+        assert_eq!(run_node(&js), "OK");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    let cfg = rtplus::project::ProjectConfig::parse("[build]\noptimize = \"extreme\"\n").unwrap();
+    assert_eq!(cfg.optimize, OptLevel::Extreme);
+    assert!(rtplus::project::ProjectConfig::parse("[build]\noptimize = \"turbo\"\n").is_err());
+}
