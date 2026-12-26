@@ -9186,3 +9186,36 @@ export fn calc(n: int) -> int {
     assert_eq!(cfg.optimize, OptLevel::Extreme);
     assert!(rtplus::project::ProjectConfig::parse("[build]\noptimize = \"turbo\"\n").is_err());
 }
+
+#[test]
+fn e2e_external_css_libs_csp_and_warnings() {
+    let dir = temp_dir("css_libs");
+    let proj = rtplus::project::create_new_project(&dir, "mi_app", "app").unwrap();
+    let cdn = "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css";
+    fs::write(
+        proj.join("rt.toml"),
+        format!("[build]\nentry = \"src/main.rt\"\n[css]\nlibs = [\"{cdn}\"]\n[security]\ncsp = \"strict\"\n"),
+    )
+    .unwrap();
+    let (cfg, _) = rtplus::project::ProjectConfig::load(&proj).unwrap().unwrap();
+    assert_eq!(cfg.css_libs, vec![cdn.to_string()]);
+    let policy = cfg.security.policy();
+    assert!(policy.contains("style-src 'self' https://cdn.jsdelivr.net"), "{policy}");
+    assert!(policy.contains("font-src 'self' https://cdn.jsdelivr.net"), "{policy}");
+
+    // Si falta el <link> en index.html, avisa; si está presente, no avisa ni por clases remotas.
+    let out_missing = rtplus::compile_file_with_options(&proj.join("src/main.rt"), &CompileOptions::default()).unwrap();
+    assert!(out_missing.warnings.contains("no está enlazada en index.html"), "{}", out_missing.warnings);
+
+    let html = fs::read_to_string(proj.join("index.html")).unwrap();
+    fs::write(
+        proj.join("index.html"),
+        html.replace("</head>", &format!("  <link rel=\"stylesheet\" href=\"{cdn}\" />\n</head>")),
+    )
+    .unwrap();
+    fs::write(proj.join("custom.css"), ".propia { color: red; }\n").unwrap();
+    let out_ok = rtplus::compile_file_with_options(&proj.join("src/main.rt"), &CompileOptions::default()).unwrap();
+    assert!(out_ok.warnings.is_empty(), "{}", out_ok.warnings);
+
+    let _ = fs::remove_dir_all(&dir);
+}

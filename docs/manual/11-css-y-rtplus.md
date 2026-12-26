@@ -286,14 +286,25 @@ Para usar los colores del kit, escribe la variable entre paréntesis: `text-(--r
 
 ### Librerías de CSS
 
-Una librería de componentes, como Bootstrap, da estilo a los mismos elementos que el kit. Enlazada sin más, gana al kit y lo descoloca. Si la necesitas, guarda su archivo en tu proyecto y cárgala en una capa anterior, al principio de tu CSS:
+Una librería de CSS pura (Bootstrap, Bulma, PicoCSS o librerías con estética Material como BeerCSS) se puede usar en RT+ de dos formas:
+
+1. **En local** (recomendado): descarga su `.css` al proyecto y cárgalo en `index.html`, o en una capa anterior si convive con `std/kit`:
 
 ```css
 @layer lib, rt;
 @import url("/bootstrap.min.css") layer(lib);
 ```
 
-Aun así puede cambiar algunos tamaños y márgenes. Usa la librería o el kit, mejor que los dos.
+2. **Por CDN externo**: declárala en `[css] libs` de `rt.toml` y enlázala en `index.html`. `rtplus dev` abrirá automáticamente `style-src` y `font-src` en la CSP para ese origen y evitará falsos avisos por clases definidas en el CDN:
+
+```toml
+[css]
+libs = ["https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"]
+```
+
+Las librerías acopladas a React (como **Material-UI / MUI**, Ant Design o Chakra UI) no funcionan directamente porque dependen de componentes React y CSS-in-JS; en su lugar usa una librería CSS pura o Web Components conectados con `[js]`.
+
+Aun así, una librería de componentes puede cambiar tamaños y márgenes si convive con `std/kit`. Usa la librería o el kit, mejor que los dos.
 
 Las que solo definen variables, como Open Props, no chocan con el kit.
 

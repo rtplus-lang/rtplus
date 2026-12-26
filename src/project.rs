@@ -90,6 +90,8 @@ pub struct ProjectConfig {
     pub css_ignore: Vec<String>,
     /// Tema del kit, de los de `themes.rs`.
     pub css_theme: Option<String>,
+    /// Librerías CSS externas (rutas locales o URLs).
+    pub css_libs: Vec<String>,
     /// `[js]`: nombre del módulo y su archivo, desde la carpeta del proyecto.
     pub js_files: Vec<(String, String)>,
 }
@@ -117,6 +119,7 @@ impl Default for ProjectConfig {
             security: SecurityConfig::default(),
             css_ignore: Vec::new(),
             css_theme: None,
+            css_libs: Vec::new(),
             js_files: Vec::new(),
         }
     }
@@ -130,7 +133,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
     ("security", &["allow", "csp", "csp_add"]),
-    ("css", &["ignore", "theme"]),
+    ("css", &["ignore", "theme", "libs"]),
     ("js", &[]),
 ];
 
@@ -235,6 +238,29 @@ impl ProjectConfig {
                 crate::themes::css(&name)?;
                 self.css_theme = Some(name);
             }
+            ("css", "libs") => {
+                let list = value
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or("libs debe ser una lista de rutas o URLs, como [\"/vendor/estilo.css\"]")?;
+                for item in manifest::split_items(list).into_iter().map(manifest::text) {
+                    let url = item?;
+                    if !url.starts_with('/')
+                        && !url.starts_with("./")
+                        && !url.starts_with("https://")
+                        && !url.starts_with("http://")
+                    {
+                        return Err(format!(
+                            "'{}' en [css] libs debe empezar por '/', './', 'https://' o 'http://'",
+                            url
+                        ));
+                    }
+                    if let Some(origin) = Self::css_origin(&url) {
+                        self.security.allow_css_origin(&origin);
+                    }
+                    self.css_libs.push(url);
+                }
+            }
             _ => return Err(manifest::unknown(section, key, KNOWN_KEYS)),
         }
         Ok(())
@@ -248,6 +274,15 @@ impl ProjectConfig {
         self.proxy.push(rule);
         Ok(())
     }
+
+fn css_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty())?;
+    Some(format!("{}://{}", scheme, host))
+}
 
     /// Archivo de `entry`, con `dir` delante. Un proyecto ajeno no debe hacer que se lea uno de fuera.
     pub fn entry_path(&self, dir: &Path) -> Result<PathBuf, String> {
@@ -417,6 +452,8 @@ port = 8080
 # theme = \"light\"
 # Clases CSS externas que el compilador no debe marcar como desconocidas:
 # ignore = [\"mi-clase\"]
+# Librerías CSS externas (locales o URLs CDN; abre automáticamente su origen en CSP):
+# libs = [\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css\"]
 
 [security]
 # El navegador bloquea lo que no venga de este sitio. Para permitir otro:

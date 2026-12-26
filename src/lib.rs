@@ -225,6 +225,14 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
                 "index.html: aviso: 'index.html' usa './dist/' relativo junto con 'std/router'\nnota: al recargar una subruta como '/nuevo', cambia './dist/' por '/dist/'\n",
             );
         }
+        for lib in &cfg.css_libs {
+            if !index_html.contains(lib.as_str()) {
+                out.warnings.push_str(&format!(
+                    "index.html: aviso: rt.toml declara '{}' en [css] libs, pero no está enlazada en index.html\nnota: añade `<link rel=\"stylesheet\" href=\"{}\" />` en `<head>`\n",
+                    lib, lib
+                ));
+            }
+        }
     }
 }
 

@@ -125,6 +125,12 @@ impl SecurityConfig {
         out.push_str(&format!("{}: {}\r\n", name, self.policy()));
         out
     }
+
+    /// Permite hojas de estilo y fuentes desde el origen de una librería CSS externa.
+    pub fn allow_css_origin(&mut self, origin: &str) {
+        self.csp_add.push(("style-src".to_string(), vec![origin.to_string()]));
+        self.csp_add.push(("font-src".to_string(), vec![origin.to_string()]));
+    }
 }
 
 /// Da un error por cada función que necesita un permiso que el proyecto no ha dado.

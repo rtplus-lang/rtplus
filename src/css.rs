@@ -24,7 +24,11 @@ impl ProjectStyles {
         let dir = crate::paths::canonical(dir).ok()?;
         let root = dir.ancestors().find(|d| d.join("rt.toml").is_file())?;
         // Un `rt.toml` con errores ya lo explican los comandos.
-        let ignore = ProjectConfig::load(root).ok()??.0.css_ignore;
+        let cfg = ProjectConfig::load(root).ok()??.0;
+        if cfg.css_libs.iter().any(|u| u.starts_with("https://") || u.starts_with("http://")) {
+            return None;
+        }
+        let ignore = cfg.css_ignore;
         let mut found = Found::default();
         found.read_dir(root);
         if found.sheets == 0 || (found.tailwind_source && !found.tailwind_output) {
