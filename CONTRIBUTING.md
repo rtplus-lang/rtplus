@@ -6,9 +6,9 @@ No hace falta saber de compiladores para empezar. Gran parte de la biblioteca es
 
 ## Preparar el entorno
 
-Necesitas acceso al repositorio (es privado; pídeselo a quien lo mantiene) y:
+Necesitas acceso al repositorio y:
 
-- Rust 1.85 o posterior, con Cargo.
+- Rust 1.97 o posterior, con Cargo.
 - Node.js 22 o posterior, porque las pruebas ejecutan el WebAssembly ahí.
 
 ```bash
@@ -54,12 +54,12 @@ La compilación debe terminar sin advertencias y todas las pruebas deben pasar. 
 | Comandos `dev`, `test`, `new`, `prerender` | `src/dev_server.rs`, `src/project.rs`, `src/prerender.rs` | Sí |
 | Lo que JavaScript hace por el programa | `src/codegen/js_bridge.rs` | Sí, y JavaScript |
 | Sintaxis | `src/lexer.rs` y `src/parser.rs` | Sí |
-| Tipos y mensajes de error | `src/sema.rs` | Sí |
+| Tipos y mensajes de error | `src/sema/` | Sí |
 | WebAssembly generado | `src/opt.rs` y `src/codegen/` | Sí |
 
 El código recorre ese camino en orden: `loader` reúne los archivos, `lexer` y `parser` los leen, `sema` comprueba los tipos, `opt` simplifica y `codegen` escribe el resultado.
 
-[AGENTS.md](AGENTS.md) explica cada archivo, los contratos internos y una lista de trampas conocidas. Léelo antes de tocar `src/sema.rs`, `src/opt.rs` o `src/codegen/`; para lo demás no es necesario.
+[AGENTS.md](AGENTS.md) explica cada archivo, los contratos internos y una lista de trampas conocidas. Léelo antes de tocar `src/sema/`, `src/opt.rs` o `src/codegen/`; para lo demás no es necesario.
 
 ## Hacer un cambio
 
@@ -99,7 +99,7 @@ cargo test --test e2e_wasm e2e_business
 - **Funcional por defecto.** Los ejemplos, el manual y la biblioteca crean datos nuevos en lugar de cambiar los que reciben, y la pantalla se hace con `std/app`. `let mut` y `push`, solo dentro de la función que crea el dato. Lo resume [Qué estilo usar](docs/manual/08-el-lenguaje.md#qué-estilo-usar).
 - **Sin advertencias** al compilar.
 - **Quien no usa algo no lo paga.** Una función nueva no debe hacer crecer los programas que no la llaman.
-- **`wasm` es el modo oficial.** `wasm-gc` está congelado: no recibe mejoras, pero sus pruebas deben seguir pasando.
+- **Dos modos de compilación.** `wasm-gc` es el modo por defecto y `wasm`, el de memoria lineal. Un cambio en la generación de código debe funcionar en los dos.
 - **No ejecutes `cargo fmt`.** El código Rust no sigue su formato y tu cambio quedaría enterrado entre cientos de líneas ajenas. Para archivos `.rt` sí hay formateador: `cargo run -- fmt archivo.rt --write`.
 - **No subas `examples/*/dist` por accidente.** Al abrir o compilar un ejemplo, esos archivos generados cambian o aparecen como nuevos. Añade tus archivos por su nombre en lugar de usar `git add -A`.
 - Los comentarios, los mensajes y el manual van en español, con frases cortas y sin suponer que quien lee conoce el compilador.

@@ -8,7 +8,7 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 
 1. **Cero dependencias externas en Rust**: `[dependencies]` en `Cargo.toml` debe permanecer vacío (`edition = "2024"`). Todo (lexer, parser, sema, opt, LEB128, emisor `.wasm`, WasmGC, WAT, Source Map v3, `.d.mts`, micro-puente `.mjs`, servidor HTTP dev, `prerender` SSR, `rt.toml`/`rtplus test` y LSP JSON-RPC) está implementado sobre `std`.
 2. **Compilación limpia**: `cargo build --all-targets` debe terminar con **0 errores y 0 advertencias**.
-3. **Validación real en V8 / Node.js**: cualquier cambio en `src/codegen/` o `src/sema.rs` debe pasar `WebAssembly.validate` y ejecutarse en Node.js mediante `tests/e2e_wasm.rs`.
+3. **Validación real en V8 / Node.js**: cualquier cambio en `src/codegen/` o `src/sema/` debe pasar `WebAssembly.validate` y ejecutarse en Node.js mediante `tests/e2e_wasm.rs`.
 4. **Principio *pay-as-you-go***: los módulos que no usan memoria dinámica, listas, Command Buffer o clausuras no deben recibir helpers internos `__rt_*` ni imports innecesarios en `.wasm` o `.mjs`.
 5. **Compatibilidad hacia atrás con v0.1**: `examples/math/math.rt` y `tests/fixtures/v0/counter.rt` deben seguir compilando y validando sin regresiones.
 6. **Multiparadigma, con preferencia funcional**: la biblioteca, los ejemplos y el manual enseñan primero la forma funcional (datos que no cambian, `list_*`, `match`) y la declarativa (`std/app`, `std/ui`). `let mut`, `while` y `push` solo aparecen sobre datos creados en la misma función. Una función nueva de `std` devuelve el valor nuevo en lugar de cambiar el que recibe. Los programas con globales `mut` o `std/dom` siguen compilando, pero no se ponen de ejemplo salvo para explicar esos módulos.
@@ -19,13 +19,13 @@ Este documento describe la arquitectura, invariantes, contratos internos y regla
 
 ```text
 archivo.rt (y sus imports)
-  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 29 std/*)
+  └─► loader.rs        (resolución multi-archivo + namespaces/pub + 33 std/*)
         └─► lexer.rs   (tokens + Span.file_id + "${...}" + preceded_by_newline)
               └─► parser.rs  (recursivo descendente + Pratt + desazucarado |>)
-                    └─► sema.rs  (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
+                    └─► sema/    (genéricos monomorfizados, tuplas, match anidado/GcPathStep, test)
                           └─► opt.rs  (plegado extendido + inlining + DCE BFS + reindexación)
                                 ├─► codegen/wasm_binary.rs  (--target wasm + runtime_wasm.rs + "name")
-                                ├─► codegen/wasm_gc.rs      (--target wasm-gc, experimental: rec/sub/0x5F/0x5E)
+                                ├─► codegen/wasm_gc.rs      (--target wasm-gc, por defecto: rec/sub/0x5F/0x5E)
                                 │     └─► codegen/wat.rs    (texto .wat, a partir del binario)
                                 ├─► codegen/sourcemap.rs    (Source Map v3 multi-archivo VLQ)
                                 ├─► codegen/dts.rs          (definiciones TypeScript .d.mts)
@@ -52,10 +52,10 @@ archivo.rt (y sus imports)
 | `src/std/kit.css` | Estilos de `std/kit`, en `@layer rt.kit`. `loader.rs` los pone en lugar de `KIT_CSS`, con el tema de `[css] theme` detrás |
 | `src/themes.rs`, `src/std/themes/*.css` | Temas del kit y `rtplus theme`. Van en `@layer rt.theme`, que gana a `rt.kit`; los colores, dentro de `@media screen`. `light.css` repite las variables de `kit.css`: si cambias unas, cambia las otras |
 | `src/css.rs` | Clases de los `.css` del proyecto, para avisar de las que no tienen estilo. Ante la duda da la clase por buena |
-| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/storage`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task`. `std/part` es interno: se puede importar, con un aviso, pero no está en `STD_MODULES` |
+| `src/loader.rs` | Carga multi-archivo en dos pasos (leer cada archivo una vez; después nombrar y unir) con detección de ciclos, mangling higiénico por `file_id`, alias por archivo, y módulos virtuales `std/dom`, `std/http`, `std/storage`, `std/canvas`, `std/router`, `std/map`, `std/ui`, `std/app`, `std/json`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/test`, `std/api`, `std/auth`, `std/form`, `std/table`, `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file`, `std/report`, `std/ref`, `std/task`, `std/combo`, `std/part`, `std/gpu`, `std/shell`. La lista completa es `STD_MODULES` |
 | `src/std/*.rt` | Fuente de los módulos virtuales más nuevos, incluida con `include_str!`. Los demás siguen dentro de `loader.rs` |
 | `src/test_dom.js` | Página simulada de `rtplus test`: elementos, eventos, foco, ratón, teclado, diálogos y selectores sencillos. `mouse` mueve el foco antes del clic, como los navegadores |
-| `src/sema.rs` | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
+| `src/sema/` (`mod.rs`, `checker.rs`, `types.rs`, `match_lower.rs`) | Verificador de tipos, genéricos monomorfizados, tuplas, `GcPathStep`, `check_with_tests`, layouts `StructLayout`/`EnumLayout`, clausuras lifted, `StringPool` |
 | `src/opt.rs` | Plegado de constantes (`i32`/`i64`/`f64`/`if`/`and`/`or`) + *inlining* de funciones pequeñas + DCE BFS desde `exports` |
 | `src/codegen/mod.rs` | Agregador de submódulos de generación de código |
 | `src/codegen/leb128.rs` | Codificadores `u32`, `i32`, `i64` LEB128, `f32`/`f64` IEEE 754 LE y `write_name` |
@@ -65,12 +65,15 @@ archivo.rt (y sus imports)
 | `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
 | `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con `Asm` |
 | `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + `memory.copy`/`memory.fill` + llamadas de cola (`return_call`) + máximo de memoria + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
-| `src/codegen/wasm_gc.rs` | Backend por defecto (`--target wasm-gc`, WebAssembly 3.0) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
+| `src/codegen/wasm_gc.rs` | Backend por defecto (`--target wasm-gc`, WebAssembly 3.0; ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
 | `src/codegen/sourcemap.rs` | Generador Source Map v3 con Base64 VLQ |
 | `src/codegen/minify.rs` | Quita comentarios y espacios del `.mjs` publicado |
 | `src/codegen/shrink.rs` | Reduce el código ya generado en `--release`: código que no se ejecuta, locales compartidas y funciones idénticas |
 | `src/codegen/stops.rs` | Motivos por los que se detiene un programa, números de las comprobaciones en `--release`, archivo `.errores.txt` y `rtplus error` |
+| `src/codegen/wit.rs` | Contrato `.wit` (`--wit`): tipos y funciones exportadas, con los nombres en `kebab-case`. Solo con `--target wasm` |
+| `src/codegen/component.rs` | Envoltorio Component Model (`--component`, `.component.wasm`). **En pruebas**: ninguna prueba lo valida todavía con una herramienta externa |
+| `src/codegen/gzip.rs` | Compresor gzip propio para `--gzip` |
 | `src/codegen/dts.rs` | Generador TypeScript `.d.mts` (`--dts`) para integración en Astro/React/Angular/Vite |
 | `src/codegen/js_bridge.rs` | Generador ES Module `.mjs` con tree-shaking estricto por imports, DOM handles, `dom_flush`, `http_get`, `__rt_trap`, tabla de llamadas (`call_table`), filas visibles, tareas en Workers y modo `--release`. También `<modulo>.start.js` (`start_function`, `start_script`), que carga la página y llama a `init` o `main` |
 | `src/fmt.rs` | Formateador idempotente sobre los tokens originales: solo cambia espacios y verifica que los tokens no cambien |
@@ -79,6 +82,8 @@ archivo.rt (y sus imports)
 | `src/lint.rs`, `src/migrate.rs` | Avisos sobre estado que cambia desde fuera, valores que se pierden y código que no se ejecuta, y `rtplus migrate`, que aplica los que llevan `Diagnostic.fix` |
 | `src/paths.rs` | Rutas y direcciones `file://` iguales en Linux, macOS y Windows (`canonical`, `to_url`, `from_url`) |
 | `src/lsp.rs` | Servidor LSP JSON-RPC 2.0 sobre `stdin`/`stdout` (`publishDiagnostics`, `hover`, `definition`, `completion`, `formatting`) |
+| `src/i18n.rs` | Idioma de la CLI: `--lang`, `RTPLUS_LANG` y `[package] lang`. Cambia `--help`, `guide`, las plantillas de `new` y la tabla de `rtplus error`; los mensajes de `sema`, `parser`, `lint`, `loader` y del puente aún salen solo en español |
+| `src/shell.rs` | Aplicaciones divididas en módulos (`[shell]` y `[[modules]]`): compila cada módulo en `chunks/` y escribe `manifest.json`, `shell.wit` y `rt-shell.mjs` |
 | `src/prerender.rs` | Pre-renderizado SSR (`rtplus prerender`) sobre DOM virtual serializable en Node.js |
 | `src/manifest.rs` | Lectura de `rt.toml` línea a línea y errores de secciones y claves desconocidas |
 | `src/project.rs` | Manifiesto `rt.toml`, `rtplus new` (plantillas `app`/`lib`) y runner nativo `rtplus test` sobre Node.js/V8 |
@@ -91,6 +96,7 @@ archivo.rt (y sus imports)
 | `examples/notes/` | App con `std/app` (`update`/`view` puras, `app_run_fx` para `localStorage`, bloques `test`) |
 | `examples/envios/` | Herramienta de gestión con `std/api`, `std/auth`, `std/form`, `std/combo`, `std/table`, `std/kit`, política de seguridad estricta (`csp = "strict"`), facturas, usuarios, dos idiomas, servidor de demostración y pruebas de pantalla |
 | `examples/gastos/` | App pequeña del [segundo tutorial](docs/manual/09-tutorial-gastos.md): dos páginas, formulario, tabla y `localStorage`. El capítulo copia su código: si cambias uno, cambia el otro |
+| `examples/gpu/` | Cálculos en la tarjeta gráfica con `std/gpu` |
 | `examples/grafico/` | Gráfico dibujado por una biblioteca de JavaScript (`js/barras.js`) con la sección `[js]` de `rt.toml` |
 | `examples/temas/` | Todos los componentes del kit en una página, para ver cada tema (`[css] theme`) |
 | `examples/studio/` | Notas y gráfica con `std/app` (`std/json`, `std/canvas`, `std/router`, `std/http`) |
@@ -101,7 +107,7 @@ archivo.rt (y sus imports)
 | `editors/zed/` | Extensión para Zed: consultas Tree-sitter (`languages/rtplus/`) y programa que arranca `rtplus lsp` (`src/lib.rs`, paquete de Cargo aparte). Usa la gramática del commit `rev` de `extension.toml` |
 | `editors/tree-sitter-rtplus/` | Gramática Tree-sitter. Al cambiar `src/lexer.rs` o `src/parser.rs`, cámbiala también: `npm run generate` y `npm test`, y después `rev` |
 | `editors/emacs/rt-mode.el` | Modo mayor Emacs `rt-mode` con `font-lock` y configuración `eglot` para `rtplus lsp` |
-| `tests/e2e_wasm.rs` | Suite E2E (148 pruebas) ejecutada en Node.js / V8 |
+| `tests/e2e_wasm.rs` | Suite E2E (171 pruebas) ejecutada en Node.js / V8 |
 | `tests/fixtures/*.rt` | Pruebas de la biblioteca escritas en RT+, que ejecuta la suite E2E: `empresa` (API, tablas, formularios), `gestion` (el resto), `fallos` (recuperación de `std/app`), `ref`, `breve` (rangos y funciones anónimas sin tipos), `fechas` (`std/date`) y `piezas` (`std/part`) |
 
 ---
@@ -147,6 +153,13 @@ archivo.rt (y sus imports)
 ### 3.3 Modelo Híbrido WasmGC (`--target wasm-gc`, por defecto)
 
 `wasm-gc` es el target por defecto para aplicaciones WebAssembly 3.0; `wasm` (memoria lineal) sigue activo para compatibilidad ampliada, `shrink`, WIT y Component Model (`--wit` / `--component`). Ambos targets deben pasar las pruebas de paridad.
+
+Diferencias que siguen abiertas:
+
+- **Textos**: los `str` creados al ejecutar están en memoria lineal y nadie los libera, porque el recolector de `gc_linear.rs` es solo de `wasm`. Una app que redibuja mucho texto crece hasta `max_memory` y ahí deja de responder hasta recargar (medidas en el capítulo 6 del manual).
+- **Índice fuera de la lista**: el error no dice el índice ni el tamaño.
+- **Component Model** (`--wit`, `--component`): solo `wasm`.
+- **`shrink.rs`**: solo `wasm`.
 
 - **Heap GC nativo (grupo `rec` `0x4E` + subtipado `0x50`/`0x4F`)**: todos los `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`$list_T = (struct (mut i32) (mut (ref null $arr_T)))`) y entornos de clausura (`$EnvBase` + subtipos finales) viven en el heap GC de V8.
 - **Memoria lineal compartida**: `StringPool`, cadenas dinámicas `str` y el Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con `js_bridge.rs` y `dom_flush`.
@@ -205,13 +218,13 @@ archivo.rt (y sus imports)
 39. **Líneas desde la pila**: `mark_call` (`wasm_binary.rs`) anota la posición de cada llamada y `call_table` (`js_bridge.rs`) la guarda en el `.mjs`. Una instrucción nueva que llame a una función debe llamar antes a `mark_call`, o el error señalará la línea de la llamada anterior. El puente se genera después del `.wasm` (`generate_with_calls`). Chrome solo guarda diez marcos: usa `withFrames` al entrar en el programa desde un sitio nuevo. En `--release` la tabla no lleva archivos, líneas ni nombres: cada función y cada llamada es un número de `Sites` (`PLACES_PARTS`).
 40. **Tipos con error**: tras un error, `sema.rs` devuelve `Type::Unknown`, y `Diagnostics::push` descarta los mensajes que lo contienen. No inventes un tipo como `i32` para seguir: daría un segundo error falso.
 41. **`env.simulated`**: lo ponen `rtplus test` y `prerender`. Un aviso nuevo sobre el contenido de la página debe callarse ahí.
-42. **Errores en `--release`** (`wasm`): el programa solo lleva el número de cada comprobación (`Sites`) y `CODE_BRIDGE` lo muestra. Los textos de `assert` y `panic` están en `TypedModule.messages`; quien compile sin `release` llama antes a `place_messages`. `build` depende del `.wasm` terminado, así que `BUILD_MARK` se sustituye al final. Un aviso nuevo que diga un archivo, una línea o un nombre necesita ahí su versión con código, y su detalle en `stops::explain`.
-43. **Nada privado en la carpeta de salida**: `build` compila en `release` salvo con `--debug` (`wasm-gc` al revés, porque su `release` quita comprobaciones). Lo que revele el código va a `private_dir` (`main.rs`), y los nombres de archivo salen de `TypedModule.files`, nunca de `SourceFile.name`.
+42. **Errores en `--release`**: el programa solo lleva el número de cada comprobación (`Sites`) y `CODE_BRIDGE` lo muestra. Los textos de `assert` y `panic` están en `TypedModule.messages`; quien compile sin `release` llama antes a `place_messages`. `build` depende del `.wasm` terminado, así que `BUILD_MARK` se sustituye al final. Un aviso nuevo que diga un archivo, una línea o un nombre necesita ahí su versión con código, y su detalle en `stops::explain`.
+43. **Nada privado en la carpeta de salida**: `build` compila en `release` salvo con `--debug`, en los dos targets. Lo que revele el código va a `private_dir` (`main.rs`), y los nombres de archivo salen de `TypedModule.files`, nunca de `SourceFile.name`.
 44. **Límite de variables**: los navegadores rechazan una función con más de 50 000 (`MAX_LOCALS`). Las cuenta `wasm_binary.rs` al emitir, con los temporales incluidos, por eso `build` y `test` dan el error y `check` no.
 45. **Llamadas de cola a JavaScript**: un import se llama siempre con `call`, aunque esté en posición de cola. Con `return_call`, la función que llama desaparece de la pila y los avisos pierden su línea.
 46. **Política de seguridad**: `BASE_POLICY` (`security.rs`) y la cabecera del capítulo 11 del manual deben decir lo mismo: la gente la copia en su servidor. El puente no puede usar `eval`, scripts en línea ni el atributo `style`; `ui_var` funciona porque escribe con `setProperty`.
 47. **Importes grandes**: `format_money` no pasa por un decimal desde 10^15 (`fmt_money_big`). No conviertas un `i64` a `float` para mostrarlo: pierde céntimos.
-48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`), igual que `--no-tail-calls` (`tail_calls`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
+48. **Instrucciones opcionales**: `memory.copy`, `memory.fill` y todo `v128` solo pueden salir si `CompileOptions.features` lo permite. Se eligen con `--simd`, `--no-bulk-memory` y `--no-wasm-gc`, o en `[build]` de `rt.toml` (`simd`, `bulk_memory`, `wasm_gc`), igual que `--no-tail-calls` (`tail_calls`). Un navegador sin esa característica rechaza el módulo entero, así que no basta con no llegar a ejecutarlas. Usa `Asm::copy` en vez de escribir `memory.copy` a mano. `e2e_disabled_wasm_features_leave_no_instructions` lo comprueba en todos los ejemplos.
 49. **Ayuda en los errores**: `src/hints.rs` conoce los nombres de otros lenguajes y los de `std`, y `Diagnostic.hint` sale como `nota:`. `rtplus guide módulo` saca las firmas del código de `std` y las explicaciones de las tablas de los capítulos 4, 7 y 18 del manual. En `std`, lo que puede usar un programa lleva `pub`, también en `pub import rt.x`, y tiene que estar en uno de esos capítulos (`e2e_std_shows_only_what_the_manual_explains`). Lo demás da un error desde un programa: el código que escribe el compilador, como el de `json_derive.rs`, llega a ello con `STD_PREFIX`. Para cambiar un nombre, deja el anterior funcionando y añádelo a `RENAMED`: el aviso y `rtplus migrate` salen de ahí.
 50. **Avisos**: `src/lint.rs` recorre el AST sin conocer los tipos. Antes de avisar calcula qué funciones, también las de `std`, devuelven algo que ya tenía otro (`Returned`). También calcula qué parámetros guarda cada una, dentro de su resultado (`inside`) o fuera (`kept`), y anota qué variable lleva dentro la lista de otra (`Link`). Un cambio en esa lista solo es un aviso si esa variable se usa después (`Pending`). Esos conjuntos tienen que crecer en cada vuelta y compararse sin orden, o `check` no terminaría. De una función que llega en una variable solo conoce el tipo escrito (`Func::Unknown`): si no devuelve nada, pudo guardar la lista; si devuelve un dato que puede llevarla, avisa cuando ese dato se usa; con un número, un texto o un tipo sin escribir, calla. Una función anónima guardada con `let` se mira aparte (`Func::Known`). Prefiere callar a avisar de más. No revisa `std`. Un `push` dentro de `std` o del código que genera `json struct` debe ir igualmente sobre una lista propia. Un módulo nuevo de `std` cuyas funciones solo calculan va en `PURE_MODULES`; una función que cambia lo que recibe, en `MUTATORS`. Los avisos que necesitan los tipos (`Result` sin leer, caso de `match` inútil, caja `Ref` en el modelo) están en `sema.rs`. El de la caja no cuenta las que un struct de `std` guarda para sí, como la de `Form`. Con el modo estricto (`CompileOptions.strict`) un aviso es un error: quien compruebe un programa llama a `Diagnostics::make_strict` al final, menos `migrate`. Un aviso nuevo detiene, por tanto, los proyectos estrictos: debe tener una forma clara de resolverse y no saltar en código correcto. Los ejemplos y los programas completos del manual no pueden dar avisos: `e2e_examples_and_manual_give_no_warnings` lo comprueba, salvo en los módulos `error_*`.
 51. **`shrink.rs`** (`--release`, `wasm`): cambia los números de funciones y locales después de generar el código. Todo lo que guarde un número de función en el `.wasm` tiene que pasar por `final_idx`, y lo que llame JavaScript o la tabla tiene que estar en `roots`. Si `wasm_binary.rs` emite una instrucción nueva, añádela a `decode`: con una que no conoce, el `.wasm` sale sin reducir (en las pruebas falla un `debug_assert`). Un offset guardado, como los de `calls`, se corrige con `moved`.
@@ -237,7 +250,7 @@ archivo.rt (y sus imports)
 # Compilación estricta (0 warnings)
 cargo build --all-targets
 
-# Suite completa: 22 unitarias + 148 E2E en Node.js / V8
+# Suite completa: 39 unitarias + 171 E2E en Node.js / V8
 cargo test
 
 # Solo una parte: las pruebas que contienen un texto en el nombre, o un archivo de pruebas en RT+
@@ -247,10 +260,10 @@ cargo run -- test tests/fixtures/gestion.rt
 # Inspección de estadísticas, DCE, inlining y tamaños
 cargo run -- stats examples/counter/counter.rt
 
-# Build de producción (`--release` es lo normal con `wasm`), build de depuración completo y WasmGC
+# Build de producción (`--release` es lo normal), build de depuración completo y memoria lineal
 cargo run -- build examples/counter/counter.rt --out-dir examples/counter/dist --js --release
 cargo run -- build examples/tasks/tasks.rt --out-dir examples/tasks/dist --wat --js --dts --source-map --debug
-cargo run -- build examples/math/math.rt --target wasm-gc --out-dir /tmp/rtplus_gc_check
+cargo run -- build examples/math/math.rt --target wasm --out-dir /tmp/rtplus_lineal_check
 
 # Tests nativos y SSR estático
 cargo run -- test examples/

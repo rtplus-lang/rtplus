@@ -4,7 +4,7 @@
 
 ## Qué necesitas
 
-- **Rust y Cargo**, versión 1.85 o posterior (edición 2024), para compilar `rtplus`. Se instalan juntos desde [rustup.rs](https://rustup.rs).
+- **Rust y Cargo**, versión 1.97 o posterior (edición 2024), para compilar `rtplus`. Se instalan juntos desde [rustup.rs](https://rustup.rs).
 - **Node.js 22 o posterior**, para `rtplus test` y `rtplus prerender`. Los demás comandos no lo usan. Se descarga de [nodejs.org](https://nodejs.org).
 - Un navegador actual.
 
@@ -103,6 +103,10 @@ rtplus new mi_app
 ```text
 mi_app/
 ├── index.html
+├── public/
+│   ├── favicon.ico
+│   ├── llms.txt
+│   └── robots.txt
 ├── rt.toml
 └── src/
     └── main.rt
@@ -118,7 +122,7 @@ cd mi_app
 rtplus dev
 ```
 
-Abre <http://127.0.0.1:8080>. Verás un contador con un botón: es tu punto de partida.
+Abre <http://127.0.0.1:8080>. Verás un contador con dos botones: es tu punto de partida. Usa los estilos de [`std/kit`](07-aplicaciones-de-gestion.md#stdkit). [Qué es cada archivo](05-comandos.md#rtplus-new).
 
 > Si el puerto `8080` ya está ocupado en tu equipo, arranca con otro: `rtplus dev --port 8081`.
 

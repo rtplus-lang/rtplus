@@ -90,15 +90,16 @@ Para quien empieza de cero. Si ya programas, salta al siguiente apartado.
 | **Código de error** | Lo que muestra la página publicada cuando se detiene, como `4F2-A91C3F`. Lo lee [`rtplus error`](05-comandos.md#rtplus-error) |
 | **CSP** | Política de seguridad que limita qué puede cargar y ejecutar la página. Mira el [capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp) |
 | **`dist`** | La carpeta con los archivos que se publican |
+| **`public`** | La carpeta con los archivos que se publican tal cual, como el icono o el CSS |
 | **`logs`** | La carpeta con los datos para leer los códigos de error. No se publica |
 | **DOM** | Los elementos de la página tal como los guarda el navegador |
 | **JSON** | Formato de texto para intercambiar datos con un servidor |
 | **LSP** | Lo que conecta tu editor con `rtplus lsp` para marcar errores y completar nombres |
-| **Memoria, liberar** | Recuperar el espacio de los datos que ya no se usan. RT+ lo hace solo, entre un evento y el siguiente |
+| **Memoria, liberar** | Recuperar el espacio de los datos que ya no se usan. RT+ lo hace solo |
 | **Proxy de desarrollo** | `rtplus dev` reenvía a tu servidor las peticiones que indiques, para que la página y la API compartan dirección |
 | **Puente** | El archivo `.mjs` que conecta el programa con el navegador. Lo genera el compilador |
 | **`rt.toml`** | La configuración del proyecto |
 | **WebAssembly, `.wasm`** | El formato en el que RT+ entrega tu programa. Lo ejecuta el navegador |
-| **WasmGC** | Una variante experimental de WebAssembly. [No la uses en tus aplicaciones](06-problemas-y-limites.md#wasmgc) |
+| **WasmGC** | La parte de WebAssembly con la que el navegador libera la memoria. RT+ la usa por defecto, [con un límite en los textos](06-problemas-y-limites.md#wasmgc) |
 
 Volver al [índice](README.md)

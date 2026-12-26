@@ -8,6 +8,7 @@ Lo de este capítulo no hace falta en una aplicación normal. Cada tarea tiene u
 |---|---|---|
 | Dibujar | [`std/app`](04-referencia-std.md#stdapp) | [`std/dom` y `cmd_*`](#stddom) |
 | Llamar a un servidor | [`std/api`](07-aplicaciones-de-gestion.md#stdapi) | [`std/http`](#stdhttp) |
+| Repartir el trabajo entre equipos | Un solo programa con [varios archivos](07-aplicaciones-de-gestion.md#repartir-el-estado) | [Módulos separados](#dividir-una-aplicación-en-módulos) |
 
 ## std/dom
 
@@ -254,16 +255,157 @@ Estas funciones siguen funcionando, pero el compilador avisa y dice cuál usar. 
 
 Los módulos de `std` solo dejan ver lo que está en este manual. Si un programa usaba una pieza interna, como `json_hex_digit`, ahora da el error «es una pieza interna de `std/json`». Copia esa función en tu programa o usa una de las que muestra `rtplus guide json`.
 
-### WebAssembly Component Model (WIT) y Micro-Frontends (`[shell]` + `[[modules]]`)
+## Dividir una aplicación en módulos
 
-Si vas a usar un módulo de RT+ desde otro lenguaje o entorno compatible con WASI / Component Model (como Wasmtime o Spin), puedes generar su contrato `.wit` y su binario `.component.wasm` con `--target wasm` (memoria lineal):
+En una aplicación muy grande, cada área puede ser un programa aparte que se descarga al entrar en ella. A esto se le llama *micro-frontends*. Cada módulo tiene su propia memoria: si uno falla, los demás siguen. A cambio, no comparten el modelo, y solo se comunican con avisos de texto.
 
-```bash
-rtplus build modulo.rt --target wasm --wit --component
+**Si dudas, no lo uses.** Un solo programa con varios archivos es más sencillo y más pequeño. Compensa cuando varios equipos publican por separado.
+
+Hay un programa principal, `[shell]`, y un bloque `[[modules]]` por módulo:
+
+```toml
+[shell]
+entry = "src/main.rt"
+
+[[modules]]
+name = "facturas"
+entry = "src/modules/facturas.rt"
+route = "/facturas"
 ```
 
-También puedes activarlo en la sección `[build]` de `rt.toml` con `wasm_gc = false`, `wit = true` y `component = true`.
+Un módulo exporta `mount`, que recibe dónde dibujarse, y `unmount`, que se llama al salir. Aquí avisa a los demás cada vez que se crea una factura:
 
-Para aplicaciones modulares grandes con carga bajo demanda (*lazy loading*) y memoria aislada (*shared-nothing*), define `[shell]` y `[[modules]]` en `rt.toml`. Cada módulo puede importar `std/shell` (`shell_get_session()`, `shell_emit_event(topic, payload)`, `shell_on_context(cb)`, `shell_on_event(topic, cb)`) y exportar `mount(container: str)` / `unmount()`. `rtplus build` genera `dist/chunks/rt-shell.mjs`, `manifest.json` y `shell.wit`.
+```rust
+module facturas
+
+import "std/app"
+import "std/shell"
+import "std/test"
+
+enum Msg { Crear }
+
+fn update(n: int, msg: Msg) -> int {
+    match msg {
+        Msg::Crear => n + 1,
+    }
+}
+
+fn view(n: int, send: fn(Msg)) -> VNode {
+    ui_el("section", "", [
+        ui_leaf("p", "cuantas", "Facturas: ${n}"),
+        ui_btn("", "Crear factura", || send(Msg::Crear)),
+    ])
+}
+
+fn effect(n: int, _msg: Msg, _send: fn(Msg)) {
+    shell_emit_event("factura:creada", "${n}")
+}
+
+export fn mount(sitio: str) {
+    app_run_fx(sitio, 0, update, view, effect)
+}
+
+export fn unmount() {}
+
+test "crea una factura" {
+    mount("#app")
+    test_click("Crear factura")
+    assert(test_text(".cuantas") == "Facturas: 1", "una más")
+}
+```
+
+El programa principal lo escucha:
+
+```rust
+module portada
+
+import "std/app"
+import "std/shell"
+
+enum Msg { Llego(str) }
+
+fn update(_antes: str, msg: Msg) -> str {
+    match msg {
+        Msg::Llego(cuantas) => "Facturas creadas: " + cuantas,
+    }
+}
+
+fn view(aviso: str, _send: fn(Msg)) -> VNode {
+    ui_el("header", "", [
+        ui_leaf("h1", "", "Mi empresa"),
+        ui_leaf("p", "aviso", aviso),
+    ])
+}
+
+export fn init() {
+    let send = app_run("#app", "Sin novedades", update, view)
+    shell_on_event("factura:creada", |cuantas| send(Msg::Llego(cuantas)))
+}
+```
+
+`rtplus build` compila todos y deja los módulos en `dist/chunks`, con un archivo `rt-shell.mjs` que los carga. Falta un poco de JavaScript para ponerlo en marcha. Guárdalo como `js/arranque.js`:
+
+```js
+import { createShell } from "/dist/chunks/rt-shell.mjs";
+
+const shell = createShell({ session: "ana" });
+await import("/dist/main.start.js");
+const rutas = await shell.startRouter("#modulo");
+
+document.getElementById("ir-facturas").onclick = () => rutas.navigate("/facturas");
+document.getElementById("ir-inicio").onclick = () => rutas.navigate("/");
+```
+
+Y en `index.html`, en lugar de la línea que carga `main.start.js`:
+
+```html
+<div id="app"></div>
+<button id="ir-inicio">Inicio</button>
+<button id="ir-facturas">Facturas</button>
+<div id="modulo"></div>
+<script type="module" src="/js/arranque.js"></script>
+```
+
+- **El orden importa**: `createShell` va antes de cargar el programa principal, o sus avisos no llegarían a ninguna parte.
+- **`rtplus dev` no compila los módulos**, solo el programa principal. Ejecuta `rtplus build` cada vez que cambies uno.
+- **Al salir de un módulo se pierde su estado.** Al volver, empieza de cero. Guarda en el servidor lo que deba durar.
+- `route` es el principio de la dirección: `/facturas` vale también para `/facturas/7`. Gana el primer módulo que coincide.
+- `session` es el dato común que lee `shell_get_session()`. Se cambia con `shell.setSession("eva")`, y los módulos se enteran con `shell_on_context`.
+- `events`, en `[shell]`, es una lista para documentar los temas que usas. Se copia en `dist/chunks/manifest.json` y no limita nada.
+
+## Usar un módulo fuera del navegador
+
+Un módulo que solo calcula se puede describir con WIT, el formato con el que WebAssembly explica a otros lenguajes qué funciones hay y qué datos reciben:
+
+```rust
+module precios
+
+export fn con_iva(precio: int) -> int {
+    precio + precio * 16 / 100
+}
+
+export fn saludo(nombre: str) -> str {
+    "Hola, ${nombre}"
+}
+
+test "iva" {
+    assert(con_iva(100) == 116, "16 %")
+}
+```
+
+```bash
+rtplus build precios.rt --target wasm --wit
+```
+
+```text
+interface exports {
+  con-iva: func(precio: s32) -> s32;
+  saludo: func(nombre: string) -> string;
+}
+```
+
+Hace falta el modo `wasm`: en un proyecto, pon `wasm_gc = false` y `wit = true` en `[build]`.
+
+**`--component` está en pruebas.** Genera además un `.component.wasm`, pero las herramientas habituales aún lo rechazan: comprobado el 2026-12-26 con `jco` 1. No lo uses todavía para publicar. Mientras tanto, otro programa de JavaScript puede [llamar a tus funciones](05-comandos.md#llamar-a-tus-funciones-desde-javascript) con el `.wasm` y el `.mjs` de siempre.
 
 Volver al [índice](README.md)

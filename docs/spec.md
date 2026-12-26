@@ -67,10 +67,10 @@ flowchart LR
 - **Arenas (`pay-as-you-go`)**: `arena_mark()`, `arena_reset()`, doble arena (`arena_use_temp()`, `arena_use_main()`, `arena_reset_temp()`, `arena_used()`, `arena_temp_used()`), crecimiento automático vía `memory.grow`.
 - **Recolector (target `wasm`)**: marca y barrido conservador, sin mover bloques. Lo inicia el puente en una microtarea, cuando no hay ninguna función WASM a medias, si lo reservado desde la última limpieza supera `max(4 MB, 2 × memoria viva)`. En un módulo sin callbacks lo inicia además, sin esperar, al acabar la llamada más externa a `mod.exports`.
   - **Raíces**: datos estáticos, globales, callbacks de eventos del DOM, temporizadores, `http`, `router`, `ws` y `requestAnimationFrame`; resultados de `writeStr`; valores del montón que devuelve `mod.exports` o que recibe un `import` del usuario.
-  - **Se omite** si el módulo no tiene callbacks y exporta una global del montón, si usa `arena_*`, `mem_load_*` o `mem_store_*`, y en `wasm-gc`. No se activa sin `loadRtModule` ni con `extraImports.rt`.
+  - **Se omite** si el módulo no tiene callbacks y exporta una global del montón, si usa `arena_*`, `mem_load_*` o `mem_store_*`, y en `wasm-gc`, donde el navegador recoge las estructuras y las listas, pero los textos creados al ejecutar no se liberan. No se activa sin `loadRtModule` ni con `extraImports.rt`.
   - Un puntero obtenido de `instance.exports` solo es válido hasta el final del evento. En un módulo sin callbacks, leer `mod.instance` desactiva la limpieza.
   - `dom_remove(h)` suelta los eventos de ese elemento, que dejan de dispararse.
-- **Máximo de memoria (target `wasm`)**: el módulo lo declara, 512 MB o `[build] max_memory`. Con recolector, el montón usa hasta 3/4 y el resto queda para limpiar. Si una reserva no cabe, se avisa con `rt.__rt_trap(-2, 0, 0)`, y el puente busca la línea en la pila de llamadas, o `unreachable` si el módulo no importa nada de `rt`. `wasm-gc` no declara máximo.
+- **Máximo de memoria**: el módulo lo declara, 512 MB o `[build] max_memory`. Con el recolector de `wasm`, el montón usa hasta 3/4 y el resto queda para limpiar. Si una reserva no cabe, se avisa con `rt.__rt_trap(-2, 0, 0)`, y el puente busca la línea en la pila de llamadas, o `unreachable` si el módulo no importa nada de `rt`. En `wasm-gc` el máximo solo cuenta los textos: lo demás lo guarda el navegador.
 - **`rt.app_try(draw, undo, again)`**: si `draw` falla llama a `undo` y relanza el error. Si `undo` también falla por memoria, limpia en una microtarea y llama a `again`.
 - **Cadenas dinámicas**: `+`, `==`/`!=` UTF-8, `"${n}"`, `str_len`, `str_byte`, `str_slice`, `str_index_of`, `str_contains`, `str_starts_with`, `str_trim`, `str_to_int`, `str_to_float`, `char_to_str`, `str_concat([str])`.
 - **Listas**: `[a, b, c]`, `len(xs)`, `push(xs, v)`, `pop(xs)`, `remove_at(xs, i)`, `clear_list(xs)`, `xs[i]`, `set_at(xs, i, v)`. `push`, `pop`, `remove_at`, `clear_list` y `set_at` cambian la lista, que se comparte por referencia. El compilador avisa, sin dar error, si la lista no se creó en la misma función, si también está en otra variable o en otro dato, si pudo guardarla una función que llegó en una variable, si es una variable local declarada sin `mut` y si se declara una global `mut`. También avisa si el modelo de `app_run` o `app_run_fx` lleva una caja `Ref`. `map_set` y `map_remove` siguen las mismas reglas.
@@ -81,7 +81,7 @@ flowchart LR
   - `assert(cond, "msg")` y `panic("msg")` con archivo, línea y columna (`rt.__rt_trap`). Con `--release`, un código.
   - Sección Custom `"name"` en modo debug (`--debug`); la versión para publicar la omite y aplica tree-shaking estricto en `.mjs`.
   - `--source-map` genera Source Map v3 (`<modulo>.wasm.map`).
-  - `--target wasm-gc` emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
+  - `wasm-gc`, el target por defecto, emite tipos `struct` (`0x5F`) y `array` (`0x5E`) nativos de WebAssembly GC.
 
 ## Extensiones v0.5
 
@@ -101,7 +101,7 @@ flowchart LR
 - **Textos desde JavaScript**: si una función exportada recibe `str`, el módulo exporta `__rt_alloc_str` y `loadRtModule` devuelve `writeStr(texto)`.
 - **Sistema de proyectos y tests nativos**: manifiesto `rt.toml`, `rtplus new <nombre> [--template app|lib]` y `rtplus test [ruta] [--timeout s] [--target t]` que ejecuta bloques `test "..." { ... }` compilados a WASM en Node.js/V8 (omitidos en builds de producción; `check` y el LSP sí los revisan).
 - **Arranque de la página**: `dev` y `build --js` emiten `<modulo>.start.js`, un ES Module que carga `<modulo>.wasm` con `loadRtModule` (ruta relativa a `import.meta.url`) y llama a la función exportada sin parámetros `init` o, si no existe, `main`. Sin ninguna, `build` no lo emite; `dev`, y `build` si ya había uno, escriben un módulo que lanza un error que lo explica.
-- **Módulos de JavaScript (target `wasm`)**: `[js] nombre = "archivo.js"` en `rt.toml` indica el ES Module con las funciones de `import nombre.f(...)`. `.start.js` lo importa y lo pasa a `loadRtModule` como `js: { nombre }`. El puente convierte los valores: `int`, `float`, `i64` (`bigint`), `bool`, `str` y, solo como parámetro, `fn()`, `fn(int)`, `fn(bool)` y `fn(str)`. Otro tipo es un error de compilación, y un valor de JavaScript que no encaja lanza `TypeError`. Con `extraImports`, las funciones reciben los valores sin convertir.
+- **Módulos de JavaScript**: `[js] nombre = "archivo.js"` en `rt.toml` indica el ES Module con las funciones de `import nombre.f(...)`. `.start.js` lo importa y lo pasa a `loadRtModule` como `js: { nombre }`. El puente convierte los valores: `int`, `float`, `i64` (`bigint`), `bool`, `str` y, solo como parámetro, `fn()`, `fn(int)`, `fn(bool)` y `fn(str)`. Otro tipo es un error de compilación, y un valor de JavaScript que no encaja lanza `TypeError`. Con `extraImports`, las funciones reciben los valores sin convertir.
 
 ## `std/app`: modelo, update, vista
 
@@ -120,7 +120,7 @@ flowchart LR
 - **Dibujo**: `app_part` deja una marca en la vista y `app_run_parts`, que sustituye a `app_run_fx`, la cambia por lo que dibuja el componente antes de `ui_render`. Un mensaje a un componente vuelve a dibujar toda la app.
 - **Estados**: se guardan a la vez que el modelo, cuando el dibujo ya está en pantalla. Un fallo los conserva a todos. El compilador avisa si el estado lleva una caja `Ref`; en los `props` sí puede ir.
 - **Cierre**: un componente que ya no aparece recibe `stop(estado)` después del dibujo y antes de `effect`. Los mensajes que le lleguen más tarde se ignoran. Si un `stop` falla, los demás y `effect` se ejecutan igual, y después sale el primer error.
-- **Límites**: el nodo no admite atributos ni eventos, solo `ui_keyed`. No funciona en `wasm-gc`.
+- **Límites**: el nodo no admite atributos ni eventos, solo `ui_keyed`.
 
 ## Ámbito de nombres
 
@@ -132,25 +132,25 @@ Un nombre local (parámetro, `let`, variable de `for`, patrón de `match` o par�
 
 ## Comprobaciones en ejecución
 
-Con el target `wasm`, en debug y en `--release`:
+En los dos targets, en debug y en `--release`:
 
 - `xs[i]` y `set_at` con un índice fuera de la lista detienen el programa.
 - `+`, `-`, `*` y el cambio de signo de `int` e `i64` se detienen si el resultado no cabe, igual que `i64 as int`. Los desplazamientos y las operaciones de bits no se comprueban.
 - `/` y `%` de enteros se detienen si el divisor es cero, `/` también si el resultado no cabe, y `as int` o `as i64` si el decimal no cabe o es `NaN`. Un divisor `0` escrito tal cual es un error de compilación.
-- El aviso pasa por `rt.__rt_trap(msg, línea, lugar)`. `lugar` lleva la columna en los 16 bits bajos y el número de archivo en los altos. `msg` es el puntero a un texto o un código: `-1` no cabe en `int`, `-2` falta de memoria, `-3` índice fuera de la lista, `-5` división entre cero, `-6` no cabe en `i64`, `-7` y `-8` decimal que no cabe en `int` o `i64`, y `0` índice en `wasm-gc`. Con `-4` no se detiene nada: `línea` y `lugar` son el índice y la lista del aviso `-3` que viene detrás.
-- Con `--release`, `rt.__rt_trap(tipo, número, 0)` recibe el número de la comprobación; `tipo` es `-3` en un índice, `-2` si falta memoria y `0` en lo demás. El mensaje es `código NÚMERO-COMPILACIÓN`, en hexadecimal, y en un índice lleva detrás `:índice/tamaño`. `CompileOutput.error_codes` tiene la tabla. `rtAt` queda vacío, y `rtLine` y `rtCol` no existen. Los textos de `assert` y `panic` no llegan al `.wasm`.
-- **Pila de llamadas**: el `.mjs` lleva una tabla (`CALLS`, `NAMES`) con la línea de cada llamada del programa y el nombre de las funciones recursivas. Con ella convierte los marcos `wasm-function[N]:0x…` en archivo y línea para la recursión sin fin, la falta de memoria y los avisos. El `.wasm` no cambia. Safari no da la posición: ahí la línea es la de la función. Una función que acaba llamando a otra (`return_call`) ya no está en la pila, y se señala la que la llamó. `wasm-gc` no lleva la tabla.
+- El aviso pasa por `rt.__rt_trap(msg, línea, lugar)`. `lugar` lleva la columna en los 16 bits bajos y el número de archivo en los altos. `msg` es el puntero a un texto o un código: `-1` no cabe en `int`, `-2` falta de memoria, `-3` índice fuera de la lista (target `wasm`), `-5` división entre cero, `-6` no cabe en `i64`, `-7` y `-8` decimal que no cabe en `int` o `i64`, y `0` índice en `wasm-gc`. Con `-4` no se detiene nada: `línea` y `lugar` son el índice y la lista del aviso `-3` que viene detrás.
+- Con `--release`, `rt.__rt_trap(tipo, número, 0)` recibe el número de la comprobación; `tipo` es `-3` en un índice, `-2` si falta memoria y `0` en lo demás. El mensaje es `código NÚMERO-COMPILACIÓN`, en hexadecimal, y en un índice, con el target `wasm`, lleva detrás `:índice/tamaño`. `CompileOutput.error_codes` tiene la tabla. `rtAt` queda vacío, y `rtLine` y `rtCol` no existen. Los textos de `assert` y `panic` no llegan al `.wasm`.
+- **Pila de llamadas**: el `.mjs` lleva una tabla (`CALLS`, `NAMES`) con la línea de cada llamada del programa y el nombre de las funciones recursivas. Con ella convierte los marcos `wasm-function[N]:0x…` en archivo y línea para la recursión sin fin, la falta de memoria y los avisos. El `.wasm` no cambia. Safari no da la posición: ahí la línea es la de la función. Una función que acaba llamando a otra (`return_call`) ya no está en la pila, y se señala la que la llamó.
 - **Pila de llamadas con `--release`**: `CALLS` solo lleva posiciones, y cada función y cada llamada es un número de la tabla de `error_codes`. El código lleva detrás `:M` y el tope en MB si falta memoria (`sin memoria, código 1C-A91C3F:M512`), `:R` y el número de la función que se repite en la recursión sin fin, o `:E` si falta un elemento.
-- **Elementos que faltan**: `dom_set_text`, `dom_set_int`, `dom_set_float`, `dom_set_html`, `dom_add_class`, `dom_remove_class`, `dom_on_click` y `dom_on_input` avisan con `console.warn`, una vez por `id`, si al acabar lo que se ejecuta el elemento sigue sin existir. No avisan con `env.simulated`, que usan `rtplus test` y `prerender`, ni en `wasm-gc`.
+- **Elementos que faltan**: `dom_set_text`, `dom_set_int`, `dom_set_float`, `dom_set_html`, `dom_add_class`, `dom_remove_class`, `dom_on_click` y `dom_on_input` avisan con `console.warn`, una vez por `id`, si al acabar lo que se ejecuta el elemento sigue sin existir. No avisan con `env.simulated`, que usan `rtplus test` y `prerender`.
 - **Variables por función**: más de 50 000, contando parámetros y las que añade el compilador, es un error de `build` y `test`, porque ningún navegador carga ese `.wasm`. `check` no lo detecta.
 - El error de JavaScript lleva `rtWhy` (la causa), `rtAt` (`archivo:línea:columna`, `archivo:línea` o vacío), `rtLine` y `rtCol` (números; `rtCol` es 0 si no se sabe) y `rtMemory`. Los nombres de archivo son relativos a la carpeta del principal.
 - Las cuentas no añaden ese import si el módulo no usa nada de `rt`: sin él, el error es el de WebAssembly.
 - La recursión sin fin conserva el `RangeError` del navegador, con el mensaje cambiado si se llama con `loadRtModule`.
 - En el inicializador de una global, un resultado que no cabe es un error de compilación.
 
-`wasm-gc` conserva el comportamiento anterior: los enteros dan la vuelta y `--release` quita estas comprobaciones.
+En `wasm-gc` el error de un índice no dice la posición pedida ni el tamaño de la lista.
 
-El puente no pone atributos que empiecen por `on`, `srcdoc` ni valores `javascript:`; quita el atributo y escribe un error en la consola. Un nombre que empiece por `--` es una variable CSS: va a `style.setProperty`, no a un atributo. Las etiquetas `script` y `base` se cambian por `template`, con un error en la consola.
+El puente no pone atributos que empiecen por `on`, `srcdoc` ni valores `javascript:`, `vbscript:` o `data:text/html`; quita el atributo y escribe un error en la consola. Un nombre que empiece por `--` es una variable CSS: va a `style.setProperty`, no a un atributo. Las etiquetas `script` y `base` se cambian por `template`, con un error en la consola.
 
 ## Permisos y seguridad
 
@@ -241,7 +241,7 @@ Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen
 
 - **Backend `--target wasm-gc`** (target por defecto; `--target wasm` / `--no-wasm-gc` selecciona el modo en memoria lineal):
   - Grupo `rec` (`0x4E`) y subtipado (`0x50`/`0x4F`) para `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`push`, `pop`, `remove_at`, `clear_list`, `set_at` con `array.new_default` / `array.copy`) y entornos de clausura (`$EnvBase` + `table.get` + `call_ref`/`return_call_ref` + `__rt_invoke_*`), recolectados automáticamente por V8. Soporta `max_memory`, comprobación de enteros, códigos de error `--release`, tabla `CALLS`, `[js]`, `std/part`, `std/combo` y `std/task`.
-  - Modelo híbrido: `StringPool`, cadenas dinámicas `str` (con `dual_arena` para vistas) y Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con el puente `.mjs`.
+  - Modelo híbrido: `StringPool`, cadenas dinámicas `str` (sin recolector: no se liberan hasta recargar) y Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con el puente `.mjs`.
 - **Reconciliación *keyed* real en `std/ui`**: `dom_insert_before(parent, child, ref_child)` en `std/dom` y el puente `.mjs`; `ui_patch` detecta hijos con `key != ""` y reutiliza/mueve nodos DOM existentes conservando su identidad y estado interno. Los nodos que ya están en orden no se mueven, y si se mueve el que tiene el foco, el puente se lo devuelve. Cada hijo nuevo toma el primer nodo libre con su misma clave y etiqueta; si no es el primero libre, se busca en un índice por *hash*, así que el coste crece en proporción al número de hijos.
 - **Nuevos módulos estándar web**:
   - `import "std/math"`: constantes `PI`, `TAU`, `E`, instrucciones WASM nativas (`math_abs`, `math_sqrt`, `math_floor`, `math_ceil`, `math_round`, `math_trunc`, `math_min`, `math_max`, `math_clamp`) y trigonometría/potencias (`math_sin`, `math_cos`, `math_tan`, `math_atan2`, `math_pow`, `math_log`, `math_exp`, `math_random`).
@@ -283,7 +283,7 @@ Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen
   - Tipos admitidos: `int`, `i64`, `float`, `bool`, `str`, `Json`, listas, `Option` y otros tipos `json`. No admite genéricos, tuplas, funciones ni variantes con datos.
   - Al leer, un `Option` ausente o `null` es `None`, lo que sobra se ignora y lo que falta es un error con su ruta: `clientes[2].id: falta`. Al escribir, `None` es `null`.
 - **Módulos nuevos**: `std/decimal`, `std/i18n`, `std/kit`, `std/csv`, `std/file` y `std/report`. `std/auth` añade `auth_can`, `route_need` y `route_allowed`; `std/form`, `form_lock` y `form_locked`; `std/api`, `api_decode` y `api_stop`; `std/table`, `table_labels_en`; `std/format`, `format_relative` y `format_size`.
-- **`std/combo`**: `combo_view` es un componente con estado propio (`std/part`), así que una app que lo usa lleva `app_run_parts`. Con `wasm-gc` es un error. Usa el import `page_reveal(id)`, que desplaza lo justo para que se vea un elemento.
+- **`std/combo`**: `combo_view` es un componente con estado propio (`std/part`), así que una app que lo usa lleva `app_run_parts`. Usa el import `page_reveal(id)`, que desplaza lo justo para que se vea un elemento.
 - **`FormField`** tiene un campo más, `locked: bool`.
 - **`std/form`** añade `rule_api`, `form_effect`, `form_checking` y `form_busy`. `FormMsg` tiene una variante más, `Checked(str, str)`; `FormField`, los campos `remote` y `checking`; `Form`, `waiting`, `checks`, `calls` y `checking_label`; `FormRule`, `remote`. Un `match` sobre `FormMsg` sin `_` debe añadir la variante, y estos tipos se crean con `form_new`, `form_field` y las funciones `rule*`.
 - **Imports `rt` nuevos**: `file_upload`, `file_text`, `file_url`, `file_release`, `file_save`, `page_style`, `page_theme`, `page_print`, `page_langs`, `page_set_lang`, `page_report`, `page_report_note`, `fmt_decimal`, `fmt_plural` y `fmt_relative`. Los que no se usan no llegan al `.wasm`.
@@ -295,7 +295,7 @@ Junto con el target (`wasm_gc`) y las llamadas de cola (`tail_calls`), se eligen
 ## Extensiones v0.11
 
 - **HTML5 en `std/kit` y `std/ui`**: `std/ui` añade `ui_bool_attr`, `ui_data` y `ui_aria`; el runtime DOM sincroniza propiedades booleanas (`checked`, `selected`, `muted`, `open`), soporta MathML (`http://www.w3.org/1998/Math/MathML`) y eventos `toggle`. `std/kit` añade `kit_html`, `kit_html_leaf`, `kit_attr`, `kit_bool_attr`, `kit_data`, `kit_aria`, regiones semánticas (`kit_header`, `kit_nav`, `kit_main`, `kit_aside`, `kit_footer`, `kit_article`) y componentes (`kit_details`, `kit_figure`, `kit_meter`, `kit_video`, `kit_audio`, `kit_code`, `kit_pre`, `kit_kbd`, `kit_blockquote`), manteniendo bloqueados `<script>`, `<base>`, `on*`, `srcdoc` y `javascript:`.
-- **WebAssembly Component Model (WIT)**: `--wit` y `--component` (y `[build] wit` / `component` sobre `--target wasm`) emiten contratos `.wit`, `cabi_realloc`, wrappers Canonical ABI `__wit_*` y el binario Component (`\0asm\x0d\x00\x01\x00`) sin dependencias externas.
+- **WebAssembly Component Model (WIT)**: `--wit` y `--component` (y `[build] wit` / `component` sobre `--target wasm`) emiten contratos `.wit`, `cabi_realloc`, wrappers Canonical ABI `__wit_*` y el binario Component (`\0asm\x0d\x00\x01\x00`) sin dependencias externas. El binario está en pruebas: `jco` 1.44.0 lo rechaza; el contrato `.wit` es válido.
 - **Micro-Frontends (`std/shell` y `[shell]` + `[[modules]]` en `rt.toml`)**: `std/shell` expone `shell_get_session`, `shell_emit_event`, `shell_on_context` y `shell_on_event`. `rtplus build` genera `chunks/*.wasm`, `chunks/manifest.json`, `chunks/shell.wit` y `chunks/rt-shell.mjs` con carga bajo demanda, aislamiento *shared-nothing* (`mount`/`unmount`) y `startRouter`.
 - **Enrutador HTTP/SPA (`std/router`)**: añade `UrlParts`, `Route`, `RouteHit`, `router_parse_url`, `router_query_all`, `router_build_url`, `router_resolve`, `router_navigate` y `router_back_history`.
 - **Sección `producers`**: los módulos `.wasm` y `wasm-gc` emiten la Custom Section estándar `producers` (`processed-by`: `rtplus` y versión), desactivable con `--no-producer` o `[build] producer = false`.

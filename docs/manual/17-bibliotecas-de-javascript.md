@@ -42,8 +42,8 @@ avisos = "js/avisos.js"
 
 No cambies nada en `index.html`: el arranque `.start.js` carga también esos archivos. Si `rtplus dev` ya estaba en marcha, reinícialo después de cambiar `rt.toml`.
 
+- Al publicar, `build` copia ese archivo en `dist/js`, pero no los que él importa: [dónde ponerlos](05-comandos.md#qué-subir).
 - La ruta cuenta desde la carpeta del proyecto. El archivo debe terminar en `.js` o `.mjs` y estar dentro de la carpeta de `index.html`, para que la página pueda pedirlo.
-- Publica la carpeta `js` junto a `dist`, con la misma posición entre ellas.
 - El nombre del módulo puede ser cualquiera menos `rt`, que es el de RT+.
 
 ## Qué se puede pasar
@@ -153,7 +153,7 @@ export function quitar() {
 
 ## De dónde sacar la biblioteca
 
-Lo más sencillo es copiar en tu proyecto el archivo que publica la biblioteca, por ejemplo en `js/vendor`, y guardarlo en Git. Así sabes qué versión usas y no dependes de otro sitio.
+Lo más sencillo es copiar en tu proyecto el archivo que publica la biblioteca, en `public/js/vendor`, y guardarlo en Git. Desde `js/avisos.js` se importa como `./vendor/...`, aunque esté en `public`: `rtplus dev` y `build` lo ponen en su sitio. Así sabes qué versión usas y no dependes de otro sitio.
 
 Hay dos formatos:
 

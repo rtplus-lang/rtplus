@@ -2,26 +2,34 @@
 
 > **En pocas palabras.** Trata de qué navegadores pueden abrir tu aplicación y por qué. Con uno actualizado, funciona. Puedes saltarte este capítulo: no hace falta para programar.
 
-Qué características de WebAssembly hay en los archivos que genera `rtplus build` y qué navegador necesita cada modo. Comprobado el 2026-12-23 con `rtplus` 0.1.0.
+Qué características de WebAssembly hay en los archivos que genera `rtplus build` y qué navegador necesita cada modo. Revisado el 2026-12-26 con `rtplus` 0.1.0.
 
 ## Respuesta corta
 
-RT+ no necesita un navegador con todo WebAssembly 3.0. El modo normal, `wasm`, usa WebAssembly 1.0 más dos novedades: copiar memoria en bloque, de la 2.0, y las llamadas de cola, de la 3.0. Con `--no-tail-calls` solo queda la primera. SIMD y WebAssembly GC están apagados: [los activas tú](#elegir-las-instrucciones).
+Tu aplicación funciona en Chrome y Edge 119, Firefox 121 y Safari 18.2, o versiones posteriores.
+
+RT+ puede compilar de dos modos. No cambian el lenguaje ni el resultado, solo cómo se guarda la memoria:
+
+- **`wasm-gc`**, el normal. El navegador libera las listas, los `struct` y las funciones con su propio recolector, WebAssembly GC, de la versión 3.0.
+- **`wasm`**, con `wasm_gc = false`. RT+ lleva su recolector dentro del programa. Admite navegadores más antiguos y también libera los textos: [cuándo elegirlo](#cuándo-elegir-el-modo-wasm).
+
+SIMD está apagado: [lo activas tú](#elegir-las-instrucciones).
 
 | Modo | WebAssembly que usa | Chrome y Edge | Firefox | Safari (macOS e iOS) |
 |---|---|---|---|---|
+| `wasm-gc` (por defecto) | GC, referencias con tipo, memoria en bloque y llamadas de cola | 119 | 121 | 18.2 |
+| `wasm-gc` con `--no-tail-calls` | Lo mismo, sin llamadas de cola | 119 | 120 | 18.2 |
 | `wasm` (`--no-wasm-gc`) | 1.0 + memoria en bloque + llamadas de cola | 112 | 121 | 18.2 |
 | `wasm` con `--no-tail-calls` | 1.0 + memoria en bloque | 89 | 89 | 15.1 |
-| `wasm` con `--simd` | Lo normal + SIMD | 112 | 121 | 18.2 |
+| `wasm` con `--simd` | Lo mismo que `wasm` + SIMD | 112 | 121 | 18.2 |
 | `wasm` con `--simd --no-tail-calls` | 1.0 + memoria en bloque + SIMD | 91 | 89 | 16.4 |
-| `wasm-gc` (por defecto) | GC, referencias con tipo y llamadas de cola | 119 | 121 | 18.2 |
-| `wasm-gc` con `--no-tail-calls` | GC y referencias con tipo | 119 | 120 | 18.2 |
 
-- Con `--no-tail-calls`, el límite lo pone el JavaScript que genera RT+, no WebAssembly: el arranque `.start.js` usa `await` fuera de una función. El módulo `.wasm` por sí solo pide Chrome 75, Firefox 79 o Safari 15.1, por la memoria en bloque.
+- **Para llegar a navegadores más antiguos hacen falta las dos opciones**, `wasm_gc = false` y `tail_calls = false`. Con una sola, el mínimo apenas baja.
+- En `wasm` con `--no-tail-calls`, el límite lo pone el JavaScript que genera RT+, no WebAssembly: el arranque `.start.js` usa `await` fuera de una función. El módulo `.wasm` por sí solo pide Chrome 75, Firefox 79 o Safari 15.1, por la memoria en bloque.
 - Si usas `std/kit`, su hoja de estilos necesita `@layer`: Chrome 99, Firefox 97 y Safari 15.4. Esto solo cambia la fila de `wasm` con `--no-tail-calls`.
 - [`std/task`](07-aplicaciones-de-gestion.md#stdtask) necesita Firefox 114. Esto solo cambia la fila de `wasm` con `--no-tail-calls`.
-- `--simd` no cambia los mínimos del modo normal ni de `wasm-gc`: las llamadas de cola y GC ya piden navegadores más nuevos.
-- Para publicar sin llamadas de cola, pon `tail_calls = false` en `[build]` de `rt.toml`. Así `dev`, `test` y `prerender` usan lo mismo que publicas.
+- `--simd` no cambia los mínimos de `wasm-gc`, ni los de `wasm` con llamadas de cola: las llamadas de cola y GC ya piden navegadores más nuevos.
+- Pon estas opciones en `[build]` de `rt.toml`, no en el comando. Así `dev`, `test` y `prerender` usan lo mismo que publicas.
 - En Node.js, `wasm` funciona desde la versión 20 y `wasm-gc` desde la 22.
 
 ## Elegir las instrucciones
@@ -69,9 +77,20 @@ Casi nunca. Copiar 1000 bytes pasa de 23 a 57 ns, y vaciar por delante una lista
 
 Solo te hace falta si cargas el `.wasm` en un motor muy antiguo con tu propio código. Con `--no-bulk-memory --no-tail-calls`, el módulo es WebAssembly 1.0 estricto. Los archivos `.mjs` y `.start.js` siguen pidiendo un navegador más moderno.
 
-### Cuándo activar WebAssembly GC
+### Cuándo elegir el modo `wasm`
 
-Es experimental y [no se recomienda para tus aplicaciones](06-problemas-y-limites.md#wasmgc). `std/task` no funciona en ese modo. Admite `simd` y `bulk_memory` igual que `wasm`.
+Con `wasm_gc = false`, en tres casos:
+
+- **La aplicación pasa muchas horas abierta y dibuja listas largas**, o cambia muchos textos a la vez. En `wasm-gc` los textos no se liberan hasta recargar la página, y al llegar al tope la aplicación deja de responder. Mira [cuánto ocupan](06-problemas-y-limites.md#wasmgc).
+- **Necesitas navegadores más antiguos** que los de la primera fila.
+- **Generas un componente** con [`--wit` o `--component`](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador).
+
+```toml
+[build]
+wasm_gc = false
+```
+
+En lo demás son iguales: la misma biblioteca, los mismos avisos y las mismas comprobaciones. `simd` y `bulk_memory` funcionan en los dos.
 
 ## Características, una por una
 
@@ -79,7 +98,7 @@ Es experimental y [no se recomienda para tus aplicaciones](06-problemas-y-limite
 |---|---|---|---|
 | Llamadas de cola (`return_call`, `return_call_indirect`) | 3.0 | Sí, salvo con `--no-tail-calls` | Sí, salvo con `--no-tail-calls` |
 | Recolección de basura (`struct`, `array`, `ref.cast`) | 3.0 | No | Sí |
-| Referencias con tipo (`ref null $t`) | 3.0 | No | Sí, pero sin `call_ref` |
+| Referencias con tipo (`ref null $t`, `call_ref`, `return_call_ref`) | 3.0 | No | Sí |
 | Excepciones | 3.0 | No | No |
 | Memoria de 64 bits | 3.0 | No | No |
 | Varias memorias | 3.0 | No, una sola | No, una sola |
@@ -96,11 +115,15 @@ Un programa sin llamadas en posición de cola no contiene `return_call`, aunque 
 
 La recolección de memoria del modo `wasm` es código propio de RT+ dentro del módulo. No usa WebAssembly GC.
 
-El modo `wasm` declara un máximo de memoria, [512 MB si no indicas otro](05-comandos.md#memoria-máxima). El navegador no deja pasar de ahí. Es parte de WebAssembly 1.0, así que no cambia los navegadores mínimos. `wasm-gc` no lo declara.
+Los dos modos declaran un máximo de memoria, [512 MB si no indicas otro](05-comandos.md#memoria-máxima). El navegador no deja pasar de ahí. Es parte de WebAssembly 1.0, así que no cambia los navegadores mínimos. En `wasm-gc` ese tope solo cuenta los textos: lo demás lo guarda el navegador aparte.
+
+Cada `.wasm` lleva una sección estándar, `producers`, que dice que se hizo con `rtplus` y su versión. No contiene nada de tu programa. Se quita con [`producer = false`](05-comandos.md#todas-las-claves).
 
 Las funciones exportadas con `i64` se llaman desde JavaScript con `BigInt`: Chrome 85, Firefox 78 y Safari 14.1.
 
 ## Cómo se comprobó
+
+Las mediciones son del 2026-12-23, cuando `wasm` era el modo por defecto. Después, `wasm-gc` empezó a usar `call_ref`, que llegó a los navegadores con las referencias con tipo. Su mínimo no cambia, pero las pruebas en versiones antiguas no se han repetido.
 
 1. **Código.** Se revisaron las instrucciones que escriben `wasm_binary.rs`, `runtime_wasm.rs`, `gc_linear.rs` y `wasm_gc.rs`.
 2. **Ejemplos.** Los 8 ejemplos se compilaron en 4 configuraciones de `wasm`, con y sin `--release` y `--no-tail-calls`. Binaryen validó los 32 módulos activando solo las características de la tabla. Los de `wasm-gc` se validaron con `wasm-tools` 1.264.0, antes de añadir `memory.copy`.
@@ -126,7 +149,7 @@ Los mínimos de Firefox, Safari y Edge no se ejecutaron: salen de los datos de c
 
 ```bash
 cargo install wasm-tools --locked
-rtplus build examples/notes/notes.rt --out-dir /tmp/notes --js
+rtplus build examples/notes/notes.rt --out-dir /tmp/notes --js --no-wasm-gc
 wasm-tools validate --features mvp,mutable-global,bulk-memory,tail-call /tmp/notes/notes.wasm
 wasm-tools print /tmp/notes/notes.wasm | grep -c return_call
 ```
@@ -139,12 +162,12 @@ rtplus emit-wat examples/notes/notes.rt | grep -c v128
 
 ## Qué usa de WebAssembly 3.0
 
-RT+ emite las características de WebAssembly 3.0 útiles para aplicaciones web:
+De lo que WebAssembly 2.0 y 3.0 añadieron, RT+ usa lo que sirve en una aplicación web:
 
-| Propuesta WebAssembly 3.0 | Estado en RT+ |
+| Característica | Estado en RT+ |
 |---|---|
-| WasmGC (`rec`, `sub`, `struct`, `array`) | Activada en `--wasm-gc` |
-| Referencias de función tipadas + `call_ref` / `return_call_ref` | Activada en `--wasm-gc` |
+| WasmGC (`rec`, `sub`, `struct`, `array`) | Activada en `wasm-gc`, el modo por defecto |
+| Referencias de función con tipo (`call_ref`, `return_call_ref`) | Activada en `wasm-gc`, el modo por defecto |
 | Llamadas de cola (`return_call`) | Activada por defecto en ambos modos (`--no-tail-calls` para quitarla) |
 | Memoria en bloque (`memory.copy` / `memory.fill`) | Activada por defecto (`--no-bulk-memory` para quitarla) |
 | SIMD de 128 bits (`v128`) | Opcional con `--simd` |

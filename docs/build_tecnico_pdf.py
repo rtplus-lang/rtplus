@@ -27,7 +27,7 @@ def build_technical_html() -> str:
         "Manual Técnico de RT+",
         "manual-tecnico.md",
     )
-    commit, _ = bp.git_info()
+    _, commit = bp.git_info()
     date_str = bp.spanish_date()
     logo_uri = bp.data_uri(bp.LOGO)
     toc_items = "".join(
@@ -36,11 +36,9 @@ def build_technical_html() -> str:
     )
     cover = f"""
     <section class="cover">
-      <div class="cover-top">
-        <div class="cover-brand">
-          <img class="cover-logo" src="{logo_uri}" alt="RFJ" />
-          <span class="cover-kicker">Documentación de Arquitectura · Compilador RT+</span>
-        </div>
+      <div class="cover-logo"><img src="{logo_uri}" alt="RFJ Software" /></div>
+      <div>
+        <div class="cover-kicker">Arquitectura del compilador</div>
         <h1>Manual Técnico de RT+</h1>
         <p class="cover-sub">
           Lenguaje, pipeline del compilador en Rust sin dependencias, WebAssembly 3.0 (WasmGC),
@@ -48,8 +46,9 @@ def build_technical_html() -> str:
         </p>
       </div>
       <div class="cover-meta">
-        <span>Edición técnica: {html.escape(date_str)}</span>
-        <span>Revisión: <code>{html.escape(commit)}</code></span>
+        Desarrollado por RFJ Software<br />
+        <span>{html.escape(date_str)}</span> ·
+        <span>commit <code>{html.escape(commit)}</code></span>
       </div>
     </section>
     """
@@ -64,7 +63,8 @@ def build_technical_html() -> str:
 <head>
   <meta charset="utf-8" />
   <title>Manual Técnico de RT+</title>
-  <style>{bp.CSS.replace("/*LOGO*/", bp.footer_logo())}</style>
+  <style>{bp.CSS.replace("/*LOGO*/", bp.footer_logo()).replace("¿Cómo programar en RT+?", "Manual Técnico de RT+")}
+  .toc-list {{ list-style: none; padding-left: 0; }}</style>
 </head>
 <body>
   {cover}

@@ -285,7 +285,7 @@ test "cuenta palabras sin bloquear" {
 
 ## 4. Pieza reutilizable con estado propio (`std/part`)
 
-Cuando una pieza tiene estado local que no interesa al resto de la aplicación (por ejemplo, un panel plegable o un desplegable), `std/part` encapsula su estado y mensajes con `app_part` y `app_run_parts`.
+Cuando una pieza tiene estado local que no interesa al resto de la aplicación (por ejemplo, un panel plegable o un desplegable), `std/part` encapsula su estado y mensajes con `app_part`. La aplicación se arranca igual, con `app_run`.
 
 ```rust
 module receta_pieza_part

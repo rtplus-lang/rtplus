@@ -39,6 +39,7 @@ Cuando salgan varios, **arregla el primero y vuelve a compilar**. Un error de es
 | `for i, x in xs` | se esperaba 'in' | `for i in 0..len(xs)` y `xs[i]` si necesitas la posición |
 | `Some(n) => total = n,` en un `match` | patrón inválido en 'match' | `Some(n) => { total = n },` |
 | `[..xs, 2]` | se esperaba una expresión | `list_add(xs, 2)` |
+| `let mut n = 3`, y `n` no cambia | aviso: se declaró con 'mut', pero nunca cambia | `let n = 3` |
 
 ## Tipos
 
@@ -224,7 +225,11 @@ Un campo necesita dos cosas: mostrar un valor del modelo y enviar un mensaje con
 
 ### Las filas se mezclan al borrar una
 
-Usa `ui_keyed` con un `id` que no cambie. La posición no sirve: al borrar la primera, todas cambian.
+Usa `ui_keyed` con un `id` que no cambie. La posición no sirve: al borrar la primera, todas cambian. Un texto fijo tampoco, y el compilador avisa: «usa una clave fija dentro de un bucle».
+
+### Los botones del kit salen sin estilo
+
+Falta `kit_start()` al principio de `init`. `build` y `dev` avisan: «importa 'std/kit', pero no llama a 'kit_start()'». También avisan si `index.html` no tiene el `id` que busca tu aplicación. Léelos: [no detienen la compilación](06-problemas-y-limites.md#avisos-sobre-indexhtml-y-rttoml).
 
 ### Funciona en `dev` y no publicado
 
@@ -237,23 +242,22 @@ Usa `ui_keyed` con un `id` que no cambie. La posición no sirve: al borrar la pr
 Si una lista no tiene la posición que pides, una división es entre cero o un entero no cabe, RT+ se detiene en vez de seguir con un dato falso. Con `rtplus dev` y `rtplus test`, el mensaje lo dice todo:
 
 ```text
-rt+ se detuvo en pedidos.rt:12:5: el índice 9 está fuera de la lista, que tiene 3 elementos
+rt+ se detuvo en pedidos.rt:12:5: índice fuera de la lista
 ```
 
 En la página publicada solo sale un código, para no enseñar tu programa a quien la visita:
 
 ```text
-rt+ se detuvo: código 4F2-A91C3F:9/3
+rt+ se detuvo: código 4F2-A91C3F
 ```
 
-Cópialo entero y ejecuta `rtplus error 4F2-A91C3F:9/3` en la carpeta del proyecto. Te da la línea y la causa. Necesita el archivo que `build` dejó en `logs`: guárdalo cada vez que publiques. Más en [`rtplus error`](05-comandos.md#rtplus-error).
+Cópialo entero y ejecuta `rtplus error 4F2-A91C3F` en la carpeta del proyecto. Te da la línea y la causa. Necesita el archivo que `build` dejó en `logs`: guárdalo cada vez que publiques. Más en [`rtplus error`](05-comandos.md#rtplus-error).
 
 Con `std/app`, la aplicación no se queda rota: descarta ese mensaje, conserva la pantalla anterior y sigue respondiendo.
 
 ### Errores frecuentes con `json struct` y `std/part`
 
 - **`clientes[2].id: falta` al leer JSON**: la función `*_from_json` generada por `json struct` indica la ruta exacta del campo que falta o tiene otro tipo. Si un campo es opcional en la respuesta, decláralo como `Option<T>`.
-- **`app_part` pide `app_run_parts`**: si usas componentes con estado propio (`std/part` o `std/combo`), cambia `app_run` por `app_run_parts` (o `app_run_parts_fx`).
 - **La pieza `std/part` pierde su estado al actualizar**: asegúrate de pasar una clave estable y única en `app_part(pieza, clave, props)`, nunca la posición de una lista que cambia.
 
 ## Si nada de esto te ayuda

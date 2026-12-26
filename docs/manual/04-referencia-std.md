@@ -19,6 +19,8 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/time`](#stdtime) | Reloj y temporizadores |
 | [`std/canvas`](#stdcanvas) | Dibujo 2D |
 | [`std/ws`](#stdws) | WebSockets |
+| [`std/gpu`](#stdgpu) | Cálculos en la tarjeta gráfica |
+| [`std/shell`](#stdshell) | Avisos entre aplicaciones separadas de una misma página |
 | [`std/api`](07-aplicaciones-de-gestion.md#stdapi) | Cliente de una API JSON |
 | [`std/auth`](07-aplicaciones-de-gestion.md#stdauth) | Sesión de usuario |
 | [`std/form`](07-aplicaciones-de-gestion.md#stdform) | Formularios con validación |
@@ -42,7 +44,17 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 
 ## std/ui
 
-Para poner el título de la pestaña, metadatos SEO/GEO o dar el foco a un campo desde `effect` tienes `page_title(title: str)`, `page_meta(name: str, content: str)` (soporta `description`, `og:*`, etc.), `page_canonical(url: str)`, `page_json_ld(json: str)` (Schema.org) y `dom_focus(id: str)`. Si los llamas antes o durante `rtplus prerender --template`, pasan al `<head>` de la página generada.
+Estas funciones cambian la página fuera de lo que dibujas. Llámalas desde `effect` o al empezar, en `init`:
+
+| Función | Efecto |
+|---|---|
+| `page_title(title: str)` | Cambia el título de la pestaña |
+| `page_meta(name: str, content: str)` | Pone una etiqueta `<meta>`, como `description` u `og:title`. Con `""` la quita |
+| `page_canonical(url: str)` | Dice a los buscadores cuál es la dirección principal de la página |
+| `page_json_ld(json: str)` | Datos para buscadores en formato Schema.org, como texto JSON |
+| `dom_focus(id: str)` | Da el foco a un campo |
+
+Con [`rtplus prerender --template`](05-comandos.md#rtplus-prerender), lo que pongas en `init` queda escrito en el `<head>` de la página generada. Así lo leen también los buscadores que no ejecutan el programa.
 
 ### Crear elementos
 
@@ -57,7 +69,7 @@ Para poner el título de la pestaña, metadatos SEO/GEO o dar el foco a un campo
 | `ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode` | Enlace. A otra página del mismo sitio llama a `on_click` sin recargar |
 | `ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode` | Casilla. Muestra siempre `checked` |
 | `ui_attr(name: str, val: str) -> Attr` | Atributo para `ui_el_attrs` |
-| `ui_bool_attr(attrs: [Attr], name: str, on: bool) -> [Attr]` | Añade o quita un atributo booleano HTML5 (`disabled`, `open`, `muted`, `controls`) según `on` |
+| `ui_bool_attr(attrs: [Attr], name: str, on: bool) -> [Attr]` | Devuelve la lista con un atributo de sí o no, como `disabled` u `open`, puesto o quitado según `on` |
 | `ui_data(name: str, val: str) -> Attr` | Atributo `data-<name>` |
 | `ui_aria(name: str, val: str) -> Attr` | Atributo `aria-<name>` |
 | `ui_var(node: VNode, name: str, val: str) -> VNode` | El mismo elemento, con una variable CSS como `"--gastos-avance"`. Mira [Valores calculados](11-css-y-rtplus.md#valores-calculados) |
@@ -100,7 +112,7 @@ Estas funciones reciben un elemento y devuelven una copia que además atiende un
 | `ui_on_focus(node: VNode, cb: fn()) -> VNode`, `ui_on_blur(...)` | Al entrar en un campo y al salir |
 | `ui_on_scroll(node: VNode, cb: fn(int)) -> VNode` | Al desplazar el contenido, con los píxeles desde arriba |
 | `ui_on_keys(node: VNode, keys: [str], cb: fn(str)) -> VNode` | Solo con esas teclas. Evita lo que haría el navegador con ellas |
-| `ui_on(node: VNode, event: str, cb: fn(str)) -> VNode` | Con cualquier otro evento, como `"dblclick"`. El texto llega vacío |
+| `ui_on(node: VNode, event: str, cb: fn(str)) -> VNode` | Con cualquier otro evento, como `"dblclick"`. El texto llega vacío, salvo con `"toggle"` en un `details`: `"true"` si se abre y `"false"` si se cierra |
 | `ui_stop(node: VNode) -> VNode` | No llama a nada: los clics de `node` no llegan a los elementos que lo contienen |
 | `ui_keep_focus(node: VNode) -> VNode` | No llama a nada: al pulsar `node` con el ratón, el foco se queda donde estaba. El clic funciona igual |
 
@@ -329,7 +341,7 @@ test "sumar y reiniciar" {
 Cuando falla `update` o `view`, ese mensaje se descarta: la pantalla y el modelo se quedan como estaban y la aplicación sigue respondiendo. El campo que se estaba editando vuelve a mostrar lo que guarda el modelo. El error aparece en la consola y llega a [`std/report`](07-aplicaciones-de-gestion.md#stdreport), que sirve para avisar a la persona.
 
 - Si el navegador rechaza un dibujo a medias, por ejemplo por un nombre de atributo no válido, RT+ vacía `selector` y dibuja otra vez el último modelo que se mostró bien. Se pierden el foco y el desplazamiento. No pongas otro contenido dentro de `selector`.
-- Si la aplicación [se queda sin memoria](06-problemas-y-limites.md#memoria), RT+ la limpia antes de rehacer la pantalla y la aplicación sigue respondiendo.
+- Si la aplicación se queda sin memoria, en el modo [`wasm`](06-problemas-y-limites.md#memoria) RT+ la limpia y la aplicación sigue respondiendo. En el modo por defecto hay que [recargar la página](06-problemas-y-limites.md#wasmgc).
 - `effect` se ejecuta después de dibujar: si falla, el cambio ya está hecho y se conserva.
 - Si `update` cambia una lista del modelo con `push` o `set_at`, ese cambio no se puede deshacer. Por eso debe devolver un modelo nuevo.
 - Si falla el primer dibujo, no hay nada anterior que mostrar y la página queda vacía. Prueba la vista con el modelo inicial en un `test`.
@@ -431,6 +443,41 @@ fn effect(_ruta: str, msg: Msg, _send: fn(Msg)) {
 export fn init() {
     let send = app_run_fx("#app", router_get_path(), update, view, effect)
     router_on_popstate(|ruta| send(Msg::Ruta(ruta)))
+}
+```
+
+Si tienes muchas páginas, escribe la lista de rutas una vez y deja que `router_resolve` busque la que toca. Gana la primera que coincide:
+
+```rust
+module rutas_tabla
+
+import "std/router"
+
+fn rutas() -> [Route] {
+    [
+        Route { name: "inicio", pattern: "/" },
+        Route { name: "envio", pattern: "/envios/:id" },
+    ]
+}
+
+fn pagina(direccion: str) -> str {
+    match router_resolve(rutas(), direccion) {
+        Some(r) if r.name == "envio" => "Envío " + route_param(r.params, "id"),
+        Some(_) => "Inicio",
+        None => "No existe",
+    }
+}
+
+test "elige la página" {
+    assert(pagina("/envios/7?ver=mapa") == "Envío 7", "con parámetro")
+    assert(pagina("/otra") == "No existe", "ninguna coincide")
+}
+
+test "separa y construye direcciones" {
+    let partes = router_parse_url("/envios?estado=en ruta#fin")
+    assert(partes.path == "/envios" and partes.hash == "fin", "partes")
+    let url = router_build_url("/envios", [RouteParam { name: "estado", val: "en ruta" }])
+    assert(router_query(url, "estado") == Some("en ruta"), "ida y vuelta")
 }
 ```
 
@@ -805,14 +852,31 @@ export fn init() {
 
 ## std/gpu
 
-Cálculo paralelo en GPU con WebGPU (*compute shaders* WGSL). Si el navegador no tiene WebGPU, `gpu_available` entrega `false` y `gpu_compute` devuelve `Err(...)` para poder caer a [`std/task`](07-aplicaciones-de-gestion.md#stdtask) en CPU.
+Hace muchas cuentas a la vez en la tarjeta gráfica, con WebGPU. Solo compensa con miles de números y la misma operación para todos. Para un cálculo largo normal, usa [`std/task`](07-aplicaciones-de-gestion.md#stdtask).
 
 | Función | Efecto |
 |---|---|
-| `gpu_available(on_done: fn(bool))` | Comprueba si hay un adaptador WebGPU disponible |
-| `gpu_compute(wgsl: str, input: [float], out_len: int, workgroups_x: int, on_done: fn(Result<[float], str>))` | Ejecuta un shader WGSL (`@binding(0)` entrada `array<f32>`, `@binding(1)` salida `array<f32>`) y devuelve `out_len` resultados |
+| `gpu_available(on_done: fn(bool))` | Dice si este navegador puede usar la tarjeta gráfica |
+| `gpu_compute(wgsl: str, input: [float], out_len: int, workgroups_x: int, on_done: fn(Result<[float], str>))` | Ejecuta un programa WGSL sobre `input` y entrega `out_len` números |
 
-- **Buenas prácticas:** exige `out_len > 0` y `workgroups_x > 0`, agrupa cálculos grandes en una sola llamada (el puente cachea los shaders compilados) y usa siempre `gpu_available` / `Result` con respaldo en [`std/task`](07-aplicaciones-de-gestion.md#stdtask) para navegadores sin WebGPU (requiere Chrome/Edge 113+ o Safari 18+). Ten en cuenta que `gpu_compute` envía los números sin truncar decimales, pero los *shaders* WGSL estándar operan en `f32` (32 bits, ~7 dígitos significativos) aunque RT+ use `float` (`f64`).
+- **WGSL** es el lenguaje de la tarjeta gráfica, y va dentro de un texto. Su función debe llamarse `main`, leer de `@binding(0)` y escribir en `@binding(1)`, las dos de tipo `array<f32>`.
+- **No todos los navegadores tienen WebGPU**, y aunque lo tengan puede faltar una tarjeta compatible. Prepara siempre otro camino: con `gpu_available` en `false`, o si llega un `Err`, haz la cuenta con `std/task`.
+- `out_len` y `workgroups_x` deben ser mayores que cero.
+- **Los resultados tienen unas 7 cifras exactas**, porque la tarjeta calcula con decimales de 32 bits. No la uses para dinero.
+- `rtplus test` no tiene tarjeta gráfica: `gpu_available` da `false`, y así pruebas el otro camino.
+
+[`examples/gpu`](../../examples/gpu/gpu.rt) es una aplicación completa con los dos caminos.
+
+## std/shell
+
+Pasa avisos entre aplicaciones de RT+ que están en la misma página y no comparten memoria. Solo sirve con [`[shell]` y `[[modules]]`](18-uso-avanzado.md#dividir-una-aplicación-en-módulos); en una aplicación normal no hace nada.
+
+| Función | Efecto |
+|---|---|
+| `shell_get_session() -> str` | Lee el dato común, como el usuario. `""` si no hay |
+| `shell_on_context(cb: fn(str))` | Avisa cuando ese dato cambia |
+| `shell_emit_event(topic: str, payload: str)` | Envía un aviso con un tema y un texto |
+| `shell_on_event(topic: str, cb: fn(str))` | Recibe los avisos de ese tema |
 
 ## std/test
 
@@ -862,16 +926,5 @@ Disponibles siempre, sin `import`. También puedes insertar valores en un texto 
 | `set_at(xs, i, v)` | Reemplaza. Si la posición no existe, detiene el programa |
 | `remove_at(xs, i)` | Quita el de esa posición; no lo devuelve |
 | `clear_list(xs)` | La vacía |
-
-## `std/shell`
-
-Comunicación ligera entre el Shell principal y los módulos (*chunks*) en aplicaciones modulares (`[shell]` y `[[modules]]` en `rt.toml`).
-
-| Función | Qué hace |
-|---|---|
-| `shell_get_session() -> str` | Lee el contexto o sesión actual del Shell |
-| `shell_emit_event(topic: str, payload: str)` | Envía un evento global al bus del Shell |
-| `shell_on_context(cb: fn(str))` | Escucha cambios de sesión o contexto desde el Shell |
-| `shell_on_event(topic: str, cb: fn(str))` | Escucha eventos globales de un tema |
 
 Siguiente: [Comandos](05-comandos.md)

@@ -26,7 +26,7 @@ archivo.rt (+ imports + std/*)
                                 ├─► codegen/wasm_binary.rs  (--target wasm + Canonical ABI)
                                 ├─► codegen/wit.rs          (--wit)
                                 ├─► codegen/component.rs    (--component, binario 0x0D)
-                                ├─► codegen/wat.rs          (--emit-wat)
+                                ├─► codegen/wat.rs          (--wat, emit-wat)
                                 ├─► codegen/sourcemap.rs    (Source Map v3 VLQ)
                                 ├─► codegen/dts.rs          (TypeScript .d.mts)
                                 └─► codegen/js_bridge.rs    (.mjs tree-shaken + .start.js)
@@ -53,6 +53,7 @@ archivo.rt (+ imports + std/*)
 ### 4.1 `wasm-gc` (Por defecto, WebAssembly 3.0)
 - Emite grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`) y `array` (`0x5E`) gestionados por el recolector nativo del motor (V8).
 - Emite **`return_call`** para llamadas en posición de cola (recursión funcional sin crecer la pila).
+- Los textos (`str`) creados al ejecutar viven en memoria lineal y no se liberan hasta recargar la página. Para apps abiertas todo el día con listas largas, `wasm_gc = false`.
 - Soporta `bulk-memory` (`memory.copy`/`memory.fill`) y `--simd` (operaciones vectoriales de 16 bytes en texto).
 
 ### 4.2 `wasm` (Memoria Lineal) y Recolector
@@ -61,7 +62,7 @@ archivo.rt (+ imports + std/*)
 ### 4.3 WebAssembly Component Model (`--wit` y `--component`)
 - Sobre `--target wasm`:
   - `--wit`: genera `<modulo>.wit` (`package`, `interface exports`, `world`) mapeando escalares, `string`, `record`, `variant`/`enum`, `option`, `result`, `list` y `tuple`.
-  - `--component`: exporta `cabi_realloc` + wrappers Canonical ABI `__wit_*` y emite el binario Component Model (`\0asm\x0d\x00\x01\x00`) sin herramientas externas.
+  - `--component`: exporta `cabi_realloc` + wrappers Canonical ABI `__wit_*` y emite el binario Component Model (`\0asm\x0d\x00\x01\x00`) sin herramientas externas. **En pruebas**: `jco` 1.44.0 todavía rechaza ese binario; el `.wit` es válido.
 - **Sección `producers`**: todos los `.wasm` emiten la Custom Section estándar `"producers"` (`"processed-by": "rtplus <versión>"`), desactivable con `--no-producer` o `[build] producer = false`.
 
 ---
@@ -93,7 +94,7 @@ archivo.rt (+ imports + std/*)
 ## 6. Arquitectura Empresarial de Micro-Frontends (`[shell]` + `[[modules]]`)
 
 Cuando `rt.toml` define `[shell]` y `[[modules]]`:
-- Cada módulo se compila como un **chunk aislado (*shared-nothing*)** en `dist/chunks/<nombre>.wasm` (+ `.mjs`, o `.component.wasm` si `component = true`).
+- Cada módulo se compila como un **chunk aislado** (*shared-nothing*) en `dist/chunks/<nombre>.wasm` (+ `.mjs`, o `.component.wasm` si `component = true`).
 - Se generan `dist/chunks/shell.wit`, `dist/chunks/manifest.json` y el orquestador `dist/chunks/rt-shell.mjs` (`createShell`, `startRouter`).
 - `std/shell` expone `shell_get_session()`, `shell_emit_event(topic, payload)`, `shell_on_context(cb)` y `shell_on_event(topic, cb)`.
 - Cada chunk ejecuta su propio ciclo Elm dentro del contenedor asignado por `mount(container)` y libera sus suscripciones e instancia al ejecutarse `unmount()`.
@@ -104,7 +105,7 @@ Cuando `rt.toml` define `[shell]` y `[[modules]]`:
 
 - **Negocio y formato**: `std/api` (clientes HTTP con cancelación/timeout), `std/auth` (RBAC), `std/form` (validación local y remota), `std/table` (ordenación, paginación y ventana virtual), `std/combo`, `std/decimal` (aritmética decimal exacta), `std/date`, `std/format` (`Intl`), `std/i18n`, `std/csv`, `std/file`, `std/report`, `std/json`, `std/map`, `std/list`, `std/text`, `std/math`, `std/time`, `std/ws`, `std/canvas`, `std/ref`.
 - **Paralelismo (`std/task`)**: `task_run`, `task_all`, `task_run_file` ejecutan cómputo en Web Workers con instancias aisladas.
-- **GPU (`std/gpu`)**: cómputo paralelo con *compute shaders* WGSL sobre WebGPU (`gpu_check`, `gpu_run`).
+- **GPU (`std/gpu`)**: cómputo paralelo con *compute shaders* WGSL sobre WebGPU (`gpu_available`, `gpu_compute`).
 
 ---
 

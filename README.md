@@ -55,7 +55,8 @@ test "increment adds one" {
 RT+ is at version 0.1.0 and has no public release yet. The language and the standard library may still change.
 
 - `wasm-gc` is the default compilation target, and `wasm` (linear-memory GC) is available via `--no-wasm-gc` or `wasm_gc = false`.
-- The compiler, CLI (`--help`, `guide`, `new`, `error`, diagnostics, and runtime error maps) are **bilingual (`es` / `en`)**, selectable via `--lang es|en`, `RTPLUS_LANG`, or `lang = "en"` in `rt.toml`. The full user manual and specification are in Spanish.
+- `--help`, `guide`, the `new` templates, and `error` are available in Spanish and English (`--lang es|en` or `RTPLUS_LANG`; `lang = "en"` in `rt.toml` applies to the project's builds). The other compiler messages, the user manual, and the specification are in Spanish.
+- With `wasm-gc`, the memory used by strings created at run time is not freed until the page is reloaded. Use `wasm` for an application that stays open for hours. The manual explains [when to choose each target](docs/manual/10-webassembly.md).
 - [Known limitations](docs/manual/06-problemas-y-limites.md#límites-conocidos) are documented in the manual.
 
 ## Features
@@ -138,7 +139,8 @@ The [examples](examples/) directory contains complete applications. The most ext
 | Business applications | `std/api`, `std/auth`, `std/form`, `std/combo`, `std/table`, `std/report` |
 | Formats and languages | `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
 | Data | `std/list`, `std/text`, `std/map`, `std/math`, `std/ref` |
-| Browser | `std/storage`, `std/time`, `std/canvas`, `std/ws` |
+| Browser | `std/storage`, `std/time`, `std/canvas`, `std/gpu`, `std/ws` |
+| Applications split into modules | `std/shell` |
 | Advanced | `std/dom`, `std/http` |
 | Background work and tests | `std/task`, `std/test` |
 
@@ -179,31 +181,34 @@ Main `build` options:
 | `--source-map` | Generates a source map, which contains the source code |
 | `--wat` | Also generates WebAssembly text |
 | `--debug` | Includes debugging data. Do not publish the result |
-| `--no-tail-calls` | Supports [older browsers](#browser-support) |
+| `--gzip` | Also generates a compressed copy (`.gz`) of each file |
+| `--no-wasm-gc` | Uses linear memory with its own garbage collector |
+| `--no-wasm-gc --no-tail-calls` | Supports [older browsers](#browser-support) |
 | `--lang es\|en` | Selects compiler and CLI language (also via `RTPLUS_LANG` or `rt.toml`) |
 
 `rtplus --help` lists every option. The [commands chapter](docs/manual/05-comandos.md) covers them together with the `rt.toml` settings.
 
 ## Output size
 
-Published builds, in uncompressed bytes, measured on December 24, 2026 with `rtplus build --js`:
+Published builds, in uncompressed bytes, measured on December 26, 2026 with `rtplus build --js`:
 
 | Example | `.wasm` | `.mjs` |
 |---|---:|---:|
-| [Counter without the standard library](tests/fixtures/v0/counter.rt) | 536 | 4,691 |
-| [Counter with `std/app`](examples/counter/counter.rt) | 11,113 | 11,528 |
-| [Task list](examples/tasks/tasks.rt) | 13,366 | 11,568 |
-| [Expenses, with a form and a table](examples/gastos/gastos.rt) | 62,604 | 15,126 |
-| [Complete management tool](examples/envios/envios.rt) | 154,880 | 22,688 |
+| [Counter without the standard library](tests/fixtures/v0/counter.rt) | 595 | 4,692 |
+| [Counter with `std/app`](examples/counter/counter.rt) | 11,606 | 12,297 |
+| [Task list](examples/tasks/tasks.rt) | 14,764 | 12,314 |
+| [Expenses, with a form and a table](examples/gastos/gastos.rt) | 68,589 | 18,934 |
+| [Complete management tool](examples/envios/envios.rt) | 192,449 | 25,954 |
 
 ## Browser support
 
 | Build | Chrome and Edge | Firefox | Safari |
 |---|---:|---:|---:|
-| Default | 112 | 121 | 18.2 |
-| `--no-tail-calls` | 89 | 89 | 15.1 |
+| Default (`wasm-gc`) | 119 | 121 | 18.2 |
+| `--no-wasm-gc` | 112 | 121 | 18.2 |
+| `--no-wasm-gc --no-tail-calls` | 89 | 89 | 15.1 |
 
-The Firefox, Safari, and Edge minimums come from MDN compatibility data and have not been verified in those browsers. Some standard library modules raise the `--no-tail-calls` minimums. See [WebAssembly features and browsers](docs/manual/10-webassembly.md).
+The Firefox, Safari, and Edge minimums come from MDN compatibility data and have not been verified in those browsers. Some standard library modules raise the minimums in the last row. See [WebAssembly features and browsers](docs/manual/10-webassembly.md).
 
 ## Documentation
 

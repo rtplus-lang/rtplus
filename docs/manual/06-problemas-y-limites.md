@@ -118,6 +118,27 @@ Hay líneas detrás de un `return`, un `break` o un `continue`, o un caso de `ma
 
 Los avisos no impiden compilar, salvo con el [modo estricto](05-comandos.md#modo-estricto), que `rtplus new` activa. `rtplus migrate` los reúne todos: mira [cómo pasar un programa antiguo](03-estado-y-render.md#pasar-un-programa-antiguo).
 
+### Aviso «se declaró con 'mut', pero nunca cambia»
+
+Sobra el `mut`. Escribe `let n = 3` en lugar de `let mut n = 3`, o deja que lo haga `rtplus migrate --write`. Si querías cambiarla, revisa por qué no ocurre.
+
+### Aviso «'ui_keyed' usa una clave fija dentro de un bucle»
+
+Todas las filas tendrían la misma clave y se confundirían al ordenar o borrar. Usa algo propio de cada una: `ui_keyed("${p.id}", ...)`.
+
+### Avisos sobre `index.html` y `rt.toml`
+
+En un proyecto con `rt.toml`, `build` y `dev` miran también si las piezas encajan. No detienen la compilación, ni siquiera con el modo estricto, y `check` no los muestra:
+
+| Aviso | Qué hacer |
+|---|---|
+| `la aplicación busca '#app', pero no existe id="app"` | Pon en `index.html` el mismo `id` que recibe `app_run` |
+| `no tiene 'export fn init()' ni 'main()'` | Añade la función de arranque: sin ella la página carga y no pasa nada |
+| `importa 'std/kit', pero no llama a 'kit_start()'` | Llama a `kit_start()` al principio de `init`, o las piezas saldrán sin estilo |
+| `el tema '...' está configurado en [css], pero el programa no llama a kit_start()` | Lo mismo: el tema lo aplica `kit_start()` |
+| `usa './dist/' relativo junto con 'std/router'` | Escribe `/dist/` en `index.html`. Con `./`, al recargar en `/nuevo` no encuentra el programa |
+| `declara '...' en [css] libs, pero no está enlazada` | Añade el `<link>` que dice la nota |
+
 ### «el símbolo ... es privado» o «el módulo ... no contiene»
 
 ```rust
@@ -158,7 +179,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 - los nombres de `index.html` coinciden con los de `dist/`: `main.rt` produce `main.wasm`, `main.mjs` y `main.start.js`;
 - compilaste con `--js` o con `js = true` en `rt.toml`, si usaste `build`;
 - tu función de arranque es `export fn init()`, sin parámetros;
-- el selector que recibe `app_run`, como `"#app"`, existe en la página. Si no, no se pinta nada, sin avisar.
+- el selector que recibe `app_run`, como `"#app"`, existe en la página. Si no, no se pinta nada. En un proyecto, `build` y `dev` avisan: «la aplicación busca '#app', pero no existe».
 
 **«la página no tiene ningún elemento con id 'total'».** Es un aviso, no un error: el programa sigue. Una función de [`std/dom`](18-uso-avanzado.md#stddom) que recibe el `id`, como `dom_set_text`, quiso cambiar un elemento que no existe. Revisa el `id` en la línea que indica y en `index.html`. Sale una vez por `id`, y no sale si tu programa crea el elemento antes de terminar lo que está haciendo. En la versión publicada solo dice un código, como `rt+: código 4F2-A91C3F:E`: [`rtplus error`](05-comandos.md#rtplus-error) te da la línea, pero no el `id`.
 
@@ -179,7 +200,7 @@ Los navegadores admiten 50 000 por función, contando los parámetros y las que 
 | Causa | Qué pasó |
 |---|---|
 | El texto de tu `assert` o `panic` | No se cumplió el `assert` o se llegó al `panic` |
-| `el índice 5 está fuera de la lista, que tiene 3 elementos` | Leíste o escribiste una posición que no existe. La primera es la 0 |
+| `índice fuera de la lista` | Leíste o escribiste una posición que no existe. La primera es la 0. Con `wasm_gc = false` dice además cuál y cuántos elementos hay |
 | `división entre cero` | `/` o `%` entre enteros con un 0 a la derecha. Si escribes el 0 tal cual, como `x / 0`, el error sale al compilar |
 | `el resultado no cabe en 'int'` o `en 'i64'` | Un [entero se salió de su rango](#json-y-números) |
 | `el decimal no cabe en 'int' o no es un número (NaN)` | Falló `x as int` o `x as i64` con un decimal |
@@ -190,7 +211,7 @@ Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revis
 
 **«rt+ se detuvo en pedidos.rt:12: sin memoria».** El programa ocupó todo lo que permite `max_memory`. La línea es donde se agotó; el gasto puede estar en otra parte. La versión publicada dice un código en lugar de la línea. Lo normal es que una lista crezca sin parar o que un bucle cree millones de textos en una sola llamada. Si de verdad necesita más, [sube el tope](05-comandos.md#memoria-máxima).
 
-**«unreachable» o «divide by zero», sin archivo ni línea.** En un módulo que solo hace cuentas, sin listas, `assert`, `panic` ni nada del navegador, el error es el de WebAssembly. Así el `.wasm` sigue cargándose sin el puente. También ocurre en algunos casos con `--target wasm-gc`.
+**«unreachable» o «divide by zero», sin archivo ni línea.** En un módulo que solo hace cuentas, sin listas, `assert`, `panic` ni nada del navegador, el error es el de WebAssembly. Así el `.wasm` sigue cargándose sin el puente.
 
 **«la clase 'card' ya no es del kit».** Es un aviso, no un error. Las clases de `std/kit` empiezan ahora por `rt-`. Mira [cómo actualizar una app](11-css-y-rtplus.md#pasar-una-app-a-las-clases-con-prefijo).
 
@@ -198,7 +219,7 @@ Si el archivo empieza por `std/`, el fallo saltó dentro de la biblioteca: revis
 
 **Un elemento del kit, un formulario o una tabla perdió su estilo.** Tu CSS usa una clase antigua, como `.btn` o `.table`. Añádele `rt-`.
 
-**«atributo href no permitido».** Un enlace `javascript:`, un atributo que empieza por `on` o un `srcdoc` ejecutarían código, así que RT+ no los pone. Usa `ui_btn` o las funciones `ui_on_*`.
+**«atributo href no permitido».** Un enlace `javascript:`, `vbscript:` o `data:text/html`, un atributo que empieza por `on` o un `srcdoc` ejecutarían código, así que RT+ no los pone. Usa `ui_btn` o las funciones `ui_on_*`.
 
 **«etiqueta script no permitida».** RT+ no crea elementos `script` ni `base`. Carga los scripts desde tu `index.html`.
 
@@ -226,7 +247,9 @@ Para mostrar tus propios mensajes, declara `import rt.console_log(texto: str)` y
 
 ### Memoria
 
-RT+ libera solo la memoria que ya no se usa, entre un evento y el siguiente. En una lista de 1000 filas, 6000 clics ocuparon 9 MB. Si el programa no tiene eventos, como una biblioteca que llamas desde JavaScript, la libera al acabar cada llamada. No tienes que hacer nada, pero hay casos en los que no ocurre:
+RT+ libera la memoria que ya no se usa. En el modo por defecto lo hace el navegador, menos con los textos: mira [WasmGC](#wasmgc). El resto de este apartado trata del modo [`wasm`](10-webassembly.md#cuándo-elegir-el-modo-wasm), con `wasm_gc = false`, que también libera los textos.
+
+La limpieza ocurre entre un evento y el siguiente. Si el programa no tiene eventos, como una biblioteca que llamas desde JavaScript, la libera al acabar cada llamada. No tienes que hacer nada, pero hay casos en los que no ocurre:
 
 - **Durante una llamada larga.** La limpieza espera a que tu función termine. Un bucle que crea millones de textos los conserva todos hasta el final.
 - **Si el programa usa `arena_*`, `mem_load_*` o `mem_store_*`.** Entonces la memoria la gestionas tú y RT+ no limpia nada.
@@ -239,7 +262,6 @@ El programa tiene un tope, 512 MB si no [indicas otro](05-comandos.md#memoria-m�
 - Tus datos pueden ocupar unas tres cuartas partes del tope; el resto lo reserva la limpieza.
 - Cada cambio construye la pantalla nueva sin soltar la anterior. Si la pantalla por sí sola casi llena la memoria, ese cambio tampoco cabe: muestra menos filas o sube el tope.
 - Si gestionas tú la memoria con `arena_*` y no la liberas, también te detendrás ahí.
-- `wasm-gc` no tiene este tope.
 
 La memoria reservada no baja, porque el navegador no permite devolverla, pero se vuelve a usar.
 
@@ -270,15 +292,35 @@ test "cuenta un millón sin desbordar" {
 
 Si queda algo por hacer después, como en `1 + contar(n - 1)`, cada llamada ocupa pila y falla con unas 15 000. Lo mismo ocurre dentro de `json_stringify` y `json_parse` con datos anidados a miles de niveles.
 
-Esto necesita Chrome 112, Firefox 121 o Safari 18.2. Para navegadores anteriores, pon `tail_calls = false` en `[build]` de `rt.toml`, o compila con `rtplus build --no-tail-calls`.
+Funciona en todos los [navegadores que admite RT+](10-webassembly.md) por defecto. Si necesitas otros más antiguos, pon `tail_calls = false` y `wasm_gc = false` en `[build]` de `rt.toml`: entonces esta función también falla con unas 15 000 llamadas.
 
 ### WasmGC
 
-**`--target wasm-gc`, `--wasm-gc` y `wasm_gc = true` activan el modo por defecto (`wasm-gc`). Para usar el modo de memoria lineal con recolector, pasa `--no-wasm-gc` o pon `wasm_gc = false`.**
+Es el modo por defecto. El navegador libera las listas, los `struct`, los `enum` y las funciones. **Los textos no**: los que crea el programa mientras funciona ocupan memoria hasta que se recarga la página, también los que solo se usan para dibujar.
 
-Con `--target wasm-gc`, el navegador libera por sí solo los datos como listas, estructuras, uniones y clausuras, y `dual_arena` limpia los textos temporales de cada dibujo (`view`). Los textos de larga duración creados en el estado (`update`) siguen en memoria lineal hasta el límite de `max_memory`; si la aplicación va a crear miles de textos nuevos en el estado durante muchas horas, usa el modo normal `wasm` (que incluye recolector en memoria lineal).
+En una aplicación pequeña no se nota. Importa si dibujas listas largas y la página pasa horas abierta. Medido en Chrome 159:
 
-Soporta `std/part`, `std/combo`, `std/task`, `[js]`, comprobación de enteros y desbordamientos, tabla de llamadas y códigos de error en `--release`. Hace falta un navegador con WebAssembly GC.
+| Aplicación | Cada acción ocupa | Acciones hasta los 512 MB |
+|---|---|---|
+| Contador con 5 filas | 0,05 KB | Millones |
+| Contador con 1000 filas | 8 KB | Unas 64 000 |
+| Cambiar a la vez el texto de 1000 filas | 130 KB | Unas 4 000 |
+
+En la segunda, cada clic solo suma uno, pero vuelve a crear las 1000 claves de `ui_keyed("${f.id}", ...)`.
+
+Al llegar a [`max_memory`](05-comandos.md#memoria-máxima) sale «sin memoria». La pantalla se conserva, pero **la aplicación deja de responder hasta que se recarga**. En el modo `wasm`, en la misma prueba y con el mismo tope, siguió respondiendo.
+
+Para evitarlo:
+
+- Dibuja menos filas: páginas, o [solo las visibles](07-aplicaciones-de-gestion.md#tablas-largas-sin-páginas).
+- Si la aplicación va a estar abierta todo el día con muchos datos, usa el otro modo:
+
+```toml
+[build]
+wasm_gc = false
+```
+
+Los dos admiten toda la biblioteca y hacen las mismas comprobaciones. Mira [qué navegadores pide cada uno](10-webassembly.md).
 
 ### JSON y números
 

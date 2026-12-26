@@ -37,7 +37,7 @@ RT+ es multiparadigma, con preferencia por la programación funcional: los datos
 - [10. Qué WebAssembly usa RT+](10-webassembly.md): características de cada modo y navegadores mínimos
 - [11. CSS y RT+](11-css-y-rtplus.md): qué va en cada lado, nombres de clases, temas, valores calculados, Tailwind y otras librerías, y CSP
 - [17. Usar bibliotecas de JavaScript](17-bibliotecas-de-javascript.md): mapas, gráficos y otras que RT+ no tiene
-- [18. Uso avanzado](18-uso-avanzado.md): `std/dom`, `cmd_*`, `std/http` y los nombres anteriores
+- [18. Uso avanzado](18-uso-avanzado.md): dividir una aplicación en módulos, usar un módulo fuera del navegador, `std/dom`, `cmd_*`, `std/http` y los nombres anteriores
 - [19. Chuleta rápida](19-chuleta.md): sintaxis, tipos, `std/app`, `json struct` y comandos en una página
 - [20. Recetas prácticas](20-recetas.md): formularios con API, tablas con CSV, workers (`std/task`) y piezas (`std/part`)
 

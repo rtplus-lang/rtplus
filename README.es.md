@@ -54,8 +54,9 @@ test "sumar añade uno" {
 
 RT+ está en la versión 0.1.0 y todavía no se ha publicado. El lenguaje y la biblioteca estándar pueden cambiar.
 
-- `wasm-gc` es el modo de compilación por defecto, y `wasm` (recolector en memoria lineal) está disponible con `--no-wasm-gc` o `wasm_gc = false`.
-- El compilador y la CLI (`--help`, `guide`, `new`, `error`, diagnósticos y mapas de errores en ejecución) son **bilingües (`es` / `en`)**, seleccionables con `--lang es|en`, `RTPLUS_LANG` o `lang = "en"` en `rt.toml`. El manual completo y la especificación están en español.
+- `wasm-gc` es el modo de compilación por defecto, y `wasm` (recolector propio en memoria lineal) está disponible con `--no-wasm-gc` o `wasm_gc = false`.
+- `--help`, `guide`, las plantillas de `new` y `error` están en español y en inglés (`--lang es|en` o `RTPLUS_LANG`; `lang = "en"` en `rt.toml` vale para las compilaciones del proyecto). Los demás mensajes del compilador, el manual y la especificación están en español.
+- Con `wasm-gc`, la memoria de los textos creados al ejecutar no se libera hasta recargar la página. Para una aplicación que pasa horas abierta, usa `wasm`. El manual explica [cuándo elegir cada modo](docs/manual/10-webassembly.md).
 - Los [límites conocidos](docs/manual/06-problemas-y-limites.md#límites-conocidos) están documentados en el manual.
 
 ## Características
@@ -138,7 +139,8 @@ La carpeta [examples](examples/) contiene aplicaciones completas. La más amplia
 | Aplicaciones empresariales | `std/api`, `std/auth`, `std/form`, `std/combo`, `std/table`, `std/report` |
 | Formatos e idiomas | `std/format`, `std/date`, `std/decimal`, `std/i18n`, `std/json`, `std/csv`, `std/file` |
 | Datos | `std/list`, `std/text`, `std/map`, `std/math`, `std/ref` |
-| Navegador | `std/storage`, `std/time`, `std/canvas`, `std/ws` |
+| Navegador | `std/storage`, `std/time`, `std/canvas`, `std/gpu`, `std/ws` |
+| Aplicaciones divididas en módulos | `std/shell` |
 | Uso avanzado | `std/dom`, `std/http` |
 | Segundo plano y pruebas | `std/task`, `std/test` |
 
@@ -179,31 +181,34 @@ Opciones principales de `build`:
 | `--source-map` | Genera un mapa de código fuente, que contiene el código |
 | `--wat` | Genera también el texto WebAssembly |
 | `--debug` | Incluye datos de depuración. No publiques el resultado |
-| `--no-tail-calls` | Admite [navegadores anteriores](#navegadores-compatibles) |
+| `--gzip` | Genera también una copia comprimida (`.gz`) de cada archivo |
+| `--no-wasm-gc` | Usa memoria lineal con recolector propio |
+| `--no-wasm-gc --no-tail-calls` | Admite [navegadores anteriores](#navegadores-compatibles) |
 | `--lang es\|en` | Elige el idioma del compilador y la CLI (también con `RTPLUS_LANG` o `rt.toml`) |
 
 `rtplus --help` muestra todas las opciones. El [capítulo de comandos](docs/manual/05-comandos.md) las explica junto con las claves de `rt.toml`.
 
 ## Tamaño de los archivos
 
-Versiones para publicar, en bytes sin comprimir, medidas el 24 de diciembre de 2026 con `rtplus build --js`:
+Versiones para publicar, en bytes sin comprimir, medidas el 26 de diciembre de 2026 con `rtplus build --js`:
 
 | Ejemplo | `.wasm` | `.mjs` |
 |---|---:|---:|
-| [Contador sin biblioteca estándar](tests/fixtures/v0/counter.rt) | 536 | 4691 |
-| [Contador con `std/app`](examples/counter/counter.rt) | 11 113 | 11 528 |
-| [Lista de tareas](examples/tasks/tasks.rt) | 13 366 | 11 568 |
-| [Gastos, con formulario y tabla](examples/gastos/gastos.rt) | 62 604 | 15 126 |
-| [Herramienta de gestión completa](examples/envios/envios.rt) | 154 880 | 22 688 |
+| [Contador sin biblioteca estándar](tests/fixtures/v0/counter.rt) | 595 | 4692 |
+| [Contador con `std/app`](examples/counter/counter.rt) | 11 606 | 12 297 |
+| [Lista de tareas](examples/tasks/tasks.rt) | 14 764 | 12 314 |
+| [Gastos, con formulario y tabla](examples/gastos/gastos.rt) | 68 589 | 18 934 |
+| [Herramienta de gestión completa](examples/envios/envios.rt) | 192 449 | 25 954 |
 
 ## Navegadores compatibles
 
 | Compilación | Chrome y Edge | Firefox | Safari |
 |---|---:|---:|---:|
-| Predeterminada | 112 | 121 | 18.2 |
-| `--no-tail-calls` | 89 | 89 | 15.1 |
+| Predeterminada (`wasm-gc`) | 119 | 121 | 18.2 |
+| `--no-wasm-gc` | 112 | 121 | 18.2 |
+| `--no-wasm-gc --no-tail-calls` | 89 | 89 | 15.1 |
 
-Los mínimos de Firefox, Safari y Edge proceden de los datos de compatibilidad de MDN y no se han comprobado en esos navegadores. Algunos módulos de la biblioteca estándar elevan los mínimos de `--no-tail-calls`. Consulta [WebAssembly y navegadores](docs/manual/10-webassembly.md).
+Los mínimos de Firefox, Safari y Edge proceden de los datos de compatibilidad de MDN y no se han comprobado en esos navegadores. Algunos módulos de la biblioteca estándar elevan los mínimos de la última fila. Consulta [WebAssembly y navegadores](docs/manual/10-webassembly.md).
 
 ## Documentación
 

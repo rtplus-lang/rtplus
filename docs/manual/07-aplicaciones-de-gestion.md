@@ -465,7 +465,6 @@ test "elegir un cliente" {
 - **Con un servidor** espera 250 ms desde la última tecla y cancela la búsqueda anterior. Se pide con `""` al abrir la lista sin escribir: devuelve las primeras.
 - Se ven 50 opciones como mucho, y un aviso dice que hay más.
 - Cambia `placeholder`, `labels`, `hint` u `on_leave` con `..`: `combo_view(Combo { ..combo_field(...), labels: combo_labels_en() })`.
-- No funciona con `--target wasm-gc`.
 
 ## std/table
 
@@ -795,14 +794,14 @@ Componentes accesibles con estilos propios. Llama a `kit_start()` una vez, antes
 | `kit_tabs(id, label, tabs, current, on_select, panel)` | Pestañas con flechas, Inicio y Fin |
 | `kit_confirm(id, title, text, yes, on_yes, no, on_no)` | Pregunta con el foco en la opción que no pierde nada |
 | `kit_progress(label, percent)` | Barra de 0 a 100 |
-| `kit_header`, `kit_nav`, `kit_main`, `kit_aside`, `kit_footer`, `kit_article` | Regiones semánticas HTML5 (`<header>`, `<nav>`, `<main>`, `<aside>`, `<footer>`, `<article>`) |
-| `kit_details(summary, open, children)` | Desplegable nativo `<details>` + `<summary>` |
-| `kit_figure(src, alt, caption)` | Imagen `<figure>` con `<figcaption>` opcional |
-| `kit_meter(label, val, min, max)` | Medidor `<meter>` accesible |
-| `kit_video(src, controls, poster)`, `kit_audio(src, controls)` | Reproductores multimedia HTML5 |
-| `kit_code(text)`, `kit_pre(text)`, `kit_kbd(text)`, `kit_blockquote(text, cite)` | Contenido técnico y citas HTML5 |
-| `kit_html(tag, cls, attrs, children)`, `kit_html_leaf(tag, cls, attrs, text)` | Cualquier etiqueta HTML5, SVG o MathML permitida (bloquea `<script>`, `<base>`, `on*`, `srcdoc` y `javascript:`) |
-| `kit_attr`, `kit_bool_attr`, `kit_data`, `kit_aria` | Atributos HTML5, booleanos, `data-*` y `aria-*` sin necesidad de importar `std/ui` |
+| `kit_header`, `kit_nav`, `kit_main`, `kit_aside`, `kit_footer`, `kit_article` | Partes de la página con su etiqueta HTML: cabecera, navegación, contenido, lateral, pie y artículo |
+| `kit_details(summary, open, children)` | Texto que se abre y se cierra. Con `ui_on(..., "toggle", ...)` sabes si está abierto |
+| `kit_figure(src, alt, caption)` | Imagen con pie. `alt` la describe para quien no la ve. Con `caption` en `""`, sin pie |
+| `kit_meter(label, val, min, max)` | Medidor de una cantidad entre un mínimo y un máximo, con decimales |
+| `kit_video(src, controls, poster)`, `kit_audio(src, controls)` | Reproductores. `controls` muestra los botones |
+| `kit_code(text)`, `kit_pre(text)`, `kit_kbd(text)`, `kit_blockquote(text, cite)` | Código en línea, bloque de código, tecla y cita |
+| `kit_html(tag, cls, attrs, children)`, `kit_html_leaf(tag, cls, attrs, text)` | Cualquier otra etiqueta de HTML, SVG o MathML, con hijos o con texto. No admite lo que ejecuta código, como `script` u `onclick` |
+| `kit_attr`, `kit_bool_attr`, `kit_data`, `kit_aria` | Atributos para `kit_html`: normales, de sí o no, `data-` y `aria-` |
 | `kit_theme(theme)` | `light`, `dark` o `auto`, que sigue al sistema |
 | `kit_print()` | Imprime, sin botones ni navegación. La clase `rt-no-print` oculta lo que tú digas |
 
@@ -833,6 +832,50 @@ test "cambia de pestaña" {
     init()
     test_click("Pedidos")
     assert(test_text(".texto") == "Últimos pedidos", "panel")
+}
+```
+
+Las piezas con etiqueta propia ayudan a los lectores de pantalla y a los buscadores, porque dicen qué es cada parte:
+
+```rust
+module semantica
+
+import "std/app"
+import "std/kit"
+import "std/test"
+
+enum Msg { Abrir(bool) }
+
+fn update(_abierto: bool, msg: Msg) -> bool {
+    match msg {
+        Msg::Abrir(si) => si,
+    }
+}
+
+fn view(abierto: bool, send: fn(Msg)) -> VNode {
+    kit_main([
+        kit_header("", [kit_title("Envío 7")]),
+        kit_article([
+            kit_figure("/fotos/paquete.jpg", "Caja de cartón", "Paquete al recogerlo"),
+            kit_meter("Ocupación del camión", 0.7, 0.0, 1.0),
+            ui_on(kit_details("Ver medidas", abierto, [
+                ui_leaf("p", "medidas", "30 × 20 × 10 cm"),
+            ]), "toggle", |estado| send(Msg::Abrir(estado == "true"))),
+        ]),
+        kit_footer([kit_html_leaf("small", "", [], "Actualizado hoy")]),
+    ])
+}
+
+export fn init() {
+    kit_start()
+    app_run("#app", false, update, view)
+}
+
+test "usa etiquetas con significado" {
+    init()
+    assert(test_count("main") == 1 and test_count("footer") == 1, "regiones")
+    assert(test_attr("img", "alt") == "Caja de cartón", "texto para quien no ve la foto")
+    assert(test_text("summary") == "Ver medidas", "desplegable")
 }
 ```
 
@@ -951,7 +994,7 @@ Con un CSV de 7,6 MB y 300 000 filas, la página estuvo congelada unos 460 ms si
 | `task_run(key, work, input, on_done)` | Ejecuta `work(input)` y entrega un `Result<str, TaskError>` |
 | `task_run_progress(key, work, input, on_progress, on_done)` | Lo mismo, con avisos de avance |
 | `task_run_file(key, work, f, on_progress, on_done)` | Lo mismo, con el texto de un `FileRef`. El archivo se lee en la tarea |
-| `task_all(prefix, work, inputs, on_done)` | Ejecuta `work` sobre cada elemento de `inputs` en paralelo y entrega `[Result<str, TaskError>]` en orden |
+| `task_all(prefix, work, inputs, on_done)` | Reparte `inputs` entre varias tareas a la vez. Cuando acaban todas, entrega una lista de `Result<str, TaskError>` en el mismo orden |
 | `task_progress(percent)` | Dentro de `work`, anuncia el avance, de 0 a 100. Repetir el mismo número no cuesta casi nada |
 | `task_cancel(key)` | La corta en el acto, aunque esté en un bucle. `on_done` ya no se llama |
 | `task_error_text(e) -> str` | Texto del error, en español |
@@ -976,10 +1019,9 @@ Con un CSV de 7,6 MB y 300 000 filas, la página estuvo congelada unos 460 ms si
 - **Memoria:** cada tarea tiene su propio tope, el mismo [`max_memory`](05-comandos.md#memoria-máxima) que la página, y la devuelve entera al terminar. No se limpia mientras calcula: con 512 MB, `csv_parse` pudo con 23 MB de CSV y no con 30.
 - **A la vez** corren como mucho 4, o menos si el equipo tiene pocos núcleos. Las demás esperan su turno.
 - **Arrancar** una tarea cuesta unos 20 ms. No compensa para cálculos más cortos.
-- **Navegadores:** Chrome 80, Firefox 114 o Safari 15. El modo normal ya pide versiones más nuevas; solo cambia Firefox con `--no-tail-calls`.
+- **Navegadores:** Chrome 80, Firefox 114 o Safari 15. El modo por defecto ya pide versiones más nuevas.
 - **Seguridad:** funciona con la política estricta si la cabecera de tu servidor dice `trusted-types rt-task`. Mira [Política de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp). No necesita COOP ni COEP.
 - **Archivos:** el Worker carga el mismo `.mjs` de tu aplicación. Sírvelo como un archivo aparte, sin unirlo a otros con un empaquetador, y carga el programa con `loadRtModule` o `.start.js`.
-- No funciona con `--target wasm-gc`.
 
 En `rtplus test`, la tarea se ejecuta cuando avanza el reloj con `test_wait`.
 
@@ -1103,6 +1145,5 @@ test "cada nota tiene su borrador" {
 - **Estado con una caja `Ref`**: el compilador avisa, porque un fallo no podría deshacer sus cambios.
 - **Pruebas**: con `rtplus test` se prueba igual que el resto de la página. Su `update` es una función normal y se puede probar sola.
 - Cada mensaje vuelve a calcular la vista de toda la app, como cualquier otro. No sirve para acelerar una página.
-- No funciona con `--target wasm-gc`.
 
 Volver al [índice](README.md)

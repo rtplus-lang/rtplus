@@ -196,18 +196,23 @@ No uses `ui_attr("style", ...)`. Mete el aspecto en el `.rt`, borra las variable
 
 ## Política de seguridad (CSP)
 
-La CSP es una cabecera que limita qué puede ejecutar o pintar la página y a qué sitios se conecta. `rtplus dev` la envía, junto a otras tres. **En producción debe enviarlas tu servidor**, con estos valores si la API está en el mismo sitio:
+La CSP es una cabecera que limita qué puede ejecutar o pintar la página y a qué sitios se conecta. `rtplus dev` la envía, junto a otras seis. **En producción debe enviarlas tu servidor**, con estos valores si la API está en el mismo sitio. En un proyecto con `csp = "strict"`, `rtplus build` las deja escritas en `dist/_headers`:
 
 ```text
 Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types rt-task
 X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 Cross-Origin-Opener-Policy: same-origin-allow-popups
+Cross-Origin-Resource-Policy: same-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=()
+X-Frame-Options: DENY
 ```
 
 - `'wasm-unsafe-eval'` permite cargar WebAssembly, no ejecutar textos como código.
 - Funcionan tus archivos `.css`, `kit_start` y `ui_var`. Se bloquean el atributo `style`, los bloques `<style>` y los scripts escritos en la página: pásalos a un archivo.
-- `frame-ancestors 'none'` impide que otra web muestre la tuya dentro de un marco.
+- `Permissions-Policy` apaga la cámara, el micrófono y la ubicación. Si tu aplicación usa alguno desde JavaScript, quítalo de la lista en tu servidor. `rtplus dev` los apaga siempre.
+- `Cross-Origin-Resource-Policy` impide que otra web cargue tus archivos, como las imágenes.
+- `frame-ancestors 'none'`, y `X-Frame-Options` en navegadores antiguos, impide que otra web muestre la tuya dentro de un marco.
 - `trusted-types rt-task` deja crear las tareas de [`std/task`](07-aplicaciones-de-gestion.md#stdtask), y nada más. Si tu servidor aún envía `trusted-types 'none'`, todo lo demás sigue funcionando.
 - `require-trusted-types-for` impide insertar HTML sin filtrar, también desde otras bibliotecas. Con `allow = ["html"]`, `rtplus dev` quita las dos reglas de Trusted Types; quítalas también en tu servidor.
 
@@ -295,7 +300,7 @@ Una librería de CSS pura (Bootstrap, Bulma, PicoCSS o librerías con estética 
 @import url("/bootstrap.min.css") layer(lib);
 ```
 
-2. **Por CDN externo**: declárala en `[css] libs` de `rt.toml` y enlázala en `index.html`. `rtplus dev` abrirá automáticamente `style-src` y `font-src` en la CSP para ese origen y evitará falsos avisos por clases definidas en el CDN:
+2. **Por CDN externo**: declárala en `[css] libs` de `rt.toml` y enlázala en `index.html`. `rtplus dev` permite ese sitio en la [política de seguridad](#política-de-seguridad-csp) y deja de avisar de las clases sin CSS, porque no puede leer las de fuera. Reinícialo al cambiar `libs`, y permite el mismo sitio en `style-src` y `font-src` de tu servidor:
 
 ```toml
 [css]

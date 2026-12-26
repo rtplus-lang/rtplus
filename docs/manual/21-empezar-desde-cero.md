@@ -65,7 +65,7 @@ Abre [rustup.rs](https://rustup.rs) y sigue las instrucciones para tu sistema. S
 cargo --version
 ```
 
-Debe salir `cargo` y un número, 1.85 o mayor.
+Debe salir `cargo` y un número, 1.97 o mayor.
 
 ### Paso 2. Node.js
 
@@ -132,7 +132,8 @@ En VS Code, usa Archivo > Abrir carpeta y elige `mi_app`.
 | `src/main.rt` | Tu programa | Sí, casi siempre este |
 | `index.html` | La página vacía donde aparece tu programa | Pocas veces |
 | `rt.toml` | Los ajustes del proyecto | Pocas veces |
-| `dist` | Lo que genera el traductor | Nunca |
+| `public` | Lo que se publica tal cual: el icono, las imágenes y los estilos. `robots.txt` y `llms.txt` describen tu página a los buscadores y a las IA | A veces |
+| `dist` y `logs` | Lo que genera el traductor. `logs` aparece al publicar | Nunca |
 
 ## Leer el programa
 
@@ -163,18 +164,21 @@ fn update(cuenta: int, msg: Msg) -> int {
 ```text
 fn view(cuenta: int, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        ui_leaf("h1", "", "Mi app"),
+        ui_leaf("h1", "rt-title", "Mi app"),
         ui_leaf("p", "cuenta", "Cuenta: ${cuenta}"),
-        ui_btn("", "Sumar", || send(Msg::Sumar)),
-        ui_btn("", "Reiniciar", || send(Msg::Reiniciar)),
+        kit_button(Kind::Primary, "Sumar", || send(Msg::Sumar)),
+        kit_button(Kind::Plain, "Reiniciar", || send(Msg::Reiniciar)),
     ])
 }
 ```
 
-**4. Con qué empieza.** Aquí, con un `0`.
+`kit_button` es un botón ya decorado. `Kind::Primary` lo pinta de color, para la acción principal, y `Kind::Plain` lo deja en blanco.
+
+**4. Con qué empieza.** Aquí, con un `0`. Antes, `kit_start` pone los colores y el tipo de letra.
 
 ```text
 export fn init() {
+    kit_start()
     app_run("#app", 0, update, view)
 }
 ```
@@ -210,14 +214,14 @@ En `src/main.rt`, cambia `"Mi app"` por `"Mi contador"` y guarda con Ctrl + S (C
 Equivocarse es parte del trabajo, así que mejor practicarlo. Borra la comilla que hay después de `Mi contador` y guarda. La página no cambia, y en la terminal sale algo así:
 
 ```text
-src/main.rt:25:27: error: literal de cadena sin cerrar antes del fin de línea
- 25 |         ui_leaf("h1", "", "Mi contador),
-    |                           ^~~~~~~~~~~~~~
+src/main.rt:26:35: error: literal de cadena sin cerrar antes del fin de línea
+ 26 |         ui_leaf("h1", "rt-title", "Mi contador),
+    |                                   ^~~~~~~~~~~~~~
 ```
 
 Un error no es una bronca: es una dirección.
 
-- `src/main.rt` es el archivo, `25` es la línea y `27`, la posición.
+- `src/main.rt` es el archivo, `26` es la línea y `35`, la posición.
 - «Literal de cadena sin cerrar» quiere decir que falta la comilla final.
 - Las marcas `^~~~` señalan el sitio.
 
@@ -240,7 +244,7 @@ enum Msg {
 Guarda ahora, sin seguir. El compilador te dice qué falta:
 
 ```text
-src/main.rt:17:5: error: 'match' sobre 'Msg' no es exhaustivo: falta 'Msg::SumarDiez'; añade ese caso o un brazo '_ => ...'
+src/main.rt:18:5: error: 'match' sobre 'Msg' no es exhaustivo: falta 'Msg::SumarDiez'; añade ese caso o un brazo '_ => ...'
 ```
 
 Traducido: «has dicho que puede pasar `SumarDiez`, pero no qué hacer cuando pase». RT+ no te deja olvidarlo.
@@ -254,18 +258,17 @@ Traducido: «has dicho que puede pasar `SumarDiez`, pero no qué hacer cuando pa
 **Cómo se ve.** Añade el botón en `view`, debajo del botón «Sumar»:
 
 ```text
-        ui_btn("", "Sumar 10", || send(Msg::SumarDiez)),
+        kit_button(Kind::Plain, "Sumar 10", || send(Msg::SumarDiez)),
 ```
 
 Guarda y pruébalo. **Este es el método para añadir cualquier cosa**: el mensaje, lo que cambia y cómo se ve.
 
 ## Cambio 4. El aspecto
 
-Los colores y tamaños no van en el programa, sino en un archivo **CSS**. Crea `estilos.css` en la carpeta `mi_app`, al lado de `index.html`:
+Los botones ya vienen decorados. Para lo demás, los colores y tamaños no van en el programa, sino en un archivo **CSS**. Crea `estilos.css` dentro de la carpeta `public`:
 
 ```css
-body {
-  font-family: system-ui, sans-serif;
+main {
   max-width: 30rem;
   margin: 3rem auto;
   text-align: center;
@@ -276,8 +279,6 @@ body {
 }
 
 button {
-  font-size: 1rem;
-  padding: 0.6rem 1.2rem;
   margin: 0.3rem;
 }
 ```
@@ -285,7 +286,7 @@ button {
 Y dile a la página que lo use. En `index.html`, añade esta línea debajo de `<title>`:
 
 ```html
-<link rel="stylesheet" href="./estilos.css" />
+<link rel="stylesheet" href="/estilos.css" />
 ```
 
 ![El contador con el botón nuevo y su aspecto](img/cero-2.png)
@@ -314,6 +315,7 @@ Este es el programa completo, con una prueba para el botón nuevo. Si te has per
 module contador
 
 import "std/app"
+import "std/kit"
 import "std/test"
 
 enum Msg {
@@ -332,15 +334,16 @@ fn update(cuenta: int, msg: Msg) -> int {
 
 fn view(cuenta: int, send: fn(Msg)) -> VNode {
     ui_el("main", "", [
-        ui_leaf("h1", "", "Mi contador"),
+        ui_leaf("h1", "rt-title", "Mi contador"),
         ui_leaf("p", "cuenta", "Cuenta: ${cuenta}"),
-        ui_btn("", "Sumar", || send(Msg::Sumar)),
-        ui_btn("", "Sumar 10", || send(Msg::SumarDiez)),
-        ui_btn("", "Reiniciar", || send(Msg::Reiniciar)),
+        kit_button(Kind::Primary, "Sumar", || send(Msg::Sumar)),
+        kit_button(Kind::Plain, "Sumar 10", || send(Msg::SumarDiez)),
+        kit_button(Kind::Plain, "Reiniciar", || send(Msg::Reiniciar)),
     ])
 }
 
 export fn init() {
+    kit_start()
     app_run("#app", 0, update, view)
 }
 

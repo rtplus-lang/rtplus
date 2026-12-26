@@ -19,12 +19,17 @@ entry = "src/main.rt"
 out_dir = "dist"
 js = true
 
+[check]
+strict = true
+
 [dev]
 port = 8080
 
 [security]
 csp = "strict"
 ```
+
+El archivo real trae además las otras opciones, escritas como comentarios. Para usar una, quita la `#` del principio.
 
 Con él, los comandos que se ejecutan desde la carpeta del proyecto no necesitan que indiques el archivo `.rt`. Es opcional: sin `rt.toml`, pasa la ruta en cada comando.
 
@@ -44,32 +49,35 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 
 | Clave | Por defecto | Efecto | Para cambiarla una vez |
 |---|---|---|---|
-| `[package] lang` | `"es"` | Idioma del compilador (`"es"` o `"en"`) | `--lang es\|en` |
 | `[build] entry` | `"src/main.rt"` | Archivo principal | Escribe el archivo en el comando |
 | `[build] out_dir` | `"dist"` | Carpeta de salida | `--out-dir` |
 | `[build] js` | `false`, pero `rtplus new` pone `true` en las apps | Generar `.mjs` y `.start.js`, que la web necesita | `--js`, `--no-js` |
-| `[build] gzip` | `false` | Precomprimir `.wasm`, `.mjs` y `.start.js` en `.gz` dentro de `dist/` | `--gzip`, `--no-gzip` |
+| `[build] optimize` | `"standard"` | [Nivel de optimización](#nivel-de-optimización) | |
+| `[build] gzip` | `false` | Guardar también una [copia comprimida](#comprimir-los-archivos) de cada archivo | `--gzip`, `--no-gzip` |
 | `[build] dts` | `false` | Generar los tipos de TypeScript | `--dts`, `--no-dts` |
-| `[build] wit` | `false` | Generar contrato `.wit` (requiere `wasm_gc = false`) | `--wit`, `--no-wit` |
-| `[build] component` | `false` | Generar binario Component Model `.component.wasm` (requiere `wasm_gc = false`) | `--component`, `--no-component` |
-| `[build] producer` | `true` | Emitir la sección estándar WebAssembly `producers` (`rtplus` + versión) | `--producer`, `--no-producer` |
-| `[build] obfuscate` | `false` | Ofuscar identificadores internos del puente `.mjs` en `--release` (sin `eval`, compatible con CSP estricta) | `--obfuscate`, `--no-obfuscate` |
-| `[build] public_dir` | `"public"` (o `"static"`) | Carpeta estática servida en `/` y copiada a `dist/` | |
-| `[security] headers` | automático en `csp = "strict"` | Genera `dist/_headers` con la política de seguridad para hosts estáticos | |
+| `[build] wit` | `false` | Describir las funciones exportadas en un [`.wit`](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador). Pide `wasm_gc = false` | `--wit`, `--no-wit` |
+| `[build] component` | `false` | Generar un `.component.wasm`. En pruebas: mira [sus límites](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador). Pide `wasm_gc = false` | `--component`, `--no-component` |
+| `[build] producer` | `true` | Anotar en el `.wasm` que se hizo con `rtplus` y su versión | `--producer`, `--no-producer` |
+| `[build] obfuscate` | `false` | [Acortar los nombres del `.mjs`](#ofuscar-el-puente) para que cueste más leerlo | `--obfuscate`, `--no-obfuscate` |
+| `[build] public_dir` | `"public"`, o `"static"` si no existe | [Archivos fijos de tu sitio](#la-carpeta-public), como el icono o el CSS | |
 | `[build] source_map` | `false` | Guardar el mapa de cada versión en `logs` | `--source-map`, `--no-source-map` |
-| `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
+| `[build] tail_calls` | `true` | Con `false`, y `wasm_gc = false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
 | `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `true` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
 | `[build] max_memory` | `512` | [Memoria máxima](#memoria-máxima), en MB | |
 | `[check] strict` | `false`, pero `rtplus new` pone `true` | [Los avisos son errores](#modo-estricto) | `--strict`, `--no-strict` |
 | `[dev] port` | `8080` | Puerto de `rtplus dev` | `--port` |
 | `[dev] proxy` | Ninguno | [Conectar con tu API](#conectar-con-tu-api) | |
-| `[security] allow`, `csp`, `csp_add` | Sin permisos, `"report"`, nada | [Seguridad](#seguridad) | |
+| `[security] allow`, `csp`, `csp_add`, `headers` | Sin permisos, `"report"`, nada, `true` si `csp = "strict"` | [Seguridad](#seguridad) | |
 | `[js] nombre` | Ninguno | [Archivo de JavaScript](17-bibliotecas-de-javascript.md) con las funciones de `import nombre...` | |
 | `[css] ignore` | `[]` | [Clases sin CSS](#clases-sin-css) de las que no se avisa | |
 | `[css] theme` | Ninguno | [Tema del kit](11-css-y-rtplus.md#temas): `"light"`, `"dark"`, `"corporate"` o `"bootstrap"` | |
+| `[css] libs` | `[]` | [Librerías de CSS](11-css-y-rtplus.md#tailwind-otras-librerías-y-sass) de otro sitio | |
+| `[shell] entry`, `events`, `wit` | Ninguno | [Aplicación dividida en módulos](18-uso-avanzado.md#dividir-una-aplicación-en-módulos): el programa principal | |
+| `[[modules]] name`, `entry`, `route`, `component` | Ninguno | Un bloque por cada módulo de esa aplicación | |
+| `[package] lang` | `"es"` | [Idioma](#idioma) de `rtplus`: `"es"` o `"en"` | `--lang` |
 | `[package] name`, `version`, `template` | | Solo informan | |
 
-Manda la línea de comandos, después `rt.toml` y después el valor por defecto. Si repites una opción en el comando, vale la última. `js`, `dts` y `source_map` solo cambian `build`; `rtplus dev` genera siempre lo que necesita la página.
+Manda la línea de comandos, después `rt.toml` y después el valor por defecto. Si repites una opción en el comando, vale la última. `js`, `gzip`, `dts`, `wit`, `component`, `producer`, `obfuscate` y `source_map` solo cambian `build`; `rtplus dev` genera siempre lo que necesita la página.
 
 `port` también se admite en `[build]`, donde estaba antes, pero no en las dos secciones a la vez.
 
@@ -111,10 +119,40 @@ Estas claves son opcionales. Se muestran con su valor por defecto:
 [build]
 simd = false
 bulk_memory = true
-wasm_gc = false
+wasm_gc = true
 ```
 
 Mira [qué hace cada una y qué navegadores pide](10-webassembly.md#elegir-las-instrucciones).
+
+### Idioma
+
+`rtplus` habla español. Para verlo en inglés:
+
+```bash
+rtplus new my_app --lang en
+```
+
+La opción vale en todos los comandos. Para no repetirla, usa la variable de entorno `RTPLUS_LANG=en`.
+
+En inglés están `rtplus --help`, `rtplus guide`, la plantilla de `rtplus new` y lo que explica [`rtplus error`](#rtplus-error). Lo último depende del idioma con el que compilaste: ahí cuenta también `lang = "en"` en `[package]`, que `rtplus new --lang en` ya escribe.
+
+**Los demás mensajes siguen en español**: los errores al compilar y al probar, y `rtplus guide <módulo>`.
+
+### Nivel de optimización
+
+```toml
+[build]
+optimize = "size"
+```
+
+| Valor | Qué busca |
+|---|---|
+| `"standard"` | Un equilibrio. Es el normal y el que compila antes |
+| `"size"` | El archivo más pequeño. Suele ahorrar menos del 1 % |
+| `"speed"` | Menos llamadas entre funciones, a cambio de un archivo mayor |
+| `"extreme"` | Lo mismo, llevado al límite |
+
+El tamaño crece un poco: la [app de gastos](09-tutorial-gastos.md) pasa de 69 KB a 71 KB con `"speed"` o `"extreme"`. Una página normal pasa casi todo el tiempo esperando a la persona o a la red, así que no lo notarás. Cámbialo solo si has medido que gana. El resultado del programa es el mismo.
 
 ### Clases sin CSS
 
@@ -135,10 +173,11 @@ ignore = ["mapa", "js-*"]
 | `csp = "report"` | El navegador solo avisa en su consola. Es lo que ocurre si no escribes `csp` |
 | `csp = "off"` | Sin política |
 | `csp_add = "connect-src https://api.ejemplo.com"` | Añade sitios permitidos. Separa varias reglas con `;` |
+| `headers = true` | `build` escribe las cabeceras en `dist/_headers`. Con `csp = "strict"` ya lo hace; `false` lo evita |
 
 Para dar los dos permisos, escribe `allow = ["html", "memory"]`. Sin permiso, usar esas funciones es un error de compilación en todos los comandos y en el editor. Un archivo suelto, sin `rt.toml`, no tiene ninguno.
 
-`csp` y `csp_add` solo cambian las cabeceras de `rtplus dev`. **Al publicar, las cabeceras las pone tu servidor**: [cópialas del capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp). Reinicia `rtplus dev` después de cambiar `rt.toml`.
+`csp` y `csp_add` cambian las cabeceras de `rtplus dev` y las del archivo `dist/_headers`, que leen servicios como Netlify y Cloudflare Pages. **En otro servidor las pones tú**: copia las de ese archivo, o [las del capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp). Reinicia `rtplus dev` después de cambiarlas.
 
 ### Seguridad de los `import`
 
@@ -165,11 +204,20 @@ rtplus new mi_app
 rtplus new mi_lib --template lib
 ```
 
+| Archivo | Qué es |
+|---|---|
+| `src/main.rt` | El programa, con comentarios y una prueba |
+| `index.html` | La página que lo carga |
+| `rt.toml` | [La configuración](#el-archivo-rttoml) |
+| `public/favicon.ico` | El icono de la pestaña. Cámbialo por el tuyo |
+| `public/robots.txt` | Dice a los buscadores que pueden leer el sitio |
+| `public/llms.txt` | Un resumen del sitio para las IA que lo visiten. Escribe el tuyo o bórralo |
+
 `app` (por defecto) crea una página web. `lib` crea funciones para usar desde otros archivos RT+. Falla si la carpeta ya existe.
 
 ## `rtplus dev`
 
-Compila, sirve la aplicación y recarga el navegador cuando cambias un `.rt` o un archivo de la página, como `.html`, `.css`, `.js` o una imagen. También vigila los `.rt` que importas desde otras carpetas.
+Compila, sirve la aplicación y recarga el navegador cuando cambias un `.rt`, `rt.toml` o un archivo de la página, como `.html`, `.css`, `.js` o una imagen. De `rt.toml`, el puerto, `proxy` y `[security]` piden reiniciar el comando. También vigila los `.rt` que importas desde otras carpetas.
 
 ```bash
 rtplus dev tareas/app.rt --port 3000
@@ -220,22 +268,23 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | Opción | Efecto |
 |---|---|
 | `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web**: con `js = true` en `rt.toml` no hace falta escribirlo |
-| `--gzip` | Precomprime `.wasm`, `.mjs` y `.start.js` a `.gz` en `dist/` para ahorrar ancho de banda al servirlos (`gzip = true` en `rt.toml`; `rtplus dev` también los sirve) |
+| `--gzip` | Guarda junto a cada archivo una [copia comprimida](#comprimir-los-archivos) |
 | `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
 | `--debug` | Añade los nombres de tus funciones y variables, para depurar. **No publiques el resultado** |
 | `--release` | Sin datos de depuración. Es lo normal en `build` |
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
-| `--wit` | Contrato WIT del Component Model, en `<nombre>.wit` (requiere `--target wasm`) |
-| `--component` | Binario Component Model, en `<nombre>.component.wasm` (requiere `--target wasm`) |
-| `--no-producer` | Omite la sección estándar WebAssembly `producers` del `.wasm` (`producer = false` en `rt.toml`) |
+| `--wit` | Descripción de tus funciones para otros lenguajes, en `<nombre>.wit`. Mira [Usar un módulo fuera del navegador](18-uso-avanzado.md#usar-un-módulo-fuera-del-navegador) |
+| `--component` | El programa como componente, en `<nombre>.component.wasm`. En pruebas |
+| `--obfuscate` | Acorta los nombres internos del `.mjs`. Mira [Ofuscar el puente](#ofuscar-el-puente) |
+| `--no-producer` | No anota en el `.wasm` que se hizo con `rtplus` |
 | `--source-map` | Mapa con tu código fuente, para depurar. Mira [Qué se publica](#qué-se-publica) |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
-| `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
+| `--no-tail-calls` | Para navegadores antiguos, junto con `--no-wasm-gc`. Mira [los mínimos](10-webassembly.md) |
 | `--simd` | Compara y busca textos más rápido. Mira [Elegir las instrucciones](10-webassembly.md#elegir-las-instrucciones) |
 | `--no-bulk-memory` | Sin `memory.copy` ni `memory.fill`, para motores muy antiguos |
-| `--no-wasm-gc` o `--target wasm` | Usa el recolector en memoria lineal en lugar de WasmGC. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
+| `--no-wasm-gc` o `--target wasm` | El otro modo de guardar la memoria, que también libera los textos. Mira [cuándo elegirlo](10-webassembly.md#cuándo-elegir-el-modo-wasm) |
 
-`--simd`, `--no-bulk-memory`, `--no-tail-calls` y `--wasm-gc` también sirven en `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. Si `rt.toml` las activa, las contrarias son `--no-simd`, `--bulk-memory`, `--tail-calls` y `--no-wasm-gc`.
+`--simd`, `--no-bulk-memory`, `--no-tail-calls` y `--no-wasm-gc` también sirven en `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. Las contrarias son `--no-simd`, `--bulk-memory`, `--tail-calls` y `--wasm-gc`.
 
 Sin `--js` ni `js = true`, `build` solo renueva el `.wasm`. Si en la carpeta queda un `.mjs` anterior, avisa: la página seguiría usando la versión vieja.
 
@@ -243,14 +292,49 @@ Las comprobaciones de `assert`, de los índices de listas y de los enteros sigue
 
 ### Qué se publica
 
-`build` deja en la carpeta de salida (`dist/`) un paquete autocontenido con solo lo que necesita el navegador, sin nombres de funciones ni código fuente:
+`build` deja en la carpeta de salida solo lo que necesita el navegador, sin nombres de funciones ni código fuente.
 
-- Copia el contenido de `public/` (o `static/`), genera `dist/index.html` apuntando a `./<modulo>.start.js`, copia `styles.css`, los módulos de `[js]` (en `dist/js/`) y las librerías locales de `[css] libs`, y genera `_headers` si `csp = "strict"`.
-- Lo que revela tu código va a una carpeta aparte, `logs`. No la subas al servidor ni a un sitio público. Contiene el mapa de `--source-map` y los [códigos de error](#rtplus-error).
+- Lo que revela tu código va a una carpeta aparte, `logs`, junto a la de salida. No la subas al servidor ni a un sitio público. Contiene el mapa de `--source-map` y los [códigos de error](#rtplus-error).
 - `rtplus dev` y `build --debug` escriben en `dist` archivos con datos de depuración. Ejecuta `rtplus build --js` antes de publicar: los sustituye y borra el mapa.
 - `release = false` en `rt.toml` ya no cambia nada. Puedes borrar esa línea.
 
 Cualquiera puede descargar el `.wasm` y leer sus textos y direcciones. No escribas claves ni contraseñas en el programa, y comprueba los permisos en tu servidor.
+
+En un proyecto con `rt.toml`, `build` añade a `dist`:
+
+| Archivo | Qué es |
+|---|---|
+| `index.html` | Una copia de tu página, sin comentarios ni espacios de más y con la dirección del programa cambiada a `./main.start.js` |
+| `_headers` | [Las cabeceras de seguridad](#seguridad), para servicios como Netlify y Cloudflare Pages |
+| Lo que haya en `public` | [Tus archivos fijos](#la-carpeta-public) |
+| `styles.css` y los archivos locales de `[css] libs` | Copias, si existen en tu proyecto |
+| `js/` | Una copia de cada archivo de la sección [`[js]`](17-bibliotecas-de-javascript.md) |
+
+### La carpeta `public`
+
+Guarda ahí lo que se publica tal cual: el icono, imágenes, tu CSS. `rtplus dev` lo sirve desde `/` y `build` lo copia a `dist`. Así, `public/estilos.css` se enlaza con `/estilos.css`:
+
+```html
+<link rel="stylesheet" href="/estilos.css" />
+```
+
+- No copia lo que empieza por punto, salvo `.well-known`.
+- Lo que borras de `public` sigue en `dist` hasta que lo borres también ahí.
+- `rtplus dev` solo busca en `public` y `static`. Si pones otro nombre en `public_dir`, `build` lo copia, pero `dev` no lo encuentra en `/`.
+
+### Qué subir
+
+Lo normal es subir **el contenido de `dist`**. Antes de compilar, borra esa carpeta: `build` no cambia `index.html`, `styles.css` ni las librerías de CSS si ya están ahí, y publicarías los anteriores.
+
+```bash
+rm -r dist
+```
+
+- Lo que no esté en la tabla de arriba, como otro CSS o tus imágenes, va en `public`. Si no, falta al publicar.
+- Un archivo de `[js]` se copia solo, sin lo que importa. Si contiene `import ... from "./vendor/mapa.js"`, guarda ese otro en `public/js/vendor/mapa.js`.
+- Dos archivos de `[js]` no pueden llamarse igual, aunque estén en carpetas distintas: se copiaría uno encima del otro.
+
+**Si tienes direcciones con más de un nivel**, como `/envios/7`, sube `index.html` y la carpeta `dist` completa, con el contenido de `public` y tu CSS al lado de `index.html`. La copia que hay en `dist` carga el programa con `./` y no lo encuentra al recargar ahí.
 
 ### Configurar tu servidor
 
@@ -260,7 +344,7 @@ Con esto la página carga antes, sobre todo a partir de la segunda visita:
 - **Compresión**: actívala también para `application/wasm`. Un `.wasm` comprimido ocupa menos de la tercera parte. Brotli comprime algo más que gzip, si tu servidor lo tiene.
 - **Caché**: `.start.js` pide los otros dos archivos con una huella de su contenido, como `app.wasm?v=16ea34cd79`. Lo que lleva `?v=` se puede guardar un año, porque al publicar un cambio la dirección es otra. `index.html`, `.start.js` y tus `.css` se deben comprobar en cada visita (`no-cache`).
 
-Ejemplo para nginx, con tu carpeta en `/var/www/app`:
+Ejemplo para nginx, con `index.html` y `dist` en `/var/www/app`:
 
 ```nginx
 map $arg_v $cache_rt {
@@ -288,6 +372,31 @@ server {
 - `map` va fuera de `server`. Añade aquí también [las cabeceras de seguridad](11-css-y-rtplus.md#política-de-seguridad-csp).
 - Un `add_header` dentro de un `location` anula ahí todos los de `server`. Ponlos todos en `server`.
 - Si usas una CDN, comprueba que tenga en cuenta `?v=` al guardar los archivos.
+
+### Ofuscar el puente
+
+`--obfuscate` cambia los nombres internos del `.mjs` por otros cortos. Cuesta más leerlo y ocupa un poco menos: 12 946 bytes en lugar de 13 308 en el proyecto que crea `rtplus new`.
+
+```bash
+rtplus build --obfuscate
+```
+
+No es una medida de seguridad: el programa sigue estando en el navegador. No guardes en él claves ni reglas que nadie deba ver. Los [códigos de error](#rtplus-error) funcionan igual.
+
+### Comprimir los archivos
+
+Un `.wasm` comprimido ocupa menos de la mitad. Lo normal es que lo haga el servidor, como en el ejemplo de arriba. Si el tuyo no puede, o quieres evitarle ese trabajo, prepáralos al compilar:
+
+```bash
+rtplus build --gzip
+```
+
+```text
+WASM: dist/main.wasm (22764 bytes)
+GZ:   dist/main.wasm.gz (10037 bytes)
+```
+
+Sube también los `.gz` y dile al servidor que los use. En Nginx es `gzip_static on;`. `rtplus dev` los envía si existen. No comprime `index.html` ni tu CSS.
 
 ### Cargar el programa en la página
 
@@ -366,20 +475,20 @@ rtplus theme light > tema.css     # el CSS de uno
 En la página publicada, un fallo no dice el archivo, la línea ni la causa. Muestra un código:
 
 ```text
-rt+ se detuvo: código 4F2-A91C3F:9/3
+rt+ se detuvo: código 4F2-A91C3F
 ```
 
 Para saber qué pasó, ejecuta esto en la carpeta del proyecto:
 
 ```bash
-rtplus error 4F2-A91C3F:9/3
+rtplus error 4F2-A91C3F
 ```
 
 ```text
-pedidos.rt:12:5: el índice 9 está fuera de la lista, que tiene 3 elementos
+pedidos.rt:12:5: índice fuera de la lista
 ```
 
-Copia el código entero, con lo que lleve detrás de `:`. Las seis cifras del medio identifican la compilación. `build` guarda sus errores en `logs/<nombre>.A91C3F.errores.txt`.
+Copia el código entero, con lo que lleve detrás de `:`. Con `wasm_gc = false`, un fallo de índice añade ahí la posición y el tamaño, como `4F2-A91C3F:9/3`, y `rtplus error` te los dice. Las seis cifras del medio identifican la compilación. `build` guarda sus errores en `logs/<nombre>.A91C3F.errores.txt`.
 
 - **Guarda ese archivo cada vez que publiques.** Sin él, los códigos de esa versión no se pueden leer. Para recuperarlo, compila el mismo código con la misma versión de RT+.
 - Si lo tienes en otra carpeta, indícala con `--dir`.
@@ -426,7 +535,7 @@ Resumen: 1 pasaron, 1 fallaron
 | Opción | Por defecto |
 |---|---|
 | `--timeout <segundos>` | 30. Un test que tarda más falla y se sigue con el siguiente |
-| `--wasm-gc` o `--target wasm-gc` | El de `rt.toml`, o `wasm`. Ejecuta los tests en ese modo, que es experimental |
+| `--no-wasm-gc` o `--target wasm` | El modo de `rt.toml`, o `wasm-gc`. Prueba en el mismo que publicas |
 
 Un archivo que no compila se muestra como error y no impide probar los demás.
 
@@ -491,7 +600,7 @@ Con plantilla, el contenido se coloca en `<!--rt-ssr-->` o, si no está, dentro 
     app_run("#app", modelo, update, view)
 ```
 
-`prerender` no espera respuestas de red ni temporizadores, y `localStorage` está vacío. Además, si la aplicación llama a `page_title`, `page_meta`, `page_canonical` o `page_json_ld`, `--template` actualiza también el `<head>` del HTML resultante (útil junto a `robots.txt` y `llms.txt` creados por `rtplus new` para SEO y GEO).
+`prerender` no espera respuestas de red ni temporizadores, y `localStorage` está vacío. Con `--template`, lo que `init` ponga con `page_title`, `page_meta`, `page_canonical` o `page_json_ld` queda también en el `<head>`. Sirve para que los buscadores vean cada página con su título y su descripción: mira [std/ui](04-referencia-std.md#stdui).
 
 ## Otros comandos
 
