@@ -2425,10 +2425,11 @@ impl<'a> GcEmitter<'a> {
                     self.reg.encode_val_type(ret, &mut r);
                 }
                 let sig_idx = self.indirect_sig_map[&(p, r)];
+                self.code.extend_from_slice(&[0x25, 0x00, 0xFB, 0x17]); // table.get 0; ref.cast null
+                write_i32(self.code, sig_idx as i32);
                 let tail = self.tails.contains(expr);
-                self.code.push(if tail { 0x13 } else { 0x11 });
+                self.code.push(if tail { 0x15 } else { 0x14 }); // return_call_ref : call_ref
                 write_u32(self.code, sig_idx);
-                write_u32(self.code, 0);
             }
             TypedExprKind::StrConcat { lhs, rhs } => {
                 self.emit_expr(lhs);

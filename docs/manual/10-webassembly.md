@@ -137,4 +137,17 @@ Para comprobar que no queda ninguna instrucción de SIMD, busca `v128`. Debe dar
 rtplus emit-wat examples/notes/notes.rt | grep -c v128
 ```
 
+## Qué usa de WebAssembly 3.0
+
+RT+ emite las características de WebAssembly 3.0 útiles para aplicaciones web:
+
+| Propuesta WebAssembly 3.0 | Estado en RT+ |
+|---|---|
+| WasmGC (`rec`, `sub`, `struct`, `array`) | Activada en `--wasm-gc` |
+| Referencias de función tipadas + `call_ref` / `return_call_ref` | Activada en `--wasm-gc` |
+| Llamadas de cola (`return_call`) | Activada por defecto en ambos modos (`--no-tail-calls` para quitarla) |
+| Memoria en bloque (`memory.copy` / `memory.fill`) | Activada por defecto (`--no-bulk-memory` para quitarla) |
+| SIMD de 128 bits (`v128`) | Opcional con `--simd` |
+| Excepciones (`try_table`), multi-memoria, Memory64 y `wasm:js-string` | No se emiten (el lenguaje usa `Result`, una memoria de 32 bits y cadenas en memoria lineal) |
+
 Fuentes: [Wasm 3.0](https://webassembly.org/news/2025-09-17-wasm-3.0/), [estado de cada característica](https://webassembly.org/docs/future-features/), [llamadas de cola y GC en los navegadores](https://web.dev/blog/wasmgc-wasm-tail-call-optimizations-baseline).

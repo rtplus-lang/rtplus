@@ -3088,7 +3088,8 @@ export fn t_not_tail(n: int) -> int { deep(n) }
             let out = rtplus::compile_source_with_options("tail.rt", src, &opts)
                 .unwrap_or_else(|e| panic!("compilar tail.rt ({}): {}", tag, e));
             assert_eq!(out.wat_text.contains("return_call"), tail_calls);
-            assert_eq!(out.wat_text.contains("return_call_indirect"), tail_calls);
+            let indirect_tail = if target == Target::WasmGc { "return_call_ref" } else { "return_call_indirect" };
+            assert_eq!(out.wat_text.contains(indirect_tail), tail_calls);
 
             let dir = temp_dir(&format!("tail_{}_{}", tag, tail_calls));
             let wasm_path = dir.join("tail.wasm");
@@ -9704,6 +9705,7 @@ export fn ver() -> str { visto }
     };
     let out = rtplus::compile_source_with_options("gc_parity.rt", src, &opts).unwrap();
     assert!(out.wasm_bytes.len() > 0 && out.js_bridge.contains("__rt_task_pack"));
+    assert!(out.wat_text.contains("call_ref ") || out.wat_text.contains("return_call_ref "), "{}", out.wat_text);
     fs::write(dir.join("gc_parity.wasm"), &out.wasm_bytes).unwrap();
     fs::write(dir.join("gc_parity.mjs"), &out.js_bridge).unwrap();
 

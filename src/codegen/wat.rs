@@ -370,6 +370,8 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
             format!("{} (type {})", name, ty)
         }
         0x12 => format!("return_call {}", names.funcs[r.u32() as usize]),
+        0x14 => format!("call_ref {}", r.u32()),
+        0x15 => format!("return_call_ref {}", r.u32()),
         0x1A => "drop".to_string(),
         0x1B => "select".to_string(),
         0x20 => format!("local.get {}", local(r)),
@@ -377,6 +379,7 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
         0x22 => format!("local.tee {}", local(r)),
         0x23 => format!("global.get {}", names.globals[r.u32() as usize]),
         0x24 => format!("global.set {}", names.globals[r.u32() as usize]),
+        0x25 => format!("table.get {}", r.u32()),
         0x28..=0x3E => {
             let (name, natural) = MEMORY_OPS[usize::from(op - 0x28)];
             let (align, offset) = (r.u32(), r.u32());
