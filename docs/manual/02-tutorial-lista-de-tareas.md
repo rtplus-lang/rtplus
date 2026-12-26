@@ -1,5 +1,7 @@
 # 2. Tutorial: una lista de tareas
 
+> **En pocas palabras.** Haces una lista de tareas de verdad, en seis pasos cortos. Después de cada uno la aplicación funciona, así que puedes parar y seguir otro día. Si te pierdes, al final está el programa completo para copiar.
+
 Vas a construir una aplicación que añade, completa, borra y filtra tareas, y que las recuerda al recargar la página. Cada paso deja una aplicación que funciona.
 
 ```mermaid

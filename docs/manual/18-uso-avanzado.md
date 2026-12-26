@@ -1,5 +1,7 @@
 # 18. Uso avanzado
 
+> **En pocas palabras.** Herramientas para casos poco frecuentes. Si no sabes si lo necesitas, no lo necesitas.
+
 Lo de este capítulo no hace falta en una aplicación normal. Cada tarea tiene una forma recomendada, que es la que enseñan los demás capítulos:
 
 | Para | Usa | Y en casos especiales |
@@ -251,5 +253,15 @@ Estas funciones siguen funcionando, pero el compilador avisa y dice cuál usar. 
 ### Piezas internas
 
 Los módulos de `std` solo dejan ver lo que está en este manual. Si un programa usaba una pieza interna, como `json_hex_digit`, ahora da el error «es una pieza interna de `std/json`». Copia esa función en tu programa o usa una de las que muestra `rtplus guide json`.
+
+### WebAssembly Component Model (WIT)
+
+Si vas a usar un módulo de RT+ desde otro lenguaje o entorno compatible con WASI / Component Model (como Wasmtime o Spin), puedes generar su contrato `.wit` y su binario `.component.wasm` con `--target wasm` (memoria lineal):
+
+```bash
+rtplus build modulo.rt --target wasm --wit --component
+```
+
+También puedes activarlo en la sección `[build]` de `rt.toml` con `wasm_gc = false`, `wit = true` y `component = true`.
 
 Volver al [índice](README.md)

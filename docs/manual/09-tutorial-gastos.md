@@ -1,5 +1,7 @@
 # 9. Tutorial: una app de gastos
 
+> **En pocas palabras.** Tu segunda aplicación, ya con dos páginas, un formulario que avisa de los errores y una tabla con buscador. Es más larga que la lista de tareas: hazla por partes.
+
 Vas a construir una aplicación con dos páginas, un formulario con validación, una tabla que se ordena y se busca, una pregunta antes de borrar y datos guardados en el navegador. Usa [`std/app`](04-referencia-std.md#stdapp), sin variables globales, y los componentes de [aplicaciones de gestión](07-aplicaciones-de-gestion.md).
 
 El resultado está en [`examples/gastos`](../../examples/gastos/). Conviene haber hecho antes el [primer tutorial](02-tutorial-lista-de-tareas.md).

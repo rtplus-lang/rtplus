@@ -1,5 +1,7 @@
 # 3. Modelo, mensajes y vista
 
+> **En pocas palabras.** Toda aplicación de RT+ es una rueda: alguien pulsa algo, llega un mensaje, `update` calcula los datos nuevos y `view` dibuja la página con ellos. Si entiendes esa rueda, puedes leer cualquier aplicación.
+
 Las aplicaciones con `std/app` siguen siempre el mismo ciclo:
 
 ```text

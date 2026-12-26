@@ -155,3 +155,121 @@ pub fn kit_tabs(id: str, label: str, tabs: [Tab], current: str, on_select: fn(st
         ui_el_attrs("div", "rt-tab-panel", [ui_attr("role", "tabpanel"), ui_attr("id", id + "-panel"), ui_attr("aria-labelledby", id + "-" + current)], [ui_keyed(current, panel)]),
     ])
 }
+
+// --- Atributos y acceso universal a HTML5 seguro ---
+
+pub fn kit_attr(name: str, val: str) -> Attr {
+    ui_attr(name, val)
+}
+
+pub fn kit_bool_attr(attrs: [Attr], name: str, on: bool) -> [Attr] {
+    ui_bool_attr(attrs, name, on)
+}
+
+pub fn kit_data(name: str, val: str) -> Attr {
+    ui_data(name, val)
+}
+
+pub fn kit_aria(name: str, val: str) -> Attr {
+    ui_aria(name, val)
+}
+
+// Cualquier etiqueta HTML5 (o SVG/MathML) permitida por `rt+`, con clases y atributos.
+pub fn kit_html(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode {
+    ui_el_attrs(tag, cls, attrs, children)
+}
+
+// Etiqueta HTML5 con texto directo y atributos.
+pub fn kit_html_leaf(tag: str, cls: str, attrs: [Attr], text: str) -> VNode {
+    VNode { ..ui_leaf(tag, cls, text), attrs: attrs }
+}
+
+// --- Regiones semánticas HTML5 ---
+
+pub fn kit_header(cls: str, children: [VNode]) -> VNode {
+    ui_el("header", cls, children)
+}
+
+pub fn kit_nav(label: str, children: [VNode]) -> VNode {
+    ui_el_attrs("nav", "rt-nav", [ui_aria("label", label)], children)
+}
+
+pub fn kit_main(children: [VNode]) -> VNode {
+    ui_el_attrs("main", "rt-main", [ui_attr("id", "principal")], children)
+}
+
+pub fn kit_aside(label: str, children: [VNode]) -> VNode {
+    ui_el_attrs("aside", "rt-aside", [ui_aria("label", label)], children)
+}
+
+pub fn kit_footer(children: [VNode]) -> VNode {
+    ui_el("footer", "rt-footer", children)
+}
+
+pub fn kit_article(children: [VNode]) -> VNode {
+    ui_el("article", "rt-article", children)
+}
+
+// --- Componentes HTML5 interactivos, multimedia y de contenido ---
+
+pub fn kit_details(summary: str, open: bool, children: [VNode]) -> VNode {
+    let body: [VNode] = [ui_leaf("summary", "", summary)]
+    for c in children {
+        push(body, c)
+    }
+    let attrs = ui_bool_attr([], "open", open)
+    ui_el_attrs("details", "rt-details", attrs, body)
+}
+
+pub fn kit_figure(src: str, alt: str, caption: str) -> VNode {
+    let img = ui_el_attrs("img", "", [ui_attr("src", src), ui_attr("alt", alt)], [])
+    let body: [VNode] = [img]
+    if caption != "" {
+        push(body, ui_leaf("figcaption", "", caption))
+    }
+    ui_el("figure", "rt-figure", body)
+}
+
+pub fn kit_meter(label: str, val: float, min: float, max: float) -> VNode {
+    let attrs = [
+        ui_attr("min", float_to_str(min)),
+        ui_attr("max", float_to_str(max)),
+        ui_attr("value", float_to_str(val)),
+        ui_aria("label", label),
+    ]
+    ui_el_attrs("meter", "rt-meter", attrs, [])
+}
+
+pub fn kit_video(src: str, controls: bool, poster: str) -> VNode {
+    let mut attrs = [ui_attr("src", src)]
+    if poster != "" {
+        push(attrs, ui_attr("poster", poster))
+    }
+    attrs = ui_bool_attr(attrs, "controls", controls)
+    ui_el_attrs("video", "rt-media", attrs, [])
+}
+
+pub fn kit_audio(src: str, controls: bool) -> VNode {
+    let attrs = ui_bool_attr([ui_attr("src", src)], "controls", controls)
+    ui_el_attrs("audio", "rt-media", attrs, [])
+}
+
+pub fn kit_code(text: str) -> VNode {
+    ui_leaf("code", "rt-code", text)
+}
+
+pub fn kit_pre(text: str) -> VNode {
+    ui_leaf("pre", "rt-pre", text)
+}
+
+pub fn kit_kbd(text: str) -> VNode {
+    ui_leaf("kbd", "rt-kbd", text)
+}
+
+pub fn kit_blockquote(text: str, cite: str) -> VNode {
+    let attrs: [Attr] = []
+    if cite != "" {
+        push(attrs, ui_attr("cite", cite))
+    }
+    VNode { ..ui_leaf("blockquote", "rt-quote", text), attrs: attrs }
+}

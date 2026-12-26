@@ -362,7 +362,7 @@ const SAFE_TAG: &str = r#"  const safeTag = (t) => /^(.*:)?(script|base)$/i.test
 
 const EVENTS_BRIDGE: &str = r##"@ROWS@  let moving = false;
   const still = (go) => { const was = moving; moving = true; try { return go(); } finally { moving = was; } };
-  const evValue = (e, ev@SARG@) => @FILES@@SIZE@ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
+  const evValue = (e, ev@SARG@) => @FILES@@SIZE@ev.type === "toggle" ? String(!!e.open) : ev.type === "scroll" ? String(Math.round(e.scrollTop)) : ev.type.startsWith("key") ? ev.key ?? "" : ev.type !== "change" && ev.type !== "input" ? "" : e.type === "checkbox" || e.type === "radio" ? String(!!e.checked) : e.value ?? "";
   // El diálogo se abre cuando el dibujo ha terminado, porque mueve el foco.
   const showModal = (e) => (env.queueMicrotask ?? queueMicrotask)(() => { if (e.isConnected && !e.open) e.showModal?.(); });
   // Un enlace `#...`, a otro sitio o abierto con Ctrl, Mayús... sigue su curso normal.
@@ -924,8 +924,8 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         out.push_str("    dom_create(tag) { return doc ? reg(doc.createElement(safeTag(readStr(mem(), tag)))) : 0; },\n");
     }
     if used.contains("dom_create_in") {
-        // Dentro de un SVG los elementos necesitan su espacio de nombres para dibujarse.
-        out.push_str("    dom_create_in(p, tag) { if (!doc) return 0; const t = safeTag(readStr(mem(), tag)), pe = handles[p], ns = t === \"svg\" ? \"http://www.w3.org/2000/svg\" : pe?.localName !== \"foreignObject\" && pe?.namespaceURI?.endsWith(\"/svg\") ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },\n");
+        // Dentro de un SVG o MathML los elementos necesitan su espacio de nombres para dibujarse.
+        out.push_str("    dom_create_in(p, tag) { if (!doc) return 0; const t = safeTag(readStr(mem(), tag)), pe = handles[p], ns = t === \"svg\" ? \"http://www.w3.org/2000/svg\" : t === \"math\" ? \"http://www.w3.org/1998/Math/MathML\" : pe?.localName !== \"foreignObject\" && pe?.localName !== \"annotation-xml\" && (pe?.namespaceURI?.endsWith(\"/svg\") || pe?.namespaceURI?.endsWith(\"/MathML\")) ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },\n");
     }
     if used.contains("dom_append") {
         out.push_str("    dom_append(p, c) { handles[p]?.appendChild?.(handles[c]); },\n");
@@ -1042,7 +1042,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
           if (k.startsWith("--")) el?.style?.setProperty(k, v);
           else if (/^(on|srcdoc$)/i.test(k) || /^javascript:/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
           else el?.setAttribute?.(k, v);
-          if (el && k === "checked") el.checked = true;
+          if (el && (k === "checked" || k === "selected" || k === "muted" || k === "open")) el[k] = true;
           off += 13;
         }
 "#
@@ -1073,7 +1073,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
           const k = readStr(m, dv.getInt32(off + 5, true));
           if (k.startsWith("--")) el?.style?.removeProperty(k);
           else el?.removeAttribute?.(k);
-          if (el && k === "checked") el.checked = false;
+          if (el && (k === "checked" || k === "selected" || k === "muted" || k === "open")) el[k] = false;
           off += 9;
         } else if (op === 10) {
           if (el) el.__rtVal = el.value = readStr(m, dv.getInt32(off + 5, true));

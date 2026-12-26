@@ -57,12 +57,15 @@ Para poner el título de la pestaña, metadatos SEO/GEO o dar el foco a un campo
 | `ui_link(cls: str, href: str, text: str, on_click: fn()) -> VNode` | Enlace. A otra página del mismo sitio llama a `on_click` sin recargar |
 | `ui_checkbox(cls: str, checked: bool, on_check: fn(bool)) -> VNode` | Casilla. Muestra siempre `checked` |
 | `ui_attr(name: str, val: str) -> Attr` | Atributo para `ui_el_attrs` |
+| `ui_bool_attr(attrs: [Attr], name: str, on: bool) -> [Attr]` | Añade o quita un atributo booleano HTML5 (`disabled`, `open`, `muted`, `controls`) según `on` |
+| `ui_data(name: str, val: str) -> Attr` | Atributo `data-<name>` |
+| `ui_aria(name: str, val: str) -> Attr` | Atributo `aria-<name>` |
 | `ui_var(node: VNode, name: str, val: str) -> VNode` | El mismo elemento, con una variable CSS como `"--gastos-avance"`. Mira [Valores calculados](11-css-y-rtplus.md#valores-calculados) |
 | `ui_keyed(key: str, node: VNode) -> VNode` | El mismo elemento, con una clave |
 
 `cls` es la clase CSS. Usa `""` si no hay ninguna. [CSS y RT+](11-css-y-rtplus.md) explica cómo nombrarlas. `on_input` recibe el texto completo del campo y `on_keydown` el nombre de la tecla, como `"Enter"` o `"Escape"`.
 
-También puedes crear SVG con `ui_el` y `ui_el_attrs`, empezando por la etiqueta `svg`. Para un `select`, copia el elemento y añade `value` y `on_input`:
+También puedes crear SVG (empezando por `svg`) y MathML (empezando por `math`) con `ui_el` y `ui_el_attrs`. Para un `select`, copia el elemento y añade `value` y `on_input`:
 
 ```rust
 module demo_select

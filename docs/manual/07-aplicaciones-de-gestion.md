@@ -795,6 +795,14 @@ Componentes accesibles con estilos propios. Llama a `kit_start()` una vez, antes
 | `kit_tabs(id, label, tabs, current, on_select, panel)` | Pestañas con flechas, Inicio y Fin |
 | `kit_confirm(id, title, text, yes, on_yes, no, on_no)` | Pregunta con el foco en la opción que no pierde nada |
 | `kit_progress(label, percent)` | Barra de 0 a 100 |
+| `kit_header`, `kit_nav`, `kit_main`, `kit_aside`, `kit_footer`, `kit_article` | Regiones semánticas HTML5 (`<header>`, `<nav>`, `<main>`, `<aside>`, `<footer>`, `<article>`) |
+| `kit_details(summary, open, children)` | Desplegable nativo `<details>` + `<summary>` |
+| `kit_figure(src, alt, caption)` | Imagen `<figure>` con `<figcaption>` opcional |
+| `kit_meter(label, val, min, max)` | Medidor `<meter>` accesible |
+| `kit_video(src, controls, poster)`, `kit_audio(src, controls)` | Reproductores multimedia HTML5 |
+| `kit_code(text)`, `kit_pre(text)`, `kit_kbd(text)`, `kit_blockquote(text, cite)` | Contenido técnico y citas HTML5 |
+| `kit_html(tag, cls, attrs, children)`, `kit_html_leaf(tag, cls, attrs, text)` | Cualquier etiqueta HTML5, SVG o MathML permitida (bloquea `<script>`, `<base>`, `on*`, `srcdoc` y `javascript:`) |
+| `kit_attr`, `kit_bool_attr`, `kit_data`, `kit_aria` | Atributos HTML5, booleanos, `data-*` y `aria-*` sin necesidad de importar `std/ui` |
 | `kit_theme(theme)` | `light`, `dark` o `auto`, que sigue al sistema |
 | `kit_print()` | Imprime, sin botones ni navegación. La clase `rt-no-print` oculta lo que tú digas |
 

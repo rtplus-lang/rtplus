@@ -46,6 +46,8 @@ OPCIONES DE COMPILACIÓN (build):
                              <modulo>.start.js, que carga la página
   --gzip                     Precomprimir los archivos generados (.gz) en dist/
   --dts                      Emitir también definiciones TypeScript <modulo>.d.mts
+  --wit                      Emitir interfaz WebAssembly Component Model <modulo>.wit
+  --component                Emitir binario Component Model <modulo>.component.wasm (requiere --target wasm)
   --debug                    Con datos de depuración, que revelan tu código. No lo publiques
   --release                  Sin datos de depuración. Es lo normal con --target wasm
   --no-dce                   Desactiva Dead Code Elimination
@@ -127,6 +129,8 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--js",
             "--gzip",
             "--dts",
+            "--wit",
+            "--component",
             "--debug",
             "--release",
             "--no-dce",
@@ -679,12 +683,17 @@ fn run() {
                 source_map: switch(rest, "source-map", config.source_map),
                 ..compile_options
             };
-            let (emit_wat, emit_js, emit_gzip, emit_dts) = (
+            let (emit_wat, emit_js, emit_gzip, emit_dts, emit_wit, emit_component) = (
                 flag("--wat"),
                 switch(rest, "js", config.js),
                 switch(rest, "gzip", config.gzip),
                 switch(rest, "dts", config.dts),
+                switch(rest, "wit", config.wit),
+                switch(rest, "component", config.component),
             );
+            let mut opts = opts;
+            opts.wit = emit_wit;
+            opts.component = emit_component;
 
             match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
                 Ok(out) => {
@@ -775,6 +784,16 @@ fn run() {
                         let dts_path = base_dir.join(format!("{}.d.mts", stem));
                         write_output(&dts_path, out.dts_text.as_bytes());
                         println!("DTS:  {}", dts_path.display());
+                    }
+                    if emit_wit && let Some(wit) = &out.wit_text {
+                        let wit_path = base_dir.join(format!("{}.wit", stem));
+                        write_output(&wit_path, wit.as_bytes());
+                        println!("WIT:  {}", wit_path.display());
+                    }
+                    if emit_component && let Some(comp) = &out.component_bytes {
+                        let comp_path = base_dir.join(format!("{}.component.wasm", stem));
+                        write_output(&comp_path, comp);
+                        println!("COMP: {} ({} bytes)", comp_path.display(), comp.len());
                     }
                     let map_name = format!("{}.wasm.map", stem);
                     if release {

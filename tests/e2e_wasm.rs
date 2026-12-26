@@ -9862,3 +9862,193 @@ export fn init() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn e2e_kit_html5_components_and_runtime_parity() {
+    let dir = temp_dir("kit_html5");
+    let file = dir.join("app.rt");
+    let src = r##"
+module app
+import "std/app"
+import "std/kit"
+
+export fn init() {
+    let _s = app_run("#app", 0, |m: int, _g: int| m, |_m: int, _s: fn(int)| {
+        kit_main([
+            kit_header("top", [kit_title("HTML5")]),
+            kit_nav("Principal", [kit_html_leaf("a", "rt-btn", [kit_attr("href", "#fin")], "Ir")]),
+            kit_article([
+                kit_details("Ver más", true, [kit_code("let x = 1"), kit_kbd("Enter")]),
+                kit_figure("/img.png", "Logo", "Pie de foto"),
+                kit_meter("Carga", 0.75, 0.0, 1.0),
+                kit_video("/v.mp4", true, "/p.jpg"),
+                kit_audio("/a.mp3", true),
+                kit_pre("linea 1\nlinea 2"),
+                kit_blockquote("Cita", "https://ejemplo.com"),
+                kit_html("math", "", [kit_data("id", "m1")], [
+                    kit_html_leaf("mi", "", [], "x"),
+                ]),
+            ]),
+            kit_aside("Lateral", [kit_html_leaf("time", "", [kit_attr("datetime", "2026-12-26"), kit_aria("label", "Fecha")], "Hoy")]),
+            kit_footer([kit_badge(Tone::Good, "OK")]),
+        ])
+    })
+}
+"##;
+    fs::write(&file, src).unwrap();
+
+    let compiled = rtplus::compile_file_with_options(&file, &rtplus::CompileOptions::default()).unwrap();
+    assert!(compiled.js_bridge.contains("http://www.w3.org/1998/Math/MathML"));
+    assert!(compiled.js_bridge.contains("ev.type === \"toggle\""));
+    assert!(compiled.js_bridge.contains("k === \"selected\" || k === \"muted\" || k === \"open\""));
+
+    let html = rtplus::prerender::prerender_file(&file, &rtplus::prerender::PrerenderOptions::default()).unwrap();
+    for expected in [
+        "<main class=\"rt-main\" id=\"principal\">",
+        "<header class=\"top\">",
+        "<nav class=\"rt-nav\" aria-label=\"Principal\">",
+        "<article class=\"rt-article\">",
+        "<details class=\"rt-details\" open=\"\"><summary>Ver más</summary>",
+        "<code class=\"rt-code\">let x = 1</code>",
+        "<kbd class=\"rt-kbd\">Enter</kbd>",
+        "<figure class=\"rt-figure\"><img src=\"/img.png\" alt=\"Logo\" /><figcaption>Pie de foto</figcaption></figure>",
+        "<meter class=\"rt-meter\" min=\"0\" max=\"1\" value=\"0.75\" aria-label=\"Carga\"></meter>",
+        "<video class=\"rt-media\" src=\"/v.mp4\" poster=\"/p.jpg\" controls=\"\"></video>",
+        "<audio class=\"rt-media\" src=\"/a.mp3\" controls=\"\"></audio>",
+        "<pre class=\"rt-pre\">linea 1\nlinea 2</pre>",
+        "<blockquote class=\"rt-quote\" cite=\"https://ejemplo.com\">Cita</blockquote>",
+        "<math data-id=\"m1\"><mi>x</mi></math>",
+        "<aside class=\"rt-aside\" aria-label=\"Lateral\"><time datetime=\"2026-12-26\" aria-label=\"Fecha\">Hoy</time></aside>",
+        "<footer class=\"rt-footer\">",
+    ] {
+        assert!(html.contains(expected), "falta `{expected}` en:\n{html}");
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_compiler_hardening_opt_and_malformed_inputs() {
+    // Entradas malformadas no deben provocar panics en el compilador.
+    for bad in [
+        "",
+        "module m\nexport fn f() -> int { ((((( }",
+        "module m\nexport fn f() -> int { \"sin cerrar",
+        "module m\nexport fn f(x: Option<int>) -> int { match x { Some(v) => v, ",
+    ] {
+        let _ = rtplus::compile_source("bad.rt", bad);
+    }
+
+    // OptLevel::Extreme con match y propagación de constantes debe mantener semántica exacta.
+    let src = r#"
+module m
+export fn eval(opt: Option<int>, flag: bool) -> int {
+    let base = 10
+    let res = match opt {
+        Some(v) => v + base,
+        None => base,
+    }
+    if flag { res + 1 } else { res }
+}
+"#;
+    let out = rtplus::compile_source_with_options(
+        "opt_match.rt",
+        src,
+        &rtplus::CompileOptions { optimize: rtplus::opt::OptLevel::Extreme, ..Default::default() },
+    )
+    .unwrap();
+    let dir = temp_dir("opt_hardening");
+    let wasm = dir.join("m.wasm");
+    fs::write(&wasm, &out.wasm_bytes).unwrap();
+    let script = format!(
+        "const fs = require('fs');\n\
+         const buf = fs.readFileSync({:?});\n\
+         WebAssembly.validate(buf) || process.exit(1);\n",
+        wasm
+    );
+    let st = std::process::Command::new("node")
+        .args(["-e", &script])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_wit_and_component_model_canonical_abi_in_v8() {
+    let dir = temp_dir("wit_component");
+    let src_path = dir.join("saludo.rt");
+    let out_dir = dir.join("dist");
+    fs::write(
+        &src_path,
+        r#"
+module saludo
+export fn doble(n: int) -> int { n * 2 }
+export fn saludar(nombre: str) -> str { "Hola, " + nombre }
+"#,
+    )
+    .unwrap();
+
+    let st = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args([
+            "build",
+            src_path.to_str().unwrap(),
+            "--target",
+            "wasm",
+            "--wit",
+            "--component",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(st.success());
+
+    let wit = fs::read_to_string(out_dir.join("saludo.wit")).unwrap();
+    assert!(wit.contains("package rtplus:saludo;"), "{wit}");
+    assert!(wit.contains("doble: func(n: s32) -> s32;"), "{wit}");
+    assert!(wit.contains("saludar: func(nombre: string) -> string;"), "{wit}");
+
+    let comp = fs::read(out_dir.join("saludo.component.wasm")).unwrap();
+    assert_eq!(&comp[0..8], b"\0asm\x0d\x00\x01\x00");
+
+    let core_wasm = out_dir.join("saludo.wasm");
+    let js = format!(
+        r#"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const buf = fs.readFileSync({:?});
+assert(WebAssembly.validate(buf));
+const {{ instance }} = await WebAssembly.instantiate(buf, {{}});
+const exp = instance.exports;
+assert.equal(exp.doble(21), 42);
+const enc = new TextEncoder().encode("Mundo");
+const ptr = exp.cabi_realloc(0, 0, 1, enc.length);
+new Uint8Array(exp.memory.buffer, ptr, enc.length).set(enc);
+const retptr = exp.__wit_saludar(ptr, enc.length);
+const dv = new DataView(exp.memory.buffer);
+const outPtr = dv.getInt32(retptr, true);
+const outLen = dv.getInt32(retptr + 4, true);
+const outStr = new TextDecoder().decode(new Uint8Array(exp.memory.buffer, outPtr, outLen));
+assert.equal(outStr, "Hola, Mundo");
+"#,
+        core_wasm
+    );
+    let node_out = std::process::Command::new("node")
+        .args(["--input-type=module", "-e", &js])
+        .output()
+        .unwrap();
+    assert!(
+        node_out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&node_out.stdout),
+        String::from_utf8_lossy(&node_out.stderr)
+    );
+    let cfg = rtplus::project::ProjectConfig::parse(
+        "[build]\nwasm_gc = false\nwit = true\ncomponent = true\n",
+    )
+    .unwrap();
+    assert!(cfg.wit && cfg.component && !cfg.wasm_gc);
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -1,6 +1,41 @@
 # 16. Glosario
 
+> **En pocas palabras.** Un diccionario para cuando una palabra te frene. No se lee: se consulta.
+
 Las palabras que usa este manual, explicadas sin dar por sabido ninguna otra.
+
+## De la informática en general
+
+Para quien empieza de cero. Si ya programas, salta al siguiente apartado.
+
+| Palabra | Qué es |
+|---|---|
+| **Archivo, extensión** | Un documento guardado con un nombre. La extensión son las letras del final, que dicen de qué tipo es: `.rt` es un programa de RT+ |
+| **Código, código fuente** | El texto de un programa, tal como se escribe |
+| **Comando u orden** | Lo que escribes en la terminal para que el ordenador haga algo |
+| **CSS** | El lenguaje del aspecto de una página: colores, tamaños y posición |
+| **Dependencia** | Un programa o una pieza que otro necesita para funcionar |
+| **Editor** | El programa donde se escribe código, como VS Code |
+| **Función** | Un trozo de programa con nombre. Recibe datos y da un resultado |
+| **Git, commit** | Git guarda las versiones de un proyecto. Un *commit* es una de esas versiones |
+| **HTML** | El lenguaje que describe lo que hay en una página: títulos, párrafos, botones |
+| **IA, asistente** | Un programa que escribe texto o código a partir de lo que le pides. Puede equivocarse |
+| **JavaScript** | El lenguaje de programación de casi todas las páginas web. RT+ hace su papel |
+| **`localhost`, `127.0.0.1`** | Tu propio ordenador, visto como si fuera un sitio web. Solo lo ves tú |
+| **Navegador** | El programa con el que ves páginas: Chrome, Firefox, Safari, Edge |
+| **Parámetro, argumento** | Cada dato que se le da a una función |
+| **Petición** | Un mensaje que la página envía a un servidor para pedir o guardar datos |
+| **Prompt** | Lo que le escribes a una IA para pedirle algo |
+| **Prueba, test** | Un trozo de programa que comprueba que otro hace lo que debe |
+| **Publicar** | Poner tu aplicación en internet para que la usen otras personas |
+| **Puerto** | El número que va tras los dos puntos en `127.0.0.1:8080`. Permite tener varios programas a la vez |
+| **Repositorio** | La carpeta de un proyecto con todo su historial de versiones |
+| **Ruta** | El camino hasta un archivo, como `src/main.rt`: el archivo `main.rt` de la carpeta `src` |
+| **Servidor** | Un ordenador, o un programa, que responde a otros. Guarda los datos y comprueba los permisos |
+| **Terminal** | La ventana donde se dan órdenes escribiendo. También *consola* o *línea de comandos* |
+| **Tipo** | La clase de un dato: número entero, texto, sí o no. No se pueden mezclar por error |
+| **Variable** | Un nombre para un valor |
+| **Vibecoding** | Crear programas describiéndoselos a una IA. Se explica en [Programar con ayuda de una IA](22-programar-con-ia.md) |
 
 ## Del lenguaje
 

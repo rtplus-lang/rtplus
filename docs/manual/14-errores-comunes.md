@@ -1,5 +1,7 @@
 # 14. Errores comunes al empezar
 
+> **En pocas palabras.** Los tropiezos que tiene casi todo el mundo. Lee el primer apartado, que enseña a leer un error, y deja el resto para cuando te haga falta.
+
 Los tropiezos de las primeras semanas, con el mensaje que verás y cómo arreglarlo. Los demás errores, los de ejecución y los límites están en el [capítulo 6](06-problemas-y-limites.md).
 
 ## Cómo leer un error

@@ -1,14 +1,19 @@
 # Manual de usuario de RT+
 
-RT+ es un lenguaje pequeño, con tipos estáticos, que compila a WebAssembly. Este manual explica cómo usarlo para hacer aplicaciones web. No hace falta saber Rust ni WebAssembly; sí ayuda conocer HTML y algo de programación.
+RT+ es un lenguaje pequeño, con tipos estáticos, que compila a WebAssembly. Este manual explica cómo usarlo para hacer aplicaciones web. No hace falta saber Rust ni WebAssembly. Si nunca has programado, empieza por [Empezar desde cero](21-empezar-desde-cero.md).
 
 RT+ es multiparadigma, con preferencia por la programación funcional: los datos no cambian, la pantalla se describe a partir del estado y los bucles con variables que cambian se quedan dentro de una función. [Qué estilo usar](08-el-lenguaje.md#qué-estilo-usar) lo resume.
 
 ## Contenido
 
+**Si nunca has programado, o trabajas con una IA**
+
+- [21. Empezar desde cero](21-empezar-desde-cero.md): la terminal, la instalación y tu primera página, sin dar nada por sabido
+- [22. Programar con ayuda de una IA](22-programar-con-ia.md): qué darle, cómo pedir, peticiones para copiar y qué revisar
+
 **Aprender**, en este orden
 
-- [12. Aprender RT+: por dónde empezar](12-aprender-rtplus.md): qué es, las ideas que cambian y una ruta por etapas. **Empieza aquí**
+- [12. Aprender RT+: por dónde empezar](12-aprender-rtplus.md): qué es, las ideas que cambian y una ruta por etapas. **Empieza aquí si ya programas**
 - [1. Instalación y primer hola mundo](01-instalacion-y-hola-mundo.md)
 - [8. El lenguaje](08-el-lenguaje.md): tipos, `struct`, `enum`, `match`, errores, listas, genéricos y módulos
 - [13. Si vienes de JavaScript, PHP o Python](13-desde-otros-lenguajes.md): equivalencias y diferencias

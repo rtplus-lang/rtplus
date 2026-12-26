@@ -1,4 +1,5 @@
 pub mod asm;
+pub mod component;
 pub mod dts;
 pub mod gc_linear;
 pub mod gzip;
@@ -14,3 +15,4 @@ pub mod text_ops;
 pub mod wasm_binary;
 pub mod wasm_gc;
 pub mod wat;
+pub mod wit;

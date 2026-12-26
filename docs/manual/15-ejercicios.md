@@ -1,5 +1,7 @@
 # 15. Ejercicios
 
+> **En pocas palabras.** Practicar es lo que fija lo aprendido. Copia el ejercicio, escribe lo que falta y ejecuta la prueba: ella te dice si está bien. Mirar la solución después de intentarlo también es aprender.
+
 Nueve ejercicios, de menos a más. Cada uno trae sus pruebas: copia el archivo, escribe lo que falta y ejecuta `rtplus test archivo.rt` hasta que todas pasen. La solución está debajo, plegada. Si la tuya es distinta y las pruebas pasan, también está bien.
 
 Los seis primeros practican [el lenguaje](08-el-lenguaje.md). Los tres últimos, las [aplicaciones](03-estado-y-render.md).

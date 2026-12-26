@@ -1,5 +1,7 @@
 # 20. Recetas prácticas
 
+> **En pocas palabras.** Programas completos para copiar y adaptar. Cada uno lleva sus pruebas: cámbialo poco a poco y ejecútalas para saber si lo has roto. También sirven de ejemplo para [darle a una IA](22-programar-con-ia.md).
+
 Soluciones completas y probadas para tareas habituales en aplicaciones RT+. Cada bloque `module` se puede copiar en un archivo `.rt` y ejecutar directamente con `rtplus test`.
 
 ---

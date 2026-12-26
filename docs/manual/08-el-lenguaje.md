@@ -1,6 +1,8 @@
 # 8. El lenguaje
 
-Lo que necesitas para leer y escribir RT+, desde cero. Supone que ya programas en otro lenguaje. Cada ejemplo es un archivo completo: guárdalo y ejecútalo con `rtplus test archivo.rt`. Los detalles están en la [especificación](../spec.md).
+> **En pocas palabras.** Es la gramática de RT+: cómo se guarda un dato, se toma una decisión o se recorre una lista. Si nunca has programado, lee antes [las seis piezas de cualquier programa](21-empezar-desde-cero.md#las-seis-piezas-de-cualquier-programa) y vuelve aquí. No hace falta memorizar nada: ejecuta los ejemplos y cambia algo en cada uno.
+
+Lo que necesitas para leer y escribir RT+, de lo más simple a lo más completo. Cada ejemplo es un archivo completo: guárdalo y ejecútalo con `rtplus test archivo.rt`. Los detalles están en la [especificación](../spec.md).
 
 | Si buscas | Ve a |
 |---|---|

@@ -96,12 +96,29 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
 
     let proxy: Arc<[ProxyRule]> = config.proxy.as_slice().into();
     let headers: Arc<str> = config.security.headers().into();
+    let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    const MAX_CONCURRENT_CONNS: usize = 128;
     for stream in listener.incoming().flatten() {
+        if active_conns.load(Ordering::Relaxed) >= MAX_CONCURRENT_CONNS {
+            drop(stream);
+            continue;
+        }
+        active_conns.fetch_add(1, Ordering::Relaxed);
         let root = serve_root.clone();
         let g = Arc::clone(&generation);
         let proxy = Arc::clone(&proxy);
         let headers = Arc::clone(&headers);
-        thread::spawn(move || handle_client(stream, &root, g, &proxy, &headers));
+        let conns = Arc::clone(&active_conns);
+        thread::spawn(move || {
+            struct ConnGuard(Arc<std::sync::atomic::AtomicUsize>);
+            impl Drop for ConnGuard {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
+            let _guard = ConnGuard(conns);
+            handle_client(stream, &root, g, &proxy, &headers);
+        });
     }
     Ok(())
 }
@@ -459,6 +476,8 @@ fn relay_response(server: &TcpStream, client: &mut TcpStream) -> io::Result<()> 
 }
 
 fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>, proxy: &[ProxyRule], security: &str) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut reader = BufReader::new(match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,

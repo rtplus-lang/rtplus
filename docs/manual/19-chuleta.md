@@ -1,5 +1,7 @@
 # 19. Chuleta de RT+
 
+> **En pocas palabras.** Una hoja para tener al lado mientras escribes. Resume, no explica: si algo no te suena, búscalo en [El lenguaje](08-el-lenguaje.md) o en el [glosario](16-glosario.md).
+
 Resumen rápido de sintaxis, tipos, interfaz con `std/app`, efectos y pruebas. Para explicaciones paso a paso, consulta el [capítulo 8](08-el-lenguaje.md) y la [referencia de la biblioteca estándar](04-referencia-std.md).
 
 ## Variables y tipos

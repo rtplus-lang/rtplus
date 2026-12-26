@@ -675,10 +675,13 @@ fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
             if let Some(tail) = &f.body.tail {
                 let nodes = expr_node_count(tail);
                 let calls = call_counts.get(&fidx).copied().unwrap_or(0);
+                if level != OptLevel::Standard && calls == 0 {
+                    continue;
+                }
                 let single_use = match level {
                     OptLevel::Standard => false,
-                    OptLevel::Size => calls <= 1 && nodes <= 120,
-                    OptLevel::Speed | OptLevel::Extreme => calls <= 1,
+                    OptLevel::Size => calls == 1 && nodes <= 120,
+                    OptLevel::Speed | OptLevel::Extreme => calls == 1,
                 };
                 if !expr_contains_return(tail)
                     && !expr_calls_func(tail, fidx)
@@ -1324,7 +1327,15 @@ fn is_pure_expr(e: &TypedExpr) -> bool {
         | TypedExprKind::F64Const(_)
         | TypedExprKind::LocalGet(_)
         | TypedExprKind::GlobalGet(_) => true,
-        TypedExprKind::Unary { expr: x, .. } | TypedExprKind::Cast { expr: x, .. } => is_pure_expr(x),
+        TypedExprKind::Unary { expr: x, .. } => is_pure_expr(x),
+        TypedExprKind::Cast { expr: x, from, to } => {
+            matches!(
+                (from, to),
+                (Type::I32, Type::I64 | Type::F64 | Type::F32)
+                    | (Type::I64, Type::F64 | Type::F32)
+                    | (Type::F32, Type::F64)
+            ) && is_pure_expr(x)
+        }
         TypedExprKind::Binary { op, lhs, rhs, .. } => {
             !matches!(op, BinaryOp::Div | BinaryOp::Mod) && is_pure_expr(lhs) && is_pure_expr(rhs)
         }
@@ -1504,9 +1515,15 @@ fn propagate_constants_in_func(f: &mut TypedFunc) -> usize {
             | TypedExprKind::ClosureNew { captures: fields, .. } => {
                 fields.iter().for_each(|(_, _, x)| count_sets_expr(x, sets));
             }
-            TypedExprKind::Match { scrutinee, arms, .. } => {
+            TypedExprKind::Match { scrutinee, scrutinee_local, arms, .. } => {
+                *sets.entry(*scrutinee_local).or_insert(0) += 1;
                 count_sets_expr(scrutinee, sets);
-                arms.iter().for_each(|a| count_sets_expr(&a.body, sets));
+                for a in arms {
+                    for (bidx, _, _, _) in &a.bindings {
+                        *sets.entry(*bidx).or_insert(0) += 1;
+                    }
+                    count_sets_expr(&a.body, sets);
+                }
             }
             TypedExprKind::If { cond, then_branch, else_branch } => {
                 count_sets_expr(cond, sets);
@@ -1603,10 +1620,87 @@ fn propagate_constants_in_func(f: &mut TypedFunc) -> usize {
     let mut sets = HashMap::new();
     count_sets_block(&f.body, &mut sets);
     let params_len = f.params.len() as u32;
+    let mut seen_reads: HashSet<u32> = HashSet::new();
     let mut consts = HashMap::new();
+    fn collect_reads_stmt(s: &TypedStmt, out: &mut HashSet<u32>) {
+        match s {
+            TypedStmt::LocalSet { value, .. }
+            | TypedStmt::GlobalSet { value, .. }
+            | TypedStmt::Expr(value)
+            | TypedStmt::Return(Some(value), _) => collect_reads_expr(value, out),
+            TypedStmt::While { cond, body, .. } => {
+                collect_reads_expr(cond, out);
+                for bs in &body.stmts {
+                    collect_reads_stmt(bs, out);
+                }
+                if let Some(t) = &body.tail {
+                    collect_reads_expr(t, out);
+                }
+            }
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+        }
+    }
+    fn collect_reads_expr(e: &TypedExpr, out: &mut HashSet<u32>) {
+        match &e.kind {
+            TypedExprKind::LocalGet(idx) => {
+                out.insert(*idx);
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => collect_reads_expr(x, out),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                collect_reads_expr(lhs, out);
+                collect_reads_expr(rhs, out);
+            }
+            TypedExprKind::Call { args, .. }
+            | TypedExprKind::IntrinsicCall { args, .. }
+            | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter().for_each(|a| collect_reads_expr(a, out));
+            }
+            TypedExprKind::CallIndirect { callee, args, .. } => {
+                collect_reads_expr(callee, out);
+                args.iter().for_each(|a| collect_reads_expr(a, out));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter().for_each(|(_, _, x)| collect_reads_expr(x, out));
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                collect_reads_expr(scrutinee, out);
+                arms.iter().for_each(|a| collect_reads_expr(&a.body, out));
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                collect_reads_expr(cond, out);
+                for bs in &then_branch.stmts {
+                    collect_reads_stmt(bs, out);
+                }
+                if let Some(t) = &then_branch.tail {
+                    collect_reads_expr(t, out);
+                }
+                if let Some(eb) = else_branch {
+                    collect_reads_expr(eb, out);
+                }
+            }
+            TypedExprKind::Block(b) => {
+                for bs in &b.stmts {
+                    collect_reads_stmt(bs, out);
+                }
+                if let Some(t) = &b.tail {
+                    collect_reads_expr(t, out);
+                }
+            }
+            _ => {}
+        }
+    }
     for s in &f.body.stmts {
         if let TypedStmt::LocalSet { idx, value, .. } = s {
-            if *idx >= params_len && sets.get(idx).copied() == Some(1) {
+            collect_reads_expr(value, &mut seen_reads);
+            if *idx >= params_len && sets.get(idx).copied() == Some(1) && !seen_reads.contains(idx) {
                 if matches!(
                     value.kind,
                     TypedExprKind::I32Const(_) | TypedExprKind::I64Const(_) | TypedExprKind::F64Const(_)
@@ -1614,6 +1708,8 @@ fn propagate_constants_in_func(f: &mut TypedFunc) -> usize {
                     consts.insert(*idx, value.kind.clone());
                 }
             }
+        } else {
+            collect_reads_stmt(s, &mut seen_reads);
         }
     }
     if consts.is_empty() {
@@ -1708,4 +1804,47 @@ fn devirtualize_module(module: &mut TypedModule) -> usize {
         total += walk_block(&mut f.body, fn_table);
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::span::Span;
+
+    fn sp() -> Span {
+        Span { start: 0, end: 0, line: 1, col: 1, file_id: 0 }
+    }
+
+    #[test]
+    fn trap_prone_float_to_int_cast_is_not_pure() {
+        let cast_expr = TypedExpr {
+            kind: TypedExprKind::Cast {
+                expr: Box::new(TypedExpr {
+                    kind: TypedExprKind::F64Const(f64::NAN),
+                    ty: Type::F64,
+                    span: sp(),
+                }),
+                from: Type::F64,
+                to: Type::I32,
+            },
+            ty: Type::I32,
+            span: sp(),
+        };
+        assert!(!is_pure_expr(&cast_expr));
+
+        let safe_cast = TypedExpr {
+            kind: TypedExprKind::Cast {
+                expr: Box::new(TypedExpr {
+                    kind: TypedExprKind::I32Const(7),
+                    ty: Type::I32,
+                    span: sp(),
+                }),
+                from: Type::I32,
+                to: Type::F64,
+            },
+            ty: Type::F64,
+            span: sp(),
+        };
+        assert!(is_pure_expr(&safe_cast));
+    }
 }

@@ -92,6 +92,10 @@ pub struct CompileOptions {
     pub optimize: crate::opt::OptLevel,
     /// Nombres de `[js]` en `rt.toml`: módulos escritos en JavaScript.
     pub js_modules: Vec<String>,
+    /// Genera interfaz `.wit` (`--wit`).
+    pub wit: bool,
+    /// Genera binario Component Model (`.component.wasm`, `--component`).
+    pub component: bool,
 }
 
 impl Default for CompileOptions {
@@ -110,6 +114,8 @@ impl Default for CompileOptions {
             strict: false,
             optimize: crate::opt::OptLevel::Standard,
             js_modules: Vec::new(),
+            wit: false,
+            component: false,
         }
     }
 }
@@ -151,7 +157,11 @@ pub fn emit_with_options(
     module: &TypedModule,
     options: &CompileOptions,
 ) -> WasmOutput {
-    let needs = RuntimeNeeds::analyze(module);
+    let mut needs = RuntimeNeeds::analyze(module);
+    if options.wit || options.component {
+        needs.arena = true;
+        needs.memcpy = true;
+    }
     let mut out = Vec::new();
     out.extend_from_slice(b"\0asm");
     out.extend_from_slice(&[0x01, 0x00, 0x00, 0x00]);
@@ -646,7 +656,7 @@ pub fn emit_with_options(
         bodies.push((ty, body));
         marks.push((Vec::new(), Vec::new()));
     }
-    let mut extra_exports: Vec<(&str, u32)> = Vec::new();
+    let mut extra_exports: Vec<(String, u32)> = Vec::new();
     for (name, idx) in [
         ("__rt_invoke_void", layout.fn_invoke_void),
         ("__rt_invoke_i32", layout.fn_invoke_i32),
@@ -657,7 +667,74 @@ pub fn emit_with_options(
         ("__rt_gc_mark", layout.gc.map(|gc| gc.mark)),
         ("__rt_gc_end", layout.gc.map(|gc| gc.end)),
     ] {
-        extra_exports.extend(idx.map(|i| (name, i)));
+        extra_exports.extend(idx.map(|i| (name.to_string(), i)));
+    }
+    if (options.wit || options.component)
+        && let (Some(fn_alloc), Some(fn_memcpy)) = (layout.fn_alloc, layout.fn_memcpy)
+    {
+        let realloc_idx = total_imports + bodies.len() as u32;
+        let realloc_sig = add_sig(
+            &mut type_table,
+            &mut type_map,
+            &[Type::I32, Type::I32, Type::I32, Type::I32],
+            &Type::I32,
+        );
+        bodies.push((realloc_sig, body_cabi_realloc(fn_alloc, fn_memcpy)));
+        marks.push((Vec::new(), Vec::new()));
+        extra_exports.push(("cabi_realloc".to_string(), realloc_idx));
+
+        for exp in &module.exports {
+            let ExportKind::Func(idx) = exp.kind else {
+                continue;
+            };
+            let Some(fidx) = idx.checked_sub(orig_imp_count) else {
+                continue;
+            };
+            let Some(f) = module.funcs.get(fidx as usize) else {
+                continue;
+            };
+            let uses_str = f.params.iter().any(|p| *p == Type::Str) || f.ret == Type::Str;
+            let all_wit_basic = f
+                .params
+                .iter()
+                .all(|p| matches!(p, Type::I32 | Type::I64 | Type::F32 | Type::F64 | Type::Bool | Type::Str))
+                && matches!(
+                    f.ret,
+                    Type::I32 | Type::I64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Void
+                );
+            if uses_str && all_wit_basic {
+                let mut cabi_params = Vec::new();
+                for p in &f.params {
+                    if *p == Type::Str {
+                        cabi_params.push(Type::I32);
+                        cabi_params.push(Type::I32);
+                    } else {
+                        cabi_params.push(p.clone());
+                    }
+                }
+                let cabi_ret = if f.ret == Type::Str {
+                    Type::I32
+                } else {
+                    f.ret.clone()
+                };
+                let wrap_sig = add_sig(&mut type_table, &mut type_map, &cabi_params, &cabi_ret);
+                let orig_wasm_idx = remap_func_idx(idx, orig_imp_count, import_shift);
+                let wrap_body = body_wit_wrapper(
+                    &f.params,
+                    &f.ret,
+                    orig_wasm_idx,
+                    fn_alloc,
+                    fn_memcpy,
+                );
+                let wrap_idx = total_imports + bodies.len() as u32;
+                bodies.push((wrap_sig, wrap_body));
+                marks.push((Vec::new(), Vec::new()));
+                extra_exports.push((
+                    format!("__wit_{}", crate::codegen::wit::to_kebab(&exp.alias)),
+                    wrap_idx,
+                ));
+            }
+        }
     }
     let mut kept = None;
     let mut final_index = None;
@@ -843,10 +920,10 @@ pub fn emit_with_options(
                 }
             }
         }
-        for (name, idx) in extra_exports {
+        for (name, idx) in &extra_exports {
             write_name(&mut sec, name);
             sec.push(0x00);
-            write_u32(&mut sec, final_idx(idx));
+            write_u32(&mut sec, final_idx(*idx));
         }
         write_section(&mut out, 7, &sec);
     }
@@ -2660,4 +2737,98 @@ impl<'a> FuncEmitter<'a> {
             }
         }
     }
+}
+
+fn add_sig(
+    type_table: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    type_map: &mut HashMap<(Vec<u8>, Vec<u8>), u32>,
+    params: &[Type],
+    ret: &Type,
+) -> u32 {
+    let p: Vec<u8> = params.iter().filter_map(|t| val_type(t)).collect();
+    let r: Vec<u8> = val_type(ret).into_iter().collect();
+    let key = (p.clone(), r.clone());
+    if let Some(&idx) = type_map.get(&key) {
+        return idx;
+    }
+    let idx = type_table.len() as u32;
+    type_table.push((p, r));
+    type_map.insert(key, idx);
+    idx
+}
+
+/// `cabi_realloc(old_ptr, old_size, align, new_size) -> new_ptr` para Canonical ABI.
+fn body_cabi_realloc(fn_alloc: u32, fn_memcpy: u32) -> Vec<u8> {
+    use crate::codegen::asm::Asm;
+    let mut a = Asm::new(2);
+    // local 4 = new_ptr, local 5 = copy_len
+    a.get(3).eqz().op(0x04).op(0x7F);
+    a.get(2).num(0).gt().op(0x04).op(0x7F).get(2).else_().num(1).end();
+    a.else_();
+    a.get(3).call(fn_alloc).set(4);
+    a.get(0).if_(); // old_ptr != 0
+    a.get(1).num(0).gt().if_(); // old_size > 0
+    a.get(1).get(3).lt().op(0x04).op(0x7F).get(1).else_().get(3).end().set(5);
+    a.get(4).get(0).get(5).call(fn_memcpy);
+    a.end().end();
+    a.get(4);
+    a.end().op(0x0B);
+    a.0
+}
+
+/// Wrapper Canonical ABI para funciones exportadas que reciben o devuelven `str`.
+fn body_wit_wrapper(
+    params: &[Type],
+    ret: &Type,
+    orig_fn: u32,
+    fn_alloc: u32,
+    fn_memcpy: u32,
+) -> Vec<u8> {
+    use crate::codegen::asm::Asm;
+    let mut cabi_param_count = 0u32;
+    let mut str_count = 0u32;
+    for p in params {
+        if *p == Type::Str {
+            cabi_param_count += 2;
+            str_count += 1;
+        } else {
+            cabi_param_count += 1;
+        }
+    }
+    let ret_locals = if *ret == Type::Str { 2 } else { 0 };
+    let mut a = Asm::new(str_count + ret_locals);
+    let mut p_idx = 0u32;
+    let mut s_local = cabi_param_count;
+    let mut call_locals: Vec<u32> = Vec::with_capacity(params.len());
+    for p in params {
+        if *p == Type::Str {
+            let ptr_p = p_idx;
+            let len_p = p_idx + 1;
+            p_idx += 2;
+            let rt_s = s_local;
+            s_local += 1;
+            a.get(len_p).num(4).add().call(fn_alloc).set(rt_s);
+            a.get(rt_s).get(len_p).store(0);
+            a.get(rt_s).num(4).add().get(ptr_p).get(len_p).call(fn_memcpy);
+            call_locals.push(rt_s);
+        } else {
+            call_locals.push(p_idx);
+            p_idx += 1;
+        }
+    }
+    for l in call_locals {
+        a.get(l);
+    }
+    a.call(orig_fn);
+    if *ret == Type::Str {
+        let rt_ret = s_local;
+        let retptr = s_local + 1;
+        a.set(rt_ret);
+        a.num(8).call(fn_alloc).set(retptr);
+        a.get(retptr).get(rt_ret).num(4).add().store(0);
+        a.get(retptr).get(rt_ret).load(0).store(4);
+        a.get(retptr);
+    }
+    a.op(0x0B);
+    a.0
 }

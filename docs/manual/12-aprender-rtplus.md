@@ -1,6 +1,14 @@
 # 12. Aprender RT+: por dónde empezar
 
-Una ruta para quien ya programa en JavaScript, PHP, Python u otro lenguaje, pero no conoce RT+ ni WebAssembly. No hace falta saber Rust.
+> **En pocas palabras.** RT+ sirve para hacer páginas web que responden, y ocupa el lugar de JavaScript. Aquí ves qué lo hace distinto y en qué orden aprenderlo.
+
+Una ruta para quien ya programa en otro lenguaje, pero no conoce RT+ ni WebAssembly. No hace falta saber Rust.
+
+| Si tú | Empieza por |
+|---|---|
+| Nunca has programado, o lo haces todo con una IA | [Empezar desde cero](21-empezar-desde-cero.md) |
+| Quieres que una IA te escriba el código | [Programar con ayuda de una IA](22-programar-con-ia.md) |
+| Programas en JavaScript, PHP, Python u otro | Este capítulo |
 
 ## Qué es RT+, en un minuto
 
@@ -48,7 +56,7 @@ Cada etapa termina con algo que debes poder hacer sin mirar. Si no te sale, rep�
 | 5. Con tu servidor | [`std/api`](07-aplicaciones-de-gestion.md#stdapi) y [conectar con tu API](05-comandos.md#conectar-con-tu-api) | Cambia los gastos de `localStorage` a tu API | Pedir y enviar datos, y mostrar sus errores |
 | 6. Publicar | [`rtplus build`](05-comandos.md#rtplus-build) y [`rtplus error`](05-comandos.md#rtplus-error) | Publica la app en un servidor de pruebas | Generar los archivos y leer un código de error |
 
-Los capítulos 4, 5, 6, 7, 10 y 11 son de consulta: no los leas seguidos.
+Estos capítulos son de consulta, no los leas seguidos: [biblioteca estándar](04-referencia-std.md), [comandos](05-comandos.md), [problemas y límites](06-problemas-y-limites.md), [aplicaciones de gestión](07-aplicaciones-de-gestion.md), [WebAssembly](10-webassembly.md) y [CSS](11-css-y-rtplus.md).
 
 Para ver código más grande, abre [`examples/`](../../examples/) en este orden: `counter`, `tasks`, `gastos`, `shop` y `envios`.
 

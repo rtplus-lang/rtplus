@@ -1,9 +1,11 @@
 # 1. Instalación y primer hola mundo
 
+> **En pocas palabras.** Instalas `rtplus`, creas dos archivos y ves tu primera página en el navegador. Si nunca has usado una terminal, haz mejor [Empezar desde cero](21-empezar-desde-cero.md), que explica cada paso.
+
 ## Qué necesitas
 
-- **Rust y Cargo**, versión 1.85 o posterior (edición 2024), para compilar `rtplus`.
-- **Node.js 22 o posterior**, para `rtplus test` y `rtplus prerender`. Los demás comandos no lo usan.
+- **Rust y Cargo**, versión 1.85 o posterior (edición 2024), para compilar `rtplus`. Se instalan juntos desde [rustup.rs](https://rustup.rs).
+- **Node.js 22 o posterior**, para `rtplus test` y `rtplus prerender`. Los demás comandos no lo usan. Se descarga de [nodejs.org](https://nodejs.org).
 - Un navegador actual.
 
 ## Instalar `rtplus`
@@ -14,7 +16,7 @@ Desde la carpeta del repositorio:
 cargo install --path .
 ```
 
-Cargo deja el ejecutable en `~/.cargo/bin`. Comprueba que tu terminal lo encuentra:
+Cargo deja el ejecutable en `~/.cargo/bin`. Abre una terminal nueva y comprueba que lo encuentra:
 
 ```bash
 rtplus --version
@@ -130,6 +132,6 @@ rtplus test
 
 Verás que compila, simula la página en Node.js y comprueba las aserciones al instante.
 
-**Reto rápido.** Antes de pasar al siguiente capítulo, intenta añadir un botón `Reiniciar` que devuelva la cuenta a `0` (necesitarás una nueva variante en `enum Msg` y su caso en `match`). Si te atascas, consulta la [chuleta rápida](19-chuleta.md).
+**Reto rápido.** Antes de pasar al siguiente capítulo, añade al hola mundo un botón `Reiniciar` que devuelva la cuenta a `0`. Necesitas un mensaje más en `enum Msg`, su caso en `update` y el botón en `view`. Si te atascas, consulta la [chuleta rápida](19-chuleta.md).
 
 Siguiente: [El lenguaje](08-el-lenguaje.md) si es tu primer contacto con RT+, o [Tutorial: una lista de tareas](02-tutorial-lista-de-tareas.md)

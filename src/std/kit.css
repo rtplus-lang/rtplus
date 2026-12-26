@@ -46,6 +46,14 @@ a { color: var(--rt-accent); }
 .rt-table-pages { display: flex; gap: 1rem; align-items: center; justify-content: end; margin-top: .75rem; }
 .rt-table-step { font: inherit; padding: var(--rt-control-pad); border: 1px solid var(--rt-edge); border-radius: var(--rt-control-radius); background: var(--rt-panel); color: var(--rt-ink); cursor: pointer; }
 .rt-dialog { width: min(34rem, calc(100vw - 2rem)); border: 0; border-radius: var(--rt-dialog-radius); padding: 1.25rem; background: var(--rt-panel); color: var(--rt-ink); } .rt-dialog::backdrop { background: rgb(10 20 30 / .6); } .rt-dialog-title { margin: 0 0 .75rem; font-size: 1.25rem; }
+.rt-details { background: var(--rt-panel); border: 1px solid var(--rt-line); border-radius: var(--rt-radius); padding: .6rem 1rem; margin-bottom: 1rem; } .rt-details summary { cursor: pointer; font-weight: 600; } .rt-details[open] summary { margin-bottom: .6rem; }
+.rt-figure { margin: 0 0 1rem; } .rt-figure img { display: block; max-width: 100%; height: auto; border-radius: var(--rt-radius); } .rt-figure figcaption { margin-top: .4rem; font-size: .9rem; color: var(--rt-soft); }
+.rt-meter { width: 100%; accent-color: var(--rt-accent); }
+.rt-media { display: block; width: 100%; max-width: 100%; border-radius: var(--rt-radius); }
+.rt-code, .rt-pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; background: var(--rt-bg); border: 1px solid var(--rt-line); border-radius: var(--rt-control-radius); }
+.rt-code { padding: .1rem .35rem; } .rt-pre { padding: .85rem 1rem; overflow-x: auto; margin: 0 0 1rem; }
+.rt-kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; padding: .1rem .4rem; border: 1px solid var(--rt-edge); border-radius: var(--rt-control-radius); background: var(--rt-panel); }
+.rt-quote { margin: 0 0 1rem; padding: .5rem 1rem; border-left: 3px solid var(--rt-accent); color: var(--rt-soft); }
 @media (max-width: 40rem) {
 .rt-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .rt-table tr { display: block; padding: .5rem 0; border-bottom: 1px solid var(--rt-line); }

@@ -44,18 +44,28 @@ use span::SourceFile;
 /// niveles y cada fase recorre el árbol de forma recursiva. La memoria solo se ocupa
 /// según se usa.
 pub fn with_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
-    const STACK_BYTES: usize = 1 << 30;
+    use std::sync::OnceLock;
+    static STACK_BYTES: OnceLock<usize> = OnceLock::new();
     thread_local!(static DEEP: Cell<bool> = const { Cell::new(false) });
     if DEEP.get() {
         return f();
     }
+    let stack_bytes = *STACK_BYTES.get_or_init(|| {
+        for candidate in [1 << 30, 256 << 20, 64 << 20, 16 << 20] {
+            if let Ok(h) = std::thread::Builder::new().stack_size(candidate).spawn(|| {}) {
+                let _ = h.join();
+                return candidate;
+            }
+        }
+        8 << 20
+    });
     std::thread::scope(|scope| {
         let run = || {
             DEEP.set(true);
             f()
         };
         std::thread::Builder::new()
-            .stack_size(STACK_BYTES)
+            .stack_size(stack_bytes)
             .spawn_scoped(scope, run)
             .expect("no se pudo crear el hilo de compilación")
             .join()
@@ -81,6 +91,8 @@ pub struct CompileOutput {
     /// Módulos con funciones que el programa espera de JavaScript.
     pub foreign: Vec<String>,
     pub dts_text: String,
+    pub wit_text: Option<String>,
+    pub component_bytes: Option<Vec<u8>>,
     pub source_map: Option<String>,
     /// Qué significa cada código de error, en la versión para publicar.
     pub error_codes: Option<ErrorCodes>,
@@ -318,7 +330,15 @@ fn compile_loaded(
             foreign.push(imp.module.clone());
         }
     }
+    if (options.wit || options.component) && options.target != Target::Wasm {
+        return Err("WIT y Component Model requieren `--target wasm` (memoria lineal)".to_string());
+    }
     let dts_text = codegen::dts::generate(&tmod, options);
+    let wit_text = if options.wit || options.component {
+        Some(codegen::wit::generate(&tmod)?)
+    } else {
+        None
+    };
 
     let (mut wasm, source_map) = {
         let mut opts = options.clone();
@@ -373,6 +393,15 @@ fn compile_loaded(
         js_bytes: js_bridge.len(),
     };
 
+    let component_bytes = if options.component {
+        Some(codegen::component::emit_component(
+            &tmod,
+            &wasm_bytes,
+            wit_text.as_deref(),
+        )?)
+    } else {
+        None
+    };
     Ok(CompileOutput {
         module_name: tmod.name,
         wasm_bytes,
@@ -381,6 +410,8 @@ fn compile_loaded(
         start_fn,
         foreign,
         dts_text,
+        wit_text,
+        component_bytes,
         source_map,
         error_codes,
         warnings: diags.render_all_files(&sources),

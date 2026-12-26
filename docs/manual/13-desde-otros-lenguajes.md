@@ -1,5 +1,7 @@
 # 13. Si vienes de JavaScript, PHP o Python
 
+> **En pocas palabras.** Un diccionario entre lo que ya sabes y RT+. Si no conoces ninguno de esos lenguajes, sáltatelo: no te pierdes nada.
+
 Cómo se escribe en RT+ lo que ya sabes hacer. Las tablas sirven de consulta. Los [apartados por lenguaje](#si-vienes-de-javascript) avisan de lo que funciona distinto aunque se parezca.
 
 ## El mismo programa en cuatro lenguajes
