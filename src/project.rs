@@ -431,6 +431,36 @@ fn css_origin(url: &str) -> Option<String> {
             .collect()
     }
 
+    /// Como `js_for`, pero copia los módulos `[js]` dentro de `<out_dir>/js/` para que `dist/`
+    /// sea autocontenido al publicarlo.
+    pub fn bundle_js_for(&self, dir: &Path, out_dir: &Path, foreign: &[String]) -> Result<Vec<JsFile>, String> {
+        let mut items = self.js_for(dir, out_dir, foreign)?;
+        let out_real = crate::paths::canonical(out_dir).ok();
+        let dir_real = crate::paths::canonical(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }).ok();
+        for item in &mut items {
+            let Some((_, file)) = self.js_files.iter().find(|(name, _)| name == &item.module) else {
+                continue;
+            };
+            let src_path = dir_real.as_deref().unwrap_or(dir).join(file);
+            let src_real = crate::paths::canonical(&src_path).ok();
+            let already_in_out = match (&src_real, &out_real) {
+                (Some(s), Some(o)) => s.starts_with(o),
+                _ => false,
+            };
+            if !already_in_out
+                && let Some(fname) = src_path.file_name().and_then(|n| n.to_str())
+            {
+                let js_dir = out_dir.join("js");
+                let _ = fs::create_dir_all(&js_dir);
+                let dst = js_dir.join(fname);
+                if fs::copy(&src_path, &dst).is_ok() {
+                    item.path = format!("./js/{}", fname);
+                }
+            }
+        }
+        Ok(items)
+    }
+
     /// Lo que `rt.toml` pide y `target` no hace.
     pub fn ignored_by(&self, target: Target) -> Option<&'static str> {
         let _ = target;

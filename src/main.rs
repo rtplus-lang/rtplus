@@ -759,7 +759,7 @@ fn run() {
                                 Some(wasm_file) => {
                                     let version = release.then(|| content_version(&[&out.wasm_bytes, out.js_bridge.as_bytes()]));
                                     let root = project.as_ref().map(|(_, root)| root.as_path()).unwrap_or(Path::new(""));
-                                    let js = config.js_for(root, &base_dir, &out.foreign);
+                                    let js = config.bundle_js_for(root, &base_dir, &out.foreign);
                                     if let Err(why) = &js {
                                         eprintln!("Aviso: {} no puede arrancar la página: {}", start_path.display(), why);
                                     }
@@ -842,6 +842,24 @@ fn run() {
                                     write_output(&dist_html, html.as_bytes());
                                     println!("HTML: {}", dist_html.display());
                                     write_gz(&dist_html, html.as_bytes());
+                                }
+                            }
+                            let root_css = root.join("styles.css");
+                            let dist_css = base_dir.join("styles.css");
+                            if !same_dir && root_css.is_file() && !dist_css.is_file() {
+                                let _ = std::fs::copy(&root_css, &dist_css);
+                            }
+                            for lib in &cfg.css_libs {
+                                if !lib.starts_with("http://") && !lib.starts_with("https://") {
+                                    let rel = lib.trim_start_matches("./").trim_start_matches('/');
+                                    let src_lib = root.join(rel);
+                                    let dst_lib = base_dir.join(rel);
+                                    if src_lib.is_file() && !dst_lib.is_file() {
+                                        if let Some(p) = dst_lib.parent() {
+                                            let _ = std::fs::create_dir_all(p);
+                                        }
+                                        let _ = std::fs::copy(&src_lib, &dst_lib);
+                                    }
                                 }
                             }
                         }

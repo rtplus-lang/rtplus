@@ -2456,7 +2456,8 @@ console.log(mb < 30 ? "ok" : mb);
     }
     // Cada archivo cambia de dirección solo cuando cambia su contenido.
     let text = fs::read_to_string(dir.join("dist/app.start.js")).unwrap();
-    assert!(text.contains("import(\"../js/mi%20bib.js?v=") && text.contains("\"otro mundo\":js1"), "{}", text);
+    assert!(text.contains("import(\"./js/mi%20bib.js?v=") && text.contains("\"otro mundo\":js1"), "{}", text);
+    assert!(dir.join("dist/js/mi bib.js").is_file());
     fs::write(dir.join("js/mi bib.js"), bib.replace("export const mitad", "const mitad")).unwrap();
     run(&["build"]);
     assert_ne!(text, fs::read_to_string(dir.join("dist/app.start.js")).unwrap());
@@ -10503,4 +10504,45 @@ fn e2e_owasp_headers_file_and_dangerous_url_blocking() {
     assert!(compiled.js_bridge.contains("vbscript:|data:text\\/html"));
 
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn e2e_build_bundles_js_and_root_css_into_dist() {
+    let dir = temp_dir("dist_self_contained");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("js")).unwrap();
+    fs::create_dir_all(dir.join("vendor")).unwrap();
+
+    fs::write(
+        dir.join("rt.toml"),
+        "[package]\nname = \"sc\"\n[build]\nentry = \"src/main.rt\"\nout_dir = \"dist\"\njs = true\n[css]\nlibs = [\"./vendor/extra.css\"]\n[js]\nextra = \"js/extra.js\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("index.html"), "<!doctype html><html><body><div id=\"app\"></div><script type=\"module\" src=\"./dist/main.start.js\"></script></body></html>").unwrap();
+    fs::write(dir.join("styles.css"), "body { margin: 0; }").unwrap();
+    fs::write(dir.join("vendor/extra.css"), ".ok { color: green; }").unwrap();
+    fs::write(dir.join("js/extra.js"), "export function ping() { return 42; }\n").unwrap();
+    fs::write(
+        dir.join("src/main.rt"),
+        "module sc\nimport extra.ping() -> int\nexport fn init() { let _x = ping() }\n",
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let dist = dir.join("dist");
+    assert!(dist.join("index.html").is_file());
+    assert!(dist.join("styles.css").is_file());
+    assert!(dist.join("vendor/extra.css").is_file());
+    assert!(dist.join("js/extra.js").is_file());
+    let start = fs::read_to_string(dist.join("main.start.js")).unwrap();
+    assert!(start.contains("./js/extra.js"), "{}", start);
+    assert!(!start.contains("../js/extra.js"), "{}", start);
+
+    let _ = fs::remove_dir_all(&dir);
 }
