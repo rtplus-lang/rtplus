@@ -98,6 +98,8 @@ pub struct CompileOptions {
     pub component: bool,
     /// Emite la sección estándar WebAssembly `producers` (`--no-producer` para omitirla).
     pub producer: bool,
+    /// Renombra identificadores privados del puente `.mjs` en `--release` (`--obfuscate`).
+    pub obfuscate: bool,
 }
 
 impl Default for CompileOptions {
@@ -119,6 +121,7 @@ impl Default for CompileOptions {
             wit: false,
             component: false,
             producer: true,
+            obfuscate: false,
         }
     }
 }

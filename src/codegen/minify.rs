@@ -141,9 +141,177 @@ fn template_end(src: &[u8], mut i: usize, templates: &mut Vec<u32>) -> usize {
     src.len()
 }
 
+/// Minifica HTML de producción: elimina comentarios `<!-- ... -->` y colapsa espacios entre
+/// etiquetas, conservando intacto el contenido de `<script>`, `<style>`, `<pre>` y `<textarea>`.
+pub fn minify_html(html: &str) -> String {
+    let bytes = html.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    let mut in_raw: Option<&'static str> = None;
+    while i < bytes.len() {
+        if let Some(end_tag) = in_raw {
+            let rest = &html[i..];
+            if let Some(pos) = rest.to_ascii_lowercase().find(end_tag) {
+                let end = i + pos + end_tag.len();
+                out.push_str(&html[i..end]);
+                i = end;
+                in_raw = None;
+                continue;
+            }
+            out.push_str(rest);
+            break;
+        }
+        if html[i..].starts_with("<!--") {
+            if let Some(end) = html[i + 4..].find("-->") {
+                i += 4 + end + 3;
+                continue;
+            }
+            break;
+        }
+        if bytes[i] == b'<' {
+            let lower = html[i..].to_ascii_lowercase();
+            for (open, close) in [
+                ("<script", "</script>"),
+                ("<style", "</style>"),
+                ("<pre", "</pre>"),
+                ("<textarea", "</textarea>"),
+            ] {
+                if lower.starts_with(open)
+                    && lower.as_bytes().get(open.len()).is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+                {
+                    if let Some(gt) = html[i..].find('>') {
+                        let end = i + gt + 1;
+                        out.push_str(&html[i..end]);
+                        i = end;
+                        in_raw = Some(close);
+                        break;
+                    }
+                }
+            }
+            if in_raw.is_some() {
+                continue;
+            }
+            if let Some(gt) = html[i..].find('>') {
+                out.push_str(&html[i..=i + gt]);
+                i += gt + 1;
+                continue;
+            }
+        }
+        if bytes[i].is_ascii_whitespace() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let prev_gt = out.ends_with('>');
+            let next_lt = bytes.get(i) == Some(&b'<');
+            if !(prev_gt && next_lt) && !out.is_empty() && i < bytes.len() {
+                out.push(' ');
+            }
+            continue;
+        }
+        let ch = html[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out.trim().to_string()
+}
+
+const BRIDGE_PRIVATES: &[(&str, &str)] = &[
+    ("getInstance", "_a"),
+    ("writeStr", "_b"),
+    ("readStr", "_c"),
+    ("handles", "_d"),
+    ("safeTag", "_e"),
+    ("evValue", "_f"),
+    ("showModal", "_g"),
+    ("onEvent", "_h"),
+    ("httpDone", "_i"),
+    ("httpStart", "_j"),
+    ("routerHashFn", "_k"),
+    ("routerPopFn", "_l"),
+    ("routerHashK", "_m"),
+    ("routerPopK", "_n"),
+    ("themeQuery", "_o"),
+    ("still", "_p"),
+    ("edit", "_q"),
+    ("inApp", "_r"),
+    ("hold", "_s"),
+    ("unpin", "_t"),
+    ("pinned", "_u"),
+];
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// Renombra símbolos privados internos del puente `.mjs` manteniendo intactos
+/// `loadRtModule`, `rt.readStr`, propiedades del DOM y nombres de imports WASM.
+pub fn obfuscate_bridge(js: &str) -> String {
+    let src = js.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(src.len());
+    let mut templates: Vec<u32> = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        let c = src[i];
+        match c {
+            b'"' | b'\'' => {
+                let end = quoted_end(src, i, c);
+                out.extend_from_slice(&src[i..end]);
+                i = end;
+                continue;
+            }
+            b'/' if starts_regex(&out) => {
+                let end = regex_end(src, i);
+                out.extend_from_slice(&src[i..end]);
+                i = end;
+                continue;
+            }
+            b'`' => {
+                let end = template_end(src, i + 1, &mut templates);
+                out.extend_from_slice(&src[i..end]);
+                i = end;
+                continue;
+            }
+            b'}' if templates.last() == Some(&0) => {
+                templates.pop();
+                let end = template_end(src, i + 1, &mut templates);
+                out.extend_from_slice(&src[i..end]);
+                i = end;
+                continue;
+            }
+            _ => {}
+        }
+        if is_ident_byte(c) && !c.is_ascii_digit() {
+            let start = i;
+            while i < src.len() && is_ident_byte(src[i]) {
+                i += 1;
+            }
+            let ident = &js[start..i];
+            let prev = out.iter().rev().find(|b| !b.is_ascii_whitespace()).copied();
+            let next = src[i..].iter().find(|b| !b.is_ascii_whitespace()).copied();
+            let is_prop_access = prev == Some(b'.');
+            let is_obj_key = matches!(prev, Some(b'{') | Some(b',')) && next == Some(b':');
+            let mapped = if !is_prop_access && !is_obj_key {
+                BRIDGE_PRIVATES.iter().find(|(k, _)| *k == ident).map(|(_, v)| *v)
+            } else {
+                None
+            };
+            out.extend_from_slice(mapped.unwrap_or(ident).as_bytes());
+            continue;
+        }
+        match (c, templates.last_mut()) {
+            (b'{', Some(open)) => *open += 1,
+            (b'}', Some(open)) => *open -= 1,
+            _ => {}
+        }
+        out.push(c);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| js.to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::minify;
+    use super::{minify, minify_html, obfuscate_bridge};
 
     #[test]
     fn keeps_strings_templates_and_regexes() {
@@ -157,5 +325,23 @@ mod tests {
     #[test]
     fn keeps_line_breaks_that_end_a_statement() {
         assert_eq!(minify("const f = () => {\n  a()\n  b++\n  c\n}\n(d)\n"), "const f=()=>{a()\nb++\nc}\n(d)\n");
+    }
+
+    #[test]
+    fn minifies_html_preserving_json_ld_and_spaces_in_text() {
+        let raw = "<!DOCTYPE html>\n<html>\n  <!-- comentario -->\n  <head>\n    <script type=\"application/ld+json\">{\n  \"name\": \"App\"\n}</script>\n  </head>\n  <body>\n    <p>Hola   mundo</p>\n  </body>\n</html>\n";
+        let min = minify_html(raw);
+        assert!(!min.contains("comentario"));
+        assert!(min.contains("<p>Hola mundo</p>"));
+        assert!(min.contains("{\n  \"name\": \"App\"\n}"));
+    }
+
+    #[test]
+    fn obfuscates_private_bridge_symbols_without_breaking_api() {
+        let js = "const readStr=(m,p)=>m;export async function loadRtModule(){return{readStr:(p)=>readStr(mem,p),x:obj.readStr};}";
+        let obf = obfuscate_bridge(js);
+        assert!(obf.contains("const _c=(m,p)=>m;"), "{obf}");
+        assert!(obf.contains("readStr:(p)=>_c(mem,p)"), "{obf}");
+        assert!(obf.contains("obj.readStr"), "{obf}");
     }
 }

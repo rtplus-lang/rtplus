@@ -173,6 +173,7 @@ Opciones principales de `build`:
 | `--wit` | Genera interfaz WebAssembly Component Model (`.wit`, requiere `--target wasm`) |
 | `--component` | Genera binario WebAssembly Component Model (`.component.wasm`, requiere `--target wasm`) |
 | `--no-producer` | Omite la sección estándar WebAssembly `producers` del `.wasm` |
+| `--obfuscate` | Ofusca identificadores internos del puente `.mjs` en `--release` (estático, compatible con CSP) |
 | `--source-map` | Genera un mapa de código fuente, que contiene el código |
 | `--wat` | Genera también el texto WebAssembly |
 | `--debug` | Incluye datos de depuración. No publiques el resultado |

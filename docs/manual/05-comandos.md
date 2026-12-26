@@ -53,6 +53,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] wit` | `false` | Generar contrato `.wit` (requiere `wasm_gc = false`) | `--wit`, `--no-wit` |
 | `[build] component` | `false` | Generar binario Component Model `.component.wasm` (requiere `wasm_gc = false`) | `--component`, `--no-component` |
 | `[build] producer` | `true` | Emitir la sección estándar WebAssembly `producers` (`rtplus` + versión) | `--producer`, `--no-producer` |
+| `[build] obfuscate` | `false` | Ofuscar identificadores internos del puente `.mjs` en `--release` (sin `eval`, compatible con CSP estricta) | `--obfuscate`, `--no-obfuscate` |
 | `[build] public_dir` | `"public"` (o `"static"`) | Carpeta estática servida en `/` y copiada a `dist/` | |
 | `[security] headers` | automático en `csp = "strict"` | Genera `dist/_headers` con la política de seguridad para hosts estáticos | |
 | `[build] source_map` | `false` | Guardar el mapa de cada versión en `logs` | `--source-map`, `--no-source-map` |

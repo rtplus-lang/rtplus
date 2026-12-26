@@ -49,6 +49,7 @@ BUILD OPTIONS:
   --wit                      Emit WebAssembly Component Model interface <module>.wit
   --component                Emit Component Model binary <module>.component.wasm (--target wasm)
   --no-producer              Omit standard WebAssembly `producers` section from .wasm
+  --obfuscate                Mangle internal symbols in the published .mjs bridge
   --debug                    Include debug names (do not publish)
   --release                  Strip debug info (default for build)
   --no-dce                   Disable Dead Code Elimination
@@ -98,6 +99,7 @@ OPCIONES DE COMPILACIÓN (build):
   --wit                      Emitir interfaz WebAssembly Component Model <modulo>.wit
   --component                Emitir binario Component Model <modulo>.component.wasm (requiere --target wasm)
   --no-producer              Omitir la sección estándar WebAssembly `producers` del .wasm
+  --obfuscate                Ofuscar identificadores internos del puente .mjs publicado
   --debug                    Con datos de depuración, que revelan tu código. No lo publiques
   --release                  Sin datos de depuración. Es lo normal con --target wasm
   --no-dce                   Desactiva Dead Code Elimination
@@ -184,6 +186,8 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--component",
             "--producer",
             "--no-producer",
+            "--obfuscate",
+            "--no-obfuscate",
             "--debug",
             "--release",
             "--no-dce",
@@ -776,6 +780,7 @@ fn run() {
             opts.wit = emit_wit;
             opts.component = emit_component;
             opts.producer = switch(rest, "producer", config.producer);
+            opts.obfuscate = switch(rest, "obfuscate", config.obfuscate);
 
             match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
                 Ok(out) => {
@@ -835,7 +840,7 @@ fn run() {
                                 Some(wasm_file) => {
                                     let version = release.then(|| content_version(&[&out.wasm_bytes, out.js_bridge.as_bytes()]));
                                     let root = project.as_ref().map(|(_, root)| root.as_path()).unwrap_or(Path::new(""));
-                                    let js = config.bundle_js_for(root, &base_dir, &out.foreign);
+                                    let js = config.bundle_js_for(root, &base_dir, &out.foreign, release);
                                     if let Err(why) = &js {
                                         eprintln!("Aviso: {} no puede arrancar la página: {}", start_path.display(), why);
                                     }
@@ -914,7 +919,7 @@ fn run() {
                             let same_dir = rtplus::paths::canonical(root).ok()
                                 == rtplus::paths::canonical(&base_dir).ok();
                             if !same_dir && !dist_html.is_file() {
-                                if let Some(html) = build_dist_index_html(root, &cfg.out_dir, stem, out.start_fn.is_some()) {
+                                if let Some(html) = build_dist_index_html(root, &cfg.out_dir, stem, out.start_fn.is_some(), release) {
                                     write_output(&dist_html, html.as_bytes());
                                     println!("HTML: {}", dist_html.display());
                                     write_gz(&dist_html, html.as_bytes());
@@ -966,7 +971,7 @@ fn run() {
     }
 }
 
-fn build_dist_index_html(root: &Path, out_dir: &str, stem: &str, _has_start: bool) -> Option<String> {
+fn build_dist_index_html(root: &Path, out_dir: &str, stem: &str, _has_start: bool, release: bool) -> Option<String> {
     let root_html = root.join("index.html");
     let start_name = format!("{}.start.js", stem);
     if let Ok(raw) = std::fs::read_to_string(&root_html) {
@@ -980,6 +985,9 @@ fn build_dist_index_html(root: &Path, out_dir: &str, stem: &str, _has_start: boo
             ] {
                 html = html.replace(&pat, &format!("./{}", start_name));
             }
+        }
+        if release {
+            html = rtplus::codegen::minify::minify_html(&html);
         }
         return Some(html);
     }

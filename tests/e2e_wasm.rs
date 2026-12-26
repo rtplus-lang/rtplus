@@ -10599,3 +10599,80 @@ fn e2e_compiler_i18n_en_cli_guide_new_and_stops() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn e2e_build_minifies_html_js_and_obfuscate_bridge_in_v8() {
+    let base = temp_dir("rtplus_obfuscate_html_js");
+    let _ = fs::create_dir_all(base.join("js"));
+    let _ = fs::write(
+        base.join("rt.toml"),
+        "[package]\nname = \"app\"\n\n[build]\nentry = \"main.rt\"\nout_dir = \"dist\"\njs = true\n\n[js]\nhelper = \"js/helper.js\"\n",
+    );
+    let _ = fs::write(
+        base.join("js/helper.js"),
+        "// Comentario largo que debe desaparecer\nexport function ping() {\n  const val = 42;\n  return val;\n}\n",
+    );
+    let _ = fs::write(
+        base.join("index.html"),
+        "<!doctype html>\n<html lang=\"es\">\n<head>\n  <!-- comentario secreto -->\n  <meta charset=\"utf-8\">\n  <script type=\"application/ld+json\">\n  {\n    \"@context\": \"https://schema.org\",\n    \"name\": \"App Demo\"\n  }\n  </script>\n</head>\n<body>\n  <div id=\"app\"></div>\n  <script type=\"module\" src=\"./main.start.js\"></script>\n</body>\n</html>\n",
+    );
+    let _ = fs::write(
+        base.join("main.rt"),
+        "import helper.ping() -> int\n\nexport fn saludo() -> str {\n  \"Hola Mundo\"\n}\n\nexport fn main() {\n  let _p = ping()\n}\n",
+    );
+
+    let bin = env!("CARGO_BIN_EXE_rtplus");
+    let out = Command::new(bin)
+        .current_dir(&base)
+        .args(["build", "--obfuscate"])
+        .output()
+        .expect("rtplus build --obfuscate");
+    assert!(
+        out.status.success(),
+        "stderr={}\nstdout={}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let dist_html = fs::read_to_string(base.join("dist/index.html")).expect("read dist/index.html");
+    assert!(!dist_html.contains("comentario secreto"), "html={dist_html}");
+    assert!(dist_html.contains("src=\"./main.start.js\""), "html={dist_html}");
+    assert!(dist_html.contains("\"@context\": \"https://schema.org\""), "html={dist_html}");
+
+    let dist_js = fs::read_to_string(base.join("dist/js/helper.js")).expect("read dist/js/helper.js");
+    assert!(!dist_js.contains("Comentario largo"), "js={dist_js}");
+    assert!(dist_js.contains("ping"), "js={dist_js}");
+
+    let dist_mjs = fs::read_to_string(base.join("dist/main.mjs")).expect("read dist/main.mjs");
+    assert!(!dist_mjs.contains("function readStr"), "mjs should mangle internal readStr");
+    assert!(dist_mjs.contains("loadRtModule"), "mjs must preserve public loadRtModule");
+
+    let runner = format!(
+        "import {{ readFileSync }} from 'node:fs';\n\
+         import {{ loadRtModule }} from '{}/dist/main.mjs';\n\
+         import * as helper from '{}/dist/js/helper.js';\n\
+         const wasm = readFileSync('{}/dist/main.wasm');\n\
+         const rt = await loadRtModule(wasm, {{ extraImports: {{ helper }} }});\n\
+         const ptr = rt.exports.saludo();\n\
+         const text = rt.readStr(ptr);\n\
+         if (text !== 'Hola Mundo') throw new Error('unexpected: ' + text);\n\
+         if (helper.ping() !== 42) throw new Error('unexpected ping');\n",
+        base.display(),
+        base.display(),
+        base.display()
+    );
+    let runner_path = base.join("verify.mjs");
+    fs::write(&runner_path, runner).expect("write verify.mjs");
+    let node_out = Command::new("node")
+        .arg(&runner_path)
+        .output()
+        .expect("run node verify.mjs");
+    assert!(
+        node_out.status.success(),
+        "node stderr={}\nnode stdout={}",
+        String::from_utf8_lossy(&node_out.stderr),
+        String::from_utf8_lossy(&node_out.stdout)
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}

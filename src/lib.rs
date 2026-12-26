@@ -383,6 +383,9 @@ fn compile_loaded(
     }
     if options.release {
         js_bridge = codegen::minify::minify(&js_bridge);
+        if options.obfuscate {
+            js_bridge = codegen::minify::obfuscate_bridge(&js_bridge);
+        }
     }
     let wasm_bytes = wasm.bytes;
 

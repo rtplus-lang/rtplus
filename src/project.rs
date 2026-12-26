@@ -105,6 +105,8 @@ pub struct ProjectConfig {
     pub component: bool,
     /// Emite la sección estándar WebAssembly `producers` (por defecto `true`).
     pub producer: bool,
+    /// Renombra identificadores internos del puente `.mjs` en `build` (`--obfuscate`).
+    pub obfuscate: bool,
     /// `build` genera también el mapa con el código fuente.
     pub source_map: bool,
     /// Los avisos son errores.
@@ -148,6 +150,7 @@ impl Default for ProjectConfig {
             wit: false,
             component: false,
             producer: true,
+            obfuscate: false,
             public_dir: None,
             source_map: false,
             strict: false,
@@ -166,7 +169,7 @@ impl Default for ProjectConfig {
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "lang", "template", "entry"]),
-    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "public_dir", "source_map", "release", "optimize"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "obfuscate", "public_dir", "source_map", "release", "optimize"]),
     ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
@@ -269,7 +272,7 @@ impl ProjectConfig {
                     format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", value)
                 })?);
             }
-            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "gzip" | "dts" | "wit" | "component" | "producer" | "source_map" | "release")
+            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "gzip" | "dts" | "wit" | "component" | "producer" | "obfuscate" | "source_map" | "release")
             | ("check", "strict") => {
                 let on = plain()?.parse().map_err(|_| format!("booleano inválido '{}'", value))?;
                 match key {
@@ -283,6 +286,7 @@ impl ProjectConfig {
                     "wit" => self.wit = on,
                     "component" => self.component = on,
                     "producer" => self.producer = on,
+                    "obfuscate" => self.obfuscate = on,
                     "source_map" => self.source_map = on,
                     "strict" => self.strict = on,
                     _ => self.release = Some(on),
@@ -442,7 +446,13 @@ fn css_origin(url: &str) -> Option<String> {
 
     /// Como `js_for`, pero copia los módulos `[js]` dentro de `<out_dir>/js/` para que `dist/`
     /// sea autocontenido al publicarlo.
-    pub fn bundle_js_for(&self, dir: &Path, out_dir: &Path, foreign: &[String]) -> Result<Vec<JsFile>, String> {
+    pub fn bundle_js_for(
+        &self,
+        dir: &Path,
+        out_dir: &Path,
+        foreign: &[String],
+        minify_js: bool,
+    ) -> Result<Vec<JsFile>, String> {
         let mut items = self.js_for(dir, out_dir, foreign)?;
         let out_real = crate::paths::canonical(out_dir).ok();
         let dir_real = crate::paths::canonical(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }).ok();
@@ -462,7 +472,16 @@ fn css_origin(url: &str) -> Option<String> {
                 let js_dir = out_dir.join("js");
                 let _ = fs::create_dir_all(&js_dir);
                 let dst = js_dir.join(fname);
-                if fs::copy(&src_path, &dst).is_ok() {
+                let wrote = if minify_js
+                    && let Ok(raw) = fs::read_to_string(&src_path)
+                {
+                    let min = crate::codegen::minify::minify(&raw);
+                    item.version = content_version(&[min.as_bytes()]);
+                    fs::write(&dst, min.as_bytes()).is_ok()
+                } else {
+                    fs::copy(&src_path, &dst).is_ok()
+                };
+                if wrote {
                     item.path = format!("./js/{}", fname);
                 }
             }
@@ -488,6 +507,7 @@ fn css_origin(url: &str) -> Option<String> {
             strict: self.strict,
             optimize: self.optimize,
             producer: self.producer,
+            obfuscate: self.obfuscate,
             js_modules: self.js_files.iter().map(|(name, _)| name.clone()).collect(),
             ..CompileOptions::default()
         }
@@ -650,6 +670,8 @@ out_dir = \"dist\"
 # component = true
 # Omitir la sección estándar WebAssembly `producers` (identificación del compilador):
 # producer = false
+# Ofuscar identificadores internos del puente `.mjs` al publicar:
+# obfuscate = true
 # Carpeta de contenido estático copiada a `dist/` y servida en `/` (por defecto `public` o `static`):
 # public_dir = \"public\"
 # Generar mapa de código fuente (.wasm.map) para depuración:
