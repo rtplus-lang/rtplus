@@ -39,7 +39,7 @@ pub struct RuntimeNeeds {
     pub alloc_str_export: bool,
     /// El programa usa arenas o direcciones de memoria: no se puede liberar por él.
     pub manual_memory: bool,
-    /// Recolector de `gc_linear`. Solo lo usa el target `wasm`.
+    /// Recolector de `gc_linear`. En `wasm-gc` hace falta además que cree textos: `wasm_gc::frees_texts`.
     pub gc: bool,
     /// El puente limpia al acabar cada llamada, porque no hay eventos.
     pub gc_calls: bool,

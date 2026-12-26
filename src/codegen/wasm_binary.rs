@@ -407,6 +407,7 @@ pub fn emit_with_options(
                 max: max_pages * 65536,
                 trap: layout.trap_import_idx,
                 bulk_memory: options.features.bulk_memory,
+                texts_only: false,
             },
             ensure: next_func_idx,
             due: next_func_idx + 1,

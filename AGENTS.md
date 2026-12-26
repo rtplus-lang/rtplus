@@ -63,7 +63,8 @@ archivo.rt (y sus imports)
 | `src/codegen/text_ops.rs` | `Features` y las funciones que dependen de ellas: copiar, comparar y buscar bytes con `memory.copy`, SIMD o bucles |
 | `src/codegen/runtime_wasm.rs` | `RuntimeNeeds::analyze` y cuerpos WASM de `__rt_alloc`, `__rt_memcpy`, `__rt_str_*`, `__rt_int_to_str`, `__rt_char_to_str`, `__rt_list_push_{4,8}`, `__rt_cmd_flush`, `__rt_invoke_*`, `__rt_alloc_str` |
 | `src/codegen/tail.rs` | Análisis de posición de cola compartido por `wasm_binary` y `wasm_gc` |
-| `src/codegen/gc_linear.rs` | Recolector de la memoria lineal (`wasm`): reserva, marcado y barrido, escritos con `Asm` |
+| `src/codegen/gc_linear.rs` | Recolector de la memoria lineal: reserva, marcado y barrido, escritos con `Asm`. En `wasm-gc` solo guarda textos (`texts_only`) |
+| `src/codegen/gc_trace.rs` | Recorre las estructuras de `wasm-gc` para marcar los textos que hay dentro |
 | `src/codegen/wasm_binary.rs` | Emisor binario WebAssembly 1.0 MVP + `memory.copy`/`memory.fill` + llamadas de cola (`return_call`) + máximo de memoria + Table/Element `funcref` + Custom `"name"` + `"sourceMappingURL"` |
 | `src/codegen/wasm_gc.rs` | Backend por defecto (`--target wasm-gc`, WebAssembly 3.0; ver 3.3) con grupos `rec` (`0x4E`), subtipado (`0x50`/`0x4F`), `struct` (`0x5F`), `array` (`0x5E`), listas dinámicas, `match` y clausuras GC |
 | `src/codegen/wat.rs` | Desensamblador del `.wasm` emitido a texto `.wat`, para ambos targets |
@@ -156,12 +157,12 @@ archivo.rt (y sus imports)
 
 Diferencias que siguen abiertas:
 
-- **Textos**: los `str` creados al ejecutar están en memoria lineal y nadie los libera, porque el recolector de `gc_linear.rs` es solo de `wasm`. Una app que redibuja mucho texto crece hasta `max_memory` y ahí deja de responder hasta recargar (medidas en el capítulo 6 del manual).
 - **Índice fuera de la lista**: el error no dice el índice ni el tamaño.
 - **Component Model** (`--wit`, `--component`): solo `wasm`.
 - **`shrink.rs`**: solo `wasm`.
 
 - **Heap GC nativo (grupo `rec` `0x4E` + subtipado `0x50`/`0x4F`)**: todos los `struct` (incluyendo recursivos), tuplas, `enum`, `Option<T>`, `Result<T, E>`, listas dinámicas `[T]` (`$list_T = (struct (mut i32) (mut (ref null $arr_T)))`) y entornos de clausura (`$EnvBase` + subtipos finales) viven en el heap GC de V8.
+- **Textos**: los `str` creados al ejecutar están en memoria lineal, y el navegador no los ve. `gc_trace.rs` genera una función por tipo que llega a un texto (`GcTypeRegistry::holds`), los marca con `__rt_gc_mark` y `gc_linear.rs` barre. Los tipos que pueden repetirse o contenerse llevan al final un campo `i32` con el número de la última limpieza (`mark_field`).
 - **Memoria lineal compartida**: `StringPool`, cadenas dinámicas `str` y el Command Buffer DOM (`16..1024`) permanecen en memoria lineal para mantener compatibilidad 100% con `js_bridge.rs` y `dom_flush`.
 
 ---
@@ -241,6 +242,7 @@ Diferencias que siguen abiertas:
 60. **Componentes de `std/part`**: `app_expand` los cambia por nodos normales antes de `ui_render`; el reconciliador no sabe de ellos y así debe seguir, porque `app_restore` vuelve a montar toda la página y reiniciaría los estados. Los estados solo se guardan en `app_commit`, con el dibujo ya en pantalla. `sema.rs` llama a `app_run_parts` en lugar de `app_run_fx` si el programa carga el módulo, para que las demás apps no lleven nada de esto. Lo que venga después de cerrar componentes, como el efecto, se pasa a `app_commit` y no se escribe detrás: un `stop` puede fallar, y `app_stop` lo ejecuta igualmente.
 61. **`app_slot<T>()`**: solo lo ve `std`. Da una lista estática por cada tipo concreto y sirve para reencontrar una instancia sin convertir tipos. Vacíala antes y después de usarla: un fallo a medias puede dejar algo dentro. No uses el número de una función para saber su tipo, porque `shrink.rs` une las idénticas.
 62. **`std/combo`**: lo elegido vive en quien lo usa y el componente solo guarda el borrador, la lista y la petición. Qué pasa al cerrar (`ComboEnd`) lo decide la vista con lo que se ve, porque `effect` ya recibe el estado cerrado. No lo metas en `std/kit`: toda app con el kit cargaría `std/part`.
+63. **Textos en `wasm-gc`**: crea las estructuras siempre con `GcTypeRegistry::struct_new`, que añade el campo de marca. Un tipo nuevo que guarde un `str` va en `ref_idx` y en `find_texts`: si falta, sus textos se liberan mientras se usan y el fallo aparece mucho después. Lo que el puente pueda guardar tiene que estar en `shared` (`gc_trace::helpers`).
 
 ---
 

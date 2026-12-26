@@ -282,7 +282,7 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | `--no-tail-calls` | Para navegadores antiguos, junto con `--no-wasm-gc`. Mira [los mínimos](10-webassembly.md) |
 | `--simd` | Compara y busca textos más rápido. Mira [Elegir las instrucciones](10-webassembly.md#elegir-las-instrucciones) |
 | `--no-bulk-memory` | Sin `memory.copy` ni `memory.fill`, para motores muy antiguos |
-| `--no-wasm-gc` o `--target wasm` | El otro modo de guardar la memoria, que también libera los textos. Mira [cuándo elegirlo](10-webassembly.md#cuándo-elegir-el-modo-wasm) |
+| `--no-wasm-gc` o `--target wasm` | El otro modo de guardar la memoria. Mira [cuándo elegirlo](10-webassembly.md#cuándo-elegir-el-modo-wasm) |
 
 `--simd`, `--no-bulk-memory`, `--no-tail-calls` y `--no-wasm-gc` también sirven en `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. Las contrarias son `--no-simd`, `--bulk-memory`, `--tail-calls` y `--wasm-gc`.
 

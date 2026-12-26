@@ -359,6 +359,13 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
         0x0B => "end".to_string(),
         0x0C => format!("br {}", r.u32()),
         0x0D => format!("br_if {}", r.u32()),
+        0x0E => {
+            let mut text = "br_table".to_string();
+            for _ in 0..=r.u32() {
+                let _ = write!(text, " {}", r.u32());
+            }
+            text
+        }
         0x0F => "return".to_string(),
         0x10 => format!("call {}", names.funcs[r.u32() as usize]),
         0x11 | 0x13 => {

@@ -4726,7 +4726,9 @@ assert.equal(mod.readStr(app.eco(nota)), "desde JS!");
 assert.equal(mod.readStr(globalThis.guardado[0]), "texto 300");
 assert.ok(app.cuantos() > 0, "el intervalo sigue vivo");
 "#;
-    check_with_dom("gc_linear", src, Target::Wasm, env, checks);
+    for target in [Target::Wasm, Target::WasmGc] {
+        check_with_dom("gc_linear", src, target, env, checks);
+    }
 
     // Un módulo de cuentas, uno que comparte una lista en una global, o uno con arenas no lleva recolector.
     let names = |src: &str| {
@@ -4744,6 +4746,183 @@ assert.ok(app.cuantos() > 0, "el intervalo sigue vivo");
         "module m\nimport rt.raf_request(cb: fn())\nexport fn f(n: int) { let m = arena_mark() raf_request(|| { let _x = int_to_str(n) }) arena_reset(m) }",
     );
     assert!(!wat.contains("__rt_gc_") && !js.contains("queueMicrotask"));
+}
+
+/// En `wasm-gc`, los textos se liberan aunque los guarde el navegador dentro de estructuras, y
+/// ninguno de los que siguen en uso se pierde, esté donde esté: también en una estructura que se
+/// contiene a sí misma, en una muy larga o en una a la que se llega por muchos caminos.
+#[test]
+fn e2e_wasm_gc_frees_texts_and_finds_them_inside_every_structure() {
+    let src = r##"
+module app
+import "std/ref"
+import host.guarda(xs: [str], f: fn() -> str)
+import rt.raf_request(cb: fn())
+
+struct Hoja { t: str, n: int }
+struct Rama { a: Hoja, b: Option<Rama>, pesos: [float] }
+enum Cadena { Fin, Paso(str, Cadena) }
+enum Forma { Punto, Nombre(str), Par(Hoja, int), Dentro([Forma]) }
+struct Nodo { nombre: str, vecinos: [Nodo] }
+struct Doble { x: Option<Doble>, y: Option<Doble>, t: str }
+
+mut texto: str = ""
+mut hoja: Option<Hoja> = None
+mut rama: Option<Rama> = None
+mut cadena: Option<Cadena> = None
+mut formas: [Forma] = []
+mut nodos: [Nodo] = []
+mut doble: Option<Doble> = None
+mut pares: [(str, int)] = []
+mut res: [Result<str, Hoja>] = []
+mut funs: [fn() -> str] = []
+mut caja: [Ref<str>] = []
+mut listas: [[str]] = []
+
+fn nuevo(s: str, n: int) -> str { s + int_to_str(n) }
+
+fn anillo(n: int) {
+    let a = Nodo { nombre: nuevo("a", n), vecinos: [] }
+    let b = Nodo { nombre: nuevo("b", n), vecinos: [a] }
+    push(a.vecinos, b)
+    push(a.vecinos, a)
+    nodos = [b]
+}
+
+fn larga(n: int) -> Cadena {
+    let mut c = Cadena::Fin
+    let mut i = 0
+    while i < n { c = Cadena::Paso(nuevo("c", i), c) i = i + 1 }
+    c
+}
+
+fn suma(c: Cadena, n: int) -> str {
+    let mut resto = c
+    let mut i = 0
+    let mut t = ""
+    while i < n {
+        match resto { Cadena::Paso(s, sigue) => { t = s resto = sigue }, Cadena::Fin => {} }
+        i = i + 1
+    }
+    t
+}
+
+fn compartida(n: int) -> Doble {
+    let mut d = Doble { x: None, y: None, t: nuevo("d", n) }
+    let mut i = 0
+    while i < 60 { d = Doble { x: Some(d), y: Some(d), t: nuevo("d", i) } i = i + 1 }
+    d
+}
+
+fn fondo(d: Doble) -> str { match d.y { Some(h) => fondo(h), None => d.t } }
+
+export fn llena(n: int) {
+    texto = nuevo("texto", n)
+    hoja = Some(Hoja { t: nuevo("hoja", n), n: n })
+    rama = Some(Rama { a: Hoja { t: nuevo("r", n), n: n }, b: Some(Rama { a: Hoja { t: nuevo("s", n), n: n }, b: None, pesos: [] }), pesos: [1.5] })
+    cadena = Some(larga(200000))
+    formas = [Forma::Punto, Forma::Nombre(nuevo("f", n)), Forma::Dentro([Forma::Par(Hoja { t: nuevo("g", n), n: n }, n)])]
+    anillo(n)
+    doble = Some(compartida(n))
+    pares = [(nuevo("p", n), n)]
+    res = [Ok(nuevo("ok", n)), Err(Hoja { t: nuevo("err", n), n: n })]
+    let capturado = nuevo("cap", n)
+    let otra = || capturado + "!"
+    funs = [|| otra() + capturado]
+    caja = [ref_new(nuevo("caja", n))]
+    listas = [[nuevo("l", n)], []]
+    guarda([nuevo("js", n)], || nuevo(capturado, 0))
+    raf_request(|| { texto = texto + capturado })
+}
+
+export fn todo() -> str {
+    let t: [str] = [texto]
+    match hoja { Some(h) => push(t, h.t), None => {} }
+    match rama { Some(r) => { push(t, r.a.t) match r.b { Some(s) => push(t, s.a.t), None => {} } }, None => {} }
+    match cadena { Some(c) => { push(t, suma(c, 200000)) push(t, suma(c, 1)) }, None => {} }
+    for f in formas { match f {
+        Forma::Nombre(s) => push(t, s),
+        Forma::Dentro(xs) => { match xs[0] { Forma::Par(h, _) => push(t, h.t), _ => {} } },
+        _ => {},
+    } }
+    let a = nodos[0].vecinos[0]
+    push(t, nodos[0].nombre + a.nombre + a.vecinos[0].nombre + a.vecinos[1].vecinos[1].nombre)
+    match doble { Some(d) => push(t, fondo(d)), None => {} }
+    push(t, pares[0].0)
+    for r in res { match r { Ok(s) => push(t, s), Err(h) => push(t, h.t) } }
+    push(t, funs[0]())
+    push(t, ref_get(caja[0]))
+    push(t, listas[0][0])
+    let mut junto = ""
+    for s in t { junto = junto + s + " " }
+    junto
+}
+
+export fn primera(xs: [str]) -> str { xs[0] }
+
+export fn tira(n: int) -> int {
+    let mut i = 0
+    let mut k = 0
+    while i < n { k = k + str_len("un texto que nadie guarda ${i}") i = i + 1 }
+    k
+}
+"##;
+    let env = r#"extraImports: { host: { guarda(xs, f) { globalThis.dado = [xs, f]; } } }, "#;
+    let checks = r#"
+globalThis.requestAnimationFrame = (f) => { globalThis.cuadro = f; };
+const esperado = (n, extra = "") => `texto${n}${extra} hoja${n} r${n} s${n} c0 c199999 f${n} g${n} b${n}a${n}b${n}a${n} d${n} p${n} ok${n} err${n} cap${n}!cap${n} caja${n} l${n} `;
+const topes = [];
+for (let n = 0; n < 12; n++) {
+  app.llena(n);
+  // Cada vuelta tira unos 100 MB: lo que se perdiera quedaría escrito encima.
+  for (let i = 0; i < 20; i++) { app.tira(60000); await turn(); }
+  assert.equal(mod.readStr(app.todo()), esperado(n));
+  assert.equal(mod.readStr(app.primera(globalThis.dado[0])), `js${n}`);
+  globalThis.cuadro();
+  for (let i = 0; i < 5; i++) { app.tira(60000); await turn(); }
+  assert.equal(mod.readStr(app.todo()), esperado(n, `cap${n}`));
+  topes.push(mb());
+}
+assert.ok(topes.at(-1) <= topes[2] + 1, `la memoria crece: ${topes}`);
+assert.ok(topes.at(-1) < 200, `memoria: ${topes}`);
+"#;
+    for (release, target) in [(false, Target::Wasm), (false, Target::WasmGc), (true, Target::WasmGc)] {
+        check_with_dom_options("textos_gc", src, &CompileOptions { release, target, ..CompileOptions::default() }, env, checks);
+    }
+
+    // Lo que no crea textos no lleva el recolector.
+    for src in ["module m\nexport fn f(n: int) -> int { n + 1 }", "module m\nexport fn f(n: int) -> int { let xs = [n] push(xs, 1) len(xs) }"] {
+        let out = rtplus::compile_source("m.rt", src).unwrap();
+        assert!(!out.wat_text.contains("__rt_gc_due") && !out.js_bridge.contains("__rt_gc_due"), "{src}");
+    }
+}
+
+/// Miles de clics en una lista larga, como una app abierta todo el día: la memoria no crece.
+#[test]
+fn e2e_wasm_gc_memory_stays_flat_after_thousands_of_clicks() {
+    let src = r##"
+module app
+import "std/app"
+fn fila(i: int, n: int) -> VNode { ui_keyed(int_to_str(i), ui_leaf("li", "", "fila ${i} de ${n}")) }
+fn view(n: int, send: fn(int)) -> VNode {
+    let filas: [VNode] = [ui_btn("mas", "${n}", || send(1))]
+    let mut i = 0
+    while i < 1000 { push(filas, fila(i, n / 100)) i = i + 1 }
+    ui_el("ul", "", filas)
+}
+export fn init() { let _s = app_run("#app", 0, |n: int, g: int| n + g, view) }
+"##;
+    let checks = r#"
+app.init();
+const boton = root.kids[0].first;
+const clics = async (n) => { for (let i = 0; i < n; i++) { boton.fire("click"); await null; } await turn(); return mb(); };
+const antes = await clics(1000), despues = await clics(4000);
+assert.equal(boton.textContent, "5000");
+assert.equal(root.kids[0].last.textContent, "fila 999 de 50");
+assert.equal(despues, antes);
+assert.ok(despues < 16, `memoria: ${despues} MB`);
+"#;
+    check_with_dom_options("clics_gc", src, &CompileOptions { release: true, ..CompileOptions::default() }, "", checks);
 }
 
 /// Un módulo sin eventos libera la memoria al acabar cada llamada de JavaScript, sin perder nada
@@ -4777,8 +4956,8 @@ export fn escucha() { dom_on_click("boton", "clic") }
 export fn clic() { let xs = lista(4) let r = avisa(4, "clic") dom_set_text("boton", "${r} ${str_concat(xs)}") }
 "##;
     let dir = temp_dir("sin_eventos");
-    for release in [false, true] {
-        let opts = CompileOptions { release, max_memory: 64, target: Target::Wasm, ..CompileOptions::default() };
+    for (release, target) in [(false, Target::Wasm), (true, Target::Wasm), (false, Target::WasmGc), (true, Target::WasmGc)] {
+        let opts = CompileOptions { release, max_memory: 64, target, ..CompileOptions::default() };
         let out = rtplus::compile_source_with_options("app.rt", src, &opts).unwrap();
         fs::write(dir.join("app.wasm"), &out.wasm_bytes).unwrap();
         fs::write(dir.join("app.mjs"), &out.js_bridge).unwrap();
@@ -4813,7 +4992,7 @@ app.escucha();
 for (let i = 0; i < 100; i++) {{ boton.fire(); assert.equal(boton.textContent, "4 e0e1e2e3"); if (i % 5 === 0) await null; }}
 assert.ok(recibido.every((p, i) => m.readStr(p) === (i < 50 ? "hola 5" : "clic")));
 // Una llamada que falla no impide limpiar después.
-for (let i = 0; i < 20; i++) assert.throws(() => app.falla(9), /índice 9|código \S+:9\/3$/);
+for (let i = 0; i < 20; i++) assert.throws(() => app.falla(9), /índice (9|fuera)|código \S+(:9\/3)?$/);
 for (let i = 0; i < 100; i++) app.junta(3000);
 assert.throws(() => app.junta(30000), /sin memoria/);
 assert.equal(app.junta(3000), 3000);
@@ -4829,7 +5008,7 @@ console.log("OK");
             mjs = dir.join("app.mjs").to_string_lossy(),
             wasm = dir.join("app.wasm").to_string_lossy(),
         );
-        assert_eq!(run_node(&script), "OK", "release={}", release);
+        assert_eq!(run_node(&script), "OK", "release={} {:?}", release, target);
     }
     // Sin imports, el módulo se carga también sin el puente.
     let pure = rtplus::compile_source("p.rt", "module p\nexport fn f(n: int) -> int { str_len(\"n\" + int_to_str(n)) }\n").unwrap();
@@ -5697,8 +5876,8 @@ export fn init() {
     app_run_fx("#app", M { ids: ["a", "b"], modo: "", fragiles: [] }, update, view, effect)
 }
 "##;
-    for release in [false, true] {
-        let opts = CompileOptions { release, target: Target::Wasm, ..CompileOptions::default() };
+    for (release, target) in [(false, Target::Wasm), (true, Target::Wasm), (false, Target::WasmGc), (true, Target::WasmGc)] {
+        let opts = CompileOptions { release, target, ..CompileOptions::default() };
         let out = rtplus::compile_source_with_options("m.rt", src, &opts).unwrap();
         let dir = temp_dir("parts");
         fs::write(dir.join("p.wasm"), &out.wasm_bytes).unwrap();
@@ -6178,8 +6357,8 @@ for (let vuelta = 0; vuelta < 6; vuelta++) {
 }
 assert.equal(boton(0).textContent, "12");
 "#;
-    for release in [false, true] {
-        let options = CompileOptions { release, max_memory: 16, target: Target::Wasm, ..CompileOptions::default() };
+    for (release, target) in [(false, Target::Wasm), (true, Target::Wasm), (false, Target::WasmGc), (true, Target::WasmGc)] {
+        let options = CompileOptions { release, max_memory: 16, target, ..CompileOptions::default() };
         check_with_dom_options("tope", src, &options, "console: { error() {}, log() {} }", checks);
     }
 }

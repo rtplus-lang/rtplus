@@ -2,6 +2,7 @@ pub mod asm;
 pub mod component;
 pub mod dts;
 pub mod gc_linear;
+pub mod gc_trace;
 pub mod gzip;
 pub mod js_bridge;
 pub mod leb128;
