@@ -72,7 +72,13 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
                         .collect();
                 }
                 let opts = CompileOptions { source_map: true, ..wasm.apply(watch_config.compile_options()) };
-                rebuild(&watch_entry, &watch_out, &opts, &watch_config);
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    rebuild(&watch_entry, &watch_out, &opts, &watch_config);
+                }))
+                .is_err()
+                {
+                    eprintln!("[rtplus dev] Error interno inesperado al recompilar; esperando nuevos cambios...");
+                }
             }
             last = now;
             gen_watch.fetch_add(1, Ordering::SeqCst);

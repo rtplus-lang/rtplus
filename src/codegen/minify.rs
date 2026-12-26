@@ -141,24 +141,36 @@ fn template_end(src: &[u8], mut i: usize, templates: &mut Vec<u32>) -> usize {
     src.len()
 }
 
+fn starts_with_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.len() >= needle.len() && haystack[..needle.len()].eq_ignore_ascii_case(needle)
+}
+
+fn find_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    haystack
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+}
+
 /// Minifica HTML de producción: elimina comentarios `<!-- ... -->` y colapsa espacios entre
 /// etiquetas, conservando intacto el contenido de `<script>`, `<style>`, `<pre>` y `<textarea>`.
 pub fn minify_html(html: &str) -> String {
     let bytes = html.as_bytes();
     let mut out = String::with_capacity(bytes.len());
     let mut i = 0;
-    let mut in_raw: Option<&'static str> = None;
+    let mut in_raw: Option<&'static [u8]> = None;
     while i < bytes.len() {
         if let Some(end_tag) = in_raw {
-            let rest = &html[i..];
-            if let Some(pos) = rest.to_ascii_lowercase().find(end_tag) {
+            if let Some(pos) = find_ignore_ascii_case(&bytes[i..], end_tag) {
                 let end = i + pos + end_tag.len();
                 out.push_str(&html[i..end]);
                 i = end;
                 in_raw = None;
                 continue;
             }
-            out.push_str(rest);
+            out.push_str(&html[i..]);
             break;
         }
         if html[i..].starts_with("<!--") {
@@ -169,15 +181,16 @@ pub fn minify_html(html: &str) -> String {
             break;
         }
         if bytes[i] == b'<' {
-            let lower = html[i..].to_ascii_lowercase();
             for (open, close) in [
-                ("<script", "</script>"),
-                ("<style", "</style>"),
-                ("<pre", "</pre>"),
-                ("<textarea", "</textarea>"),
+                (b"<script".as_slice(), b"</script>".as_slice()),
+                (b"<style".as_slice(), b"</style>".as_slice()),
+                (b"<pre".as_slice(), b"</pre>".as_slice()),
+                (b"<textarea".as_slice(), b"</textarea>".as_slice()),
             ] {
-                if lower.starts_with(open)
-                    && lower.as_bytes().get(open.len()).is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+                if starts_with_ignore_ascii_case(&bytes[i..], open)
+                    && bytes
+                        .get(i + open.len())
+                        .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
                 {
                     if let Some(gt) = html[i..].find('>') {
                         let end = i + gt + 1;
@@ -343,5 +356,13 @@ mod tests {
         assert!(obf.contains("const _c=(m,p)=>m;"), "{obf}");
         assert!(obf.contains("readStr:(p)=>_c(mem,p)"), "{obf}");
         assert!(obf.contains("obj.readStr"), "{obf}");
+    }
+
+    #[test]
+    fn minifies_large_html_linearly() {
+        let big = format!("<div>{}</div>", "<span>x</span>\n  ".repeat(20_000));
+        let min = minify_html(&big);
+        assert!(min.starts_with("<div><span>x</span>"));
+        assert!(min.ends_with("<span>x</span></div>"));
     }
 }

@@ -840,7 +840,7 @@ fn run() {
                                 Some(wasm_file) => {
                                     let version = release.then(|| content_version(&[&out.wasm_bytes, out.js_bridge.as_bytes()]));
                                     let root = project.as_ref().map(|(_, root)| root.as_path()).unwrap_or(Path::new(""));
-                                    let js = config.bundle_js_for(root, &base_dir, &out.foreign, release);
+                                    let js = config.bundle_js_for(root, &base_dir, &out.foreign);
                                     if let Err(why) = &js {
                                         eprintln!("Aviso: {} no puede arrancar la página: {}", start_path.display(), why);
                                     }

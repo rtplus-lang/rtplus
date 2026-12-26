@@ -222,9 +222,17 @@ impl StringPool {
 
     /// Texto guardado en `ptr` por `intern`.
     pub(super) fn read(&self, ptr: u32) -> String {
-        let at = (ptr - self.base_offset) as usize;
-        let len = u32::from_le_bytes(self.bytes[at..at + 4].try_into().unwrap()) as usize;
-        String::from_utf8_lossy(&self.bytes[at + 4..at + 4 + len]).into_owned()
+        let Some(at) = ptr.checked_sub(self.base_offset).map(|n| n as usize) else {
+            return String::new();
+        };
+        let Some(hdr) = self.bytes.get(at..at + 4).and_then(|s| <[u8; 4]>::try_from(s).ok()) else {
+            return String::new();
+        };
+        let len = u32::from_le_bytes(hdr) as usize;
+        let Some(data) = self.bytes.get(at + 4..at + 4 + len) else {
+            return String::new();
+        };
+        String::from_utf8_lossy(data).into_owned()
     }
 
     pub fn intern_none_sentinel(&mut self) -> u32 {

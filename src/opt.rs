@@ -665,7 +665,22 @@ fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
         OptLevel::Extreme => 64,
     };
 
-    let mut candidates: HashMap<u32, TypedFunc> = HashMap::new();
+    const MAX_SINGLE_USE_INLINE_NODES: usize = 512;
+    const MAX_CALLER_NODES_AFTER_INLINE: usize = 4_000;
+    const MAX_CALLER_LOCALS_AFTER_INLINE: usize = 40_000;
+
+    let direct_callees: HashMap<u32, HashSet<u32>> = module
+        .funcs
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let mut set = HashSet::new();
+            collect_block_callees(&f.body, &mut set);
+            (imp_count + i as u32, set)
+        })
+        .collect();
+
+    let mut candidates: HashMap<u32, (TypedFunc, usize)> = HashMap::new();
     for (i, f) in module.funcs.iter().enumerate() {
         let fidx = imp_count + i as u32;
         if protected.contains(&fidx) || f.is_closure_fn {
@@ -681,13 +696,16 @@ fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
                 let single_use = match level {
                     OptLevel::Standard => false,
                     OptLevel::Size => calls == 1 && nodes <= 120,
-                    OptLevel::Speed | OptLevel::Extreme => calls == 1,
+                    OptLevel::Speed | OptLevel::Extreme => {
+                        calls == 1 && nodes <= MAX_SINGLE_USE_INLINE_NODES
+                    }
                 };
                 if !expr_contains_return(tail)
                     && !expr_calls_func(tail, fidx)
+                    && !is_in_call_cycle(fidx, &direct_callees)
                     && (nodes <= max_nodes || single_use)
                 {
-                    candidates.insert(fidx, f.clone());
+                    candidates.insert(fidx, (f.clone(), nodes));
                 }
             }
         }
@@ -708,6 +726,7 @@ fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
                 ty: Type::Void,
             },
         );
+        let mut node_budget = MAX_CALLER_NODES_AFTER_INLINE.saturating_sub(block_node_count(&body));
         total_inlined += inline_in_block(
             &mut body,
             caller_idx,
@@ -715,19 +734,141 @@ fn inline_small_funcs(module: &mut TypedModule, level: OptLevel) -> usize {
             &mut caller.locals,
             &mut caller.local_names,
             caller.params.len() as u32,
+            &mut node_budget,
+            MAX_CALLER_LOCALS_AFTER_INLINE,
         );
         caller.body = body;
     }
     total_inlined
 }
 
+fn collect_block_callees(block: &TypedBlock, out: &mut HashSet<u32>) {
+    for s in &block.stmts {
+        match s {
+            TypedStmt::LocalSet { value, .. }
+            | TypedStmt::GlobalSet { value, .. }
+            | TypedStmt::Expr(value) => collect_expr_callees(value, out),
+            TypedStmt::While { cond, body, .. } => {
+                collect_expr_callees(cond, out);
+                collect_block_callees(body, out);
+            }
+            TypedStmt::Return(Some(e), _) => collect_expr_callees(e, out),
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+        }
+    }
+    if let Some(t) = &block.tail {
+        collect_expr_callees(t, out);
+    }
+}
+
+fn collect_expr_callees(expr: &TypedExpr, out: &mut HashSet<u32>) {
+    match &expr.kind {
+        TypedExprKind::Call { func_idx, args } => {
+            out.insert(*func_idx);
+            for a in args {
+                collect_expr_callees(a, out);
+            }
+        }
+        TypedExprKind::CallIndirect { callee, args, .. } => {
+            collect_expr_callees(callee, out);
+            for a in args {
+                collect_expr_callees(a, out);
+            }
+        }
+        TypedExprKind::Unary { expr: e, .. }
+        | TypedExprKind::Cast { expr: e, .. }
+        | TypedExprKind::FieldGet { target: e, .. }
+        | TypedExprKind::Assert { cond: e, .. } => collect_expr_callees(e, out),
+        TypedExprKind::Binary { lhs, rhs, .. }
+        | TypedExprKind::StrConcat { lhs, rhs }
+        | TypedExprKind::StrEq { lhs, rhs, .. }
+        | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+            collect_expr_callees(lhs, out);
+            collect_expr_callees(rhs, out);
+        }
+        TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
+            for a in args {
+                collect_expr_callees(a, out);
+            }
+        }
+        TypedExprKind::StructNew { fields, .. }
+        | TypedExprKind::TagNew { fields, .. }
+        | TypedExprKind::ClosureNew { captures: fields, .. } => {
+            for (_, _, e) in fields {
+                collect_expr_callees(e, out);
+            }
+        }
+        TypedExprKind::Match { scrutinee, arms, .. } => {
+            collect_expr_callees(scrutinee, out);
+            for a in arms {
+                collect_expr_callees(&a.body, out);
+            }
+        }
+        TypedExprKind::If { cond, then_branch, else_branch } => {
+            collect_expr_callees(cond, out);
+            collect_block_callees(then_branch, out);
+            if let Some(eb) = else_branch {
+                collect_expr_callees(eb, out);
+            }
+        }
+        TypedExprKind::Block(blk) => collect_block_callees(blk, out),
+        _ => {}
+    }
+}
+
+fn is_in_call_cycle(start: u32, graph: &HashMap<u32, HashSet<u32>>) -> bool {
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    if let Some(nexts) = graph.get(&start) {
+        for &n in nexts {
+            if n == start {
+                return true;
+            }
+            if visited.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    while let Some(cur) = queue.pop_front() {
+        if let Some(nexts) = graph.get(&cur) {
+            for &n in nexts {
+                if n == start {
+                    return true;
+                }
+                if visited.insert(n) {
+                    queue.push_back(n);
+                }
+            }
+        }
+    }
+    false
+}
+
+fn block_node_count(block: &TypedBlock) -> usize {
+    let stmts: usize = block
+        .stmts
+        .iter()
+        .map(|s| match s {
+            TypedStmt::LocalSet { value, .. }
+            | TypedStmt::GlobalSet { value, .. }
+            | TypedStmt::Expr(value) => 1 + expr_node_count(value),
+            TypedStmt::While { cond, body, .. } => 1 + expr_node_count(cond) + block_node_count(body),
+            TypedStmt::Return(Some(e), _) => 1 + expr_node_count(e),
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => 1,
+        })
+        .sum();
+    stmts + block.tail.as_deref().map_or(0, expr_node_count)
+}
+
 fn inline_in_block(
     block: &mut TypedBlock,
     caller_idx: u32,
-    candidates: &HashMap<u32, TypedFunc>,
+    candidates: &HashMap<u32, (TypedFunc, usize)>,
     caller_locals: &mut Vec<Type>,
     caller_local_names: &mut Vec<String>,
     caller_param_len: u32,
+    node_budget: &mut usize,
+    max_locals: usize,
 ) -> usize {
     let mut count = 0;
     for s in &mut block.stmts {
@@ -740,6 +881,8 @@ fn inline_in_block(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
             TypedStmt::While { cond, body, .. } => {
@@ -750,6 +893,8 @@ fn inline_in_block(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
                 count += inline_in_block(
                     body,
@@ -758,6 +903,8 @@ fn inline_in_block(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
             TypedStmt::Return(Some(e), _) | TypedStmt::Expr(e) => {
@@ -768,6 +915,8 @@ fn inline_in_block(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
             TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
@@ -781,6 +930,8 @@ fn inline_in_block(
             caller_locals,
             caller_local_names,
             caller_param_len,
+            node_budget,
+            max_locals,
         );
     }
     count
@@ -789,10 +940,12 @@ fn inline_in_block(
 fn inline_in_expr(
     expr: &mut TypedExpr,
     caller_idx: u32,
-    candidates: &HashMap<u32, TypedFunc>,
+    candidates: &HashMap<u32, (TypedFunc, usize)>,
     caller_locals: &mut Vec<Type>,
     caller_local_names: &mut Vec<String>,
     caller_param_len: u32,
+    node_budget: &mut usize,
+    max_locals: usize,
 ) -> usize {
     let mut count = 0;
     match &mut expr.kind {
@@ -805,15 +958,25 @@ fn inline_in_expr(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
             let fidx = *func_idx;
             if fidx != caller_idx {
-                if let Some(callee) = candidates.get(&fidx) {
-                    if args.len() == callee.params.len() {
+                if let Some((callee, callee_nodes)) = candidates.get(&fidx) {
+                    let next_locals = caller_param_len as usize
+                        + caller_locals.len()
+                        + callee.params.len()
+                        + callee.locals.len();
+                    if args.len() == callee.params.len()
+                        && *callee_nodes <= *node_budget
+                        && next_locals < max_locals
+                    {
                         let Some(tail_ref) = callee.body.tail.as_ref() else {
                             return count;
                         };
+                        *node_budget = node_budget.saturating_sub(*callee_nodes);
                         let base = caller_param_len + caller_locals.len() as u32;
                         for (pty, pname) in callee.params.iter().zip(&callee.param_names) {
                             caller_locals.push(pty.clone());
@@ -859,6 +1022,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
             for a in args {
                 count += inline_in_expr(
@@ -868,6 +1033,8 @@ fn inline_in_expr(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
         }
@@ -882,6 +1049,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
         }
         TypedExprKind::Binary { lhs, rhs, .. }
@@ -899,6 +1068,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
             count += inline_in_expr(
                 rhs,
@@ -907,6 +1078,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
         }
         TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
@@ -918,6 +1091,8 @@ fn inline_in_expr(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
         }
@@ -934,6 +1109,8 @@ fn inline_in_expr(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
         }
@@ -947,6 +1124,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
             for arm in arms {
                 count += inline_in_expr(
@@ -956,6 +1135,8 @@ fn inline_in_expr(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
         }
@@ -971,6 +1152,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
             count += inline_in_block(
                 then_branch,
@@ -979,6 +1162,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
             if let Some(eb) = else_branch {
                 count += inline_in_expr(
@@ -988,6 +1173,8 @@ fn inline_in_expr(
                     caller_locals,
                     caller_local_names,
                     caller_param_len,
+                    node_budget,
+                    max_locals,
                 );
             }
         }
@@ -999,6 +1186,8 @@ fn inline_in_expr(
                 caller_locals,
                 caller_local_names,
                 caller_param_len,
+                node_budget,
+                max_locals,
             );
         }
         _ => {}
@@ -1846,5 +2035,26 @@ mod tests {
             span: sp(),
         };
         assert!(is_pure_expr(&safe_cast));
+    }
+
+    #[test]
+    fn inline_respects_budget_and_prevents_exponential_blowup() {
+        let mut src = String::new();
+        for i in (0..16).rev() {
+            if i == 15 {
+                src.push_str("fn f15(x: int) -> int { x + 1 }\n");
+            } else {
+                let prefix = if i == 0 { "export " } else { "" };
+                src.push_str(&format!(
+                    "{prefix}fn f{i}(x: int) -> int {{ f{next}(x) + f{next}(x) }}\n",
+                    next = i + 1
+                ));
+            }
+        }
+        let mut module = crate::check_source("exp.rt", &src).expect("check_source");
+        let _stats = optimize_module_with_level(&mut module, true, OptLevel::Extreme, |_| false);
+        let entry = module.funcs.iter().find(|f| f.name == "f0").expect("f0");
+        assert!(block_node_count(&entry.body) <= 4_500);
+        assert!(entry.locals.len() < 40_000);
     }
 }

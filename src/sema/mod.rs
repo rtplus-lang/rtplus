@@ -328,10 +328,9 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
         let idx = self.param_count + self.locals.len() as u32;
         self.locals.push(ty.clone());
         self.local_names.push(name.clone());
-        self.scopes
-            .last_mut()
-            .unwrap()
-            .insert(name, LocalBinding { idx, mutable, captured: false, ty });
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name, LocalBinding { idx, mutable, captured: false, ty });
+        }
         idx
     }
 

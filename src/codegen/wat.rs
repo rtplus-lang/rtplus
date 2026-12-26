@@ -154,11 +154,10 @@ impl FuncType {
     fn signature(&self, names: &[String]) -> String {
         let mut out = String::new();
         for (i, p) in self.params.iter().enumerate() {
-            match names.get(i) {
+            let _ = match names.get(i) {
                 Some(n) => write!(out, " (param {} {})", n, p),
                 None => write!(out, " (param {})", p),
-            }
-            .unwrap();
+            };
         }
         for r in &self.results {
             let _ = write!(out, " (result {})", r);
@@ -310,11 +309,10 @@ fn write_body(out: &mut String, r: &mut Reader, names: &Names, params: usize, lo
         let count = r.u32();
         let ty = r.val_type();
         for _ in 0..count {
-            match locals.get(index) {
+            let _ = match locals.get(index) {
                 Some(n) => write!(declared, " (local {} {})", n, ty),
                 None => write!(declared, " (local {})", ty),
-            }
-            .unwrap();
+            };
             index += 1;
         }
     }
@@ -396,12 +394,20 @@ fn instruction(r: &mut Reader, names: &Names, locals: &[String]) -> Option<Strin
         0x41 => format!("i32.const {}", r.i64()),
         0x42 => format!("i64.const {}", r.i64()),
         0x43 => {
-            let v = f32::from_le_bytes(r.take(4).try_into().unwrap());
-            format!("f32.const {}", float(f64::from(v), format!("{:?}", v)))
+            if let Ok(bytes) = <[u8; 4]>::try_from(r.take(4)) {
+                let v = f32::from_le_bytes(bytes);
+                format!("f32.const {}", float(f64::from(v), format!("{:?}", v)))
+            } else {
+                "f32.const 0 ;; truncado".to_string()
+            }
         }
         0x44 => {
-            let v = f64::from_le_bytes(r.take(8).try_into().unwrap());
-            format!("f64.const {}", float(v, format!("{:?}", v)))
+            if let Ok(bytes) = <[u8; 8]>::try_from(r.take(8)) {
+                let v = f64::from_le_bytes(bytes);
+                format!("f64.const {}", float(v, format!("{:?}", v)))
+            } else {
+                "f64.const 0 ;; truncado".to_string()
+            }
         }
         0x45..=0xC4 => NUMERIC_OPS[usize::from(op - 0x45)].to_string(),
         0xFC => match r.u32() {
@@ -498,17 +504,22 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn peek(&self) -> u8 {
-        self.bytes[self.pos]
+        self.bytes.get(self.pos).copied().unwrap_or(0)
     }
 
     fn byte(&mut self) -> u8 {
-        self.pos += 1;
-        self.bytes[self.pos - 1]
+        let b = self.bytes.get(self.pos).copied().unwrap_or(0);
+        if self.pos < self.bytes.len() {
+            self.pos += 1;
+        }
+        b
     }
 
     fn take(&mut self, len: usize) -> &'a [u8] {
-        self.pos += len;
-        &self.bytes[self.pos - len..self.pos]
+        let start = self.pos.min(self.bytes.len());
+        let end = start.saturating_add(len).min(self.bytes.len());
+        self.pos = end;
+        &self.bytes[start..end]
     }
 
     fn u32(&mut self) -> u32 {
@@ -668,3 +679,19 @@ const NUMERIC_OPS: [&str; 128] = [
     "i32.reinterpret_f32", "i64.reinterpret_f64", "f32.reinterpret_i32", "f64.reinterpret_i64",
     "i32.extend8_s", "i32.extend16_s", "i64.extend8_s", "i64.extend16_s", "i64.extend32_s",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wat_handles_truncated_float_const_without_panic() {
+        let mut r = Reader { bytes: &[0x43, 0x00, 0x00], pos: 0 };
+        let text = instruction(&mut r, &Names::default(), &[]);
+        assert_eq!(text.as_deref(), Some("f32.const 0 ;; truncado"));
+
+        let mut r64 = Reader { bytes: &[0x44, 0x01, 0x02], pos: 0 };
+        let text64 = instruction(&mut r64, &Names::default(), &[]);
+        assert_eq!(text64.as_deref(), Some("f64.const 0 ;; truncado"));
+    }
+}

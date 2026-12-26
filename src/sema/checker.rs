@@ -388,10 +388,13 @@ impl<'a> Checker<'a> {
     /// mismo con tipos cada vez mayores no acabaría nunca: se informa y se deja de generar.
     pub(super) fn enter_generic(&mut self, name: &str, span: Span) -> bool {
         const MAX_NESTED: usize = 16;
+        const MAX_TOTAL_GENERIC_DEPTH: usize = 64;
         if self.generic_overflow {
             return false;
         }
-        if self.generic_stack.iter().filter(|n| *n == name).count() >= MAX_NESTED {
+        if self.generic_stack.len() >= MAX_TOTAL_GENERIC_DEPTH
+            || self.generic_stack.iter().filter(|n| *n == name).count() >= MAX_NESTED
+        {
             self.generic_overflow = true;
             self.diags.error_with_hint(
                 format!("'{}' se usa a sí mismo con un tipo cada vez mayor", source_name(name)),

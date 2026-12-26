@@ -10577,8 +10577,21 @@ fn e2e_compiler_i18n_en_cli_guide_new_and_stops() {
     let proj = base.join("english_app");
     let toml = fs::read_to_string(proj.join("rt.toml")).unwrap();
     assert!(toml.contains("lang = \"en\""), "{}", toml);
+    assert!(toml.contains("# RT+ project configuration."), "{}", toml);
+    assert!(toml.contains("# headers = false"), "{}", toml);
     let html = fs::read_to_string(proj.join("index.html")).unwrap();
     assert!(html.contains("<html lang=\"en\">"), "{}", html);
+    let llms = fs::read_to_string(proj.join("public/llms.txt")).unwrap();
+    assert!(llms.contains("Web application built with RT+."), "{}", llms);
+    let main_rt = fs::read_to_string(proj.join("src/main.rt")).unwrap();
+    assert!(main_rt.contains("test \"add and reset\""), "{}", main_rt);
+
+    let test_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("test")
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(test_out.status.success(), "{}", String::from_utf8_lossy(&test_out.stderr));
 
     let build_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
         .arg("build")
@@ -10610,7 +10623,7 @@ fn e2e_build_minifies_html_js_and_obfuscate_bridge_in_v8() {
     );
     let _ = fs::write(
         base.join("js/helper.js"),
-        "// Comentario largo que debe desaparecer\nexport function ping() {\n  const val = 42;\n  return val;\n}\n",
+        "// Comentario de usuario\nexport function ping() {\n  if (true) /https?:\\/\\//.test('https://a.com');\n  return 42;\n}\n",
     );
     let _ = fs::write(
         base.join("index.html"),
@@ -10640,8 +10653,7 @@ fn e2e_build_minifies_html_js_and_obfuscate_bridge_in_v8() {
     assert!(dist_html.contains("\"@context\": \"https://schema.org\""), "html={dist_html}");
 
     let dist_js = fs::read_to_string(base.join("dist/js/helper.js")).expect("read dist/js/helper.js");
-    assert!(!dist_js.contains("Comentario largo"), "js={dist_js}");
-    assert!(dist_js.contains("ping"), "js={dist_js}");
+    assert!(dist_js.contains("/https?:\\/\\//.test"), "user [js] regex must stay intact: {dist_js}");
 
     let dist_mjs = fs::read_to_string(base.join("dist/main.mjs")).expect("read dist/main.mjs");
     assert!(!dist_mjs.contains("function readStr"), "mjs should mangle internal readStr");

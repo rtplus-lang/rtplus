@@ -159,6 +159,33 @@ fn path_to_uri(path: &Path) -> String {
 }
 
 fn analyze_doc(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) {
+    let uri = uri.to_string();
+    let src = src.to_string();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        analyze_doc_inner(&uri, &src)
+    })) {
+        Ok(res) => res,
+        Err(_) => {
+            let mut diags = Diagnostics::new();
+            diags.error(
+                "error interno del compilador al analizar el documento",
+                Span::default(),
+            );
+            (
+                Program {
+                    module_name: None,
+                    items: Vec::new(),
+                    module_aliases: std::collections::HashMap::new(),
+                    std_files: std::collections::HashSet::new(),
+                },
+                Vec::new(),
+                diags,
+            )
+        }
+    }
+}
+
+fn analyze_doc_inner(uri: &str, src: &str) -> (Program, Vec<SourceFile>, Diagnostics) {
     crate::with_deep_stack(|| {
         let mut diags = Diagnostics::new();
         let path_opt = uri_to_path(uri);

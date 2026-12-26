@@ -451,7 +451,6 @@ fn css_origin(url: &str) -> Option<String> {
         dir: &Path,
         out_dir: &Path,
         foreign: &[String],
-        minify_js: bool,
     ) -> Result<Vec<JsFile>, String> {
         let mut items = self.js_for(dir, out_dir, foreign)?;
         let out_real = crate::paths::canonical(out_dir).ok();
@@ -472,16 +471,7 @@ fn css_origin(url: &str) -> Option<String> {
                 let js_dir = out_dir.join("js");
                 let _ = fs::create_dir_all(&js_dir);
                 let dst = js_dir.join(fname);
-                let wrote = if minify_js
-                    && let Ok(raw) = fs::read_to_string(&src_path)
-                {
-                    let min = crate::codegen::minify::minify(&raw);
-                    item.version = content_version(&[min.as_bytes()]);
-                    fs::write(&dst, min.as_bytes()).is_ok()
-                } else {
-                    fs::copy(&src_path, &dst).is_ok()
-                };
-                if wrote {
+                if fs::copy(&src_path, &dst).is_ok() {
                     item.path = format!("./js/{}", fname);
                 }
             }
@@ -604,8 +594,49 @@ pub fn create_new_project(base_dir: &Path, name: &str, template: &str) -> Result
     } else {
         "# js = true\n"
     };
+    let en = crate::i18n::is_en();
     let app_extra_sections = if template == "app" {
-        "\
+        if en {
+            "\
+[dev]
+port = 8080
+
+# Forward API routes during `rtplus dev` to avoid CORS issues:
+# [dev.proxy]
+# \"/api\" = \"http://127.0.0.1:3000\"
+
+[css]
+# `std/kit` theme (\"light\", \"dark\", \"corporate\" or \"bootstrap\"):
+# theme = \"light\"
+# External CSS classes that the compiler should not flag as unknown:
+# ignore = [\"my-class\"]
+# External CSS libraries (local files or CDN URLs; automatically opens their CSP origin):
+# libs = [\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css\"]
+
+[security]
+# The browser blocks anything not from this origin. To allow another:
+# csp_add = \"connect-src https://api.example.com\"
+# Special permissions when a module needs them: \"html\", \"memory\".
+# allow = [\"html\"]
+# Omit generating `dist/_headers` (OWASP security headers for static hosting):
+# headers = false
+csp = \"strict\"
+
+# External JavaScript libraries imported from RT+:
+# [js]
+# map = \"js/map.js\"
+
+# Optional modular mode (Micro-Frontends with lazy loading and isolated chunks):
+# [shell]
+# entry = \"src/shell.rt\"
+# events = [\"session:updated\"]
+# [[modules]]
+# name = \"invoices\"
+# entry = \"src/modules/invoices.rt\"
+# route = \"/invoices\"
+"
+        } else {
+            "\
 [dev]
 port = 8080
 
@@ -626,6 +657,8 @@ port = 8080
 # csp_add = \"connect-src https://api.ejemplo.com\"
 # Permisos especiales cuando un módulo los necesita: \"html\", \"memory\".
 # allow = [\"html\"]
+# Desactivar la generación de `dist/_headers` (cabeceras OWASP para hosting estático):
+# headers = false
 csp = \"strict\"
 
 # Bibliotecas JavaScript externas importadas desde RT+:
@@ -641,6 +674,13 @@ csp = \"strict\"
 # entry = \"src/modules/facturas.rt\"
 # route = \"/facturas\"
 "
+        }
+    } else if en {
+        "\
+[security]
+# Special permissions when the library needs them: \"html\", \"memory\".
+# allow = [\"html\"]
+"
     } else {
         "\
 [security]
@@ -648,10 +688,61 @@ csp = \"strict\"
 # allow = [\"html\"]
 "
     };
-    let en = crate::i18n::is_en();
     let lang_line = if en { "lang = \"en\"\n" } else { "" };
-    let toml = format!(
-        "\
+    let toml = if en {
+        format!(
+            "\
+# RT+ project configuration. Uncomment the options you need.
+[package]
+name = \"{name}\"
+version = \"0.1.0\"
+{lang_line}template = \"{template}\"
+
+[build]
+entry = \"{entry}\"
+out_dir = \"dist\"
+{app_build_opts}# Precompress .wasm/.mjs/.start.js to .gz for faster serving:
+# gzip = true
+# Generate TypeScript definitions (.d.mts) on build:
+# dts = true
+# Generate WIT contract (.wit) and Component Model (.component.wasm) — requires wasm_gc = false:
+# wit = true
+# component = true
+# Omit the standard WebAssembly `producers` custom section:
+# producer = false
+# Obfuscate internal `.mjs` bridge identifiers on release builds:
+# obfuscate = true
+# Static assets directory copied to `dist/` and served at `/` (default `public` or `static`):
+# public_dir = \"public\"
+# Generate source map (.wasm.map) for debugging:
+# source_map = true
+# Linear memory limit in MB (16 to 4095, default 512):
+# max_memory = 512
+# Compatibility with older browsers (equivalent to --no-tail-calls):
+# tail_calls = false
+# WebAssembly features and backend (wasm_gc = true by default):
+# bulk_memory = true
+# simd = false
+# wasm_gc = false
+# Compile in release mode (strips debug names):
+# release = true
+# Optimization level (\"standard\", \"size\", \"speed\" or \"extreme\"):
+# optimize = \"standard\"
+
+[check]
+# Treat compiler warnings as errors.
+strict = true
+
+{app_extra_sections}",
+            name = name.replace('\\', "\\\\").replace('"', "\\\""),
+            template = template,
+            entry = entry,
+            app_build_opts = app_build_opts,
+            app_extra_sections = app_extra_sections,
+        )
+    } else {
+        format!(
+            "\
 # Configuración del proyecto RT+. Descomenta las opciones que necesites.
 [package]
 name = \"{name}\"
@@ -694,17 +785,68 @@ out_dir = \"dist\"
 strict = true
 
 {app_extra_sections}",
-        name = name.replace('\\', "\\\\").replace('"', "\\\""),
-        template = template,
-        entry = entry,
-        app_build_opts = app_build_opts,
-        app_extra_sections = app_extra_sections,
-    );
+            name = name.replace('\\', "\\\\").replace('"', "\\\""),
+            template = template,
+            entry = entry,
+            app_build_opts = app_build_opts,
+            app_extra_sections = app_extra_sections,
+        )
+    };
     fs::write(proj_dir.join("rt.toml"), toml)
         .map_err(|e| format!("error escribiendo rt.toml: {}", e))?;
 
     if template == "app" {
-        let main_rt = r##"// Punto de entrada de la aplicación.
+        let main_rt = if en {
+            r##"// Application entry point.
+// Dev server: `rtplus dev` · Tests: `rtplus test` · Build: `rtplus build`
+module app
+
+import "std/app"
+import "std/kit"
+import "std/test"
+
+// Every event that can happen on screen.
+enum Msg {
+    Add,
+    Reset,
+}
+
+// Computes the next model from the message (pure function).
+fn update(count: int, msg: Msg) -> int {
+    match msg {
+        Msg::Add => count + 1,
+        Msg::Reset => 0,
+    }
+}
+
+// Describes the UI from the current model.
+fn view(count: int, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        ui_leaf("h1", "rt-title", "My app"),
+        ui_leaf("p", "cuenta", "Count: ${count}"),
+        kit_button(Kind::Primary, "Add", || send(Msg::Add)),
+        kit_button(Kind::Plain, "Reset", || send(Msg::Reset)),
+    ])
+}
+
+// Exported function that mounts the app in the browser.
+export fn init() {
+    kit_start()
+    app_run("#app", 0, update, view)
+}
+
+// Automated tests executed with `rtplus test`.
+test "add and reset" {
+    init()
+    test_click("Add")
+    test_click("Add")
+    assert(test_text(".cuenta") == "Count: 2", "two clicks")
+    test_click("Reset")
+    assert(test_text(".cuenta") == "Count: 0", "resets to zero")
+}
+"##
+        } else {
+            r##"// Punto de entrada de la aplicación.
 // Desarrollo: `rtplus dev` · Pruebas: `rtplus test` · Publicar: `rtplus build`
 module app
 
@@ -751,9 +893,30 @@ test "sumar y reiniciar" {
     test_click("Reiniciar")
     assert(test_text(".cuenta") == "Cuenta: 0", "vuelve a cero")
 }
-"##;
+"##
+        };
         let html_lang = if en { "en" } else { "es" };
         let html_desc = if en { "Web application built with RT+" } else { "Aplicación web hecha con RT+" };
+        let html_seo_comment = if en {
+            "Optional SEO / GEO: <link rel=\"canonical\" href=\"https://yourdomain.com/\" />"
+        } else {
+            "SEO / GEO opcional: <link rel=\"canonical\" href=\"https://tudominio.com/\" />"
+        };
+        let html_css_comment = if en {
+            "Add your stylesheet here: <link rel=\"stylesheet\" href=\"./styles.css\" />"
+        } else {
+            "Añade aquí tu hoja de estilos: <link rel=\"stylesheet\" href=\"./styles.css\" />"
+        };
+        let html_mount_comment = if en {
+            "Container where `app_run(\"#app\", ...)` mounts the UI"
+        } else {
+            "Contenedor donde `app_run(\"#app\", ...)` monta la interfaz"
+        };
+        let html_loader_comment = if en {
+            "Loader generated by `rtplus dev` / `rtplus build`"
+        } else {
+            "Cargador generado por `rtplus dev` / `rtplus build`"
+        };
         let index_html = format!(
             r##"<!DOCTYPE html>
 <html lang="{html_lang}">
@@ -763,24 +926,30 @@ test "sumar y reiniciar" {
   <title>{name}</title>
   <meta name="description" content="{html_desc}" />
   <link rel="icon" href="/favicon.ico" />
-  <!-- SEO / GEO opcional: <link rel="canonical" href="https://tudominio.com/" /> -->
+  <!-- {html_seo_comment} -->
   <!-- Open Graph: <meta property="og:title" content="{name}" /> <meta property="og:type" content="website" /> -->
-  <!-- Añade aquí tu hoja de estilos: <link rel="stylesheet" href="./styles.css" /> -->
+  <!-- {html_css_comment} -->
 </head>
 <body>
-  <!-- Contenedor donde `app_run("#app", ...)` monta la interfaz -->
+  <!-- {html_mount_comment} -->
   <div id="app"></div>
-  <!-- Cargador generado por `rtplus dev` / `rtplus build` -->
+  <!-- {html_loader_comment} -->
   <script type="module" src="./dist/main.start.js"></script>
 </body>
 </html>
 "##,
             name = name.replace('&', "&amp;").replace('<', "&lt;")
         );
-        let robots_txt = "User-agent: *\nAllow: /\n# Sitemap: https://tudominio.com/sitemap.xml\n";
-        let llms_txt = format!(
-            "# {name}\n\n> Aplicación web construida con RT+.\n\n## Páginas principales\n- /: Inicio\n"
-        );
+        let robots_txt = if en {
+            "User-agent: *\nAllow: /\n# Sitemap: https://yourdomain.com/sitemap.xml\n"
+        } else {
+            "User-agent: *\nAllow: /\n# Sitemap: https://tudominio.com/sitemap.xml\n"
+        };
+        let llms_txt = if en {
+            format!("# {name}\n\n> Web application built with RT+.\n\n## Main pages\n- /: Home\n")
+        } else {
+            format!("# {name}\n\n> Aplicación web construida con RT+.\n\n## Páginas principales\n- /: Inicio\n")
+        };
         let public_dir = proj_dir.join("public");
         fs::create_dir_all(&public_dir)
             .map_err(|e| format!("error creando public/: {}", e))?;
@@ -804,8 +973,33 @@ test "sumar y reiniciar" {
         fs::write(public_dir.join("llms.txt"), llms_txt)
             .map_err(|e| format!("error escribiendo public/llms.txt: {}", e))?;
     } else {
-        let lib_rt = format!(
-            r#"// Biblioteca reutilizable de RT+.
+        let lib_rt = if en {
+            format!(
+                r#"// Reusable RT+ library.
+// Type check: `rtplus check` · Tests: `rtplus test`
+module {name}
+
+// Functions marked `pub` are visible when importing this module.
+pub fn add(a: i32, b: i32) -> i32 {{
+    a + b
+}}
+
+pub fn is_even(n: i32) -> bool {{
+    n % 2 == 0
+}}
+
+// Automated tests executed with `rtplus test`.
+test "add and is_even" {{
+    assert(add(20, 22) == 42, "20 + 22 == 42")
+    assert(is_even(42), "42 is even")
+    assert(not is_even(7), "7 is odd")
+}}
+"#,
+                name = module_ident(name)
+            )
+        } else {
+            format!(
+                r#"// Biblioteca reutilizable de RT+.
 // Comprobar tipos: `rtplus check` · Pruebas: `rtplus test`
 module {name}
 
@@ -825,8 +1019,9 @@ test "sumar y es_par" {{
     assert(not es_par(7), "7 es impar")
 }}
 "#,
-            name = module_ident(name)
-        );
+                name = module_ident(name)
+            )
+        };
         fs::write(src_dir.join("lib.rt"), lib_rt)
             .map_err(|e| format!("error escribiendo src/lib.rt: {}", e))?;
     }
