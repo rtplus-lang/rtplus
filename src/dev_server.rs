@@ -510,6 +510,20 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
         return;
     }
 
+    let mut accept_gzip = false;
+    loop {
+        let mut hline = String::new();
+        if reader.read_line(&mut hline).is_err() || hline.trim().is_empty() {
+            break;
+        }
+        if let Some((name, val)) = hline.split_once(':')
+            && name.trim().eq_ignore_ascii_case("accept-encoding")
+            && val.to_ascii_lowercase().contains("gzip")
+        {
+            accept_gzip = true;
+        }
+    }
+
     let mut found = resolve_file(root, clean).and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
     let mut nested_route = false;
     if found.is_none() && is_client_route(method, clean) {
@@ -520,6 +534,7 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
     match found {
         Some((target, mut body)) => {
             let mime = mime_type(&target);
+            let mut gzip_hdr = "";
             if mime.starts_with("text/html") {
                 // Recarga automática al cambiar un archivo
                 if let Ok(mut html) = String::from_utf8(body.clone()) {
@@ -534,11 +549,18 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
                     }
                     body = html.into_bytes();
                 }
+            } else if accept_gzip {
+                let gz_path = PathBuf::from(format!("{}.gz", target.display()));
+                if let Ok(gz_bytes) = fs::read(&gz_path) {
+                    body = gz_bytes;
+                    gzip_hdr = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+                }
             }
             let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{}\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}Cache-Control: no-store\r\n{}\r\n",
                 mime,
                 body.len(),
+                gzip_hdr,
                 security
             );
             let _ = stream.write_all(hdr.as_bytes());

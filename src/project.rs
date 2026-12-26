@@ -77,6 +77,8 @@ pub struct ProjectConfig {
     pub tail_calls: bool,
     /// `build` genera también `.mjs` y `.start.js`.
     pub js: bool,
+    /// `build` genera también archivos `.gz` precomprimidos en `dist/`.
+    pub gzip: bool,
     /// `build` genera también `.d.mts`.
     pub dts: bool,
     /// `build` genera también el mapa con el código fuente.
@@ -112,6 +114,7 @@ impl Default for ProjectConfig {
             wasm_gc: true,
             tail_calls: true,
             js: false,
+            gzip: false,
             dts: false,
             source_map: false,
             strict: false,
@@ -128,7 +131,7 @@ impl Default for ProjectConfig {
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "template", "entry"]),
-    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "dts", "source_map", "release", "optimize"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "source_map", "release", "optimize"]),
     ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
@@ -201,7 +204,7 @@ impl ProjectConfig {
                     format!("max_memory debe ser un número de MB entre 16 y 4095 y hay '{}'", value)
                 })?);
             }
-            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "dts" | "source_map" | "release")
+            ("build", "bulk_memory" | "simd" | "wasm_gc" | "tail_calls" | "js" | "gzip" | "dts" | "source_map" | "release")
             | ("check", "strict") => {
                 let on = plain()?.parse().map_err(|_| format!("booleano inválido '{}'", value))?;
                 match key {
@@ -210,6 +213,7 @@ impl ProjectConfig {
                     "wasm_gc" => self.wasm_gc = on,
                     "tail_calls" => self.tail_calls = on,
                     "js" => self.js = on,
+                    "gzip" => self.gzip = on,
                     "dts" => self.dts = on,
                     "source_map" => self.source_map = on,
                     "strict" => self.strict = on,
@@ -484,7 +488,9 @@ template = \"{template}\"
 [build]
 entry = \"{entry}\"
 out_dir = \"dist\"
-{app_build_opts}# Generar definiciones TypeScript (.d.mts) al compilar:
+{app_build_opts}# Precomprimir .wasm/.mjs/.start.js a .gz para servirlo más rápido:
+# gzip = true
+# Generar definiciones TypeScript (.d.mts) al compilar:
 # dts = true
 # Generar mapa de código fuente (.wasm.map) para depuración:
 # source_map = true

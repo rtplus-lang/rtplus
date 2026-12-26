@@ -1,5 +1,7 @@
 # 5. Comandos
 
+> **En pocas palabras.** Son las órdenes que escribes en la terminal. Para empezar bastan cuatro: `rtplus new` crea un proyecto, `rtplus dev` lo muestra en el navegador, `rtplus test` comprueba que funciona y `rtplus build` prepara lo que se publica. El resto es de consulta.
+
 `rtplus --help` muestra la lista completa. Aquí están los que usarás a diario.
 
 ## El archivo `rt.toml`
@@ -45,10 +47,11 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] entry` | `"src/main.rt"` | Archivo principal | Escribe el archivo en el comando |
 | `[build] out_dir` | `"dist"` | Carpeta de salida | `--out-dir` |
 | `[build] js` | `false`, pero `rtplus new` pone `true` en las apps | Generar `.mjs` y `.start.js`, que la web necesita | `--js`, `--no-js` |
+| `[build] gzip` | `false` | Precomprimir `.wasm`, `.mjs` y `.start.js` en `.gz` dentro de `dist/` | `--gzip`, `--no-gzip` |
 | `[build] dts` | `false` | Generar los tipos de TypeScript | `--dts`, `--no-dts` |
 | `[build] source_map` | `false` | Guardar el mapa de cada versión en `dist-privado` | `--source-map`, `--no-source-map` |
 | `[build] tail_calls` | `true` | Con `false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
-| `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `false` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
+| `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `true` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
 | `[build] max_memory` | `512` | [Memoria máxima](#memoria-máxima), en MB | |
 | `[check] strict` | `false`, pero `rtplus new` pone `true` | [Los avisos son errores](#modo-estricto) | `--strict`, `--no-strict` |
 | `[dev] port` | `8080` | Puerto de `rtplus dev` | `--port` |
@@ -210,16 +213,17 @@ rtplus build tareas/app.rt --out-dir tareas/dist --js
 | Opción | Efecto |
 |---|---|
 | `--js` | Genera el puente `.mjs` y el arranque `.start.js`. **Lo necesitas para la web**: con `js = true` en `rt.toml` no hace falta escribirlo |
+| `--gzip` | Precomprime `.wasm`, `.mjs` y `.start.js` a `.gz` en `dist/` para ahorrar ancho de banda al servirlos (`gzip = true` en `rt.toml`; `rtplus dev` también los sirve) |
 | `--out-dir <carpeta>` | Dónde dejar los archivos. Sin ella ni `rt.toml`, junto al `.rt` |
 | `--debug` | Añade los nombres de tus funciones y variables, para depurar. **No publiques el resultado** |
-| `--release` | Sin datos de depuración. Es lo normal: solo hace falta con `--target wasm-gc` |
+| `--release` | Sin datos de depuración. Es lo normal en `build` |
 | `--dts` | Tipos de TypeScript, en `<nombre>.d.mts` |
 | `--source-map` | Mapa con tu código fuente, para depurar. Mira [Qué se publica](#qué-se-publica) |
 | `--wat` | El mismo programa como texto WebAssembly, para leerlo |
 | `--no-tail-calls` | Para navegadores antiguos. Mira [Recursión](06-problemas-y-limites.md#recursión) |
 | `--simd` | Compara y busca textos más rápido. Mira [Elegir las instrucciones](10-webassembly.md#elegir-las-instrucciones) |
 | `--no-bulk-memory` | Sin `memory.copy` ni `memory.fill`, para motores muy antiguos |
-| `--wasm-gc` o `--target wasm-gc` | Experimental: usa la memoria automática del navegador. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
+| `--no-wasm-gc` o `--target wasm` | Usa el recolector en memoria lineal en lugar de WasmGC. Mira [WasmGC](06-problemas-y-limites.md#wasmgc) |
 
 `--simd`, `--no-bulk-memory`, `--no-tail-calls` y `--wasm-gc` también sirven en `check`, `dev`, `test`, `emit-wat`, `stats` y `prerender`. Si `rt.toml` las activa, las contrarias son `--no-simd`, `--bulk-memory`, `--tail-calls` y `--no-wasm-gc`.
 

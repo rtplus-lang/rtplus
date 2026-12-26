@@ -44,13 +44,14 @@ OPCIONES DE COMPILACIÓN (build):
   --wat                      Emitir también <modulo>.wat
   --js                       Emitir también el micro-puente <modulo>.mjs y
                              <modulo>.start.js, que carga la página
+  --gzip                     Precomprimir los archivos generados (.gz) en dist/
   --dts                      Emitir también definiciones TypeScript <modulo>.d.mts
   --debug                    Con datos de depuración, que revelan tu código. No lo publiques
   --release                  Sin datos de depuración. Es lo normal con --target wasm
   --no-dce                   Desactiva Dead Code Elimination
   --source-map               Emite Source Map v3 (<modulo>.wasm.map). Sin --debug va a
                              <salida>-privado, porque contiene tu código fuente
-  --no-js, --no-dts, --no-source-map
+  --no-js, --no-gzip, --no-dts, --no-source-map
                              Lo contrario, si rt.toml dice otra cosa. Vale la última
   --target wasm|wasm-gc      Backend: wasm-gc (por defecto) o wasm
 
@@ -124,12 +125,14 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
             "--out-dir",
             "--wat",
             "--js",
+            "--gzip",
             "--dts",
             "--debug",
             "--release",
             "--no-dce",
             "--source-map",
             "--no-js",
+            "--no-gzip",
             "--no-dts",
             "--no-source-map",
         ],
@@ -676,7 +679,12 @@ fn run() {
                 source_map: switch(rest, "source-map", config.source_map),
                 ..compile_options
             };
-            let (emit_wat, emit_js, emit_dts) = (flag("--wat"), switch(rest, "js", config.js), switch(rest, "dts", config.dts));
+            let (emit_wat, emit_js, emit_gzip, emit_dts) = (
+                flag("--wat"),
+                switch(rest, "js", config.js),
+                switch(rest, "gzip", config.gzip),
+                switch(rest, "dts", config.dts),
+            );
 
             match rtplus::compile_file_with_options(Path::new(input_path), &opts) {
                 Ok(out) => {
@@ -700,12 +708,21 @@ fn run() {
                     let wasm_path = out_file
                         .unwrap_or_else(|| base_dir.join(format!("{}.wasm", stem)));
                     eprint!("{}", out.warnings);
+                    let write_gz = |path: &Path, bytes: &[u8]| {
+                        if emit_gzip {
+                            let gz_path = PathBuf::from(format!("{}.gz", path.display()));
+                            let gz = rtplus::codegen::gzip::compress(bytes);
+                            write_output(&gz_path, &gz);
+                            println!("GZ:   {} ({} bytes)", gz_path.display(), gz.len());
+                        }
+                    };
                     write_output(&wasm_path, &out.wasm_bytes);
                     println!(
                         "WASM: {} ({} bytes)",
                         wasm_path.display(),
                         out.wasm_bytes.len()
                     );
+                    write_gz(&wasm_path, &out.wasm_bytes);
 
                     if emit_wat {
                         let wat_path = base_dir.join(format!("{}.wat", stem));
@@ -716,6 +733,7 @@ fn run() {
                         let js_path = base_dir.join(format!("{}.mjs", stem));
                         write_output(&js_path, out.js_bridge.as_bytes());
                         println!("JS:   {}", js_path.display());
+                        write_gz(&js_path, out.js_bridge.as_bytes());
                         // Una biblioteca no arranca nada, pero un archivo anterior no debe
                         // seguir llamando a una función que ya no existe.
                         let start_path = base_dir.join(format!("{}.start.js", stem));
@@ -731,9 +749,13 @@ fn run() {
                                         eprintln!("Aviso: {} no puede arrancar la página: {}", start_path.display(), why);
                                     }
                                     let js = js.as_deref().map_err(String::as_str);
-                                    let text = start_script(stem, wasm_file, out.start_fn, version.as_deref(), js);
+                                    let mut text = start_script(stem, wasm_file, out.start_fn, version.as_deref(), js);
+                                    if release {
+                                        text = rtplus::codegen::minify::minify(&text);
+                                    }
                                     write_output(&start_path, text.as_bytes());
                                     println!("INIT: {}", start_path.display());
+                                    write_gz(&start_path, text.as_bytes());
                                 }
                                 None => println!(
                                     "Aviso: no se genera {}.start.js porque el .wasm está en otra carpeta",

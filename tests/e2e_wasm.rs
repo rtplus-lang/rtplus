@@ -2456,7 +2456,7 @@ console.log(mb < 30 ? "ok" : mb);
     }
     // Cada archivo cambia de dirección solo cuando cambia su contenido.
     let text = fs::read_to_string(dir.join("dist/app.start.js")).unwrap();
-    assert!(text.contains("import(\"../js/mi%20bib.js?v=") && text.contains("\"otro mundo\": js1"), "{}", text);
+    assert!(text.contains("import(\"../js/mi%20bib.js?v=") && text.contains("\"otro mundo\":js1"), "{}", text);
     fs::write(dir.join("js/mi bib.js"), bib.replace("export const mitad", "const mitad")).unwrap();
     run(&["build"]);
     assert_ne!(text, fs::read_to_string(dir.join("dist/app.start.js")).unwrap());
@@ -9751,5 +9751,57 @@ console.log("OK");
         format!("{:?}", dir.join("gc_parity.wasm").to_string_lossy()),
     );
     assert_eq!(run_node(&js), "OK");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_build_gzip_and_minified_start_script() {
+    let dir = temp_dir("build_gzip");
+    fs::write(
+        dir.join("rt.toml"),
+        "[package]\nname = \"gz\"\nversion = \"0.1.0\"\ntemplate = \"app\"\n\n[build]\nentry = \"app.rt\"\nout_dir = \"dist\"\njs = true\ngzip = true\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.rt"),
+        "module gz\nimport \"std/app\"\nexport fn init() { let _s = app_run(\"#app\", 0, |m: int, _g: int| m, |m: int, _s: fn(int)| ui_leaf(\"p\", \"\", \"${m}\")) }\n",
+    )
+    .unwrap();
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let dist = dir.join("dist");
+    let wasm = fs::read(dist.join("app.wasm")).unwrap();
+    let mjs = fs::read(dist.join("app.mjs")).unwrap();
+    let start = fs::read_to_string(dist.join("app.start.js")).unwrap();
+    assert!(!start.contains("// El fallo"), "start.js debe ir minificado en release: {start}");
+    assert!(!start.trim_end().contains('\n'), "start.js minificado en una línea: {start}");
+
+    let wasm_gz = fs::read(dist.join("app.wasm.gz")).unwrap();
+    let mjs_gz = fs::read(dist.join("app.mjs.gz")).unwrap();
+    let start_gz = fs::read(dist.join("app.start.js.gz")).unwrap();
+    assert!(wasm_gz.len() < wasm.len(), "wasm.gz={} wasm={}", wasm_gz.len(), wasm.len());
+    assert!(mjs_gz.len() < mjs.len(), "mjs.gz={} mjs={}", mjs_gz.len(), mjs.len());
+    assert!(start_gz.len() <= start.len());
+
+    let verify_js = format!(
+        r#"import fs from "node:fs";
+import zlib from "node:zlib";
+import assert from "node:assert/strict";
+for (const name of ["app.wasm", "app.mjs", "app.start.js"]) {{
+  const raw = fs.readFileSync({dist:?} + "/" + name);
+  const gz = fs.readFileSync({dist:?} + "/" + name + ".gz");
+  assert.deepEqual(zlib.gunzipSync(gz), raw, name);
+}}
+console.log("OK");
+"#,
+        dist = dist.to_string_lossy()
+    );
+    assert_eq!(run_node(&verify_js), "OK");
     let _ = fs::remove_dir_all(&dir);
 }

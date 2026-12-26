@@ -1,6 +1,7 @@
 pub mod asm;
 pub mod dts;
 pub mod gc_linear;
+pub mod gzip;
 pub mod js_bridge;
 pub mod leb128;
 pub mod minify;
