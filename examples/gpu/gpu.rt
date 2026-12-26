@@ -1,0 +1,89 @@
+module gpu_demo
+
+import "std/app"
+import "std/gpu"
+import "std/kit"
+import "std/list"
+import "std/task"
+import "std/test"
+import "std/text"
+
+struct Modelo {
+    gpu_lista: Option<bool>,
+    estado: str,
+    resultado: str,
+}
+
+enum Msg {
+    GpuLista(bool),
+    Calcular,
+    FinGpu(Result<[float], str>),
+    FinCpu(Result<str, TaskError>),
+}
+
+fn calcular_cpu(raw: str) -> str {
+    let mut out: [str] = []
+    for s in str_split(raw, ",") {
+        match str_to_float(s) {
+            Some(v) => push(out, "${v * 2.0 + 1.0}"),
+            None => {},
+        }
+    }
+    str_join(out, ", ")
+}
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::GpuLista(ok) => Modelo {
+            ..m,
+            gpu_lista: Some(ok),
+            estado: if ok { "WebGPU disponible" } else { "Sin WebGPU: usando respaldo en CPU (std/task)" },
+        },
+        Msg::Calcular => Modelo { ..m, estado: "Calculando..." },
+        Msg::FinGpu(Ok(xs)) => {
+            let mut txt: [str] = []
+            for x in xs {
+                push(txt, "${x}")
+            }
+            Modelo { ..m, estado: "Calculado en GPU (WebGPU)", resultado: str_join(txt, ", ") }
+        },
+        Msg::FinGpu(Err(e)) => Modelo { ..m, estado: "Error GPU (${e}), intentando CPU..." },
+        Msg::FinCpu(Ok(txt)) => Modelo { ..m, estado: "Calculado en CPU (std/task)", resultado: txt },
+        Msg::FinCpu(Err(e)) => Modelo { ..m, estado: task_error_text(e) },
+    }
+}
+
+fn effect(m: Modelo, msg: Msg, send: fn(Msg)) {
+    let wgsl = "@group(0) @binding(0) var<storage, read> inp: array<f32>; @group(0) @binding(1) var<storage, read_write> out: array<f32>; @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) { out[id.x] = inp[id.x] * 2.0 + 1.0; }"
+    match msg {
+        Msg::Calcular => match m.gpu_lista {
+            Some(true) => gpu_compute(wgsl, [1.0, 2.0, 3.0, 4.0], 4, 4, |r| send(Msg::FinGpu(r))),
+            _ => task_run("cpu", calcular_cpu, "1,2,3,4", |r| send(Msg::FinCpu(r))),
+        },
+        Msg::FinGpu(Err(_)) => task_run("cpu", calcular_cpu, "1,2,3,4", |r| send(Msg::FinCpu(r))),
+        _ => {},
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    ui_el("main", "", [
+        kit_title("GPU Computing (WebGPU + respaldo CPU)"),
+        ui_leaf("p", "estado", m.estado),
+        kit_button(Kind::Primary, "Calcular x * 2 + 1", || send(Msg::Calcular)),
+        ui_leaf("p", "resultado", "Resultado: ${m.resultado}"),
+    ])
+}
+
+export fn init() {
+    kit_start()
+    let inicial = Modelo { gpu_lista: None, estado: "Comprobando WebGPU...", resultado: "-" }
+    let send = app_run_fx("#app", inicial, update, view, effect)
+    gpu_available(|ok| send(Msg::GpuLista(ok)))
+}
+
+test "calcula con respaldo en CPU cuando no hay WebGPU" {
+    init()
+    test_click("Calcular x * 2 + 1")
+    test_wait(1)
+    assert(test_text(".resultado") == "Resultado: 3, 5, 7, 9", "respaldo CPU correcto")
+}

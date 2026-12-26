@@ -1,0 +1,18 @@
+[package]
+name = "gpu"
+version = "0.1.0"
+template = "app"
+
+[build]
+entry = "gpu.rt"
+out_dir = "dist"
+js = true
+
+[check]
+strict = true
+
+[dev]
+port = 8080
+
+[security]
+csp = "strict"
