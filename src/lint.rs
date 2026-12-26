@@ -159,6 +159,10 @@ struct Local {
     origin: Origin,
     /// Dónde está el `let`, si no lleva `mut`.
     immutable: Option<Span>,
+    /// Dónde está el `let mut`, si lleva `mut` y no empieza por `_`.
+    mut_decl: Option<(String, Span)>,
+    /// Si se reasignó o mutó en algún punto.
+    mutated: bool,
     /// Funciones anónimas que rodean a la declaración.
     depth: usize,
     /// Posición, si es un parámetro que aún vale lo que recibió.
@@ -190,6 +194,7 @@ struct Lint<'a> {
     split: Vec<Span>,
     /// Variables de las que ya se avisó que están en dos sitios.
     reported: HashSet<usize>,
+    reported_spans: HashSet<(u32, usize)>,
     /// Lo que devuelve la función que se está mirando.
     result: Returned,
     out: Vec<Diagnostic>,
@@ -282,6 +287,7 @@ impl<'a> Lint<'a> {
             pending_ids: 0,
             split: Vec::new(),
             reported: HashSet::new(),
+            reported_spans: HashSet::new(),
             result: Returned::default(),
             out: Vec::new(),
         }
@@ -318,14 +324,55 @@ impl<'a> Lint<'a> {
     fn scoped(&mut self, f: impl FnOnce(&mut Self)) {
         self.scopes.push(HashMap::new());
         f(self);
-        self.scopes.pop();
+        if let Some(popped) = self.scopes.pop() {
+            for (_, local) in popped {
+                self.check_unused_mut(local);
+            }
+        }
+    }
+
+    fn check_unused_mut(&mut self, local: Local) {
+        let Some((name, span)) = local.mut_decl else { return };
+        if local.mutated
+            || self.stored[local.id].is_some()
+            || !self.reported_spans.insert((span.file_id, span.start))
+        {
+            return;
+        }
+        let text = format!("la variable '{}' se declaró con 'mut', pero nunca cambia", name);
+        let hint = format!("escribe `let {}` sin 'mut'; `rtplus migrate --write` lo hace por ti", name);
+        let mut diag = Diagnostic::warning(text, span).with_hint(hint);
+        if span.end >= span.start + 7 {
+            diag = diag.with_fix(Fix {
+                title: "Quitar `mut`".to_string(),
+                pending: "sobra 'mut'".to_string(),
+                done: "quitado 'mut'".to_string(),
+                edits: vec![(span.start + 3, span.start + 7, String::new())],
+                import: None,
+            });
+        }
+        self.out.push(diag);
     }
 
     fn declare(&mut self, name: &str, origin: Origin, immutable: Option<Span>) {
         let (id, depth) = (self.stored.len(), self.depth);
         self.stored.push(None);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), Local { id, origin, immutable, depth, param: None, func: None });
+            if let Some(prev) = scope.insert(
+                name.to_string(),
+                Local {
+                    id,
+                    origin,
+                    immutable,
+                    mut_decl: None,
+                    mutated: false,
+                    depth,
+                    param: None,
+                    func: None,
+                },
+            ) {
+                self.check_unused_mut(prev);
+            }
         }
     }
 
@@ -881,6 +928,9 @@ impl<'a> Lint<'a> {
                 self.declare(name, origin, (!mutable).then_some(*span));
                 if let Some(local) = self.lookup_mut(name) {
                     local.func = func;
+                    if *mutable && !name.starts_with('_') {
+                        local.mut_decl = Some((name.clone(), *span));
+                    }
                 }
                 self.link(name, &ids, init.span.line);
                 // Los dos nombres son la misma lista.
@@ -938,6 +988,7 @@ impl<'a> Lint<'a> {
                 }
                 let func = self.func_of(value);
                 if let Some(local) = self.lookup_mut(name) {
+                    local.mutated = true;
                     local.func = func;
                     if origin != Origin::Own {
                         local.origin = origin;
@@ -1060,6 +1111,21 @@ impl<'a> Lint<'a> {
                     self.put(list, rest);
                     rest.iter().for_each(|a| self.store(a));
                 } else if let Called::Known(file, name) = self.called(callee) {
+                    if self.loops > 0
+                        && name == "ui_keyed"
+                        && self.sources[file].label == "std/ui"
+                        && !args.is_empty()
+                        && matches!(args[0].kind, ExprKind::Str(_))
+                        && self.reported_spans.insert((args[0].span.file_id, args[0].span.start))
+                    {
+                        self.out.push(
+                            Diagnostic::warning(
+                                "'ui_keyed' usa una clave fija dentro de un bucle",
+                                args[0].span,
+                            )
+                            .with_hint("usa una clave única de cada elemento, como \"${item.id}\""),
+                        );
+                    }
                     let returned = self.returned;
                     if let Some(r) = returned[file].get(name) {
                         self.give(r, args);
@@ -1204,6 +1270,9 @@ impl<'a> Lint<'a> {
         let share = "para compartir algo que cambia está `std/ref`";
         let depth = self.depth;
         if let ExprKind::Var(name) = &list.kind {
+            if let Some(local) = self.lookup_mut(name) {
+                local.mutated = true;
+            }
             if let Some(id) = self.lookup(name).filter(|l| l.origin == Origin::Own && l.depth == depth).map(|l| l.id) {
                 if let Some(Spot { line, maybe }) = self.stored[id] {
                     if self.reported.insert(id) {

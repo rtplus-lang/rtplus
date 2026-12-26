@@ -9067,3 +9067,63 @@ fn e2e_wasm_alloc_guards_oom_and_wrap_around() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_project_warnings_for_startup_html_and_kit() {
+    let dir = temp_dir("proj_avisos");
+    let proj = rtplus::project::create_new_project(&dir, "mi_app", "app").unwrap();
+    let entry = proj.join("src/main.rt");
+
+    // 1. Falta init()/main()
+    fs::write(&entry, "module app\nfn ayuda() -> int { 1 }\n").unwrap();
+    let out = rtplus::compile_file_with_options(&entry, &CompileOptions::default()).unwrap();
+    assert!(out.warnings.contains("'export fn init()' ni 'main()'"), "{}", out.warnings);
+
+    // 2. Selector #id no existe en index.html + std/router con ./dist/ + std/kit sin kit_start()
+    fs::write(
+        &entry,
+        "module app\nimport \"std/app\"\nimport \"std/kit\"\nimport \"std/router\"\n\
+         enum Msg { Ir }\nfn update(m: int, _g: Msg) -> int { m }\n\
+         fn view(_m: int, _s: fn(Msg)) -> VNode { kit_button(Kind::Primary, \"Ir\", || {}) }\n\
+         export fn init() { app_run(\"#raiz\", 0, update, view) }\n",
+    )
+    .unwrap();
+    let out = rtplus::compile_file_with_options(&entry, &CompileOptions::default()).unwrap();
+    assert!(out.warnings.contains("no existe id=\"raiz\" en index.html"), "{}", out.warnings);
+    assert!(out.warnings.contains("usa './dist/' relativo junto con 'std/router'"), "{}", out.warnings);
+    assert!(out.warnings.contains("no llama a 'kit_start()'"), "{}", out.warnings);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_lint_unused_mut_migrate_and_fixed_ui_keyed() {
+    let dir = temp_dir("lint_nuevos");
+    let file = dir.join("app.rt");
+    fs::write(
+        &file,
+        "module app\nimport \"std/ui\"\n\
+         export fn f() -> [VNode] {\n\
+           let mut x = 1\n\
+           let mut xs: [VNode] = []\n\
+           for i in 0..3 {\n\
+             push(xs, ui_keyed(\"fija\", ui_leaf(\"li\", \"\", \"${x + i}\")))\n\
+           }\n\
+           xs\n\
+         }\n",
+    )
+    .unwrap();
+    let out = rtplus::compile_file_with_options(&file, &CompileOptions::default()).unwrap();
+    assert!(out.warnings.contains("'x' se declaró con 'mut', pero nunca cambia"), "{}", out.warnings);
+    assert!(!out.warnings.contains("'xs' se declaró con 'mut'"), "{}", out.warnings);
+    assert!(out.warnings.contains("'ui_keyed' usa una clave fija dentro de un bucle"), "{}", out.warnings);
+
+    // rtplus migrate --write quita `mut ` de `x` sin tocar `xs` (que sí muta con `push`).
+    let report = rtplus::migrate::run(&file, true).unwrap();
+    assert!(report.contains("quitado 'mut'"), "{report}");
+    let updated = fs::read_to_string(&file).unwrap();
+    assert!(updated.contains("let x = 1"), "{updated}");
+    assert!(updated.contains("let mut xs: [VNode] = []"), "{updated}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

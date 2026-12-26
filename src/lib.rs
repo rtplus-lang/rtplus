@@ -171,20 +171,74 @@ pub fn compile_file_with_options(
             .map(|s| format!("{}.wasm", s))
             .unwrap_or_else(|| "module.wasm".to_string());
         let mut out = compile_loaded(prog, sources, &wasm_name, options, diags)?;
-        if let Some(root) = project::find_project_root(path) {
-            if let Ok(Some((cfg, _))) = project::ProjectConfig::load(&root) {
-                if let Some(theme) = cfg.css_theme {
-                    if !out.js_bridge.contains("page_style(") {
-                        out.warnings.push_str(&format!(
-                            "rt.toml: aviso: el tema '{}' está configurado en [css], pero el programa no llama a kit_start() de std/kit\nnota: añade `import \"std/kit\"` y llama a `kit_start()` en `init()`\n",
-                            theme
-                        ));
-                    }
+        check_project_warnings(path, &mut out);
+        Ok(out)
+    })
+}
+
+fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
+    let Some(root) = project::find_project_root(path) else { return };
+    let Ok(Some((cfg, _))) = project::ProjectConfig::load(&root) else { return };
+    let has_kit_start = out.js_bridge.contains("page_style(");
+
+    if let Some(theme) = &cfg.css_theme {
+        if !has_kit_start {
+            out.warnings.push_str(&format!(
+                "rt.toml: aviso: el tema '{}' está configurado en [css], pero el programa no llama a kit_start() de std/kit\nnota: añade `import \"std/kit\"` y llama a `kit_start()` en `init()`\n",
+                theme
+            ));
+        }
+    }
+
+    let is_entry = paths::canonical(path).ok() == paths::canonical(&root.join(&cfg.entry)).ok();
+    if cfg.template != "app" || !is_entry {
+        return;
+    }
+
+    if out.start_fn.is_none() {
+        out.warnings.push_str(
+            "rt.toml: aviso: la aplicación no tiene 'export fn init()' ni 'main()'\nnota: sin ella, la página carga el módulo pero no arranca\n",
+        );
+    }
+
+    let Ok(entry_src) = std::fs::read_to_string(path) else { return };
+    if out.start_fn.is_some() && !has_kit_start && entry_src.contains("\"std/kit\"") {
+        out.warnings.push_str(&format!(
+            "{}: aviso: el programa importa 'std/kit', pero no llama a 'kit_start()'\nnota: llama a `kit_start()` al principio de `init()` para aplicar sus estilos\n",
+            cfg.entry
+        ));
+    }
+
+    if let Ok(index_html) = std::fs::read_to_string(root.join("index.html")) {
+        if let Some(id) = find_app_selector(&entry_src) {
+            let dq = format!("id=\"{}\"", id);
+            let sq = format!("id='{}'", id);
+            if !index_html.contains(&dq) && !index_html.contains(&sq) {
+                out.warnings.push_str(&format!(
+                    "index.html: aviso: la aplicación busca '#{}', pero no existe id=\"{}\" en index.html\n",
+                    id, id
+                ));
+            }
+        }
+        if entry_src.contains("\"std/router\"") && (index_html.contains("\"./dist/") || index_html.contains("'./dist/")) {
+            out.warnings.push_str(
+                "index.html: aviso: 'index.html' usa './dist/' relativo junto con 'std/router'\nnota: al recargar una subruta como '/nuevo', cambia './dist/' por '/dist/'\n",
+            );
+        }
+    }
+}
+
+fn find_app_selector(src: &str) -> Option<String> {
+    for fn_name in ["app_run(\"#", "app_run_fx(\"#"] {
+        if let Some((_, rest)) = src.split_once(fn_name) {
+            if let Some((id, _)) = rest.split_once('"') {
+                if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    return Some(id.to_string());
                 }
             }
         }
-        Ok(out)
-    })
+    }
+    None
 }
 
 /// Rechaza lo que solo sabe hacer el target `wasm`.
