@@ -16,7 +16,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn print_help() {
     if rtplus::i18n::is_en() {
         println!(
-            "RTPLUS {} — RT+ Compiler to WebAssembly
+            "RTPLUS {} — RT+ Compiler to WebAssembly (https://rtplus.dev)
 
 USAGE:
   rtplus <command> [file.rt] [options]
@@ -65,7 +65,7 @@ GENERAL OPTIONS:
         return;
     }
     println!(
-        "RTPLUS {} — RT+ Compiler to WebAssembly
+        "RTPLUS {} — RT+ Compiler to WebAssembly (https://rtplus.dev)
 
 USO:
   rtplus <comando> [archivo.rt] [opciones]
@@ -418,7 +418,7 @@ fn run() {
     }
     if matches!(args[0].as_str(), "-V" | "--version") {
         println!(
-            "rtplus {} ({})",
+            "rtplus {} ({} — https://rtplus.dev)",
             VERSION,
             rtplus::i18n::tr("Construido por RFJ Software", "Built by RFJ Software")
         );
