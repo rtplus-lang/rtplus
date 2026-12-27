@@ -23,6 +23,7 @@ const STD_HTTP_SRC: &str = include_str!("std/http.rt");
 const STD_STORAGE_SRC: &str = include_str!("std/storage.rt");
 
 const STD_CANVAS_SRC: &str = include_str!("std/canvas.rt");
+const STD_WEBGL_SRC: &str = include_str!("std/webgl.rt");
 
 const STD_ROUTER_SRC: &str = include_str!("std/router.rt");
 const STD_SHELL_SRC: &str = include_str!("std/shell.rt");
@@ -96,6 +97,7 @@ pub const STD_MODULES: &[&str] = &[
     "std/task",
     "std/ws",
     "std/canvas",
+    "std/webgl",
     "std/http",
     "std/dom",
     "std/report",
@@ -132,6 +134,7 @@ pub fn std_source(path: &str) -> Option<&'static str> {
         "std/http" => STD_HTTP_SRC,
         "std/storage" => STD_STORAGE_SRC,
         "std/canvas" => STD_CANVAS_SRC,
+        "std/webgl" => STD_WEBGL_SRC,
         "std/router" => STD_ROUTER_SRC,
         "std/shell" => STD_SHELL_SRC,
         "std/map" => STD_MAP_SRC,

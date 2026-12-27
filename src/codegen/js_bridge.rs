@@ -662,6 +662,16 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
                 | "canvas_fill_circle"
                 | "canvas_stroke_line"
                 | "canvas_fill_text"
+                | "webgl_init"
+                | "webgl_clear"
+                | "webgl_viewport"
+                | "webgl_buffer_f32"
+                | "webgl_uniform_1f"
+                | "webgl_uniform_2f"
+                | "webgl_uniform_3f"
+                | "webgl_uniform_mat4_csv"
+                | "webgl_draw_arrays"
+                | "webgl_error"
                 | "ws_connect"
                 | "ws_send"
                 | "ws_close"
@@ -1003,6 +1013,36 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("canvas_fill_text") {
         out.push_str("    canvas_fill_text(ctx, t, x, y) { handles[ctx]?.fillText(readStr(mem(), t), x, y); },\n");
+    }
+    if used.contains("webgl_init") {
+        out.push_str("    webgl_init(sel, vs, fs) { const el = doc?.querySelector(readStr(mem(), sel)), gl = el?.getContext?.(\"webgl2\") ?? el?.getContext?.(\"webgl\"); if (!gl) return 0; const comp = (tp, src) => { const sh = gl.createShader(tp); gl.shaderSource(sh, src); gl.compileShader(sh); return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : { err: gl.getShaderInfoLog(sh) || \"shader error\" }; }; const v = comp(gl.VERTEX_SHADER, readStr(mem(), vs)), f = comp(gl.FRAGMENT_SHADER, readStr(mem(), fs)); if (v.err || f.err) return 0; const prog = gl.createProgram(); gl.attachShader(prog, v); gl.attachShader(prog, f); gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return 0; gl.enable(gl.DEPTH_TEST); gl.useProgram(prog); return reg({ gl, prog, locs: {}, bufs: {}, err: \"\" }); },\n");
+    }
+    if used.contains("webgl_clear") {
+        out.push_str("    webgl_clear(ctx, r, g, b, a) { const s = handles[ctx]; if (s) { s.gl.clearColor(r, g, b, a); s.gl.clear(s.gl.COLOR_BUFFER_BIT | s.gl.DEPTH_BUFFER_BIT); } },\n");
+    }
+    if used.contains("webgl_viewport") {
+        out.push_str("    webgl_viewport(ctx, w, h) { handles[ctx]?.gl.viewport(0, 0, w, h); },\n");
+    }
+    if used.contains("webgl_buffer_f32") {
+        out.push_str("    webgl_buffer_f32(ctx, name, data, size) { const s = handles[ctx]; if (!s) return; const n = readStr(mem(), name), arr = new Float32Array(readStr(mem(), data).split(\",\").filter(Boolean).map(Number)); const loc = s.gl.getAttribLocation(s.prog, n); if (loc < 0) return; const buf = (s.bufs[n] ??= s.gl.createBuffer()); s.gl.bindBuffer(s.gl.ARRAY_BUFFER, buf); s.gl.bufferData(s.gl.ARRAY_BUFFER, arr, s.gl.STATIC_DRAW); s.gl.enableVertexAttribArray(loc); s.gl.vertexAttribPointer(loc, size, s.gl.FLOAT, false, 0, 0); },\n");
+    }
+    if used.contains("webgl_uniform_1f") {
+        out.push_str("    webgl_uniform_1f(ctx, name, v) { const s = handles[ctx]; if (!s) return; const n = readStr(mem(), name), loc = (s.locs[n] ??= s.gl.getUniformLocation(s.prog, n)); if (loc) { s.gl.useProgram(s.prog); s.gl.uniform1f(loc, v); } },\n");
+    }
+    if used.contains("webgl_uniform_2f") {
+        out.push_str("    webgl_uniform_2f(ctx, name, x, y) { const s = handles[ctx]; if (!s) return; const n = readStr(mem(), name), loc = (s.locs[n] ??= s.gl.getUniformLocation(s.prog, n)); if (loc) { s.gl.useProgram(s.prog); s.gl.uniform2f(loc, x, y); } },\n");
+    }
+    if used.contains("webgl_uniform_3f") {
+        out.push_str("    webgl_uniform_3f(ctx, name, x, y, z) { const s = handles[ctx]; if (!s) return; const n = readStr(mem(), name), loc = (s.locs[n] ??= s.gl.getUniformLocation(s.prog, n)); if (loc) { s.gl.useProgram(s.prog); s.gl.uniform3f(loc, x, y, z); } },\n");
+    }
+    if used.contains("webgl_uniform_mat4_csv") {
+        out.push_str("    webgl_uniform_mat4_csv(ctx, name, csv) { const s = handles[ctx]; if (!s) return; const n = readStr(mem(), name), loc = (s.locs[n] ??= s.gl.getUniformLocation(s.prog, n)); if (loc) { s.gl.useProgram(s.prog); s.gl.uniformMatrix4fv(loc, false, new Float32Array(readStr(mem(), csv).split(\",\").filter(Boolean).map(Number))); } },\n");
+    }
+    if used.contains("webgl_draw_arrays") {
+        out.push_str("    webgl_draw_arrays(ctx, mode, first, count) { const s = handles[ctx]; if (s) { s.gl.useProgram(s.prog); s.gl.drawArrays(mode, first, count); } },\n");
+    }
+    if used.contains("webgl_error") {
+        out.push_str("    webgl_error(ctx) { return writeStr(getInstance(), handles[ctx]?.err ?? \"\"); },\n");
     }
     if used.contains("router_get_hash") {
         out.push_str("    router_get_hash() { const l = env.location ?? globalThis.location; return writeStr(getInstance(), l?.hash ?? \"\"); },\n");

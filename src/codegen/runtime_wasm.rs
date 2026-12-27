@@ -79,7 +79,7 @@ pub fn rt_import_meta(field: &str) -> RtImportMeta {
         "storage_get" | "dom_get_value" | "router_get_hash" | "router_get_path"
         | "time_format_iso" | "test_sent_body" | "test_path" | "test_text" | "test_value"
         | "test_attr" | "test_focused" | "test_saved_file" | "page_langs" | "file_url"
-        | "shell_get_session" => {
+        | "shell_get_session" | "webgl_error" => {
             m.alloc_str_export = true;
             m.arena = true;
         }

@@ -1,0 +1,53 @@
+import "std/list"
+import "std/text"
+
+import rt.webgl_init(selector: str, vert: str, frag: str) -> int
+pub import rt.webgl_clear(ctx: int, r: float, g: float, b: float, a: float)
+pub import rt.webgl_viewport(ctx: int, w: int, h: int)
+import rt.webgl_buffer_f32(ctx: int, name: str, data: str, size: int)
+import rt.webgl_uniform_1f(ctx: int, name: str, v: float)
+pub import rt.webgl_uniform_2f(ctx: int, name: str, x: float, y: float)
+pub import rt.webgl_uniform_3f(ctx: int, name: str, x: float, y: float, z: float)
+import rt.webgl_uniform_mat4_csv(ctx: int, name: str, mat_csv: str)
+import rt.webgl_draw_arrays(ctx: int, mode: int, first: int, count: int)
+pub import rt.webgl_error(ctx: int) -> str
+import rt.text_float(x: float) -> str
+
+fn floats_to_csv(xs: [float]) -> str {
+    let mut parts: [str] = []
+    for x in xs {
+        push(parts, text_float(x))
+    }
+    str_join(parts, ",")
+}
+
+// Inicializa un contexto WebGL2/WebGL sobre el `<canvas>` indicado y compila un programa GLSL.
+// Devuelve un identificador > 0, o `0` si el navegador no soporta WebGL o falló el shader.
+pub fn webgl_get(selector: str, vert_glsl: str, frag_glsl: str) -> int {
+    webgl_init(selector, vert_glsl, frag_glsl)
+}
+
+// Sube un atributo de vértices (`vec2`/`vec3`/`vec4`) como `Float32Array` al shader.
+pub fn webgl_attr_f32(ctx: int, name: str, values: [float], components: int) {
+    webgl_buffer_f32(ctx, name, floats_to_csv(values), components)
+}
+
+// Asigna un `uniform float`.
+pub fn webgl_uniform_f(ctx: int, name: str, v: float) {
+    webgl_uniform_1f(ctx, name, v)
+}
+
+// Asigna un `uniform mat4` (16 floats en orden column-major).
+pub fn webgl_uniform_mat4(ctx: int, name: str, mat: [float]) {
+    webgl_uniform_mat4_csv(ctx, name, floats_to_csv(mat))
+}
+
+// Dibuja triángulos (`GL_TRIANGLES`) con `count` vértices.
+pub fn webgl_draw_triangles(ctx: int, count: int) {
+    webgl_draw_arrays(ctx, 4, 0, count)
+}
+
+// Dibuja líneas (`GL_LINES`) con `count` vértices.
+pub fn webgl_draw_lines(ctx: int, count: int) {
+    webgl_draw_arrays(ctx, 1, 0, count)
+}
