@@ -31,6 +31,7 @@ COMMANDS:
   fmt <file.rt> [--write]    Format rt+ source code
   migrate <path> [--write]   Add 'mut' to mutated lists and report remaining items
   dev [file.rt]              Start local dev server with live reload (SSE)
+  preview [--build]          Serve the production build (dist/) locally
   new <name>                 Create a new project with rt.toml (--template app|lib)
   test [path]                Run 'test \"...\" {{ ... }}' blocks in Node.js/V8
   guide [module]             Summarize the language, or a std module's functions
@@ -80,6 +81,7 @@ COMANDOS:
   fmt <archivo.rt> [--write] Formatea código fuente rt+
   migrate <ruta> [--write]   Declara con 'mut' las listas que cambian y dice qué queda
   dev [archivo.rt]           Inicia servidor local con recarga automática (SSE)
+  preview [--build]          Sirve localmente el compilado de producción (dist/)
   new <nombre>               Crea un proyecto nuevo con rt.toml (--template app|lib)
   test [ruta]                Ejecuta bloques 'test \"...\" {{ ... }}' en Node.js/V8
   guide [módulo]             Resume el lenguaje, o las funciones de un módulo de std
@@ -173,6 +175,7 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
         "fmt" | "migrate" => &["--write"],
         "emit-wat" => &["-o"],
         "dev" => &["--port", "--out-dir"],
+        "preview" => &["--port", "--dir", "--build"],
         "test" => &["--timeout"],
         "error" => &["--dir"],
         "guide" | "theme" => &[],
@@ -530,6 +533,50 @@ fn run() {
         match rtplus::codegen::stops::explain(&dir, &code) {
             Ok(text) => println!("{}", text),
             Err(e) => fail(e),
+        }
+        return;
+    }
+
+    if cmd == "preview" {
+        let loaded = ProjectConfig::load(Path::new(".")).unwrap_or_else(|e| fail(e));
+        let (config, root) = match loaded {
+            Some((cfg, toml_path)) => {
+                let dir = toml_path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."))
+                    .to_path_buf();
+                (cfg, dir)
+            }
+            None => (ProjectConfig::default(), PathBuf::from(".")),
+        };
+        if let Some(lang) = config.lang {
+            rtplus::i18n::set_lang(lang, false);
+        }
+        let out_dir = option(rest, "--dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join(&config.out_dir));
+        let port = option(rest, "--port")
+            .map(|p| {
+                p.parse::<u16>().unwrap_or_else(|_| {
+                    fail(rtplus::trf!("puerto inválido '{}'", "invalid port '{}'", p));
+                })
+            })
+            .unwrap_or(4173);
+        if rest.iter().any(|a| a == "--build") {
+            let exe = env::current_exe().unwrap_or_else(|e| fail(e.to_string()));
+            let mut cmd_build = process::Command::new(exe);
+            cmd_build.arg("build");
+            if let Some(dir) = option(rest, "--dir") {
+                cmd_build.args(["--out-dir", dir]);
+            }
+            let status = cmd_build.status().unwrap_or_else(|e| fail(e.to_string()));
+            if !status.success() {
+                process::exit(status.code().unwrap_or(1));
+            }
+        }
+        if let Err(e) = rtplus::dev_server::serve_preview(&out_dir, port, &config) {
+            fail(e);
         }
         return;
     }

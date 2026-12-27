@@ -101,6 +101,35 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
         println!("{}", crate::trf!("[rtplus dev] {} se envía a http://{}{}", "[rtplus dev] {} is forwarded to http://{}{}", rule.prefix, rule.host, rule.base));
     }
 
+    serve_loop(listener, serve_root, Some(generation), config)
+}
+
+/// Sirve el compilado de producción (`dist/`) con cabeceras OWASP, MIME `application/wasm`,
+/// compresión `.gz`, fallback SPA y `[dev.proxy]`, sin recarga automática ni mapas de código.
+pub fn serve_preview(out_dir: &Path, port: u16, config: &ProjectConfig) -> Result<(), String> {
+    if !out_dir.is_dir() {
+        return Err(crate::trf!(
+            "no existe la carpeta '{}': ejecuta antes `rtplus build` o usa `rtplus preview --build`",
+            "folder '{}' does not exist: run `rtplus build` first or use `rtplus preview --build`",
+            out_dir.display()
+        ));
+    }
+    let addr = format!("127.0.0.1:{}", port);
+    let listener = TcpListener::bind(&addr)
+        .map_err(|e| crate::trf!("no se pudo iniciar servidor en {}: {}", "could not start the server on {}: {}", addr, e))?;
+    println!("{}", crate::trf!(
+        "[rtplus preview] Sirviendo producción {} en http://{}/ (Ctrl+C para salir)",
+        "[rtplus preview] Serving production {} at http://{}/ (Ctrl+C to stop)",
+        out_dir.display(),
+        addr
+    ));
+    for rule in &config.proxy {
+        println!("{}", crate::trf!("[rtplus preview] {} se envía a http://{}{}", "[rtplus preview] {} is forwarded to http://{}{}", rule.prefix, rule.host, rule.base));
+    }
+    serve_loop(listener, out_dir.to_path_buf(), None, config)
+}
+
+fn serve_loop(listener: TcpListener, serve_root: PathBuf, generation: Option<Arc<AtomicU64>>, config: &ProjectConfig) -> Result<(), String> {
     let proxy: Arc<[ProxyRule]> = config.proxy.as_slice().into();
     let headers: Arc<str> = config.security.headers().into();
     let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -112,7 +141,7 @@ pub fn serve_dev(entry_file: &Path, out_dir: &Path, port: u16, config: &ProjectC
         }
         active_conns.fetch_add(1, Ordering::Relaxed);
         let root = serve_root.clone();
-        let g = Arc::clone(&generation);
+        let g = generation.clone();
         let proxy = Arc::clone(&proxy);
         let headers = Arc::clone(&headers);
         let conns = Arc::clone(&active_conns);
@@ -308,16 +337,18 @@ fn compiled_files(snap: &Snapshot) -> impl Iterator<Item = (&PathBuf, &(Option<S
 
 /// Archivo que responde a `url_path`, o `None` si la ruta intenta salir de `root` o el archivo
 /// no se debe servir.
-fn resolve_file(root: &Path, url_path: &str) -> Option<PathBuf> {
+fn resolve_file(root: &Path, url_path: &str, preview: bool) -> Option<PathBuf> {
     let rel = Path::new(url_path.trim_start_matches('/'));
     if !rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
         return None;
     }
-    let project_root = crate::project::project_root_from(root);
-    let base = project_root.as_deref().unwrap_or(root);
-    let config = ProjectConfig::load(base).ok().flatten().map(|(config, _)| config).unwrap_or_default();
     let mut candidates = vec![root.to_path_buf()];
-    candidates.extend(config.public_dirs(base));
+    if !preview {
+        let project_root = crate::project::project_root_from(root);
+        let base = project_root.as_deref().unwrap_or(root);
+        let config = ProjectConfig::load(base).ok().flatten().map(|(config, _)| config).unwrap_or_default();
+        candidates.extend(config.public_dirs(base));
+    }
     for base in candidates {
         let target = base.join(rel);
         let target = if url_path.ends_with('/') {
@@ -490,7 +521,7 @@ fn relay_response(server: &TcpStream, client: &mut TcpStream) -> io::Result<()> 
     }
 }
 
-fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>, proxy: &[ProxyRule], security: &str) {
+fn handle_client(mut stream: TcpStream, root: &Path, generation: Option<Arc<AtomicU64>>, proxy: &[ProxyRule], security: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut reader = BufReader::new(match stream.try_clone() {
@@ -513,35 +544,37 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
         return;
     }
 
-    if clean == "/__rt_reload" {
-        let _ = stream.write_all(
-            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n",
-        );
-        let mut seen = generation.load(Ordering::SeqCst);
-        loop {
-            thread::sleep(Duration::from_millis(300));
-            let cur = generation.load(Ordering::SeqCst);
-            if cur != seen {
-                seen = cur;
-                if stream.write_all(b"data: reload\n\n").is_err() {
-                    break;
+    if let Some(generation) = &generation {
+        if clean == "/__rt_reload" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n",
+            );
+            let mut seen = generation.load(Ordering::SeqCst);
+            loop {
+                thread::sleep(Duration::from_millis(300));
+                let cur = generation.load(Ordering::SeqCst);
+                if cur != seen {
+                    seen = cur;
+                    if stream.write_all(b"data: reload\n\n").is_err() {
+                        break;
+                    }
+                    let _ = stream.flush();
                 }
-                let _ = stream.flush();
             }
+            return;
         }
-        return;
-    }
 
-    // En un archivo aparte, porque la política de seguridad bloquea el código escrito en la página.
-    if clean == "/__rt_reload.js" {
-        let body = "new EventSource('/__rt_reload').onmessage=()=>location.reload();";
-        let _ = write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        return;
+        // En un archivo aparte, porque la política de seguridad bloquea el código escrito en la página.
+        if clean == "/__rt_reload.js" {
+            let body = "new EventSource('/__rt_reload').onmessage=()=>location.reload();";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            return;
+        }
     }
 
     let mut accept_gzip = false;
@@ -558,18 +591,25 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
         }
     }
 
-    let mut found = resolve_file(root, clean).and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
+    let preview = generation.is_none();
+    let mut found = resolve_file(root, clean, preview).and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
+    let mut status_line = "200 OK";
     let mut nested_route = false;
     if found.is_none() && is_client_route(method, clean) {
-        found = resolve_file(root, "/").and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
-        nested_route = clean.trim_start_matches('/').contains('/');
+        if preview && let Some(not_found) = resolve_file(root, "/404.html", true).and_then(|t| fs::read(&t).ok().map(|b| (t, b))) {
+            found = Some(not_found);
+            status_line = "404 Not Found";
+        } else {
+            found = resolve_file(root, "/", preview).and_then(|t| fs::read(&t).ok().map(|b| (t, b)));
+            nested_route = clean.trim_start_matches('/').contains('/');
+        }
     }
 
     match found {
         Some((target, mut body)) => {
             let mime = mime_type(&target);
             let mut gzip_hdr = "";
-            if mime.starts_with("text/html") {
+            if mime.starts_with("text/html") && !preview {
                 // Recarga automática al cambiar un archivo
                 if let Ok(mut html) = String::from_utf8(body.clone()) {
                     if nested_route {
@@ -591,7 +631,8 @@ fn handle_client(mut stream: TcpStream, root: &Path, generation: Arc<AtomicU64>,
                 }
             }
             let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}Cache-Control: no-store\r\n{}\r\n",
+                "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}Cache-Control: no-store\r\n{}\r\n",
+                status_line,
                 mime,
                 body.len(),
                 gzip_hdr,

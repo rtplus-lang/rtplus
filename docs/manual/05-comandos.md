@@ -1,6 +1,6 @@
 # 5. Comandos
 
-> **En pocas palabras.** Son las órdenes que escribes en la terminal. Para empezar bastan cuatro: `rtplus new` crea un proyecto, `rtplus dev` lo muestra en el navegador, `rtplus test` comprueba que funciona y `rtplus build` prepara lo que se publica. El resto es de consulta.
+> **En pocas palabras.** Son las órdenes que escribes en la terminal. Para empezar bastan cuatro: `rtplus new` crea un proyecto, `rtplus dev` lo muestra en el navegador, `rtplus test` comprueba que funciona y `rtplus build` prepara lo que se publica (y `rtplus preview` sirve localmente `dist/` en modo producción). El resto es de consulta.
 
 `rtplus --help` muestra la lista completa. Aquí están los que usarás a diario.
 

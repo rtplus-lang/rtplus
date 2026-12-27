@@ -2264,13 +2264,17 @@ impl Drop for DevServer {
 impl DevServer {
     /// Arranca `rtplus dev [args] --port <libre>` en `cwd` y espera a que responda.
     fn start(cwd: &Path, args: &[&str]) -> Self {
+        Self::start_cmd(cwd, "dev", args)
+    }
+
+    fn start_cmd(cwd: &Path, cmd: &str, args: &[&str]) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
         let child = Command::new(env!("CARGO_BIN_EXE_rtplus"))
-            .arg("dev")
+            .arg(cmd)
             .args(args)
             .args(["--port", &port.to_string()])
             .current_dir(cwd)
@@ -11131,4 +11135,26 @@ fn e2e_at_root_import_resolves_from_entry_dir_and_stays_inside_project() {
     assert!(err_standalone.contains("rt.toml"), "{err_standalone}");
 
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn e2e_preview_serves_production_dist_without_reload() {
+    let dir = temp_dir("preview_prod");
+    let proj = rtplus::project::create_new_project(&dir, "mi_app", "app").unwrap();
+    let server = DevServer::start_cmd(&proj, "preview", &["--build"]);
+    let (status, page) = server.request("GET", "/");
+    assert_eq!(status, 200);
+    assert!(page.contains("\r\nContent-Security-Policy: default-src 'none'"), "{page}");
+    assert!(page.contains("http-equiv=\"Content-Security-Policy\""), "{page}");
+    assert!(!page.contains("__rt_reload.js"), "{page}");
+    let (wasm_status, wasm_head) = server.request("GET", "/main.wasm");
+    assert_eq!(wasm_status, 200);
+    assert!(wasm_head.contains("Content-Type: application/wasm\r\n"), "{wasm_head}");
+    let (spa_status, spa_page) = server.request("GET", "/productos/7");
+    assert_eq!(spa_status, 200);
+    assert!(spa_page.contains("<div id=\"app\"></div>"), "{spa_page}");
+    let (reload_status, _) = server.request("GET", "/__rt_reload.js");
+    assert_eq!(reload_status, 404);
+    drop(server);
+    let _ = fs::remove_dir_all(&dir);
 }
