@@ -36,7 +36,7 @@ def build_technical_html() -> str:
     )
     cover = f"""
     <section class="cover">
-      <div class="cover-logo"><img src="{logo_uri}" alt="RT+" /></div>
+      <div class="cover-logo"><img src="{logo_uri}" alt="RT+" />{bp.footer_preload()}</div>
       <div>
         <div class="cover-kicker">Arquitectura del compilador</div>
         <h1>Manual Técnico de RT+</h1>

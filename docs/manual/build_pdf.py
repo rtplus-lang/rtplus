@@ -154,6 +154,11 @@ def footer_logo() -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
 
+def footer_preload() -> str:
+    """Chrome no pinta la imagen de un margen si la página no la ha cargado antes: va invisible en la portada."""
+    return f'<img src="{footer_logo()}" alt="" style="position:absolute;width:1px;height:1px;opacity:0"/>'
+
+
 def highlight_code(code: str, lang: str) -> str:
     lang = lang.lower().strip()
     escaped = html.escape(code, quote=False)
@@ -947,7 +952,7 @@ def build_html(pages: dict[str, int]) -> str:
 
     cover = f"""
 <section class="cover">
-  <div class="cover-logo"><img src="{data_uri(COVER_LOGO)}" alt="RT+"/></div>
+  <div class="cover-logo"><img src="{data_uri(COVER_LOGO)}" alt="RT+"/>{footer_preload()}</div>
   <div>
     <div class="cover-kicker">Manual oficial de programación</div>
     <h1>¿Cómo programar en RT+?</h1>
