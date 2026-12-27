@@ -246,7 +246,7 @@ La compilación debe terminar sin advertencias y todas las pruebas deben pasar.
 
 ## Patrocinar
 
-Si RT+ te resulta útil a ti o a tu empresa, puedes apoyar su desarrollo continuo a través de [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
+Si RT+ te resulta útil a ti o a tu empresa, puedes apoyar su desarrollo continuo a través de [Ko-fi](https://ko-fi.com/rfjsoftware) o [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
 
 | Nivel | Importe sugerido | Reconocimiento / Beneficio |
 |---|---:|---|

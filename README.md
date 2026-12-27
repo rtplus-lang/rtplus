@@ -248,7 +248,7 @@ The build must finish without warnings, and all tests must pass.
 
 ## Sponsoring
 
-If RT+ is useful to you or your company, you can support ongoing development through [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
+If RT+ is useful to you or your company, you can support ongoing development through [Ko-fi](https://ko-fi.com/rfjsoftware) or [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
 
 | Tier | Suggested amount | Recognition / Benefit |
 |---|---:|---|
