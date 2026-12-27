@@ -82,7 +82,7 @@ jobs:
           Compress-Archive -Path "target\${{ matrix.target }}\release\rtplus.exe" -DestinationPath $pkg -Force
 
       - name: Subir artefacto del job
-        uses: actions/upload-artifact@ea165f8d65b6e75b5410d641b72758c6513da052 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rtplus-${{ matrix.target }}
           path: rtplus-${{ steps.meta.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
