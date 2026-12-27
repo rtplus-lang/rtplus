@@ -16,7 +16,7 @@ La extensión no está publicada: se instala desde esta carpeta, como extensión
 
 - **Zed** actualizado. Está probada con la versión 1.33.
 - **Rust instalado con [rustup](https://rustup.rs)**. Zed compila la extensión en tu equipo y añade solo lo que le falte.
-- **Acceso al repositorio por SSH**, porque Zed descarga de GitHub la gramática. Compruébalo con `git ls-remote ssh://git@github.com/jorgehc1/rtplus`.
+- **Acceso al repositorio**, porque Zed descarga de GitHub la gramática. Compruébalo con `git ls-remote https://github.com/rtplus-lang/rtplus`.
 - **El programa `rtplus`**. Se busca en el `PATH`, en `~/.local/bin` y en `~/.cargo/bin`.
 
 Después:

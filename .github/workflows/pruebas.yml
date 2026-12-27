@@ -1,9 +1,9 @@
-# Compila sin advertencias y pasa todas las pruebas con cada cambio en master y en cada pull request.
+# Compila sin advertencias y pasa todas las pruebas con cada cambio en main y en cada pull request.
 name: Pruebas
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

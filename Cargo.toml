@@ -7,7 +7,7 @@ description = "Functional, typed WebAssembly 3.0 (WasmGC) language and compiler 
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 homepage = "https://rtplus.dev"
-repository = "https://github.com/jorgehc1/rtplus"
+repository = "https://github.com/rtplus-lang/rtplus"
 publish = false
 
 [dependencies]

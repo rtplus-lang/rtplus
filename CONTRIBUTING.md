@@ -12,7 +12,7 @@ Necesitas acceso al repositorio y:
 - Node.js 22 o posterior, porque las pruebas ejecutan el WebAssembly ahí.
 
 ```bash
-git clone git@github.com:jorgehc1/rtplus.git
+git clone https://github.com/rtplus-lang/rtplus.git
 cd rtplus
 cargo build --all-targets
 cargo test
@@ -36,7 +36,7 @@ La compilación debe terminar sin advertencias y todas las pruebas deben pasar. 
    ```
 
    Entra en `http://127.0.0.1:8080`. Los usuarios de prueba están al principio de `examples/envios/server.mjs`.
-3. Elige una de las [primeras tareas](https://github.com/jorgehc1/rtplus/issues?q=is%3Aissue+is%3Aopen+label%3A%22primera+tarea%22) y asígnatela para que nadie más la empiece.
+3. Elige una de las [primeras tareas](https://github.com/rtplus-lang/rtplus/issues?q=is%3Aissue+is%3Aopen+label%3A%22primera+tarea%22) y asígnatela para que nadie más la empiece.
 
 ## Dónde está cada cosa
 
@@ -63,7 +63,7 @@ El código recorre ese camino en orden: `loader` reúne los archivos, `lexer` y 
 
 ## Hacer un cambio
 
-1. Actualiza `master` y crea una rama con un nombre que diga qué hace, como `formato-semanas`.
+1. Actualiza `main` y crea una rama con un nombre que diga qué hace, como `formato-semanas`.
 2. Haz un solo cambio por rama. Si encuentras otro problema, anótalo como tarea aparte.
 3. Añade una prueba que falle sin tu cambio y pase con él.
 4. Si cambia algo que ve quien usa RT+, actualiza el manual en la misma rama.
@@ -118,19 +118,19 @@ cargo test
 cargo run -- test examples/
 ```
 
-GitHub repite estos comandos en cada pull request y en cada cambio en `master`, y tampoco admite advertencias al compilar. Pásalos antes en tu equipo: es más rápido y no gasta minutos del plan. Revisa también `git status` y `git diff` para comprobar que solo va lo tuyo.
+GitHub repite estos comandos en cada pull request y en cada cambio en `main`, y tampoco admite advertencias al compilar. Pásalos antes en tu equipo: es más rápido y no gasta minutos del plan. Revisa también `git status` y `git diff` para comprobar que solo va lo tuyo.
 
 ## Pedir revisión
 
 Escribe el mensaje del commit en español y en presente, diciendo qué hace: «Corrige el tamaño de archivos de más de 1 GB».
 
-Sube tu rama y abre una pull request hacia `master`. En la descripción basta con:
+Sube tu rama y abre una pull request hacia `main`. En la descripción basta con:
 
 - qué cambia y por qué;
 - cómo lo comprobaste;
 - qué dudas te quedan o qué dejaste fuera.
 
-Otra persona la revisa antes de unirla. No subas cambios directamente a `master`.
+Otra persona la revisa antes de unirla. No subas cambios directamente a `main`.
 
 **Pregunta antes de empezar** si tu idea cambia la sintaxis, rompe programas que hoy compilan, añade un módulo a `std` o toca `src/codegen/`. Cuesta mucho menos cambiar una propuesta de diez líneas que un código terminado.
 

@@ -43,7 +43,7 @@ archivo.rt (y sus imports)
 | `docs/manual/` | Manual de usuario, en 22 capítulos: el 21 y el 22 son para quien nunca ha programado o trabaja con una IA, del 12 al 16 y el 8, para quien no conoce RT+, y el 18 reúne lo que una app normal no necesita. `cargo test` compila sus programas completos y ejecuta sus pruebas. Si cambia algo que ve quien usa RT+, se actualiza en la misma rama |
 | `docs/logo/`, `src/assets/favicon.ico` | Logotipo de RT+: versión clara y oscura (README y portada de los PDF), icono, y favicon que `rtplus new` pone en `public/` |
 | `CONTRIBUTING.md` | Guía para colaborar: entorno, pruebas, reglas y pull requests |
-| `.github/workflows/pruebas.yml` | Integración continua: compila sin advertencias y pasa `cargo test` y `rtplus test examples/` en `master` y en cada pull request |
+| `.github/workflows/pruebas.yml` | Integración continua: compila sin advertencias y pasa `cargo test` y `rtplus test examples/` en `main` y en cada pull request |
 | `src/span.rs` | `Span { start, end, line, col, file_id }`, `SourceFile` y `display_names`, los nombres de archivo que se pueden publicar |
 | `src/diagnostic.rs` | `Severity`, `Diagnostic`, `Diagnostics` con renderizado GNU multi-archivo (`render_all_files`). Descarta los mensajes que contienen un tipo desconocido (ver trampa 40) |
 | `src/lexer.rs` | Tokenizador manual (`//`, `/* /* */ */`, escapes `\u{...}`, `\${`, interpolación `${...}`, sufijos, `preceded_by_newline`) |

@@ -4,7 +4,7 @@ description = "Colores, esquema y servidor de lenguaje para RT+."
 version = "0.3.0"
 schema_version = 1
 authors = ["rfjsoftware"]
-repository = "https://github.com/jorgehc1/rtplus"
+repository = "https://github.com/rtplus-lang/rtplus"
 
 [language_servers.rtplus]
 name = "rtplus lsp"
@@ -22,6 +22,6 @@ args = ["--version"]
 # Zed descarga la gramática de este commit. Si cambias `editors/tree-sitter-rtplus`,
 # súbela primero y escribe aquí su commit.
 [grammars.rtplus]
-repository = "ssh://git@github.com/jorgehc1/rtplus"
+repository = "https://github.com/rtplus-lang/rtplus"
 rev = "6efb2ba1e71efe0008911f1c204e4781c1d0061f"
 path = "editors/tree-sitter-rtplus"
