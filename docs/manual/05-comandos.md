@@ -61,6 +61,7 @@ error: rt.toml:7: clave desconocida 'simdd' en [build]: ¿querías decir 'simd'?
 | `[build] obfuscate` | `false` | [Acortar los nombres del `.mjs`](#ofuscar-el-puente) para que cueste más leerlo | `--obfuscate`, `--no-obfuscate` |
 | `[build] public_dir` | `"public"`, o `"static"` si no existe | [Archivos fijos de tu sitio](#la-carpeta-public), como el icono o el CSS | |
 | `[build] source_map` | `false` | Guardar el mapa de cada versión en `logs` | `--source-map`, `--no-source-map` |
+| `[build] deploy` | `[]` | Plantillas de servidor (`"nginx"`, `"caddy"`, `"apache"`, `"netlify"`, `"all"`) | `--deploy` |
 | `[build] tail_calls` | `true` | Con `false`, y `wasm_gc = false`, sirve en [navegadores más antiguos](10-webassembly.md) | `--tail-calls`, `--no-tail-calls` |
 | `[build] simd`, `bulk_memory`, `wasm_gc` | `false`, `true`, `true` | [Instrucciones de WebAssembly](#instrucciones-de-webassembly) | `--simd`, `--no-simd`... |
 | `[build] max_memory` | `512` | [Memoria máxima](#memoria-máxima), en MB | |
@@ -179,11 +180,11 @@ ignore = ["mapa", "js-*"]
 
 Para dar los dos permisos, escribe `allow = ["html", "memory"]`. Sin permiso, usar esas funciones es un error de compilación en todos los comandos y en el editor. Un archivo suelto, sin `rt.toml`, no tiene ninguno.
 
-`csp` y `csp_add` cambian las cabeceras de `rtplus dev` y las del archivo `dist/_headers`, que leen servicios como Netlify y Cloudflare Pages. **En otro servidor las pones tú**: copia las de ese archivo, o [las del capítulo 11](11-css-y-rtplus.md#política-de-seguridad-csp). Reinicia `rtplus dev` después de cambiarlas.
+`csp` y `csp_add` cambian las cabeceras de `rtplus dev` y las del archivo `dist/_headers`, que leen servicios como Netlify y Cloudflare Pages. Además, con `csp = "strict"`, `rtplus build` inyecta `<meta http-equiv="Content-Security-Policy">` en `dist/index.html` para servidores estáticos sin `_headers`, y avisa si una aplicación compila sin `csp = "strict"`. Para generar configuraciones completas de servidor propio (`nginx.conf`, `Caddyfile`, `.htaccess`, `_redirects`), usa `--deploy nginx,caddy,apache` o `[build] deploy = [...]`. Reinicia `rtplus dev` después de cambiarlas.
 
 ### Seguridad de los `import`
 
-`import "./datos.rt"` no es como el `include` de PHP. La ruta es un texto fijo que se lee al compilar: no puede venir de una variable ni de lo que escriba un usuario, y la app publicada no carga archivos `.rt`.
+`import "./datos.rt"` no es como el `include` de PHP. La ruta es un texto fijo que se lee al compilar: no puede venir de una variable ni de lo que escriba un usuario, y la app publicada no carga archivos `.rt`. También puedes usar `import "@/datos.rt"` para referenciar archivos desde la carpeta de entrada de `[build] entry` (por defecto `src/`).
 
 Para que un proyecto que has descargado tampoco pueda leer otros archivos de tu equipo al compilarlo o abrirlo en el editor, el compilador rechaza:
 
@@ -308,6 +309,8 @@ En un proyecto con `rt.toml`, `build` añade a `dist`:
 |---|---|
 | `index.html` | Una copia de tu página, sin comentarios ni espacios de más y con las direcciones vistas desde `dist`: `/dist/main.start.js` pasa a `/main.start.js`, y `./dist/main.start.js`, a `./main.start.js` |
 | `_headers` | [Las cabeceras de seguridad](#seguridad), para servicios como Netlify y Cloudflare Pages |
+| `.htaccess`, `_redirects` | Si usas `--deploy apache` o `netlify`, reglas de cabeceras, MIME y rutas SPA |
+| `deploy/nginx.conf`, `deploy/Caddyfile` | Junto a `dist`, si usas `--deploy nginx` o `caddy`: cabeceras OWASP, `application/wasm`, `.gz` y fallback SPA |
 | Lo que haya en `public` | [Tus archivos fijos](#la-carpeta-public) |
 | `styles.css` y los archivos locales de `[css] libs` | Copias, si existen en tu proyecto. Si hay uno igual en `public`, gana ese |
 | `js/` | Una copia de cada archivo de la sección [`[js]`](17-bibliotecas-de-javascript.md) y de los que importa con una dirección como `./vendor/mapa.js` |

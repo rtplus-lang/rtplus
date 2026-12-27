@@ -18,7 +18,7 @@ use crate::loader;
 use crate::manifest::{self, Entry};
 use crate::opt;
 use crate::sema;
-use crate::security::{self, SecurityConfig};
+use crate::security::{self, DeployTarget, SecurityConfig};
 use crate::span::display_names;
 
 /// Rutas que `rtplus dev` reenvía a otro servidor.
@@ -114,6 +114,8 @@ pub struct ProjectConfig {
     pub strict: bool,
     /// Perfil de optimización (`standard`, `size`, `speed`, `extreme`).
     pub optimize: crate::opt::OptLevel,
+    /// Plantillas de servidor a generar en `build` (`nginx`, `caddy`, `apache`, `netlify`, `all`).
+    pub deploy: Vec<DeployTarget>,
     pub security: SecurityConfig,
     /// Clases de las que no se avisa aunque no tengan CSS. Un `*` al final vale por el resto.
     pub css_ignore: Vec<String>,
@@ -156,6 +158,7 @@ impl Default for ProjectConfig {
             source_map: false,
             strict: false,
             optimize: crate::opt::OptLevel::Standard,
+            deploy: Vec::new(),
             security: SecurityConfig::default(),
             css_ignore: Vec::new(),
             css_theme: None,
@@ -170,7 +173,7 @@ impl Default for ProjectConfig {
 /// Lo que admite `rt.toml`. Las claves de `[dev.proxy]` son rutas.
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("package", &["name", "version", "lang", "template", "entry"]),
-    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "obfuscate", "public_dir", "source_map", "release", "optimize"]),
+    ("build", &["entry", "out_dir", "port", "max_memory", "bulk_memory", "simd", "wasm_gc", "tail_calls", "js", "gzip", "dts", "wit", "component", "producer", "obfuscate", "public_dir", "source_map", "release", "optimize", "deploy"]),
     ("check", &["strict"]),
     ("dev", &["port", "proxy"]),
     ("dev.proxy", &[]),
@@ -250,6 +253,19 @@ impl ProjectConfig {
             ("build" | "package", "entry") => self.entry = text()?,
             ("build", "out_dir") => self.out_dir = text()?,
             ("build", "public_dir") => self.public_dir = Some(text()?),
+            ("build", "deploy") => {
+                let list = value
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .ok_or(crate::i18n::tr("deploy debe ser una lista, como [\"nginx\", \"caddy\"]", "deploy must be a list, such as [\"nginx\", \"caddy\"]"))?;
+                for item in manifest::split_items(list) {
+                    for target in DeployTarget::parse_many(&manifest::text(item)?)? {
+                        if !self.deploy.contains(&target) {
+                            self.deploy.push(target);
+                        }
+                    }
+                }
+            }
             ("build", "optimize") => {
                 self.optimize = match text()?.as_str() {
                     "standard" => crate::opt::OptLevel::Standard,
@@ -393,7 +409,10 @@ fn css_origin(url: &str) -> Option<String> {
     if scheme != "http" && scheme != "https" {
         return None;
     }
-    let host = rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty())?;
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .filter(|h| !h.is_empty() && h.is_ascii() && !h.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, ';' | ',' | '\'' | '"' | '@')))?;
     Some(format!("{}://{}", scheme, host))
 }
 
@@ -838,6 +857,8 @@ out_dir = \"dist\"
 # release = true
 # Optimization level (\"standard\", \"size\", \"speed\" or \"extreme\"):
 # optimize = \"standard\"
+# Generate deployment configs for self-hosted/cloud servers (\"nginx\", \"caddy\", \"apache\", \"netlify\", \"all\"):
+# deploy = [\"nginx\", \"caddy\", \"apache\"]
 
 [check]
 # Treat compiler warnings as errors.
@@ -889,6 +910,8 @@ out_dir = \"dist\"
 # release = true
 # Nivel de optimización (\"standard\", \"size\", \"speed\" o \"extreme\"):
 # optimize = \"standard\"
+# Generar plantillas de despliegue para servidores propios o nube (\"nginx\", \"caddy\", \"apache\", \"netlify\", \"all\"):
+# deploy = [\"nginx\", \"caddy\", \"apache\"]
 
 [check]
 # Los avisos del compilador son errores.

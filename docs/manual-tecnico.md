@@ -111,9 +111,9 @@ Cuando `rt.toml` define `[shell]` y `[[modules]]`:
 
 ## 8. Seguridad OWASP por Diseño
 
-- **Anti-XSS e Inyección (A03)**: `std/ui`/`std/kit` escriben `textContent`; `dom_set_html`/`cmd_set_html` exigen `[security] allow = ["html"]`; `SAFE_TAG` neutraliza `<script>` y `<base>`; `dom_flush` bloquea `on*`, `srcdoc`, `javascript:`, `vbscript:` y `data:text/html`.
+- **Anti-XSS e Inyección (A03)**: `std/ui`/`std/kit` escriben `textContent`; `dom_set_html`/`cmd_set_html` exigen `[security] allow = ["html"]`; `SAFE_TAG` neutraliza `<script>` y `<base>`; `dom_flush` bloquea `on*`, `srcdoc`, `http-equiv`, `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`, `data:application/xhtml+xml` y `data:text|application/xml`.
 - **CSP y Trusted Types (A05)**: `rtplus new` activa `csp = "strict"` con `default-src 'none'`, `require-trusted-types-for 'script'`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y `Cross-Origin-Resource-Policy: same-origin`.
-- **Despliegue seguro**: `rtplus build` emite `dist/_headers` automáticamente cuando `csp = "strict"` y aísla los mapas de código y tablas de errores en `logs/` (ignorado por `.gitignore`).
+- **Despliegue seguro**: `rtplus build` emite `dist/_headers` automáticamente cuando `csp = "strict"`, inyecta `<meta http-equiv="Content-Security-Policy">` en `dist/index.html` como respaldo para servidores propios, avisa si una app compila sin `csp = "strict"`, genera plantillas (`nginx.conf`, `Caddyfile`, `.htaccess`, `_redirects`) con `--deploy` / `[build] deploy`, y aísla los mapas de código y tablas de errores en `logs/` (ignorado por `.gitignore`).
 - **Anti-Path Traversal (A01)**: `rtplus dev`, `rtplus build` y `loader.rs` bloquean rutas fuera del proyecto, *symlinks* externos y archivos ocultos (salvo `.well-known`).
 
 ---

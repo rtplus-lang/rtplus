@@ -270,6 +270,22 @@ fn unstyled_warnings(written: &[(String, Span)], styles: &css::ProjectStyles) ->
     out
 }
 
+/// Carpeta raíz del código fuente (la carpeta de `[build] entry` en `rt.toml`, o `root`).
+pub fn project_src_root(root: &Path) -> PathBuf {
+    let entry = ProjectConfig::load(root)
+        .ok()
+        .flatten()
+        .map(|(cfg, _)| cfg.entry)
+        .unwrap_or_else(|| "src/main.rt".to_string());
+    let entry_path = root.join(entry);
+    let parent = entry_path.parent().unwrap_or(root);
+    if parent.as_os_str().is_empty() {
+        root.to_path_buf()
+    } else {
+        parent.to_path_buf()
+    }
+}
+
 pub fn load_program_from_file(
     entry_path: &Path,
     diags: &mut Diagnostics,
@@ -481,7 +497,23 @@ impl<'a> Loader<'a> {
                 crate::trf!("`rtplus guide` los lista; si es un archivo tuyo, escribe \"./{}\"", "`rtplus guide` lists them; if it is your own file, write \"./{}\"", path),
             ));
         }
-        let mut target = base_dir.unwrap_or(Path::new("")).join(path);
+        let mut target = if let Some(rel) = path.strip_prefix("@/") {
+            if rel.is_empty() || Path::new(rel).components().any(absolute) {
+                return Err((
+                    crate::trf!("el import '{}' no es válido", "the import '{}' is invalid", path),
+                    crate::i18n::tr("escribe la ruta desde la carpeta de entrada, como \"@/datos.rt\"", "write the path from the source root, such as \"@/data.rt\"").to_string(),
+                ));
+            }
+            let Some(root) = &self.root else {
+                return Err((
+                    crate::trf!("el import '{}' necesita un archivo rt.toml en el proyecto", "the import '{}' requires an rt.toml file in the project", path),
+                    crate::i18n::tr("crea rt.toml en la raíz del proyecto o usa una ruta relativa como \"./datos.rt\"", "create rt.toml at the project root or use a relative path such as \"./data.rt\"").to_string(),
+                ));
+            };
+            project_src_root(root).join(rel)
+        } else {
+            base_dir.unwrap_or(Path::new("")).join(path)
+        };
         if target.extension().is_none() {
             target.set_extension("rt");
         }

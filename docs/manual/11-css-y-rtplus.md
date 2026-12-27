@@ -196,7 +196,7 @@ No uses `ui_attr("style", ...)`. Mete el aspecto en el `.rt`, borra las variable
 
 ## Política de seguridad (CSP)
 
-La CSP es una cabecera que limita qué puede ejecutar o pintar la página y a qué sitios se conecta. `rtplus dev` la envía, junto a otras seis. **En producción debe enviarlas tu servidor**, con estos valores si la API está en el mismo sitio. En un proyecto con `csp = "strict"`, `rtplus build` las deja escritas en `dist/_headers`:
+La CSP es una cabecera que limita qué puede ejecutar o pintar la página y a qué sitios se conecta. `rtplus dev` la envía, junto a otras seis. Con `csp = "strict"`, `rtplus build` las deja escritas en `dist/_headers` (para Cloudflare Pages / Netlify), inyecta el respaldo `<meta http-equiv="Content-Security-Policy">` en `dist/index.html` (sin `frame-ancestors`, que los navegadores ignoran en `<meta>`), y con `--deploy nginx,caddy,apache` genera las plantillas equivalentes para servidores propios:
 
 ```text
 Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types rt-task

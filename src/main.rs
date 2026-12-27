@@ -95,6 +95,7 @@ OPCIONES DE COMPILACIÓN (build):
   --js                       Emitir también el micro-puente <modulo>.mjs y
                              <modulo>.start.js, que carga la página
   --gzip                     Precomprimir los archivos generados (.gz) en dist/
+  --deploy <lista>           Genera plantillas de servidor (nginx, caddy, apache, netlify, all)
   --dts                      Emitir también definiciones TypeScript <modulo>.d.mts
   --wit                      Emitir interfaz WebAssembly Component Model <modulo>.wit
   --component                Emitir binario Component Model <modulo>.component.wasm (requiere --target wasm)
@@ -144,6 +145,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "--template",
     "--timeout",
     "--dir",
+    "--deploy",
 ];
 
 /// Opciones que elige `wasm_flags`: las de WebAssembly y el modo estricto.
@@ -178,6 +180,7 @@ fn known_options(cmd: &str) -> Option<&'static [&'static str]> {
         "build" => &[
             "-o",
             "--out-dir",
+            "--deploy",
             "--wat",
             "--js",
             "--gzip",
@@ -926,12 +929,61 @@ fn run() {
                             write_output(&hdr_path, cfg.security.static_headers_file().as_bytes());
                             println!("HDR:  {}", hdr_path.display());
                         }
+                        let mut deploy_targets = cfg.deploy.clone();
+                        if let Some(raw_deploy) = option(rest, "--deploy") {
+                            for item in raw_deploy.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                match rtplus::security::DeployTarget::parse_many(item) {
+                                    Ok(list) => {
+                                        for t in list {
+                                            if !deploy_targets.contains(&t) {
+                                                deploy_targets.push(t);
+                                            }
+                                        }
+                                    }
+                                    Err(e) => fail(e),
+                                }
+                            }
+                        }
+                        if !deploy_targets.is_empty() {
+                            let spa = out.js_bridge.contains("router_push")
+                                || out.js_bridge.contains("router_get_hash")
+                                || cfg.is_modular();
+                            let srv_dir = if base_dir.file_name().is_some() {
+                                base_dir.with_file_name("deploy")
+                            } else {
+                                base_dir.join("deploy")
+                            };
+                            for target in deploy_targets {
+                                match target {
+                                    rtplus::security::DeployTarget::Nginx => {
+                                        let p = srv_dir.join("nginx.conf");
+                                        write_output(&p, cfg.security.nginx_conf(spa).as_bytes());
+                                        println!("CONF: {}", p.display());
+                                    }
+                                    rtplus::security::DeployTarget::Caddy => {
+                                        let p = srv_dir.join("Caddyfile");
+                                        write_output(&p, cfg.security.caddyfile(spa).as_bytes());
+                                        println!("CONF: {}", p.display());
+                                    }
+                                    rtplus::security::DeployTarget::Apache => {
+                                        let p = base_dir.join(".htaccess");
+                                        write_output(&p, cfg.security.htaccess(spa).as_bytes());
+                                        println!("CONF: {}", p.display());
+                                    }
+                                    rtplus::security::DeployTarget::Netlify => {
+                                        let p = base_dir.join("_redirects");
+                                        write_output(&p, rtplus::security::SecurityConfig::netlify_redirects().as_bytes());
+                                        println!("CONF: {}", p.display());
+                                    }
+                                }
+                            }
+                        }
                         if emit_js {
                             let dist_html = base_dir.join("index.html");
                             let same_dir = rtplus::paths::canonical(root).ok()
                                 == rtplus::paths::canonical(&base_dir).ok();
                             if !same_dir && !in_public("index.html")
-                                && let Some(html) = build_dist_index_html(root, &cfg.out_dir, release) {
+                                && let Some(html) = build_dist_index_html(root, &cfg.out_dir, release, cfg.security.meta_policy().as_deref()) {
                                     write_output(&dist_html, html.as_bytes());
                                     println!("HTML: {}", dist_html.display());
                                     write_gz(&dist_html, html.as_bytes());
@@ -994,10 +1046,40 @@ fn run() {
 }
 
 /// El `index.html` de la raíz, con las direcciones de `dist/` vistas desde dentro de ella.
-fn build_dist_index_html(root: &Path, out_dir: &str, release: bool) -> Option<String> {
+/// Si `csp_meta` está presente, añade `<meta http-equiv="Content-Security-Policy">` en `<head>`
+/// para que servidores propios sin `_headers` también apliquen la política.
+fn build_dist_index_html(root: &Path, out_dir: &str, release: bool, csp_meta: Option<&str>) -> Option<String> {
     let html = std::fs::read_to_string(root.join("index.html")).ok()?;
-    let html = drop_out_dir(&html, out_dir);
+    let mut html = drop_out_dir(&html, out_dir);
+    if let Some(policy) = csp_meta {
+        html = inject_csp_meta(&html, policy);
+    }
     Some(if release { rtplus::codegen::minify::minify_html(&html) } else { html })
+}
+
+fn inject_csp_meta(html: &str, policy: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    if lower.contains("content-security-policy") {
+        return html.to_string();
+    }
+    let Some(head_at) = lower.find("<head") else {
+        return html.to_string();
+    };
+    let Some(rel_end) = html[head_at..].find('>') else {
+        return html.to_string();
+    };
+    let insert_at = head_at + rel_end + 1;
+    let escaped = policy
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        "{}<meta http-equiv=\"Content-Security-Policy\" content=\"{}\" />{}",
+        &html[..insert_at],
+        escaped,
+        &html[insert_at..]
+    )
 }
 
 /// `/dist/x` pasa a `/x`, y `./dist/x` y `dist/x`, a `./x`. Una dirección que empieza por `/` lo

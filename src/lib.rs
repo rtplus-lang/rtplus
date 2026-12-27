@@ -209,6 +209,15 @@ fn check_project_warnings(path: &Path, out: &mut CompileOutput) {
         return;
     }
 
+    if out.start_fn.is_some() && cfg.security.csp != security::CspMode::Strict {
+        out.warnings.push_str(
+            crate::i18n::tr(
+                "rt.toml: aviso: la aplicación no tiene `csp = \"strict\"` en [security]\nnota: sin ella el navegador no bloquea scripts ni orígenes no autorizados; añade `csp = \"strict\"` en [security]\n",
+                "rt.toml: warning: the application does not have `csp = \"strict\"` under [security]\nnote: without it the browser will not block unauthorized scripts or origins; add `csp = \"strict\"` under [security]\n",
+            ),
+        );
+    }
+
     if out.start_fn.is_none() {
         out.warnings.push_str(
             crate::i18n::tr("rt.toml: aviso: la aplicación no tiene 'export fn init()' ni 'main()'\nnota: sin ella, la página carga el módulo pero no arranca\n", "rt.toml: warning: the application has no 'export fn init()' or 'main()'\nnote: without it, the page loads the module but does not start\n"),

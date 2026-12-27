@@ -246,10 +246,23 @@ fn range_json(src: &str, start: usize, end: usize) -> String {
 /// `import` del documento que trae directamente el archivo `target`.
 fn import_of(uri: &str, src: &str, target: &str) -> Option<Span> {
     let dir = uri_to_path(uri)?.parent()?.to_path_buf();
+    let src_root = crate::project::project_root_from(&dir)
+        .map(|r| crate::loader::project_src_root(&r));
     let target = paths::canonical(target).ok()?;
     file_imports(src)
         .into_iter()
-        .find(|(path, _, _)| paths::canonical(dir.join(path)).is_ok_and(|p| p == target))
+        .find(|(path, _, _)| {
+            let mut candidate = if let Some(rel) = path.strip_prefix("@/") {
+                let Some(sr) = &src_root else { return false };
+                sr.join(rel)
+            } else {
+                dir.join(path)
+            };
+            if candidate.extension().is_none() {
+                candidate.set_extension("rt");
+            }
+            paths::canonical(candidate).is_ok_and(|p| p == target)
+        })
         .map(|(_, _, span)| span)
 }
 

@@ -1062,7 +1062,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
             r#"        else if (op === 6) {
           const k = readStr(m, dv.getInt32(off + 5, true)), v = readStr(m, dv.getInt32(off + 9, true));
           if (k.startsWith("--")) el?.style?.setProperty(k, v);
-          else if (/^(on|srcdoc$)/i.test(k) || /^(javascript:|vbscript:|data:text\/html)/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
+          else if (/^(on|srcdoc$|http-equiv$)/i.test(k) || /^(javascript:|vbscript:|data:text\/html|data:image\/svg\+xml|data:application\/xhtml\+xml|data:(text|application)\/xml)/i.test(v.replace(/[\0- ]/g, ""))) { con?.error(`rt+: atributo ${k} no permitido: ejecuta código`); el?.removeAttribute?.(k); }
           else el?.setAttribute?.(k, v);
           if (el && (k === "checked" || k === "selected" || k === "muted" || k === "open")) el[k] = true;
           off += 13;
@@ -1203,7 +1203,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
         ("page_reveal", "page_reveal(id) { doc?.getElementById(readStr(mem(), id))?.scrollIntoView?.({ block: \"nearest\" }); }"),
         ("page_part_repeated", "page_part_repeated(n, k) { con?.error(`rt+: hay más de un componente '${readStr(mem(), n)}' con la clave '${readStr(mem(), k)}' en el mismo sitio`); }"),
         ("page_title", "page_title(t) { if (doc) doc.title = readStr(mem(), t); }"),
-        ("page_meta", "page_meta(n, c) { const h = doc?.head; if (!h) return; const m = mem(), name = readStr(m, n), val = readStr(m, c), attr = /^(og|article):/i.test(name) ? \"property\" : \"name\"; let el = h.querySelector?.(`meta[${attr}=\"${name.replace(/\"/g, \"\\\\\\\"\")}\"]`); if (!val) { el?.remove?.(); return; } if (!el) { el = doc.createElement(\"meta\"); el.setAttribute(attr, name); h.appendChild(el); } el.setAttribute(\"content\", val); }"),
+        ("page_meta", "page_meta(n, c) { const h = doc?.head; if (!h) return; const m = mem(), name = readStr(m, n), val = readStr(m, c), attr = /^(og|article):/i.test(name) ? \"property\" : \"name\"; let el = null; try { el = h.querySelector?.(`meta[${attr}=\"${name.replace(/[\"\\\\\\n\\r]/g, \"\\\\$&\")}\"]`); } catch {} if (!val) { el?.remove?.(); return; } if (!el) { el = doc.createElement(\"meta\"); el.setAttribute(attr, name); h.appendChild(el); } el.setAttribute(\"content\", val); }"),
         ("page_canonical", "page_canonical(u) { const h = doc?.head; if (!h) return; const url = readStr(mem(), u); let el = h.querySelector?.(\"link[rel=\\\"canonical\\\"]\"); if (!url) { el?.remove?.(); return; } if (!el) { el = doc.createElement(\"link\"); el.setAttribute(\"rel\", \"canonical\"); h.appendChild(el); } el.setAttribute(\"href\", url); }"),
         ("page_json_ld", "page_json_ld(j) { const h = doc?.head; if (!h) return; const raw = readStr(mem(), j); let el = doc?.getElementById?.(\"rt-json-ld\"); if (!raw) { el?.remove?.(); return; } if (!el) { el = doc.createElement(\"script\"); el.setAttribute(\"id\", \"rt-json-ld\"); el.setAttribute(\"type\", \"application/ld+json\"); h.appendChild(el); } el.textContent = raw; }"),
         ("page_warn", "page_warn(on) { const w = env.window ?? globalThis.window; if (w) w.onbeforeunload = on ? (ev) => { ev.preventDefault(); return \"\"; } : null; }"),

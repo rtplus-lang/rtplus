@@ -2630,7 +2630,7 @@ console.log(JSON.stringify([...out, error]));
 fn e2e_build_publishes_no_debug_data() {
     let dir = temp_dir("publicar");
     fs::create_dir_all(dir.join("src")).unwrap();
-    let toml = "[build]\nentry = \"src/app.rt\"\nout_dir = \"dist\"\n";
+    let toml = "[security]\ncsp = \"strict\"\n[build]\nentry = \"src/app.rt\"\nout_dir = \"dist\"\n";
     fs::write(dir.join("rt.toml"), toml).unwrap();
     fs::write(
         dir.join("src/app.rt"),
@@ -5658,15 +5658,16 @@ const document = {{ createElement: () => (last = {{ attrs: {{}}, setAttribute(k,
 const m = await loadRtModule(new Uint8Array(fs.readFileSync({wasm:?})), {{ document, console: {{ log() {{}}, error() {{ errors++; }} }} }});
 const set = (k, v) => {{ m.exports.set(m.writeStr(k), m.writeStr(v)); return last.attrs[k]; }};
 for (const [k, v] of [["href", "javascript:alert(1)"], ["href", " \u0001JaVa\n\tScript:alert(1)"], ["formaction", "javascript:x"],
-  ["onclick", "x()"], ["ONERROR", "x()"], ["srcdoc", "<script>x()</script>"]]) {{
+  ["onclick", "x()"], ["ONERROR", "x()"], ["srcdoc", "<script>x()</script>"],
+  ["data", "data:image/svg+xml,<svg onload=alert(1)>"], ["src", "data:application/xhtml+xml,<html/>"], ["http-equiv", "refresh"]]) {{
   assert.equal(set(k, v), undefined, k + "=" + v);
 }}
-assert.equal(errors, 6);
+assert.equal(errors, 9);
 for (const [k, v] of [["href", "/ventas?q=javascript:"], ["href", "https://a.mx"], ["href", "mailto:a@b.mx"], ["href", "data:text/csv,a"],
   ["title", "Curso de JavaScript: nivel 1"], ["data-on", "1"], ["src", "data:image/png;base64,AA"]]) {{
   assert.equal(set(k, v), v);
 }}
-assert.equal(errors, 6);
+assert.equal(errors, 9);
 console.log("ATTR_OK");
 "#,
         mjs = dir.join("a.mjs").to_string_lossy(),
@@ -9417,7 +9418,7 @@ fn e2e_public_dir_css_lib_linked_at_root_no_warning_or_duplicate() {
     fs::write(proj.join("public/styles.css"), "body { color: #111; }\n").unwrap();
     fs::write(
         proj.join("rt.toml"),
-        "[build]\nentry = \"src/main.rt\"\nout_dir = \"dist\"\njs = true\npublic_dir = \"public\"\n[css]\nlibs = [\"./public/styles.css\"]\n",
+        "[build]\nentry = \"src/main.rt\"\nout_dir = \"dist\"\njs = true\npublic_dir = \"public\"\n[css]\nlibs = [\"./public/styles.css\"]\n[security]\ncsp = \"strict\"\n",
     )
     .unwrap();
 
@@ -10720,6 +10721,11 @@ fn e2e_owasp_headers_file_and_dangerous_url_blocking() {
     assert!(headers.contains("Cross-Origin-Resource-Policy: same-origin"), "{}", headers);
     assert!(headers.contains("Content-Security-Policy: "), "{}", headers);
 
+    // También debe inyectar el respaldo `<meta>` CSP en `dist/index.html` (sin `frame-ancestors`).
+    let dist_html = fs::read_to_string(proj.join("dist/index.html")).unwrap();
+    assert!(dist_html.contains("http-equiv=\"Content-Security-Policy\""), "{}", dist_html);
+    assert!(!dist_html.contains("frame-ancestors"), "{}", dist_html);
+
     // El puente JS debe bloquear también `vbscript:` y `data:text/html`.
     let compiled = rtplus::compile_source(
         "attr.rt",
@@ -10727,6 +10733,34 @@ fn e2e_owasp_headers_file_and_dangerous_url_blocking() {
     )
     .unwrap();
     assert!(compiled.js_bridge.contains("vbscript:|data:text\\/html"));
+
+    // Sin `csp = "strict"`, una aplicación emite aviso de seguridad.
+    let no_csp_toml = "[package]\nname = \"mi_app\"\ntemplate = \"app\"\n[build]\nentry = \"src/main.rt\"\nout_dir = \"dist\"\njs = true\n";
+    fs::write(proj.join("rt.toml"), no_csp_toml).unwrap();
+    let warn_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .arg("build")
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(warn_out.status.success());
+    let warn_stderr = String::from_utf8_lossy(&warn_out.stderr);
+    assert!(warn_stderr.contains("csp = \"strict\""), "{warn_stderr}");
+
+    // `--deploy all` con `csp = "strict"` genera plantillas para servidores propios y nube.
+    fs::write(proj.join("rt.toml"), format!("{no_csp_toml}[security]\ncsp = \"strict\"\n")).unwrap();
+    let deploy_out = Command::new(env!("CARGO_BIN_EXE_rtplus"))
+        .args(["build", "--deploy", "all"])
+        .current_dir(&proj)
+        .output()
+        .unwrap();
+    assert!(deploy_out.status.success(), "{}", String::from_utf8_lossy(&deploy_out.stderr));
+    let nginx = fs::read_to_string(proj.join("deploy/nginx.conf")).unwrap();
+    assert!(nginx.contains("application/wasm wasm;") && nginx.contains("X-Frame-Options"));
+    let caddy = fs::read_to_string(proj.join("deploy/Caddyfile")).unwrap();
+    assert!(caddy.contains("precompressed gzip") && caddy.contains("X-Frame-Options"));
+    let htaccess = fs::read_to_string(proj.join("dist/.htaccess")).unwrap();
+    assert!(htaccess.contains("AddType application/wasm .wasm") && htaccess.contains("Header always set"));
+    assert!(fs::read_to_string(proj.join("dist/_redirects")).unwrap().contains("/index.html 200"));
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -11049,4 +11083,52 @@ fn e2e_diagnostics_in_english() {
     assert!(text.contains("FAIL a: list index out of bounds (t.rt:4:9)"), "{text}");
     assert!(text.contains("Summary: 0 passed, 1 failed"), "{text}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_at_root_import_resolves_from_entry_dir_and_stays_inside_project() {
+    let base = temp_dir("at_root_import");
+    let proj = base.join("app");
+    fs::create_dir_all(proj.join("src/features/nested")).unwrap();
+    fs::write(base.join("fuera.rt"), "module fuera\npub fn x() -> int { 99 }\n").unwrap();
+    fs::write(
+        proj.join("rt.toml"),
+        "[package]\nname = \"at_root\"\n[build]\nentry = \"src/main.rt\"\nout_dir = \"dist\"\n[security]\ncsp = \"strict\"\n",
+    )
+    .unwrap();
+    fs::write(proj.join("src/types.rt"), "module types\npub struct Item { id: int }\n").unwrap();
+    fs::write(
+        proj.join("src/features/nested/vista.rt"),
+        "module vista\nimport \"@/types.rt\"\npub fn make() -> int { let i = Item { id: 42 } i.id }\n",
+    )
+    .unwrap();
+    fs::write(
+        proj.join("src/main.rt"),
+        "module main\nimport \"@/features/nested/vista\"\nexport fn init() { let _x = make() }\n",
+    )
+    .unwrap();
+
+    let out = rtplus::compile_file_with_options(&proj.join("src/main.rt"), &CompileOptions::default()).unwrap();
+    assert!(out.warnings.is_empty(), "{}", out.warnings);
+
+    // `@/../..` no puede escapar de la carpeta de `rt.toml`.
+    fs::write(
+        proj.join("src/features/nested/vista.rt"),
+        "module vista\nimport \"@/../../fuera.rt\"\npub fn make() -> int { x() }\n",
+    )
+    .unwrap();
+    let err = rtplus::compile_file_with_options(&proj.join("src/main.rt"), &CompileOptions::default())
+        .err()
+        .expect("debe rechazar @/../../fuera.rt");
+    assert!(err.contains("sale de la carpeta del proyecto"), "{err}");
+
+    // Archivo suelto sin `rt.toml` debe rechazar `@/`.
+    let standalone = base.join("suelto.rt");
+    fs::write(&standalone, "module s\nimport \"@/types.rt\"\nexport fn f() -> int { 1 }\n").unwrap();
+    let err_standalone = rtplus::compile_file_with_options(&standalone, &CompileOptions::default())
+        .err()
+        .expect("debe rechazar @/ sin rt.toml");
+    assert!(err_standalone.contains("rt.toml"), "{err_standalone}");
+
+    let _ = fs::remove_dir_all(&base);
 }
