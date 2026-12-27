@@ -1,0 +1,156 @@
+# Compila binarios release multiplataforma, genera SHA256SUMS, publica en GitHub Releases
+# y (si CLOUDFLARE_API_TOKEN está definido) sube el release al bucket R2 'rtplus-releases'.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión a publicar (ej. 0.1.0). Por defecto usa Cargo.toml.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            ext: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Rust 1.97.1
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+          rustup target add ${{ matrix.target }}
+
+      - name: Determinar versión
+        id: meta
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            ver="${{ inputs.version }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Compilar binario release
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Empaquetar artefacto (Unix)
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        run: |
+          mkdir -p dist-release
+          cp "target/${{ matrix.target }}/release/rtplus" dist-release/rtplus
+          chmod 0755 dist-release/rtplus
+          tar -C dist-release -czf "rtplus-${{ steps.meta.outputs.version }}-${{ matrix.target }}.tar.gz" rtplus
+
+      - name: Empaquetar artefacto (Windows)
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        run: |
+          $pkg = "rtplus-${{ steps.meta.outputs.version }}-${{ matrix.target }}.zip"
+          Compress-Archive -Path "target\${{ matrix.target }}\release\rtplus.exe" -DestinationPath $pkg -Force
+
+      - name: Subir artefacto del job
+        uses: actions/upload-artifact@ea165f8d65b6e75b5410d641b72758c6513da052 # v4.6.2
+        with:
+          name: rtplus-${{ matrix.target }}
+          path: rtplus-${{ steps.meta.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Descargar artefactos
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Determinar versión y generar SHA256SUMS
+        id: meta
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            ver="${{ inputs.version }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          cd artifacts
+          sha256sum rtplus-* > SHA256SUMS
+          printf '%s\n' "$ver" > latest
+          cat SHA256SUMS
+
+      - name: Publicar en GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ steps.meta.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" artifacts/rtplus-* artifacts/SHA256SUMS --clobber
+          else
+            gh release create "$tag" artifacts/rtplus-* artifacts/SHA256SUMS \
+              --title "RT+ $tag" \
+              --generate-notes
+          fi
+
+      - name: Subir release a Cloudflare R2 (rtplus-releases)
+        if: secrets.CLOUDFLARE_API_TOKEN != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Ejecutar Wrangler R2 put
+        if: secrets.CLOUDFLARE_API_TOKEN != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || '7346971262a1d447bd4210e2961aa74b' }}
+          WRANGLER_HIDE_BANNER: 'true'
+        run: |
+          ver="${{ steps.meta.outputs.version }}"
+          for f in artifacts/rtplus-*; do
+            name="$(basename "$f")"
+            ctype="application/gzip"
+            if [[ "$name" == *.zip ]]; then ctype="application/zip"; fi
+            npx --yes wrangler r2 object put "rtplus-releases/v${ver}/${name}" --file="$f" --content-type="$ctype" --remote
+          done
+          npx --yes wrangler r2 object put "rtplus-releases/v${ver}/SHA256SUMS" --file=artifacts/SHA256SUMS --content-type="text/plain; charset=utf-8" --remote
+          npx --yes wrangler r2 object put "rtplus-releases/latest" --file=artifacts/latest --content-type="text/plain; charset=utf-8" --remote
