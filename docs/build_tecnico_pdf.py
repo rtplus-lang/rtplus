@@ -29,14 +29,14 @@ def build_technical_html() -> str:
     )
     _, commit = bp.git_info()
     date_str = bp.spanish_date()
-    logo_uri = bp.data_uri(bp.LOGO)
+    logo_uri = bp.data_uri(bp.COVER_LOGO)
     toc_items = "".join(
         f'<li><a href="#{html.escape(hid)}">{html.escape(htitle)}</a></li>'
         for hid, htitle in h2_list
     )
     cover = f"""
     <section class="cover">
-      <div class="cover-logo"><img src="{logo_uri}" alt="RFJ Software" /></div>
+      <div class="cover-logo"><img src="{logo_uri}" alt="RT+" /></div>
       <div>
         <div class="cover-kicker">Arquitectura del compilador</div>
         <h1>Manual Técnico de RT+</h1>

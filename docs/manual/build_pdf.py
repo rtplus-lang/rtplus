@@ -25,6 +25,8 @@ from pathlib import Path
 MANUAL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = MANUAL_DIR.parent.parent
 OUTPUT_PDF = MANUAL_DIR / "Como-programar-en-RT+.pdf"
+# El de RT+ va en la portada; el de RFJ Software, en el pie de cada página.
+COVER_LOGO = REPO_ROOT / "docs" / "logo" / "rtplus-claro.png"
 LOGO = MANUAL_DIR / "img" / "logo-rfj.png"
 LOGO_SIZE = (1200, 164)
 
@@ -643,9 +645,9 @@ body {
 .cover-logo {
   background: #ffffff;
   margin: 0 -24mm;
-  padding: 17mm 24mm 15mm 24mm;
+  padding: 11mm 24mm 9mm 24mm;
 }
-.cover-logo img { display: block; width: 92mm; }
+.cover-logo img { display: block; width: 84mm; }
 .cover-kicker {
   font-size: 10pt;
   letter-spacing: 0.14em;
@@ -945,7 +947,7 @@ def build_html(pages: dict[str, int]) -> str:
 
     cover = f"""
 <section class="cover">
-  <div class="cover-logo"><img src="{data_uri(LOGO)}" alt="RFJ Software"/></div>
+  <div class="cover-logo"><img src="{data_uri(COVER_LOGO)}" alt="RT+"/></div>
   <div>
     <div class="cover-kicker">Manual oficial de programación</div>
     <h1>¿Cómo programar en RT+?</h1>

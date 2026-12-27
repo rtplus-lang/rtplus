@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Jorge Hernandez. Todos los derechos reservados.
+// Copyright (c) 2026 RFJ Software. Todos los derechos reservados.
 
 pub mod ast;
 pub mod codegen;

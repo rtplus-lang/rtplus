@@ -1,5 +1,10 @@
 # RT+
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/rtplus-oscuro.svg">
+  <img src="docs/logo/rtplus-claro.svg" alt="Logotipo de RT+" width="360">
+</picture>
+
 [English](README.md) · **Español**
 
 RT+ es un lenguaje con tipos estáticos para desarrollar el frontend de aplicaciones empresariales. Compila a WebAssembly e incluye una biblioteca estándar con formularios, tablas, permisos y componentes.
@@ -239,5 +244,7 @@ cargo run -- test examples/
 La compilación debe terminar sin advertencias y todas las pruebas deben pasar.
 
 ## Licencia
+
+Construido por **RFJ Software**. Copyright (c) 2026 RFJ Software.
 
 Licencia dual bajo [Apache License, Version 2.0](LICENSE-APACHE) o [MIT License](LICENSE-MIT), a tu elección. Consulta [LICENSE](LICENSE).

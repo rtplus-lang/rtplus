@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Jorge Hernandez. Todos los derechos reservados.
+// Copyright (c) 2026 RFJ Software. Todos los derechos reservados.
 
 use std::env;
 use std::fs;
@@ -417,7 +417,11 @@ fn run() {
         return;
     }
     if matches!(args[0].as_str(), "-V" | "--version") {
-        println!("rtplus {}", VERSION);
+        println!(
+            "rtplus {} ({})",
+            VERSION,
+            rtplus::i18n::tr("Construido por RFJ Software", "Built by RFJ Software")
+        );
         return;
     }
 

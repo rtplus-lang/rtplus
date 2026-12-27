@@ -721,7 +721,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
 
     let mut out = String::new();
     out.push_str(&format!(
-        "// rt+ micro-bridge for \"{}\" ({})\nconst dec = new TextDecoder(\"utf-8\", {{ ignoreBOM: true }});\n",
+        "// rt+ micro-bridge for \"{}\" ({}) — Built by RFJ Software\nconst dec = new TextDecoder(\"utf-8\", {{ ignoreBOM: true }});\n",
         module.name,
         if options.release { "release" } else { "debug" }
     ));
@@ -1537,7 +1537,7 @@ pub struct JsFile {
 /// Con `version`, la de publicar, pide a la vez todos los archivos, y su dirección cambia con
 /// el contenido: el navegador puede guardarlos sin volver a preguntar por ellos.
 pub fn start_script(stem: &str, wasm_file: &str, start: Option<&str>, version: Option<&str>, js: Result<&[JsFile], &str>) -> String {
-    const HEAD: &str = "// Generado por rtplus: no lo edites.\n";
+    const HEAD: &str = "// Generado por rtplus (RFJ Software): no lo edites.\n";
     let fail = |why: &str| format!("{HEAD}throw new Error({:?});\n", format!("rt+: {why}"));
     let Some(start) = start else {
         return fail(crate::i18n::tr("falta una función 'export fn init()' sin parámetros para arrancar la aplicación", "there is no function 'export fn init()' without parameters to start the application"));
