@@ -53,6 +53,7 @@ test "increment adds one" {
 - [Browser support](#browser-support)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
+- [Sponsoring](#sponsoring)
 - [License](#license)
 
 ## Project status
@@ -244,6 +245,17 @@ cargo run -- test examples/
 ```
 
 The build must finish without warnings, and all tests must pass.
+
+## Sponsoring
+
+If RT+ is useful to you or your company, you can support ongoing development through [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
+
+| Tier | Suggested amount | Recognition / Benefit |
+|---|---:|---|
+| **Coffee** (one-time) | $5+ | Support ongoing compiler and standard library maintenance |
+| **Supporter** (monthly) | $10 / mo | Name listed in acknowledgments |
+| **Bronze Sponsor** | $50 / mo | Small logo and link in the README + priority issue triage |
+| **Gold Sponsor** | $250 / mo | Featured logo and link in the README + roadmap feedback |
 
 ## License
 

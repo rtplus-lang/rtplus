@@ -53,6 +53,7 @@ test "sumar añade uno" {
 - [Navegadores compatibles](#navegadores-compatibles)
 - [Documentación](#documentación)
 - [Contribuir](#contribuir)
+- [Patrocinar](#patrocinar)
 - [Licencia](#licencia)
 
 ## Estado del proyecto
@@ -242,6 +243,17 @@ cargo run -- test examples/
 ```
 
 La compilación debe terminar sin advertencias y todas las pruebas deben pasar.
+
+## Patrocinar
+
+Si RT+ te resulta útil a ti o a tu empresa, puedes apoyar su desarrollo continuo a través de [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
+
+| Nivel | Importe sugerido | Reconocimiento / Beneficio |
+|---|---:|---|
+| **Café** (puntual) | $5+ | Apoyo al mantenimiento del compilador y la biblioteca estándar |
+| **Supporter** (mensual) | $10 / mes | Nombre en los agradecimientos |
+| **Sponsor Bronce** | $50 / mes | Logo y enlace pequeño en el README + triaje prioritario |
+| **Sponsor Oro** | $250 / mes | Logo y enlace destacado en el README + voz en la hoja de ruta |
 
 ## Licencia
 
