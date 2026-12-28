@@ -58,7 +58,7 @@ test "increment adds one" {
 
 ## Project status
 
-RT+ is at version 0.1.0 and has no public release yet. The language and the standard library may still change.
+RT+ is at v0.1.1. The language and the standard library may still change.
 
 - `wasm-gc` is the default compilation target, and `wasm` (linear-memory GC) is available via `--no-wasm-gc` or `wasm_gc = false`. The manual explains [when to choose each target](docs/manual/10-webassembly.md).
 - The compiler speaks Spanish and English: help, `guide`, templates, errors, and warnings (`--lang es|en` or `RTPLUS_LANG`; `lang = "en"` in `rt.toml` applies to the project's builds). `guide <module>`, the user manual, and the specification are in Spanish.
