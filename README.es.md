@@ -246,14 +246,16 @@ La compilación debe terminar sin advertencias y todas las pruebas deben pasar.
 
 ## Patrocinar
 
-Si RT+ te resulta útil a ti o a tu empresa, puedes apoyar su desarrollo continuo a través de [Ko-fi](https://ko-fi.com/rfjsoftware) o [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
+Si RT+ te resulta útil a ti o a tu empresa, puedes apoyar su desarrollo continuo a través de [Ko-fi](https://ko-fi.com/rfjsoftware), [GitHub Sponsors](https://github.com/sponsors/rtplus-lang), o consultar el detalle completo en [rtplus.dev/comunidad](https://rtplus.dev/comunidad). Los patrocinios corporativos cuentan con facturación directa vía [hello@rtplus.dev](mailto:hello@rtplus.dev).
 
-| Nivel | Importe sugerido | Reconocimiento / Beneficio |
-|---|---:|---|
-| **Café** (puntual) | $5+ | Apoyo al mantenimiento del compilador y la biblioteca estándar |
-| **Supporter** (mensual) | $10 / mes | Nombre en los agradecimientos |
-| **Sponsor Bronce** | $50 / mes | Logo y enlace pequeño en el README + triaje prioritario |
-| **Sponsor Oro** | $250 / mes | Logo y enlace destacado en el README + voz en la hoja de ruta |
+| Nivel | Categoría | Importe | Reconocimiento / Beneficio |
+|---|---|---:|---|
+| [**Supporter**](https://ko-fi.com/summary/16833fdf-3259-4f66-9718-323ab75491e8) | Individual | $5 USD / mes | Reconocimiento oficial en la comunidad y notas de versión, mención en `CONTRIBUTORS.md` y apoyo a la infraestructura abierta |
+| [**Builder**](https://ko-fi.com/summary/4cad6595-3834-4844-ab1a-b88af3c8c847) | Individual | $15 USD / mes | Todo lo incluido en Supporter + acceso anticipado a notas técnicas y borradores de RFCs + voto en encuestas trimestrales de `std/` |
+| [**Sustainer**](https://ko-fi.com/summary/77cd833b-8d19-4176-9228-27ba9fca12fc) | Individual | $50 USD / mes | Todo lo incluido en Builder + mención destacada en `rtplus.dev/comunidad` + prioridad al revisar dudas técnicas o propuestas |
+| [**Sponsor Bronce**](https://ko-fi.com/summary/70719507-ed45-4f1b-a159-772157ef5e54) | Corporativo | $100 USD / mes | Logo y enlace de tu empresa en `rtplus.dev/comunidad`, reconocimiento en versiones menores (`0.x`) y facturación directa vía RFJ Software |
+| [**Sponsor Plata**](https://ko-fi.com/summary/1f5c6930-3b65-46d7-9339-ff5c7d11c320) | Corporativo | $350 USD / mes | Todo lo incluido en Bronce + logo en `README.md`, triaje prioritario en issues críticos o regresiones y sesión técnica trimestral (30 min) con el equipo core |
+| [**Sponsor Oro**](https://ko-fi.com/summary/134865be-43e2-49a7-9a3c-229ce81829bd) | Corporativo | $1,000+ USD / mes | Presencia destacada en la portada de `rtplus.dev`, influencia directa en la hoja de ruta de `std/` y `wasm-gc`, y canal directo con mantenedores |
 
 ## Licencia
 

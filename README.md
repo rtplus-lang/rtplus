@@ -248,14 +248,16 @@ The build must finish without warnings, and all tests must pass.
 
 ## Sponsoring
 
-If RT+ is useful to you or your company, you can support ongoing development through [Ko-fi](https://ko-fi.com/rfjsoftware) or [GitHub Sponsors](https://github.com/sponsors/rtplus-lang).
+If RT+ is useful to you or your company, you can support ongoing development through [Ko-fi](https://ko-fi.com/rfjsoftware), [GitHub Sponsors](https://github.com/sponsors/rtplus-lang), or see full details at [rtplus.dev/comunidad](https://rtplus.dev/comunidad). Direct commercial invoicing is available for corporate sponsorships via [hello@rtplus.dev](mailto:hello@rtplus.dev).
 
-| Tier | Suggested amount | Recognition / Benefit |
-|---|---:|---|
-| **Coffee** (one-time) | $5+ | Support ongoing compiler and standard library maintenance |
-| **Supporter** (monthly) | $10 / mo | Name listed in acknowledgments |
-| **Bronze Sponsor** | $50 / mo | Small logo and link in the README + priority issue triage |
-| **Gold Sponsor** | $250 / mo | Featured logo and link in the README + roadmap feedback |
+| Tier | Category | Amount | Recognition / Benefit |
+|---|---|---:|---|
+| [**Supporter**](https://ko-fi.com/summary/16833fdf-3259-4f66-9718-323ab75491e8) | Individual | $5 USD / mo | Official sponsor recognition in community & release notes, acknowledgment in `CONTRIBUTORS.md`, support open infrastructure |
+| [**Builder**](https://ko-fi.com/summary/4cad6595-3834-4844-ab1a-b88af3c8c847) | Individual | $15 USD / mo | Everything in Supporter + early access to tech notes & RFC drafts + vote in quarterly `std/` priority polls |
+| [**Sustainer**](https://ko-fi.com/summary/77cd833b-8d19-4176-9228-27ba9fca12fc) | Individual | $50 USD / mo | Everything in Builder + featured mention on `rtplus.dev/comunidad` + priority review on technical questions or proposals |
+| [**Bronze Sponsor**](https://ko-fi.com/summary/70719507-ed45-4f1b-a159-772157ef5e54) | Corporate | $100 USD / mo | Company logo and link on `rtplus.dev/comunidad`, recognition in minor (`0.x`) release notes, direct invoicing via RFJ Software |
+| [**Silver Sponsor**](https://ko-fi.com/summary/1f5c6930-3b65-46d7-9339-ff5c7d11c320) | Corporate | $350 USD / mo | Everything in Bronze + logo in `README.md`, priority issue/regression triage, quarterly 30-min technical session with the core team |
+| [**Gold Sponsor**](https://ko-fi.com/summary/134865be-43e2-49a7-9a3c-229ce81829bd) | Corporate | $1,000+ USD / mo | Featured presence on the `rtplus.dev` homepage, direct influence on `std/` & `wasm-gc` roadmap, direct maintainer channel for architecture support |
 
 ## License
 
