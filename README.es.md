@@ -250,7 +250,7 @@ Si RT+ te resulta útil a ti o a tu empresa, puedes apoyar su desarrollo continu
 
 | Nivel | Categoría | Importe | Reconocimiento / Beneficio |
 |---|---|---:|---|
-| [**Café**](https://ko-fi.com/rtpluslang) | Puntual | $5+ | Apoyo puntual al mantenimiento del compilador y la biblioteca estándar |
+| [**Un Cafecito**](https://ko-fi.com/rtpluslang) | Puntual | $5+ | Apoyo puntual al mantenimiento del compilador y la biblioteca estándar |
 | [**Supporter**](https://ko-fi.com/rtpluslang/tiers) | Individual | $5 USD / mes | Nombre en `CONTRIBUTORS.md` / agradecimientos y en notas de versión |
 | [**Builder**](https://ko-fi.com/rtpluslang/tiers) | Individual | $15 USD / mes | Todo lo de Supporter + acceso anticipado a borradores de RFCs y notas técnicas + voto en prioridades de `std/` |
 | [**Sponsor**](https://ko-fi.com/rtpluslang/tiers) | Estudio / Empresa | $50 USD / mes *(o $500 / año)* | Logo y enlace en `README.md` y `rtplus.dev/comunidad` + triaje prioritario de issues + factura comercial RFJ Software |
