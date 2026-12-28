@@ -20,6 +20,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 | [`std/canvas`](#stdcanvas) | Dibujo 2D |
 | [`std/ws`](#stdws) | WebSockets |
 | [`std/gpu`](#stdgpu) | Cálculos en la tarjeta gráfica |
+| [`std/webgl`](#stdwebgl) | Gráficos 3D y shaders GLSL con WebGL |
 | [`std/shell`](#stdshell) | Avisos entre aplicaciones separadas de una misma página |
 | [`std/api`](07-aplicaciones-de-gestion.md#stdapi) | Cliente de una API JSON |
 | [`std/auth`](07-aplicaciones-de-gestion.md#stdauth) | Sesión de usuario |
@@ -866,6 +867,24 @@ Hace muchas cuentas a la vez en la tarjeta gráfica, con WebGPU. Solo compensa c
 - `rtplus test` no tiene tarjeta gráfica: `gpu_available` da `false`, y así pruebas el otro camino.
 
 [`examples/gpu`](../../examples/gpu/gpu.rt) es una aplicación completa con los dos caminos.
+
+## std/webgl
+
+Dibuja gráficos 3D y ejecuta shaders GLSL en un `<canvas>` mediante WebGL2/WebGL.
+
+| Función | Efecto |
+|---|---|
+| `webgl_get(selector: str, vert_glsl: str, frag_glsl: str) -> int` | Inicializa el contexto WebGL sobre el `<canvas>` indicado y compila los shaders; devuelve `> 0` o `0` si falla |
+| `webgl_clear(ctx: int, r: float, g: float, b: float, a: float)` | Limpia los buffers de color y profundidad con el color RGBA indicado |
+| `webgl_viewport(ctx: int, w: int, h: int)` | Ajusta el tamaño del área de dibujo (`gl.viewport`) |
+| `webgl_attr_f32(ctx: int, name: str, values: [float], components: int)` | Sube un atributo de vértices (`vec2`/`vec3`/`vec4`) como `Float32Array` |
+| `webgl_uniform_f(ctx: int, name: str, v: float)` | Asigna un `uniform float` en el programa activo |
+| `webgl_uniform_2f(ctx: int, name: str, x: float, y: float)` | Asigna un `uniform vec2` en el programa activo |
+| `webgl_uniform_3f(ctx: int, name: str, x: float, y: float, z: float)` | Asigna un `uniform vec3` en el programa activo |
+| `webgl_uniform_mat4(ctx: int, name: str, mat: [float])` | Asigna un `uniform mat4` (16 `float` en orden *column-major*) |
+| `webgl_draw_triangles(ctx: int, count: int)` | Dibuja `count` vértices como triángulos (`GL_TRIANGLES`) |
+| `webgl_draw_lines(ctx: int, count: int)` | Dibuja `count` vértices como líneas (`GL_LINES`) |
+| `webgl_error(ctx: int) -> str` | Devuelve el último mensaje de error del contexto o cadena vacía |
 
 ## std/shell
 
