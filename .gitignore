@@ -17,3 +17,8 @@ node_modules/
 .DS_Store
 *.swp
 *~
+
+# Python y artefactos compilados de ejemplos
+__pycache__/
+*.pyc
+examples/*/dist/
