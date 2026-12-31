@@ -260,6 +260,324 @@ Con `std/app`, la aplicación no se queda rota: descarta ese mensaje, conserva l
 - **`clientes[2].id: falta` al leer JSON**: la función `*_from_json` generada por `json struct` indica la ruta exacta del campo que falta o tiene otro tipo. Si un campo es opcional en la respuesta, decláralo como `Option<T>`.
 - **La pieza `std/part` pierde su estado al actualizar**: asegúrate de pasar una clave estable y única en `app_part(pieza, clave, props)`, nunca la posición de una lista que cambia.
 
+## HTML con `std/tag` y `std/html`
+
+Los dos módulos se importan con alias. El compilador comprueba el HTML cuando puede seguir el elemento en el código. Un aviso, con el [modo estricto](05-comandos.md#modo-estricto), también detiene la compilación.
+
+### «`href` no es un atributo de `span`»
+
+Ese elemento no tiene ese atributo.
+
+```rust
+module error_html_href
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn enlace() -> VNode {
+    tag.span() |> html.href(_, "/") |> html.text(_, "Ir")
+}
+```
+
+Pon el atributo en el elemento que lo admite:
+
+```rust
+module html_href
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn enlace() -> VNode {
+    tag.a() |> html.href(_, "/") |> html.text(_, "Ir")
+}
+
+test "el enlace tiene href" {
+    assert(enlace().tag == "a", "es un enlace")
+}
+```
+
+### «`emial` no es un valor de `type` en `input`»
+
+El texto no está en la lista. La nota suele decir cuál querías.
+
+```rust
+module error_html_tipo
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn campo() -> VNode {
+    tag.input() |> html.type(_, "emial")
+}
+```
+
+```rust
+module html_tipo
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn campo() -> VNode {
+    tag.input() |> html.type(_, "email")
+}
+
+test "el tipo es email" {
+    assert(campo().tag == "input", "es un campo")
+}
+```
+
+### «`div` no puede ir dentro de `p`»
+
+El navegador cerraría el párrafo antes de ese hijo.
+
+```rust
+module error_html_hijo
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn caja() -> VNode {
+    tag.p() |> html.children(_, [
+        tag.div() |> html.text(_, "dentro"),
+    ])
+}
+```
+
+```rust
+module html_hijo
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn caja() -> VNode {
+    tag.p() |> html.children(_, [
+        tag.span() |> html.text(_, "dentro"),
+    ])
+}
+
+test "el párrafo tiene un span" {
+    assert(len(caja().children) == 1, "un hijo")
+}
+```
+
+### «`button` no puede estar dentro de `a`»
+
+Ese descendiente no puede estar, a ninguna profundidad. Lo mismo pasa con un formulario dentro de otro.
+
+```rust
+module error_html_dentro
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn enlace() -> VNode {
+    tag.a() |> html.href(_, "/") |> html.children(_, [
+        tag.div() |> html.children(_, [
+            tag.button() |> html.text(_, "Ir"),
+        ]),
+    ])
+}
+```
+
+```rust
+module html_dentro
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn enlace() -> VNode {
+    tag.a() |> html.href(_, "/") |> html.children(_, [
+        tag.span() |> html.text(_, "Ir"),
+    ])
+}
+
+test "el enlace no lleva un botón" {
+    assert(enlace().tag == "a", "es un enlace")
+}
+```
+
+### «a `img` le falta `src`»
+
+Falta un atributo obligatorio. El compilador lo mira cuando el elemento ya es hijo de otro, o cuando tiene texto o hijos.
+
+```rust
+module error_html_src
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn foto() -> VNode {
+    tag.div() |> html.children(_, [
+        tag.img() |> html.alt(_, "Plano"),
+    ])
+}
+```
+
+```rust
+module html_src
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn foto() -> VNode {
+    tag.div() |> html.children(_, [
+        tag.img() |> html.src(_, "/plano.png") |> html.alt(_, "Plano"),
+    ])
+}
+
+test "la imagen tiene src" {
+    assert(len(foto().children) == 1, "una imagen")
+}
+```
+
+### «`text` y `children` no pueden ir en la misma cadena»
+
+El segundo sustituye al primero.
+
+```rust
+module error_html_texto
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn caja() -> VNode {
+    tag.p() |> html.text(_, "a") |> html.children(_, [])
+}
+```
+
+```rust
+module html_texto
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn caja() -> VNode {
+    tag.p() |> html.text(_, "a")
+}
+
+test "el párrafo tiene texto" {
+    assert(caja().text == "a", "texto")
+}
+```
+
+### Aviso: «`a` sin `href` no es un enlace»
+
+No se puede pulsar con el teclado. Para una acción, usa `tag.button()`.
+
+```rust
+module error_html_sin_href
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn enlace() -> VNode {
+    tag.div() |> html.children(_, [
+        tag.a() |> html.text(_, "Ir"),
+    ])
+}
+```
+
+```rust
+module html_sin_href
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn enlace() -> VNode {
+    tag.div() |> html.children(_, [
+        tag.a() |> html.href(_, "/") |> html.text(_, "Ir"),
+    ])
+}
+
+test "el enlace se puede pulsar" {
+    assert(len(enlace().children) == 1, "un enlace")
+}
+```
+
+### Aviso: «a `img` le falta `alt`»
+
+Describe la imagen, o pon `""` si es decorativa.
+
+```rust
+module error_html_alt
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn foto() -> VNode {
+    tag.div() |> html.children(_, [
+        tag.img() |> html.src(_, "/plano.png"),
+    ])
+}
+```
+
+```rust
+module html_alt
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn foto() -> VNode {
+    tag.div() |> html.children(_, [
+        tag.img() |> html.src(_, "/plano.png") |> html.alt(_, ""),
+    ])
+}
+
+test "la imagen tiene alt" {
+    assert(len(foto().children) == 1, "una imagen")
+}
+```
+
+### Aviso: «`button` sin `type` dentro de `form` envía el formulario»
+
+```rust
+module error_html_boton
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn caja() -> VNode {
+    tag.form() |> html.children(_, [
+        tag.button() |> html.text(_, "Cerrar"),
+    ])
+}
+```
+
+```rust
+module html_boton
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn caja() -> VNode {
+    tag.form() |> html.children(_, [
+        tag.button() |> html.type(_, "button") |> html.text(_, "Cerrar"),
+    ])
+}
+
+test "el botón no envía" {
+    assert(len(caja().children) == 1, "un botón")
+}
+```
+
 ## Si nada de esto te ayuda
 
 1. Reduce el problema a un archivo de diez líneas con un `test`. Muchas veces aparece solo.

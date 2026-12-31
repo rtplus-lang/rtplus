@@ -8,6 +8,7 @@ pub mod diagnostic;
 pub mod fmt;
 pub mod guide;
 pub mod hints;
+pub mod html;
 pub mod i18n;
 pub mod lexer;
 pub mod lint;
@@ -372,6 +373,7 @@ fn compile_loaded(
 
     tmod.files = span::display_names(&sources);
     tmod.js_modules = options.js_modules.clone();
+    html::fundir::fundir(&mut tmod);
     let opt_stats = opt::optimize_module_with_level(&mut tmod, options.dce, options.optimize, |field| {
         options.target == Target::Wasm || codegen::wasm_gc::is_optional_import(field)
     });

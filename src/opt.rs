@@ -1504,7 +1504,7 @@ fn count_calls_in_module(module: &TypedModule) -> HashMap<u32, usize> {
     out
 }
 
-fn is_pure_expr(e: &TypedExpr) -> bool {
+pub(crate) fn is_pure_expr(e: &TypedExpr) -> bool {
     match &e.kind {
         TypedExprKind::I32Const(_)
         | TypedExprKind::I64Const(_)

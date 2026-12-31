@@ -1,0 +1,46 @@
+module bien
+import "std/app"
+import "std/list"
+import "std/html" as html
+import "std/tag" as tag
+
+struct M { correo: str, filas: [str], abierto: bool, url: str }
+enum Msg { Correo(str), Abrir }
+
+fn foto() -> VNode { tag.img() }
+fn caja(hijos: [VNode]) -> VNode { tag.p() |> html.children(_, hijos) }
+fn fila(x: str) -> VNode { tag.li() |> html.key(_, x) |> html.children(_, [html.text(x), ui_leaf("b", "", "!")]) }
+fn celda(cabeza: bool, x: str) -> VNode { if cabeza { tag.th() |> html.scope(_, "col") |> html.text(_, x) } else { tag.td() |> html.text(_, x) } }
+fn destino(n: VNode, url: str) -> VNode { n |> html.href(_, url) |> html.target(_, "_blank") }
+
+fn view(m: M, send: fn(Msg)) -> VNode {
+    let datos = [celda(true, "a"), celda(false, "b")]
+    tag.main() |> html.class(_, "x") |> html.children(_, [
+        foto() |> html.src(_, "/a.png") |> html.alt(_, ""),
+        caja([html.text("hola "), tag.strong() |> html.text(_, "tú")]),
+        tag.ul() |> html.children(_, list_add(list_map(m.filas, fila), tag.li() |> html.text(_, "fin"))),
+        tag.table() |> html.children(_, [
+            tag.caption() |> html.text(_, "T"),
+            tag.thead() |> html.children(_, [tag.tr() |> html.children(_, datos)]),
+            tag.tbody() |> html.children(_, list_map(m.filas, |f| tag.tr() |> html.children(_, [tag.td() |> html.colspan(_, 2) |> html.text(_, f)]))),
+        ]),
+        if m.abierto { tag.div() |> html.id(_, "z") } else { tag.section() |> html.id(_, "z") },
+        tag.a() |> destino(_, m.url) |> html.text(_, "fuera"),
+        tag.a() |> html.target(_, "_blank") |> html.href(_, m.url) |> html.children(_, [tag.div() |> html.children(_, [tag.h2() |> html.text(_, "t"), tag.img() |> html.src(_, "/x") |> html.alt(_, "x")])]),
+        tag.form() |> html.children(_, [
+            tag.label() |> html.for(_, "c") |> html.text(_, "Correo"),
+            tag.input() |> html.id(_, "c") |> html.type(_, "email") |> html.value(_, m.correo) |> html.required(_, true) |> html.on_input(_, |x| send(Msg::Correo(x))),
+            tag.input() |> html.type(_, "hidden") |> html.name(_, "k") |> html.value(_, "1"),
+            tag.button() |> html.type(_, "submit") |> html.aria(_, "label", "Enviar"),
+        ]),
+        tag.details() |> html.children(_, [tag.summary() |> html.text(_, "s"), html.text("texto"), tag.p() |> html.text(_, "p")]),
+        tag.dl() |> html.children(_, [tag.div() |> html.children(_, [tag.dt() |> html.text(_, "k"), tag.dd() |> html.text(_, "v")])]),
+        tag.picture() |> html.children(_, [tag.source() |> html.srcset(_, "/a.webp") |> html.type(_, "image/webp"), tag.img() |> html.src(_, "/a.jpg") |> html.alt(_, "a")]),
+        tag.select() |> html.children(_, [tag.optgroup() |> html.label(_, "g") |> html.children(_, [tag.option() |> html.value(_, "1") |> html.text(_, "uno")])]),
+        tag.custom("mi-tarjeta") |> html.attr(_, "modo", "x") |> html.children(_, [tag.p() |> html.text(_, "p")]),
+        tag.video() |> html.controls(_, true) |> html.children(_, [tag.source() |> html.src(_, "/v.mp4"), tag.track() |> html.src(_, "/v.vtt") |> html.kind(_, "captions"), tag.p() |> html.text(_, "sin vídeo")]),
+        tag.ol() |> html.start(_, -1) |> html.type(_, "A") |> html.children(_, [tag.li() |> html.value(_, "3") |> html.text(_, "x")]),
+        tag.button() |> html.on_click(_, || send(Msg::Abrir)) |> html.dataset(_, "evento", "x") |> html.children(_, [ui_el("svg", "", [])]),
+    ])
+}
+export fn init() { app_run("#app", M { correo: "", filas: ["a", "b"], abierto: true, url: "/" }, |m: M, _g: Msg| m, view) }

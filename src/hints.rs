@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use crate::html;
 use crate::loader::{std_source, STD_MODULES};
 
 /// Algo que ofrece un módulo de `std`: una función o un tipo.
@@ -326,4 +327,12 @@ pub fn method(kind: &str, target: &str, name: &str) -> String {
         }
     };
     crate::trf!("no hay métodos; usa {}", "there are no methods; use {}", direct)
+}
+
+/// Sugerencia si `name` se parece a una función de `std/html` o `std/tag`.
+/// `html` es verdadero para `std/html`. Se mira toda la tabla, no solo lo generado.
+pub fn html_alias_name(html_mod: bool, name: &str) -> Option<String> {
+    let names = if html_mod { html::nombres_html() } else { html::nombres_tag() };
+    closest(name, names.iter().map(String::as_str))
+        .map(|near| crate::trf!("¿querías decir `{}`?", "did you mean `{}`?", near))
 }

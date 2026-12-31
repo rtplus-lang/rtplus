@@ -149,6 +149,7 @@ Cuando `update` debe disparar red, almacenamiento o navegación sin ensuciar la 
 |---|---|---|
 | Botones, avisos y pestañas con estilo | `std/kit` | `kit_start`, `kit_button`, `kit_notice`, `kit_tabs` |
 | Partes de una página y cualquier etiqueta HTML | `std/kit` | `kit_main`, `kit_nav`, `kit_details`, `kit_figure`, `kit_html` |
+| HTML con funciones | `std/tag`, `std/html` | `tag.p() \|> html.text(_, "Hola")` |
 | Formularios | `std/form` | `form_new`, `form_input`, `rule_required` |
 | Tablas | `std/table` | `table_view` |
 | Varias páginas | `std/router` | `router_push`, `router_resolve`, `router_query` |
@@ -156,6 +157,24 @@ Cuando `update` debe disparar red, almacenamiento o navegación sin ensuciar la 
 | Guardar en el navegador | `std/storage` | `storage_get`, `storage_set` |
 | Cálculos largos | `std/task` | `task_run`, `task_all` |
 | Título y datos para buscadores | `std/app` | `page_title`, `page_meta`, `page_canonical` |
+
+HTML con alias obligatorio:
+
+```rust
+module chuleta_html
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn saludo() -> VNode {
+    tag.p() |> html.class(_, "aviso") |> html.text(_, "Hola")
+}
+
+test "el párrafo tiene texto" {
+    assert(saludo().text == "Hola", "texto")
+}
+```
 
 `rtplus guide kit` muestra todas las funciones de un módulo, aquí `std/kit`. Están explicadas en la [referencia](04-referencia-std.md) y en [aplicaciones de gestión](07-aplicaciones-de-gestion.md).
 

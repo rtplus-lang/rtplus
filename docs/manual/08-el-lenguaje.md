@@ -657,6 +657,7 @@ test "cobra con impuestos" {
 - Con `as precios` escribes `precios.total`, y solo ves lo que lleva `pub`. `precios.impuesto` da un error.
 - Sin `as` traes todos los nombres directamente. Es cómodo en programas pequeños.
 - `import "std/list"` trae una parte de la biblioteca. Va sin `./` y sin `.rt`, y normalmente sin `as`.
+- Detrás de un punto, una palabra reservada es un nombre: `html.for` y `html.as`.
 - `pub` abre algo a otros archivos RT+. `export` lo abre a la página, a JavaScript.
 - Dos archivos no pueden importarse el uno al otro. Lleva lo común a un tercero.
 

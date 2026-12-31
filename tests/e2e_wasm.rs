@@ -11158,3 +11158,261 @@ fn e2e_preview_serves_production_dist_without_reload() {
     drop(server);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn e2e_html_fixture_runs_in_both_targets() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (ok, text) in rtplus_test_both(&root.join("tests/fixtures/html.rt")) {
+        assert!(ok, "{}", text);
+    }
+}
+
+#[test]
+fn e2e_html_objective_prerenders_in_both_targets() {
+    let dir = temp_dir("html_obj");
+    let file = dir.join("main.rt");
+    fs::write(
+        &file,
+        r##"module m
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn view(_m: int, _s: fn(int)) -> VNode {
+    tag.a()
+        |> html.href(_, "https://example.com")
+        |> html.children(_, [
+            html.text("Example"),
+            tag.span() |> html.text(_, "Span"),
+            html.text("End"),
+        ])
+}
+export fn init() { app_run("#app", 0, |m: int, _g: int| m, view) }
+"##,
+    )
+    .unwrap();
+    let expected = r#"<a href="https://example.com">Example<span>Span</span>End</a>"#;
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = rtplus::prerender::PrerenderOptions {
+            wasm: WasmFlags { target: Some(target), ..WasmFlags::default() },
+            ..Default::default()
+        };
+        let html = rtplus::prerender::prerender_file(&file, &opts).unwrap();
+        assert_eq!(html, expected, "{target:?}: {html}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_html_all_generated_functions_compile() {
+    let tag = rtplus::html::funciones::tag_source(None);
+    let html = rtplus::html::funciones::html_source(None);
+    for (name, src) in [("tag", tag), ("html", html)] {
+        let src = format!("{src}\nexport fn f() -> int {{ 1 }}\n");
+        for target in [Target::Wasm, Target::WasmGc] {
+            rtplus::compile_source_with_options(
+                &format!("std/{name}"),
+                &src,
+                &CompileOptions { target, ..CompileOptions::default() },
+            )
+            .unwrap_or_else(|e| panic!("{name} {target:?}: {e}"));
+        }
+    }
+}
+
+#[test]
+fn e2e_html_import_without_alias_is_an_error() {
+    expect_compile_error(
+        "module m\nimport \"std/tag\"\nexport fn f() -> int { 1 }\n",
+        "`std/tag` necesita un alias",
+    );
+    expect_compile_error(
+        "module m\nimport \"std/html\"\nexport fn f() -> int { 1 }\n",
+        "escribe `import \"std/html\" as html`",
+    );
+}
+
+#[test]
+fn e2e_html_suggests_close_names_from_the_table() {
+    expect_compile_error(
+        "module m\nimport \"std/html\" as html\nimport \"std/tag\" as tag\nfn view() -> VNode { tag.a() |> html.hrfe(_, \"x\") }\nexport fn f() -> int { 1 }\n",
+        "¿querías decir `href`?",
+    );
+    expect_compile_error(
+        "module m\nimport \"std/html\" as html\nimport \"std/tag\" as tag\nfn view() -> VNode { tag.dvi() }\nexport fn f() -> int { 1 }\n",
+        "¿querías decir `div`?",
+    );
+}
+
+#[test]
+fn e2e_html_fused_and_plain_are_equal() {
+    let dir = temp_dir("html_fused");
+    let file = dir.join("main.rt");
+    fs::write(
+        &file,
+        r##"module m
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+
+fn view(abierto: bool, send: fn(int)) -> VNode {
+    tag.main() |> html.children(_, [
+        html.text("solo"),
+        tag.p() |> html.text(_, "hoja"),
+        tag.div() |> html.children(_, [tag.span() |> html.text(_, "caja")]),
+        tag.img() |> html.src(_, "/a.png") |> html.alt(_, "foto"),
+        tag.p() |> html.id(_, "t") |> html.title(_, "x") |> html.text(_, "attrs"),
+        tag.input() |> html.type(_, "email") |> html.value(_, "a@b.c"),
+        tag.ol() |> html.children(_, [tag.li() |> html.value(_, "3") |> html.text(_, "li")]),
+        tag.p() |> html.hidden(_, abierto) |> html.text(_, "si"),
+        tag.p() |> html.hidden(_, not abierto) |> html.text(_, "no"),
+        tag.p() |> html.title(_, "uno") |> html.lang(_, "es") |> html.title(_, "dos") |> html.text(_, "rep"),
+        tag.button() |> html.on_click(_, || send(1)) |> html.on_focus(_, || send(2)) |> html.on_blur(_, || send(3)) |> html.text(_, "ev"),
+        tag.a() |> html.href(_, "/") |> html.text(_, "enlace"),
+        tag.ul() |> html.children(_, [tag.li() |> html.key(_, "k") |> html.text(_, "clave")]),
+        tag.custom("mi-caja") |> html.attr(_, "modo", "x") |> html.children(_, [html.text("c")]),
+        tag.input() |> html.id(_, "c") |> html.required(_, true) |> html.value(_, "v") |> html.on_input(_, |_x| send(4)),
+    ])
+}
+export fn init() { app_run("#app", true, |m: bool, _g: int| m, view) }
+"##,
+    )
+    .unwrap();
+    let expected = concat!(
+        "<main>solo<p>hoja</p><div><span>caja</span></div>",
+        "<img src=\"/a.png\" alt=\"foto\" />",
+        "<p id=\"t\" title=\"x\">attrs</p>",
+        "<input type=\"email\" value=\"a@b.c\" />",
+        "<ol><li value=\"3\">li</li></ol>",
+        "<p hidden=\"\">si</p><p>no</p>",
+        "<p title=\"dos\" lang=\"es\">rep</p>",
+        "<button>ev</button>",
+        "<a href=\"/\">enlace</a>",
+        "<ul><li>clave</li></ul>",
+        "<mi-caja modo=\"x\">c</mi-caja>",
+        "<input id=\"c\" required=\"\" value=\"v\" />",
+        "</main>"
+    );
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = rtplus::prerender::PrerenderOptions {
+            wasm: WasmFlags { target: Some(target), ..WasmFlags::default() },
+            ..Default::default()
+        };
+        let html = rtplus::prerender::prerender_file(&file, &opts).unwrap();
+        assert_eq!(html, expected, "{target:?}: {html}");
+    }
+    // Los valores se calculan en el orden escrito, también los que se sustituyen. `raw` impide fundir.
+    let chains = [
+        ("tag.p()", "html.title(_, g) |> html.class(_, pon(\"b\"))", "class=\"b\" title=\"a\"></p>b"),
+        ("tag.p()", "html.title(_, pon(\"c\")) |> html.title(_, \"x\") |> html.text(_, g)", "title=\"x\">c</p>c"),
+        ("tag.p()", "html.text(_, pon(\"d\")) |> html.children(_, [html.text(g)])", "<p>d</p>d"),
+        ("tag.p()", "html.hidden(_, pon(\"e\") == \"e\") |> html.hidden(_, false) |> html.text(_, g)", "<p>e</p>e"),
+    ];
+    for (start, rest, want) in chains {
+        for start in [start.to_string(), format!("raw({start})")] {
+            // `text` y `children` juntos son un error de HTML: aquí solo importa el orden.
+            if rest.contains("html.text(_, pon") && !start.starts_with("raw") {
+                continue;
+            }
+            let src = format!(
+                "module m\nimport \"std/app\"\nimport \"std/html\" as html\nimport \"std/tag\" as tag\nmut g: str = \"a\"\nfn raw(n: VNode) -> VNode {{ n }}\nfn pon(x: str) -> str {{\n    g = x\n    x\n}}\nfn view(_m: int, _s: fn(int)) -> VNode {{\n    let p = {start} |> {rest}\n    tag.div() |> html.children(_, [p, html.text(g)])\n}}\nexport fn init() {{ app_run(\"#app\", 0, |m: int, _g: int| m, view) }}\n"
+            );
+            fs::write(&file, src).unwrap();
+            for target in [Target::Wasm, Target::WasmGc] {
+                let opts = rtplus::prerender::PrerenderOptions {
+                    wasm: WasmFlags { target: Some(target), ..WasmFlags::default() },
+                    ..Default::default()
+                };
+                let html = rtplus::prerender::prerender_file(&file, &opts).unwrap();
+                assert!(html.contains(want), "{target:?} {start} {rest}: {html}");
+            }
+        }
+    }
+    let bien = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bien.rt");
+    // Lo que pesaban, para publicar, sin fundir las cadenas.
+    let gc = rtplus::compile_file_with_options(&bien, &CompileOptions { target: Target::WasmGc, release: true, ..CompileOptions::default() }).unwrap();
+    let wasm = rtplus::compile_file_with_options(&bien, &CompileOptions { target: Target::Wasm, release: true, ..CompileOptions::default() }).unwrap();
+    assert!(gc.wasm_bytes.len() <= 22305, "wasm-gc {}", gc.wasm_bytes.len());
+    assert!(wasm.wasm_bytes.len() <= 18529, "wasm {}", wasm.wasm_bytes.len());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn e2e_html_unused_import_keeps_the_same_wasm() {
+    let src = "module m\nimport \"std/ui\"\nexport fn f() -> int { 1 }\n";
+    let with = "module m\nimport \"std/html\" as html\nimport \"std/tag\" as tag\nexport fn f() -> int { 1 }\n";
+    for target in [Target::Wasm, Target::WasmGc] {
+        let opts = CompileOptions { target, release: true, ..CompileOptions::default() };
+        let a = rtplus::compile_source_with_options("m.rt", src, &opts).unwrap();
+        let b = rtplus::compile_source_with_options("m.rt", with, &opts).unwrap();
+        assert_eq!(a.wasm_bytes, b.wasm_bytes, "{target:?}");
+    }
+    let math = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/math/math.rt");
+    for target in [Target::Wasm, Target::WasmGc] {
+        rtplus::compile_file_with_options(&math, &CompileOptions { target, ..CompileOptions::default() })
+            .unwrap_or_else(|e| panic!("math {target:?}: {e}"));
+    }
+}
+
+#[test]
+fn e2e_html_rendered_page_is_checked() {
+    let dir = temp_dir("html_rendered");
+    let mal = dir.join("mal.rt");
+    let bien = dir.join("bien.rt");
+    fs::write(
+        &mal,
+        r##"module m
+import "std/app"
+import "std/ui"
+
+fn view(_m: int, _s: fn(int)) -> VNode {
+    ui_el("main", "", [
+        ui_el("p", "", [ui_el("div", "", [])]),
+    ])
+}
+export fn init() { app_run("#app", 0, |m: int, _g: int| m, view) }
+test "dibuja" { init() }
+"##,
+    )
+    .unwrap();
+    fs::write(
+        &bien,
+        r##"module m
+import "std/app"
+import "std/ui"
+
+fn view(_m: int, _s: fn(int)) -> VNode {
+    ui_el("main", "", [
+        ui_el("p", "", [ui_el("span", "", [])]),
+    ])
+}
+export fn init() { app_run("#app", 0, |m: int, _g: int| m, view) }
+test "dibuja" { init() }
+"##,
+    )
+    .unwrap();
+    let bin = env!("CARGO_BIN_EXE_rtplus");
+    let pre = Command::new(bin).args(["prerender"]).arg(&mal).output().unwrap();
+    let pre_err = String::from_utf8_lossy(&pre.stderr);
+    assert!(pre.status.success(), "{pre_err}");
+    assert!(pre_err.contains("no puede ir dentro de `p`"), "{pre_err}");
+    assert!(pre_err.contains("main > p > div"), "{pre_err}");
+    let tes = Command::new(bin).args(["test"]).arg(&mal).output().unwrap();
+    let tes_err = String::from_utf8_lossy(&tes.stderr);
+    let tes_out = String::from_utf8_lossy(&tes.stdout);
+    assert!(tes.status.success(), "{tes_out}\n{tes_err}");
+    assert!(tes_err.contains("main > p > div"), "{tes_err}");
+    let strict = Command::new(bin).args(["prerender", "--strict"]).arg(&mal).output().unwrap();
+    assert!(!strict.status.success(), "{}", String::from_utf8_lossy(&strict.stderr));
+    let strict_t = Command::new(bin).args(["test", "--strict"]).arg(&mal).output().unwrap();
+    assert!(!strict_t.status.success(), "{}", String::from_utf8_lossy(&strict_t.stdout));
+    let ok = Command::new(bin).args(["prerender"]).arg(&bien).output().unwrap();
+    let ok_err = String::from_utf8_lossy(&ok.stderr);
+    assert!(ok.status.success(), "{ok_err}");
+    assert!(!ok_err.contains("aviso:") && !ok_err.contains("warning:"), "{ok_err}");
+    let ok_t = Command::new(bin).args(["test"]).arg(&bien).output().unwrap();
+    let ok_t_err = String::from_utf8_lossy(&ok_t.stderr);
+    assert!(ok_t.status.success(), "{}\n{ok_t_err}", String::from_utf8_lossy(&ok_t.stdout));
+    assert!(!ok_t_err.contains("aviso:") && !ok_t_err.contains("warning:"), "{ok_t_err}");
+    let _ = fs::remove_dir_all(&dir);
+}

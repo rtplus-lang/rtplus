@@ -7,7 +7,7 @@ use crate::ast::{
     Block, Expr, ExprKind, Pattern, Program, Stmt, TopLevel, TypeName,
 };
 use crate::css;
-use crate::diagnostic::{Diagnostic, Diagnostics};
+use crate::diagnostic::{Diagnostic, Diagnostics, Fix};
 use crate::hints;
 use crate::lexer;
 use crate::lint;
@@ -273,6 +273,52 @@ fn unstyled_warnings(written: &[(String, Span)], styles: &css::ProjectStyles) ->
     out
 }
 
+fn token_name(kind: &lexer::TokenKind) -> Option<String> {
+    use lexer::TokenKind as T;
+    Some(match kind {
+        T::Ident(s) => s.clone(),
+        T::KwModule => "module".into(),
+        T::KwImport => "import".into(),
+        T::KwExport => "export".into(),
+        T::KwPub => "pub".into(),
+        T::KwFn => "fn".into(),
+        T::KwStruct => "struct".into(),
+        T::KwEnum => "enum".into(),
+        T::KwMatch => "match".into(),
+        T::KwConst => "const".into(),
+        T::KwMut => "mut".into(),
+        T::KwLet => "let".into(),
+        T::KwIf => "if".into(),
+        T::KwElse => "else".into(),
+        T::KwWhile => "while".into(),
+        T::KwFor => "for".into(),
+        T::KwIn => "in".into(),
+        T::KwBreak => "break".into(),
+        T::KwContinue => "continue".into(),
+        T::KwReturn => "return".into(),
+        T::KwTest => "test".into(),
+        T::KwAnd => "and".into(),
+        T::KwOr => "or".into(),
+        T::KwNot => "not".into(),
+        T::KwAs => "as".into(),
+        T::KwAssert => "assert".into(),
+        T::KwPanic => "panic".into(),
+        _ => return None,
+    })
+}
+
+fn dotted_names(tokens: &[lexer::Token]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for pair in tokens.windows(2) {
+        if pair[0].kind == lexer::TokenKind::Dot
+            && let Some(name) = token_name(&pair[1].kind)
+        {
+            out.insert(name);
+        }
+    }
+    out
+}
+
 /// Carpeta raíz del código fuente (la carpeta de `[build] entry` en `rt.toml`, o `root`).
 pub fn project_src_root(root: &Path) -> PathBuf {
     let entry = ProjectConfig::load(root)
@@ -345,6 +391,8 @@ struct Loader<'a> {
     modules: Vec<Option<Module>>,
     /// Clases escritas en los archivos del proyecto.
     written_classes: Vec<(String, Span)>,
+    /// Nombres detrás de un `.` en los archivos del programa.
+    dotted: HashSet<String>,
     diags: &'a mut Diagnostics,
 }
 
@@ -357,6 +405,7 @@ impl<'a> Loader<'a> {
             sources: Vec::new(),
             modules: Vec::new(),
             written_classes: Vec::new(),
+            dotted: HashSet::new(),
             diags,
         }
     }
@@ -414,13 +463,19 @@ impl<'a> Loader<'a> {
         let prog = parser::parse(&tokens, self.diags);
         if !name.starts_with("std/") {
             self.written_classes.extend(written_classes(&tokens));
+            self.dotted.extend(dotted_names(&tokens));
         }
         let mut imports: Vec<ModuleImport> = Vec::new();
         for item in &prog.items {
             let TopLevel::ModImport { path, alias, span } = item else {
                 continue;
             };
-            let target = self.load_import(path, base_dir, *span);
+            let target = if (path == "std/tag" || path == "std/html") && alias.is_none() {
+                self.missing_html_alias(path, *span);
+                None
+            } else {
+                self.load_import(path, base_dir, *span)
+            };
             if let (Some(name), Some(target)) = (alias, target) {
                 let clash = imports.iter().any(|i| {
                     i.alias.as_ref() == Some(name) && i.target.is_some_and(|t| t != target)
@@ -449,6 +504,9 @@ impl<'a> Loader<'a> {
     }
 
     fn load_import(&mut self, path: &str, base_dir: Option<&Path>, span: Span) -> Option<usize> {
+        if path == "std/tag" || path == "std/html" {
+            return Some(self.reserve_virtual(path));
+        }
         if path == "std/kit"
             && let Some(theme) = self.theme() {
                 return Some(self.load_virtual(path, &kit_source(&theme)));
@@ -541,7 +599,72 @@ impl<'a> Loader<'a> {
         Ok(file)
     }
 
-    fn finish(self) -> (Program, Vec<SourceFile>) {
+    fn missing_html_alias(&mut self, path: &str, span: Span) {
+        let alias = path.rsplit('/').next().unwrap_or(path);
+        let message = crate::trf!("`{}` necesita un alias", "`{}` needs an alias", path);
+        let hint = crate::trf!("escribe `import \"{}\" as {}`", "write `import \"{}\" as {}`", path, alias);
+        let insert = format!(" as {alias}");
+        let diag = Diagnostic::error(message, span).with_hint(hint).with_fix(Fix {
+            title: crate::trf!("Añadir `as {}`", "Add `as {}`", alias).to_string(),
+            pending: crate::trf!("falta `as {}`", "`as {}` is missing", alias).to_string(),
+            done: crate::trf!("añadido `as {}`", "added `as {}`", alias).to_string(),
+            edits: vec![(span.end, span.end, insert)],
+            import: None,
+        });
+        self.diags.push(diag);
+    }
+
+    fn reserve_virtual(&mut self, name: &str) -> usize {
+        if let Some(&id) = self.loaded.get(name) {
+            return id;
+        }
+        let id = self.sources.len();
+        self.sources.push(SourceFile::new(name, ""));
+        self.modules.push(None);
+        self.loaded.insert(name.to_string(), id);
+        id
+    }
+
+    fn fill_virtual(&mut self, id: usize, name: &str, src: &str) {
+        self.sources[id] = SourceFile::new(name, src);
+        let tokens = lexer::tokenize_with_file(src, id as u32, self.diags);
+        let prog = parser::parse(&tokens, self.diags);
+        let mut imports: Vec<ModuleImport> = Vec::new();
+        for item in &prog.items {
+            let TopLevel::ModImport { path, alias, span } = item else {
+                continue;
+            };
+            let target = self.load_import(path, None, *span);
+            imports.push(ModuleImport {
+                alias: alias.clone(),
+                target,
+            });
+        }
+        self.modules[id] = Some(Module {
+            label: name.to_string(),
+            prog,
+            imports,
+        });
+    }
+
+    fn materialize_html(&mut self) {
+        let usadas = self.dotted.clone();
+        if let Some(&id) = self.loaded.get("std/tag")
+            && self.modules[id].is_none()
+        {
+            let src = crate::html::funciones::tag_source(Some(&usadas));
+            self.fill_virtual(id, "std/tag", &src);
+        }
+        if let Some(&id) = self.loaded.get("std/html")
+            && self.modules[id].is_none()
+        {
+            let src = crate::html::funciones::html_source(Some(&usadas));
+            self.fill_virtual(id, "std/html", &src);
+        }
+    }
+
+    fn finish(mut self) -> (Program, Vec<SourceFile>) {
+        self.materialize_html();
         let mut written = self.written_classes;
         if self.loaded.contains_key("std/kit") {
             // El aviso de clase antigua ya dice cómo se llama ahora: basta con ese.

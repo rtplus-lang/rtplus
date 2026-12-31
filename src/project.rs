@@ -1381,11 +1381,13 @@ const report = (line) => fs.writeSync(1, line.replace(/[\r\n]+/g, " ") + "\n");
     reset();
     try {
       instance.exports[exp]();
+      settle();
       report("");
     } catch (e) {
       const err = explain?.(e) ?? e;
       report("!" + (err?.rtWhy ? err.rtWhy + (err.rtAt && ` (${err.rtAt})`) : err?.message || err));
     }
+    fs.writeSync(1, "RTPLUS_ARBOL " + JSON.stringify(arbolPagina()) + "\n");
   }
 })().catch((e) => { console.error(e); process.exit(2); });
 "#;
@@ -1422,6 +1424,7 @@ fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSumma
 
     tmod.files = display_names(&sources);
     tmod.js_modules = compile_opts.js_modules.clone();
+    crate::html::fundir::fundir(&mut tmod);
     tmod.place_messages();
     opt::optimize_module(&mut tmod, true, |field| {
         compile_opts.target == Target::Wasm || wasm_gc::is_optional_import(field)
@@ -1466,7 +1469,7 @@ fn run_file_tests_inner(file: &Path, opts: &TestOptions, summary: &mut TestSumma
     );
 
     println!("{}", crate::trf!("Tests en {}:", "Tests in {}:", file.display()));
-    let result = run_in_node(&runner_js, &tests, opts.timeout, summary);
+    let result = run_in_node(&runner_js, &tests, opts.timeout, summary, compile_opts.strict);
     let _ = fs::remove_file(&tmp_wasm);
     let _ = fs::remove_file(&tmp_mjs);
     result
@@ -1479,6 +1482,7 @@ fn run_in_node(
     tests: &[(String, String)],
     timeout: Duration,
     summary: &mut TestSummary,
+    strict: bool,
 ) -> Result<(), String> {
     let mut next = 0;
     while next < tests.len() {
@@ -1512,16 +1516,32 @@ fn run_in_node(
         while next < tests.len() {
             let name = &tests[next].0;
             match lines.recv_timeout(timeout) {
-                Ok(line) => match line.strip_prefix('!') {
+                Ok(line) => {
+                    let arbol = lines.recv_timeout(timeout).ok();
+                    let avisos = arbol
+                        .as_deref()
+                        .and_then(|l| l.strip_prefix(crate::html::arbol::MARCA))
+                        .map(|json| crate::html::arbol::avisos_json(json, "/"))
+                        .unwrap_or_default();
+                    if !avisos.is_empty() {
+                        eprint!("{}", crate::html::comprobar::texto_avisos(&avisos));
+                    }
+                    match line.strip_prefix('!') {
                     None => {
-                        println!("  PASS {}", name);
-                        summary.passed += 1;
+                        if strict && !avisos.is_empty() {
+                            println!("  FAIL {}: {}", name, crate::i18n::tr("la página dibujada tiene HTML inválido", "the rendered page has invalid HTML"));
+                            summary.failed += 1;
+                        } else {
+                            println!("  PASS {}", name);
+                            summary.passed += 1;
+                        }
                     }
                     Some(reason) => {
                         println!("  FAIL {}: {}", name, reason);
                         summary.failed += 1;
                     }
-                },
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     println!("{}", crate::trf!("  FAIL {}: no terminó en {} s", "  FAIL {}: did not finish in {} s", name, timeout.as_secs_f64()));
                     summary.failed += 1;

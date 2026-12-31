@@ -783,6 +783,96 @@ fn is_std(sources: &[SourceFile], span: Span) -> bool {
     sources.get(span.file_id as usize).is_some_and(|s| s.name.starts_with("std/"))
 }
 
+fn alias_html(syms: &HashMap<String, (bool, String)>) -> Option<bool> {
+    if syms.values().any(|(_, m)| m.contains("std_html_poner")) {
+        Some(true)
+    } else if syms.values().any(|(_, m)| m.contains("std_tag_crear")) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn hover_html(prog: &Program, alias: &str, word: &str) -> Option<(String, Option<String>)> {
+    let syms = doc_aliases(prog)?.get(alias)?;
+    match alias_html(syms)? {
+        false if crate::html::nombres_tag().iter().any(|n| n == word) => {
+            Some((crate::html::firma_tag(word), None))
+        }
+        true if crate::html::nombres_html().iter().any(|n| n == word) => {
+            let els = crate::html::elementos_de_attr(word);
+            let extra = if els.is_empty() {
+                None
+            } else {
+                Some(els.join(", "))
+            };
+            Some((crate::html::firma_html(word), extra))
+        }
+        _ => None,
+    }
+}
+
+fn offset_at(src: &str, line: u32, ch: u32) -> usize {
+    let mut off = 0;
+    for (i, l) in src.lines().enumerate() {
+        if i == line as usize {
+            return off + char_index(l, ch);
+        }
+        off += l.len() + 1;
+    }
+    src.len()
+}
+
+fn alias_tag(prog: &Program) -> Option<String> {
+    let als = doc_aliases(prog)?;
+    als.iter().find(|(_, s)| alias_html(s) == Some(false)).map(|(a, _)| a.clone())
+}
+
+fn alias_de_html(prog: &Program) -> Option<String> {
+    let als = doc_aliases(prog)?;
+    als.iter().find(|(_, s)| alias_html(s) == Some(true)).map(|(a, _)| a.clone())
+}
+
+fn elemento_de_cadena(src: &str, line: u32, ch: u32, prog: &Program) -> Option<String> {
+    let tag = alias_tag(prog)?;
+    let before = &src[..offset_at(src, line, ch)];
+    let pat = format!("{tag}.");
+    let mut last = None;
+    let mut rest = before;
+    while let Some(i) = rest.find(&pat) {
+        let after = &rest[i + pat.len()..];
+        let name: String = after.chars().take_while(|c| lexer::is_ident_continue(*c)).collect();
+        if crate::html::elemento(&name).is_some() {
+            last = Some(name);
+        }
+        rest = &rest[i + pat.len()..];
+    }
+    last
+}
+
+fn completar_valores(src: &str, line: u32, ch: u32, prog: &Program) -> Option<String> {
+    let html = alias_de_html(prog)?;
+    let before = &src[..offset_at(src, line, ch)];
+    let q = before.rfind('"')?;
+    if before[q + 1..].contains('"') {
+        return None;
+    }
+    let pat = format!("{html}.");
+    let call = before[..q].rfind(&pat)?;
+    let after = &before[call + pat.len()..q];
+    let name = after.split('(').next()?.trim();
+    if name.is_empty() || !name.chars().all(lexer::is_ident_continue) {
+        return None;
+    }
+    let el = elemento_de_cadena(src, line, ch, prog);
+    let vals = crate::html::valores_attr(name, el.as_deref())?;
+    let items: Vec<String> = vals
+        .iter()
+        .map(|v| format!("{{\"label\":{},\"kind\":12}}", json_str(v)))
+        .collect();
+    Some(format!("[{}]", items.join(",")))
+}
+
 fn handle_hover(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
     let Some(uri) = msg.str_deep("uri") else {
         return "null".to_string();
@@ -799,13 +889,20 @@ fn handle_hover(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
     let (prog, sources, _) = analyze_doc(uri, src);
     let index = build_symbol_index(&prog);
     let locals = find_enclosing_locals(&prog, src, line, ch);
-    let (code, about) = match resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) {
-        Some(sym) => (sym.signature.as_str(), is_std(&sources, sym.span).then(|| guide::about(&word)).flatten()),
-        None if prefix.is_none() && Intrinsic::NAMES.contains(&word.as_str()) => match guide::about(&word) {
-            Some(about) => (word.as_str(), Some(about)),
+    let html_hover = prefix.as_deref().and_then(|alias| hover_html(&prog, alias, &word));
+    let owned;
+    let (code, about) = if let Some((sig, extra)) = html_hover {
+        owned = sig;
+        (owned.as_str(), extra)
+    } else {
+        match resolve_symbol(&prog, &index, &locals, prefix.as_deref(), &word) {
+            Some(sym) => (sym.signature.as_str(), is_std(&sources, sym.span).then(|| guide::about(&word)).flatten()),
+            None if prefix.is_none() && Intrinsic::NAMES.contains(&word.as_str()) => match guide::about(&word) {
+                Some(about) => (word.as_str(), Some(about)),
+                None => return "null".to_string(),
+            },
             None => return "null".to_string(),
-        },
-        None => return "null".to_string(),
+        }
     };
     let mut md = format!("```rt\n{}\n```", code);
     if let Some(about) = about {
@@ -874,7 +971,13 @@ fn handle_completion(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
 
     let mut items: Vec<String> = Vec::new();
 
-    if let Some(before_dot) = prefix_text.strip_suffix('.') {
+    if let Some(vals) = completar_valores(src, line, ch, &prog) {
+        return vals;
+    }
+
+    // Con el nombre a medio escribir, `html.hr`, se ofrece lo mismo que justo detrás del punto.
+    let to_dot = prefix_text.trim_end_matches(lexer::is_ident_continue);
+    if let Some(before_dot) = to_dot.strip_suffix('.') {
         let ident: String = before_dot
             .chars()
             .rev()
@@ -885,6 +988,34 @@ fn handle_completion(msg: &JsonVal, docs: &HashMap<String, String>) -> String {
             .collect();
 
         if let Some(mod_syms) = doc_aliases(&prog).and_then(|m| m.get(&ident)) {
+            if alias_html(mod_syms) == Some(false) {
+                for n in crate::html::nombres_tag() {
+                    items.push(format!(
+                        "{{\"label\":{},\"kind\":3,\"detail\":{}}}",
+                        json_str(&n),
+                        json_str(&crate::html::firma_tag(&n))
+                    ));
+                }
+                return format!("[{}]", items.join(","));
+            }
+            if alias_html(mod_syms) == Some(true) {
+                let dot = ch - prefix_text[to_dot.len()..].encode_utf16().count() as u32;
+                let primero = elemento_de_cadena(src, line, dot, &prog);
+                let mut names = crate::html::nombres_html();
+                let propios = primero.as_deref().map(crate::html::attrs_de).unwrap_or_default();
+                let lugar = |n: &String| propios.iter().position(|p| p == n).unwrap_or(999);
+                names.sort_by_key(|n| (lugar(n), n.clone()));
+                // Los editores ordenan por `sortText`, no por el orden de la lista.
+                for n in names {
+                    items.push(format!(
+                        "{{\"label\":{},\"kind\":3,\"sortText\":{},\"detail\":{}}}",
+                        json_str(&n),
+                        json_str(&format!("{:03}{n}", lugar(&n))),
+                        json_str(&crate::html::firma_html(&n))
+                    ));
+                }
+                return format!("[{}]", items.join(","));
+            }
             let mut names: Vec<_> = mod_syms
                 .iter()
                 .filter(|(_, (is_pub, _))| *is_pub)
@@ -1255,6 +1386,48 @@ fn json_str(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn completar(src: &str, line: u32, ch: u32) -> String {
+        let uri = "file:///t.rt";
+        let mut docs = HashMap::new();
+        docs.insert(uri.to_string(), src.to_string());
+        let msg = parse_json(&format!(
+            "{{\"params\":{{\"textDocument\":{{\"uri\":\"{uri}\"}},\"position\":{{\"line\":{line},\"character\":{ch}}}}}}}"
+        ))
+        .unwrap();
+        handle_completion(&msg, &docs)
+    }
+
+    #[test]
+    fn completa_toda_la_tabla_tras_el_alias() {
+        let src = "module t\nimport \"std/tag\" as tag\nimport \"std/html\" as html\nfn f() -> VNode {\n    tag.div()\n}\n";
+        let line = src.lines().nth(4).unwrap();
+        let ch = line.find("tag.").unwrap() as u32 + 4;
+        let out = completar(src, 4, ch);
+        assert!(out.contains("\"label\":\"div\""), "{out}");
+        assert!(out.contains("\"label\":\"table\""), "{out}");
+        let src = "module t\nimport \"std/tag\" as tag\nimport \"std/html\" as html\nfn f() -> VNode {\n    html.href(_, \"/\")\n}\n";
+        let line = src.lines().nth(4).unwrap();
+        let ch = line.find("html.").unwrap() as u32 + 5;
+        let out = completar(src, 4, ch);
+        assert!(out.contains("\"label\":\"href\""), "{out}");
+        assert!(out.contains("\"label\":\"colspan\""), "{out}");
+        let src = "module t\nimport \"std/tag\" as tag\nimport \"std/html\" as html\nfn f() -> VNode {\n    tag.input() |> html.href(_, \"/\")\n}\n";
+        let line = src.lines().nth(4).unwrap();
+        let ch = line.find("html.").unwrap() as u32 + 5;
+        let out = completar(src, 4, ch);
+        let href = out.find("\"label\":\"href\"");
+        let typ = out.find("\"label\":\"type\"");
+        assert!(typ.is_some() && (href.is_none() || typ < href), "{out}");
+        assert!(out.contains("\"label\":\"accept\",\"kind\":3,\"sortText\":\"000accept\""), "{out}");
+        // A medio escribir se ofrece lo mismo.
+        assert_eq!(completar(src, 4, ch + 2), out);
+        let src = "module t\nimport \"std/tag\" as tag\nimport \"std/html\" as html\nfn f() -> VNode {\n    tag.input() |> html.type(_, \"email\")\n}\n";
+        let line = src.lines().nth(4).unwrap();
+        let ch = line.find("\"email\"").unwrap() as u32 + 1;
+        let out = completar(src, 4, ch);
+        assert!(out.contains("\"label\":\"email\""), "{out}");
+    }
 
     #[test]
     fn json_parser_ignores_keys_inside_string_values() {

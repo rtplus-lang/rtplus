@@ -99,6 +99,63 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Palabra reservada usada como nombre, detrás de `.` o de `fn`.
+    fn reserved_name(kind: &TokenKind) -> Option<&'static str> {
+        Some(match kind {
+            TokenKind::KwModule => "module",
+            TokenKind::KwImport => "import",
+            TokenKind::KwExport => "export",
+            TokenKind::KwPub => "pub",
+            TokenKind::KwFn => "fn",
+            TokenKind::KwStruct => "struct",
+            TokenKind::KwEnum => "enum",
+            TokenKind::KwMatch => "match",
+            TokenKind::KwConst => "const",
+            TokenKind::KwMut => "mut",
+            TokenKind::KwLet => "let",
+            TokenKind::KwIf => "if",
+            TokenKind::KwElse => "else",
+            TokenKind::KwWhile => "while",
+            TokenKind::KwFor => "for",
+            TokenKind::KwIn => "in",
+            TokenKind::KwBreak => "break",
+            TokenKind::KwContinue => "continue",
+            TokenKind::KwReturn => "return",
+            TokenKind::KwTest => "test",
+            TokenKind::KwAnd => "and",
+            TokenKind::KwOr => "or",
+            TokenKind::KwNot => "not",
+            TokenKind::KwAs => "as",
+            TokenKind::KwAssert => "assert",
+            TokenKind::KwPanic => "panic",
+            _ => return None,
+        })
+    }
+
+    fn is_name_token(kind: &TokenKind) -> bool {
+        matches!(kind, TokenKind::Ident(_)) || Self::reserved_name(kind).is_some()
+    }
+
+    /// Identificador o palabra reservada, para nombres detrás de `.` y de `fn`.
+    fn expect_name(&mut self, what: &str) -> Option<(String, Span)> {
+        if let TokenKind::Ident(name) = &self.current().kind {
+            let name = name.clone();
+            let span = self.current().span;
+            self.advance();
+            return Some((name, span));
+        }
+        if let Some(name) = Self::reserved_name(&self.current().kind) {
+            let span = self.current().span;
+            self.advance();
+            return Some((name.to_string(), span));
+        }
+        self.diags.error(
+            crate::trf!("se esperaba {} (identificador)", "expected {} (identifier)", what),
+            self.current().span,
+        );
+        None
+    }
+
     fn expect_token(&mut self, kind: &TokenKind, label: &str) -> bool {
         if self.check(kind) {
             self.advance();
@@ -246,7 +303,7 @@ impl<'a> Parser<'a> {
         };
         self.advance();
         if self.eat(&TokenKind::Dot) {
-            let (member, _) = self.expect_ident(crate::i18n::tr("el tipo del módulo", "the module's type"))?;
+            let (member, _) = self.expect_name(crate::i18n::tr("el tipo del módulo", "the module's type"))?;
             name = format!("{}.{}", name, member);
         }
         if name == "Option" && self.eat(&TokenKind::Lt) {
@@ -741,7 +798,7 @@ impl<'a> Parser<'a> {
 
     fn parse_fn(&mut self, exported: bool, is_pub: bool) -> Option<FuncDecl> {
         let start = self.advance().span; // fn
-        let (name, _) = self.expect_ident(crate::i18n::tr("el nombre de la función", "the function name"))?;
+        let (name, _) = self.expect_name(crate::i18n::tr("el nombre de la función", "the function name"))?;
         let type_params = self.parse_type_params();
         let params = self.parse_param_list()?;
         let ret = if self.eat(&TokenKind::Arrow) {
@@ -1077,7 +1134,7 @@ impl<'a> Parser<'a> {
                     };
                     continue;
                 }
-                let (field, fspan) = self.expect_ident(crate::i18n::tr("el nombre del campo", "the field name"))?;
+                let (field, fspan) = self.expect_name(crate::i18n::tr("el nombre del campo", "the field name"))?;
                 let span = lhs.span.merge(fspan);
                 lhs = Expr {
                     kind: ExprKind::FieldAccess {
@@ -1428,12 +1485,12 @@ impl<'a> Parser<'a> {
 
                 // Soportar alias.Tipo::Variante o alias.Tipo { ... }
                 if matches!(self.current().kind, TokenKind::Dot)
-                    && matches!(self.peek_next().kind, TokenKind::Ident(_))
+                    && Self::is_name_token(&self.peek_next().kind)
                     && (matches!(self.peek_at(2).kind, TokenKind::ColonColon)
                         || (allow_struct_lit && matches!(self.peek_at(2).kind, TokenKind::LBrace)))
                 {
                     self.advance(); // '.'
-                    let (member, _) = self.expect_ident(crate::i18n::tr("el tipo del módulo", "the module's type"))?;
+                    let (member, _) = self.expect_name(crate::i18n::tr("el tipo del módulo", "the module's type"))?;
                     let qual = format!("{}.{}", name, member);
                     if self.eat(&TokenKind::ColonColon) {
                         return self.parse_enum_lit(qual, Vec::new(), tok.span);
@@ -1713,7 +1770,7 @@ impl<'a> Parser<'a> {
             TokenKind::Ident(_) => {
                 let mut end = i.next();
                 if matches!(self.kind_at(end), TokenKind::Dot) {
-                    if !matches!(self.kind_at(end.next()), TokenKind::Ident(_)) {
+                    if !Self::is_name_token(self.kind_at(end.next())) {
                         return None;
                     }
                     end = end.next().next();
@@ -1988,7 +2045,7 @@ impl<'a> Parser<'a> {
             TokenKind::Ident(mut first) => {
                 self.advance();
                 if self.eat(&TokenKind::Dot) {
-                    let (member, _) = self.expect_ident(crate::i18n::tr("el enum del módulo", "the module's enum"))?;
+                    let (member, _) = self.expect_name(crate::i18n::tr("el enum del módulo", "the module's enum"))?;
                     first = format!("{}.{}", first, member);
                 }
                 let (enum_name, variant) = if self.eat(&TokenKind::ColonColon) {

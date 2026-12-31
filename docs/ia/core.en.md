@@ -17,6 +17,7 @@ RT+ is a statically typed, functional-first language that compiles directly to W
 ## Elm Web Apps (`std/app`, `std/ui`, `std/kit`)
 
 - `app_run("#app", init_model, update, view)` or `app_run_fx(..., effect)`.
+- HTML: `import "std/tag" as tag` and `import "std/html" as html` (alias required). `tag.p() |> html.text(_, "Hello")`. After a dot, `html.for` and `html.as` are names.
 - `std/kit`: accessible HTML5 components (`kit_start()`, `kit_title`, `kit_card`, `kit_button`, `kit_html`, etc.).
 - `std/router`: `router_resolve`, `router_parse_url`, `router_push`, `router_on_popstate`, `route_guard`.
 - `std/shell`: micro-frontend shell communication (`[shell]` + `[[modules]]` in `rt.toml`).
@@ -25,4 +26,4 @@ RT+ is a statically typed, functional-first language that compiles directly to W
 
 - `rtplus new my_app [--lang en|es]`
 - `rtplus dev` / `rtplus test` / `rtplus check` / `rtplus build` / `rtplus prerender` / `rtplus error <code>`
-- `rtplus guide <module>` for any `std/*` module (`app`, `ui`, `kit`, `router`, `shell`, `form`, `table`, `api`, `auth`, `http`, `ws`, `json`, `task`, `gpu`, `decimal`, `date`, `format`, `i18n`, `csv`, `file`, `storage`, `canvas`, `map`, `list`, `text`, `math`, `time`, `ref`, `report`).
+- `rtplus guide <module>` for any `std/*` module (`app`, `ui`, `tag`, `html`, `kit`, `router`, `shell`, `form`, `table`, `api`, `auth`, `http`, `ws`, `json`, `task`, `gpu`, `decimal`, `date`, `format`, `i18n`, `csv`, `file`, `storage`, `canvas`, `map`, `list`, `text`, `math`, `time`, `ref`, `report`).

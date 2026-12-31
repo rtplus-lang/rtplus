@@ -26,6 +26,7 @@ pub fn check_with_tests(
     include_tests: bool,
     diags: &mut Diagnostics,
 ) -> (TypedModule, Vec<(String, String)>) {
+    crate::html::comprobar::comprobar(program, diags);
     let mut checker = Checker {
         module_name: program
             .module_name
@@ -351,6 +352,50 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
             .map(|n| source_name(n))
             .filter(|n| !n.contains("__") && !hints::is_internal(n))
             .chain(Intrinsic::NAMES.iter().copied())
+    }
+
+    /// `std/html` (`poner`) o `std/tag` (`crear`), por las funciones internas que siempre se generan.
+    fn html_kind(&self, alias: &str, span: Span) -> Option<bool> {
+        let syms = self.checker.module_aliases.get(&span.file_id)?.get(alias)?;
+        if syms.contains_key("std_html_poner") {
+            Some(true)
+        } else if syms.contains_key("std_tag_crear") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// `html.text` con un valor, o usado como valor, es `text_node`.
+    fn html_member(&self, alias: &str, field: &str, span: Span, as_value: bool, argc: Option<usize>) -> String {
+        if field == "text" && self.html_kind(alias, span) == Some(true) && (as_value || argc == Some(1)) {
+            "text_node".into()
+        } else {
+            field.to_string()
+        }
+    }
+
+    /// Si falta el nombre en `std/html` o `std/tag`, el error lleva la sugerencia de toda la tabla.
+    fn html_missing(&mut self, alias: &str, member: &str, span: Span) -> bool {
+        let Some(html_mod) = self.html_kind(alias, span) else {
+            return false;
+        };
+        let Some(syms) = self.checker.module_aliases.get(&span.file_id).and_then(|m| m.get(alias)) else {
+            return false;
+        };
+        if syms.contains_key(member) {
+            return false;
+        }
+        // E13 ya lo dijo `comprobar`; no repetir «el módulo no contiene».
+        if crate::html::comprobar::es_e13(html_mod, member) {
+            return true;
+        }
+        let text = crate::trf!("el módulo '{}' no contiene '{}'", "module '{}' does not contain '{}'", alias, member);
+        match hints::html_alias_name(html_mod, member) {
+            Some(hint) => self.checker.diags.error_with_hint(text, span, hint),
+            None => self.checker.diags.error(text, span),
+        }
+        true
     }
 
     fn lookup_local(&self, name: &str) -> Option<LocalBinding> {
@@ -1136,6 +1181,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     && self.checker.is_module_alias(alias, span)
                         && self.lookup_local(alias).is_none()
                     {
+                        let field = self.html_member(alias, field, span, true, None);
+                        if self.html_missing(alias, &field, span) {
+                            return failed(span);
+                        }
                         let qual = format!("{}.{}", alias, field);
                         let Some(mangled) = self.checker.resolve_qualified_name(&qual, span) else {
                             return failed(span);
@@ -1574,6 +1623,10 @@ impl<'a, 'b> FuncChecker<'a, 'b> {
                     if self.checker.is_module_alias(alias, span)
                         && self.lookup_local(alias).is_none()
                     {
+                        let field = self.html_member(alias, field, span, false, Some(args.len()));
+                        if self.html_missing(alias, &field, span) {
+                            return self.fail_with(args, span);
+                        }
                         let qual = format!("{}.{}", alias, field);
                         let Some(name) = self.checker.resolve_qualified_name(&qual, span) else {
                             return self.fail_with(args, span);

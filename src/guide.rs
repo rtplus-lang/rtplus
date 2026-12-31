@@ -67,13 +67,22 @@ pub fn text(module: Option<&str>) -> Result<String, String> {
     let Some(module) = module else {
         return Ok(if crate::i18n::is_en() { CORE_EN } else { CORE }.to_string());
     };
-    let full = format!("std/{}", module.trim_start_matches("std/"));
+    let short = module.trim_start_matches("std/");
+    if short == "tag" {
+        return Ok(guia_tag());
+    }
+    if short == "html" {
+        return Ok(guia_html());
+    }
+    let full = format!("std/{}", short);
     if !STD_MODULES.contains(&full.as_str()) {
-        let names = STD_MODULES.iter().map(|m| m.trim_start_matches("std/"));
+        let mut names: Vec<&str> = STD_MODULES.iter().map(|m| m.trim_start_matches("std/")).collect();
+        names.push("tag");
+        names.push("html");
         let msg = if crate::i18n::is_en() {
-            format!("unknown module '{}'. Available: {}", full, names.collect::<Vec<_>>().join(", "))
+            format!("unknown module '{}'. Available: {}", full, names.join(", "))
         } else {
-            crate::trf!("no existe el módulo '{}'. Hay: {}", "module '{}' does not exist. Available: {}", full, names.collect::<Vec<_>>().join(", "))
+            crate::trf!("no existe el módulo '{}'. Hay: {}", "module '{}' does not exist. Available: {}", full, names.join(", "))
         };
         return Err(msg);
     }
@@ -90,4 +99,146 @@ pub fn text(module: Option<&str>) -> Result<String, String> {
     }
     out.push('\n');
     Ok(out)
+}
+
+fn guia_tag() -> String {
+    let en = crate::i18n::is_en();
+    let mut out = String::from("import \"std/tag\" as tag\n");
+    for e in crate::html::estandar::ELEMENTOS {
+        out.push('\n');
+        out.push_str(&crate::html::firma_tag(e.nombre));
+        out.push_str("\n    ");
+        out.push_str(&admite(e, en));
+    }
+    out.push('\n');
+    out.push('\n');
+    out.push_str(&crate::html::firma_tag("custom"));
+    out.push('\n');
+    out.push_str(if en {
+        "    Custom element; the name needs a hyphen.\n"
+    } else {
+        "    Elemento propio; el nombre lleva un guion.\n"
+    });
+    out
+}
+
+fn admite(e: &crate::html::Elemento, en: bool) -> String {
+    if e.vacio {
+        return if en { "Nothing inside.".into() } else { "Nada dentro.".into() };
+    }
+    let mut partes = Vec::new();
+    if e.contenido.transparente {
+        partes.push(if en { "what its parent admits" } else { "lo que admita su padre" }.to_string());
+    }
+    if e.contenido.categorias & crate::html::estandar::FLUJO != 0 {
+        partes.push(if en { "flow" } else { "flujo" }.into());
+    }
+    if e.contenido.categorias & crate::html::estandar::FRASE != 0 {
+        partes.push(if en { "phrasing" } else { "frase" }.into());
+    }
+    for t in e.contenido.etiquetas {
+        partes.push(format!("`{t}`"));
+    }
+    if e.contenido.texto {
+        partes.push(if en { "text" } else { "texto" }.into());
+    }
+    if partes.is_empty() {
+        if en { "Nothing inside.".into() } else { "Nada dentro.".into() }
+    } else if en {
+        format!("Inside: {}.", partes.join(", "))
+    } else {
+        format!("Dentro: {}.", partes.join(", "))
+    }
+}
+
+fn guia_html() -> String {
+    let en = crate::i18n::is_en();
+    let mut out = String::from("import \"std/html\" as html\n");
+    let especiales: &[(&str, &str, &str)] = &[
+        ("class", "Clase del elemento.", "Element class."),
+        ("key", "Clave para las listas.", "Key for lists."),
+        ("children", "Hijos del elemento.", "Children of the element."),
+        ("text", "Texto dentro del elemento.", "Text inside the element."),
+        ("text_node", "Un texto suelto entre hijos.", "A text node among children."),
+        ("dataset", "`data-` más el nombre.", "`data-` plus the name."),
+        ("aria", "Atributo `aria-` más el nombre.", "`aria-` attribute plus the name."),
+        ("role", "Rol de accesibilidad.", "Accessibility role."),
+        ("css_var", "Variable de CSS.", "CSS variable."),
+        ("attr", "Cualquier otro atributo.", "Any other attribute."),
+        ("value", "Valor del campo o del elemento.", "Value of the field or element."),
+        ("on", "Evento propio.", "Custom event."),
+        ("on_check", "Al marcar o desmarcar una casilla.", "When a checkbox is toggled."),
+    ];
+    for (n, es, eng) in especiales {
+        out.push('\n');
+        out.push_str(&crate::html::firma_html(n));
+        out.push_str("\n    ");
+        out.push_str(if en { eng } else { es });
+    }
+    let mut vistos = std::collections::HashSet::new();
+    let mut attrs: Vec<(&str, &crate::html::Tipo)> = Vec::new();
+    for a in crate::html::estandar::GLOBALES {
+        if vistos.insert(a.nombre) {
+            attrs.push((a.nombre, &a.tipo));
+        }
+    }
+    for e in crate::html::estandar::ELEMENTOS {
+        for a in e.atributos {
+            if vistos.insert(a.nombre) {
+                attrs.push((a.nombre, &a.tipo));
+            }
+        }
+    }
+    attrs.sort_by(|a, b| a.0.cmp(b.0));
+    for (nombre, tipo) in attrs {
+        let rt = crate::html::nombre_rt(nombre);
+        if rt == "class" {
+            continue;
+        }
+        out.push('\n');
+        out.push_str(&crate::html::firma_html(&rt));
+        out.push_str("\n    ");
+        out.push_str(crate::html::tipo_rt(tipo));
+        let els = crate::html::elementos_de_attr(&rt);
+        if els.is_empty() {
+            out.push_str(if en { "; every element" } else { "; todos los elementos" });
+        } else {
+            out.push_str(if en { "; on " } else { "; en " });
+            out.push_str(&els.join(", "));
+        }
+    }
+    for ev in crate::html::estandar::EVENTOS {
+        let n = format!("on_{ev}");
+        out.push('\n');
+        out.push_str(&crate::html::firma_html(&n));
+        out.push_str("\n    ");
+        out.push_str(if en { "HTML event." } else { "Evento de HTML." });
+    }
+    out.push('\n');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guia_tag_lista_cada_elemento() {
+        let t = text(Some("tag")).unwrap();
+        assert!(t.contains("div() -> VNode"), "{t}");
+        assert!(t.contains("Dentro:") || t.contains("Inside:"), "{t}");
+        assert!(t.contains("custom(nombre: str)"), "{t}");
+        let err = text(Some("nada")).unwrap_err();
+        assert!(err.contains("tag") && err.contains("html"), "{err}");
+    }
+
+    #[test]
+    fn guia_html_firmas_atributos_y_eventos() {
+        let t = text(Some("html")).unwrap();
+        assert!(t.contains("href(n: VNode, v: str) -> VNode"), "{t}");
+        assert!(t.contains("colspan(n: VNode, v: int) -> VNode"), "{t}");
+        assert!(t.contains("children(n: VNode, v: [VNode])"), "{t}");
+        assert!(t.contains("on_click(n: VNode, cb: fn())"), "{t}");
+        assert!(t.contains("en a") || t.contains("on a") || t.contains("; en a"), "{t}");
+    }
 }

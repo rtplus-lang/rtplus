@@ -116,6 +116,11 @@ pub fn ui_leaf(tag: str, cls: str, text: str) -> VNode {
     }
 }
 
+// Texto sin etiqueta, para mezclarlo con otros elementos dentro de `ui_el`.
+pub fn ui_text(text: str) -> VNode {
+    ui_leaf("", "", text)
+}
+
 pub fn ui_btn(cls: str, text: str, cb: fn()) -> VNode {
     let ea: [Attr] = []
     let ec: [VNode] = []

@@ -938,7 +938,7 @@ pub fn generate_with_calls(module: &TypedModule, options: &CompileOptions, calls
     }
     if used.contains("dom_create_in") {
         // Dentro de un SVG o MathML los elementos necesitan su espacio de nombres para dibujarse.
-        out.push_str("    dom_create_in(p, tag) { if (!doc) return 0; const t = safeTag(readStr(mem(), tag)), pe = handles[p], ns = t === \"svg\" ? \"http://www.w3.org/2000/svg\" : t === \"math\" ? \"http://www.w3.org/1998/Math/MathML\" : pe?.localName !== \"foreignObject\" && pe?.localName !== \"annotation-xml\" && (pe?.namespaceURI?.endsWith(\"/svg\") || pe?.namespaceURI?.endsWith(\"/MathML\")) ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },\n");
+        out.push_str("    dom_create_in(p, tag) { if (!doc) return 0; const t = safeTag(readStr(mem(), tag)); if (!t) return reg(doc.createTextNode(\"\")); const pe = handles[p], ns = t === \"svg\" ? \"http://www.w3.org/2000/svg\" : t === \"math\" ? \"http://www.w3.org/1998/Math/MathML\" : pe?.localName !== \"foreignObject\" && pe?.localName !== \"annotation-xml\" && (pe?.namespaceURI?.endsWith(\"/svg\") || pe?.namespaceURI?.endsWith(\"/MathML\")) ? pe.namespaceURI : null; return reg(ns && doc.createElementNS ? doc.createElementNS(ns, t) : doc.createElement(t)); },\n");
     }
     if used.contains("dom_append") {
         out.push_str("    dom_append(p, c) { handles[p]?.appendChild?.(handles[c]); },\n");

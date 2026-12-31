@@ -6,6 +6,7 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 
 | Módulo | Para qué sirve |
 |---|---|
+| [HTML: `std/tag` y `std/html`](#html-stdtag-y-stdhtml) | Elementos HTML con funciones, atributos y eventos |
 | [`std/ui`](#stdui) | Interfaces que se actualizan solas a partir del estado |
 | [`std/app`](#stdapp) | Aplicaciones sin variables globales: modelo, mensajes y vista |
 | [`std/storage`](#stdstorage) | Guardar datos en el navegador |
@@ -43,6 +44,114 @@ Los módulos se importan con `import "std/nombre"` y sus funciones quedan dispon
 
 `Option<T>` significa que el resultado puede faltar: `Some(valor)` o `None`. `Result<T, E>` es `Ok(valor)` o `Err(error)`. Ambos se leen con `match`.
 
+## HTML: `std/tag` y `std/html`
+
+`std/tag` crea un elemento y `std/html` lo completa. Las dos dan un `VNode`, igual que `std/ui`, y se pueden mezclar. El alias es obligatorio: sin él llegarían al programa nombres como `a`, `p` o `data`.
+
+```rust
+import "std/html" as html
+import "std/tag" as tag
+```
+
+No hace falta importar `std/ui`. Cada función de `std/tag` no recibe nada: `tag.p()`, `tag.section()`, `tag.h1()`. `tag.custom("mi-boton")` crea un elemento propio; el nombre lleva un guion. Las de `std/html` reciben primero el elemento y devuelven otro, así que se encadenan con `|>`.
+
+Los nombres son los de HTML, con `_` en lugar de `-`: `html.tabindex`, `html.accept_charset`. `html.for` y `html.as` se escriben así aunque `for` y `as` sean palabras de RT+: detrás de un punto, una palabra reservada es un nombre.
+
+La lista de elementos está en [elementos.md](../html/elementos.md). La de atributos, eventos y ARIA, en [atributos.md](../html/atributos.md).
+
+### Valores
+
+Un atributo tiene el mismo tipo en todos los elementos.
+
+| En HTML | En RT+ | Ejemplo |
+|---|---|---|
+| Está o no está | `bool` | `html.disabled(_, m.enviando)` |
+| `"true"`/`"false"`, `"yes"`/`"no"`, `"on"`/`"off"` | `bool` | `html.draggable(_, true)` |
+| Entero | `int` | `html.colspan(_, 2)` |
+| Decimal | `float` | `html.low(_, 0.2)` |
+| Texto, dirección, lista de valores | `str` | `html.type(_, "email")` |
+
+`value`, `min`, `max` y `step` son `str`, porque en `input` pueden ser fechas. Con `false`, un atributo que está o no está no se escribe. Los de `"true"`/`"false"` se escriben siempre. Los valores fijos son textos: el compilador los comprueba cuando están escritos en el código.
+
+### Texto, hijos y lo que no es un atributo
+
+| Quiero | Escribo |
+|---|---|
+| Un elemento con texto | `tag.p() \|> html.text(_, "Hola")` |
+| Un elemento con hijos | `tag.ul() \|> html.children(_, filas)` |
+| Un texto suelto entre hijos | `html.text("Hola")` |
+
+`html.text` admite uno o dos valores. Con uno crea un texto; con dos lo pone dentro del elemento. Usada como valor, `list_map(nombres, html.text)`, es la de uno. `text` y `children` se sustituyen: un elemento tiene lo uno o lo otro.
+
+| Función | Qué hace |
+|---|---|
+| `html.class(_, "a b")` | Clase. Los avisos de clases sin estilo funcionan igual que con `ui_el` |
+| `html.key(_, "id")` | Clave para las listas, como `ui_keyed` |
+| `html.dataset(_, "evento", "clic")` | `data-evento="clic"` |
+| `html.aria(_, "expanded", "true")` | `aria-expanded="true"`. El valor siempre es `str` |
+| `html.role(_, "tab")` | `role` |
+| `html.css_var(_, "--avance", "40%")` | Variable de CSS, como `ui_var` |
+| `html.attr(_, "nombre", "valor")` | Cualquier otro. Para elementos propios y atributos que aún no están en la tabla |
+
+`html.attr` con un nombre de la tabla se comprueba igual que su función.
+
+### Eventos
+
+`html.on_<evento>(_, función)`, para los eventos que HTML admite en un elemento.
+
+| Evento | Función que recibe |
+|---|---|
+| `on_input`, `on_change` | `fn(str)`, con el valor del campo |
+| `on_check` | `fn(bool)`, al marcar o desmarcar una casilla |
+| `on_keydown`, `on_keyup` | `fn(str)`, con la tecla |
+| `on_scroll` | `fn(int)`, con la posición |
+| Los demás | `fn()` |
+
+`html.on(_, "mi-evento", |v| …)` es para eventos propios. Lo que ya hacen `ui_on_keys`, `ui_stop`, `ui_keep_focus` y `ui_dialog` sigue en [`std/ui`](#stdui).
+
+```rust
+module html_campo
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+import "std/test"
+
+struct Modelo { correo: str }
+
+enum Msg { Correo(str) }
+
+fn update(m: Modelo, msg: Msg) -> Modelo {
+    match msg {
+        Msg::Correo(texto) => Modelo { correo: texto },
+    }
+}
+
+fn view(m: Modelo, send: fn(Msg)) -> VNode {
+    tag.div() |> html.class(_, "campo") |> html.children(_, [
+        tag.label() |> html.for(_, "correo") |> html.text(_, "Correo"),
+        tag.input()
+            |> html.id(_, "correo")
+            |> html.type(_, "email")
+            |> html.required(_, true)
+            |> html.value(_, m.correo)
+            |> html.on_input(_, |x| send(Msg::Correo(x))),
+    ])
+}
+
+export fn init() {
+    app_run("#app", Modelo { correo: "" }, update, view)
+}
+
+test "escribe el correo" {
+    init()
+    test_type("Correo", "ana@ejemplo.es")
+    assert(test_value("Correo") == "ana@ejemplo.es", "guarda lo escrito")
+}
+```
+
+El compilador avisa o da error cuando el HTML no vale: un atributo que el elemento no tiene, un hijo que no puede ir ahí, un `img` sin `src`. Los más habituales están en [Errores comunes](14-errores-comunes.md).
+
 ## std/ui
 
 Estas funciones cambian la página fuera de lo que dibujas. Llámalas desde `effect` o al empezar, en `init`:
@@ -64,6 +173,7 @@ Con [`rtplus prerender --template`](05-comandos.md#rtplus-prerender), lo que pon
 | `ui_el(tag: str, cls: str, children: [VNode]) -> VNode` | Elemento con hijos |
 | `ui_el_attrs(tag: str, cls: str, attrs: [Attr], children: [VNode]) -> VNode` | Elemento con atributos e hijos |
 | `ui_leaf(tag: str, cls: str, text: str) -> VNode` | Elemento con texto |
+| `ui_text(text: str) -> VNode` | Texto sin etiqueta, para mezclarlo con otros elementos: `[ui_text("Lee la "), enlace, ui_text(".")]`. No admite clase, atributos ni eventos. Varios seguidos son un solo texto: si los separa el CSS, con `gap`, usa `ui_leaf("span", ...)` |
 | `ui_btn(cls: str, text: str, cb: fn()) -> VNode` | Botón |
 | `ui_input(cls: str, placeholder: str, value: str, on_input: fn(str), on_keydown: fn(str)) -> VNode` | Campo de texto |
 | `ui_form(cls: str, on_submit: fn(), children: [VNode]) -> VNode` | Formulario; no recarga la página al enviarse |

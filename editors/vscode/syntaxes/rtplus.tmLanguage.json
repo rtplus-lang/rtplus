@@ -76,11 +76,11 @@
       "patterns": [
         {
           "name": "keyword.control.rtplus",
-          "match": "\\b(if|else|while|for|in|match|break|continue|return|assert|panic)\\b"
+          "match": "\\b(if|else|while|in|match|break|continue|return|assert|panic)\\b|(?<!\\.)\\bfor\\b"
         },
         {
           "name": "keyword.declaration.rtplus",
-          "match": "\\b(module|import|as|pub|export|fn|struct|enum|let|mut|const|test)\\b|\\bjson(?=\\s+(struct|enum)\\b)"
+          "match": "\\b(module|import|pub|export|fn|struct|enum|let|mut|const|test)\\b|(?<!\\.)\\bas\\b|\\bjson(?=\\s+(struct|enum)\\b)"
         },
         {
           "name": "keyword.operator.logical.rtplus",

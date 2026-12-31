@@ -1,0 +1,167 @@
+// Fase 1 de std/tag y std/html: cada regla de las funciones generadas.
+module html_fixture
+
+import "std/app"
+import "std/html" as html
+import "std/tag" as tag
+import "std/test"
+import "std/list"
+import "std/ref"
+
+enum Msg { Nada, Clic, Texto(str), Marca(bool), Tecla(str), Envio, Sitio(int), Propio(str) }
+
+fn update(m: int, g: Msg) -> int {
+    match g {
+        Msg::Nada => m,
+        Msg::Clic => m + 1,
+        Msg::Texto(_) => m + 1,
+        Msg::Marca(_) => m + 1,
+        Msg::Tecla(_) => m + 1,
+        Msg::Envio => m + 1,
+        Msg::Sitio(_) => m + 1,
+        Msg::Propio(_) => m + 1,
+    }
+}
+
+fn paso(r: Ref<str>, v: str) -> str {
+    ref_set(r, ref_get(r) + v)
+    v
+}
+
+fn view(m: int, send: fn(Msg)) -> VNode {
+    let r = ref_new("")
+    tag.div() |> html.id(_, "raiz") |> html.children(_, [
+        tag.a()
+            |> html.id(_, "enlace")
+            |> html.href(_, "https://example.com")
+            |> html.children(_, [
+                html.text("Example"),
+                tag.span() |> html.text(_, "Span"),
+                html.text("End"),
+            ]),
+        tag.p() |> html.id(_, "bool") |> html.hidden(_, m > 99) |> html.text(_, "bool"),
+        tag.p() |> html.id(_, "bool-si") |> html.hidden(_, true) |> html.text(_, "si"),
+        tag.p() |> html.id(_, "vf") |> html.draggable(_, true) |> html.text(_, "vf"),
+        tag.p() |> html.id(_, "sino") |> html.translate(_, false) |> html.text(_, "sino"),
+        tag.p() |> html.id(_, "onoff") |> html.autocorrect(_, true) |> html.text(_, "onoff"),
+        tag.p() |> html.id(_, "entero") |> html.tabindex(_, 3) |> html.text(_, "entero"),
+        tag.meter() |> html.id(_, "decimal") |> html.value(_, "0.5") |> html.low(_, 0.2),
+        tag.p()
+            |> html.id(_, "orden")
+            |> html.title(_, "uno")
+            |> html.lang(_, "es")
+            |> html.title(_, "dos")
+            |> html.text(_, "orden"),
+        tag.input() |> html.id(_, "campo") |> html.value(_, "hola") |> html.on_input(_, |x: str| send(Msg::Texto(x))),
+        tag.data() |> html.id(_, "dato") |> html.value(_, "v") |> html.text(_, "dato"),
+        tag.p() |> html.id(_, "clase") |> html.class(_, "uno dos") |> html.text(_, "clase"),
+        tag.p() |> html.key(_, "k") |> html.id(_, "clave") |> html.text(_, "clave"),
+        tag.p() |> html.id(_, "texto") |> html.text(_, "solo"),
+        tag.p() |> html.id(_, "hijos") |> html.children(_, [html.text("despues")]),
+        tag.p() |> html.id(_, "datos") |> html.dataset(_, "evento", "clic") |> html.text(_, "datos"),
+        tag.p() |> html.id(_, "aria") |> html.aria(_, "expanded", "true") |> html.text(_, "aria"),
+        tag.p() |> html.id(_, "rol") |> html.role(_, "tab") |> html.text(_, "rol"),
+        tag.p() |> html.id(_, "css") |> html.css_var(_, "--avance", "40%") |> html.text(_, "css"),
+        tag.p() |> html.id(_, "attr") |> html.attr(_, "nombre", "valor") |> html.text(_, "attr"),
+        tag.button() |> html.id(_, "clic") |> html.on_click(_, || send(Msg::Clic)) |> html.text(_, "clic"),
+        tag.input() |> html.id(_, "tecla") |> html.on_keydown(_, |k: str| send(Msg::Tecla(k))),
+        tag.form() |> html.id(_, "forma") |> html.on_submit(_, || send(Msg::Envio)) |> html.children(_, [
+            tag.button() |> html.id(_, "enviar") |> html.type(_, "submit") |> html.text(_, "enviar"),
+        ]),
+        tag.input() |> html.id(_, "cambia") |> html.on_change(_, |x: str| send(Msg::Texto(x))),
+        tag.input() |> html.id(_, "marca") |> html.type(_, "checkbox") |> html.on_check(_, |b: bool| send(Msg::Marca(b))),
+        tag.div() |> html.id(_, "scroll") |> html.on_scroll(_, |n: int| send(Msg::Sitio(n))) |> html.text(_, "scroll"),
+        tag.input() |> html.id(_, "arriba") |> html.on_keyup(_, |k: str| send(Msg::Tecla(k))),
+        tag.p() |> html.id(_, "propio") |> html.on(_, "mi-evento", |v: str| send(Msg::Propio(v))) |> html.text(_, "propio"),
+        tag.label() |> html.id(_, "eti") |> html.for(_, "campo") |> html.text(_, "eti"),
+        tag.link() |> html.id(_, "lnk") |> html.as(_, "style") |> html.rel(_, "stylesheet") |> html.href(_, "/a.css"),
+        tag.custom("mi-boton") |> html.id(_, "custom") |> html.text(_, "custom"),
+        tag.div() |> html.id(_, "mapa") |> html.children(_, list_map(["Uno", "Dos"], html.text)),
+        tag.p() |> html.id(_, "blur") |> html.on_blur(_, || send(Msg::Clic)) |> html.text(_, "blur"),
+        tag.p()
+            |> html.id(_, "rep")
+            |> html.title(_, "uno")
+            |> html.lang(_, "es")
+            |> html.title(_, "dos")
+            |> html.text(_, "rep"),
+        tag.p() |> html.id(_, "dyn-si") |> html.hidden(_, m == 0) |> html.text(_, "dyn-si"),
+        tag.p() |> html.id(_, "dyn-no") |> html.hidden(_, m > 0) |> html.text(_, "dyn-no"),
+        tag.div()
+            |> html.id(_, "varios")
+            |> html.on_click(_, || send(Msg::Clic))
+            |> html.on_focus(_, || send(Msg::Clic))
+            |> html.on_blur(_, || send(Msg::Clic))
+            |> html.text(_, "varios"),
+        tag.p() |> html.id(_, "orden-fx") |> html.title(_, paso(r, "t")) |> html.lang(_, paso(r, "l")) |> html.dataset(_, "orden", ref_get(r)) |> html.text(_, "fx"),
+    ])
+}
+
+export fn init() {
+    app_run("#app", 0, update, view)
+}
+
+fn montar() {
+    app_run("#app", 0, update, view)
+}
+
+test "objetivo y texto" {
+    montar()
+    assert(test_text("#enlace") == "ExampleSpanEnd", "el enlace junta texto, span y texto")
+    assert(test_attr("#enlace", "href") == "https://example.com", "href")
+}
+
+test "bool y enumerados" {
+    montar()
+    assert(test_count("#bool[hidden]") == 0, "false no escribe hidden")
+    assert(test_count("#bool-si[hidden]") == 1, "true escribe hidden")
+    assert(test_attr("#vf", "draggable") == "true", "VerdaderoFalso")
+    assert(test_attr("#sino", "translate") == "no", "SiNo")
+    assert(test_attr("#onoff", "autocorrect") == "on", "Encendido")
+    assert(test_attr("#entero", "tabindex") == "3", "Entero")
+    assert(test_attr("#decimal", "low") == "0.2", "Decimal")
+}
+
+test "sustituye y value" {
+    montar()
+    assert(test_attr("#orden", "title") == "dos" and test_attr("#orden", "lang") == "es", "title se sustituye")
+    assert(test_attr("#rep", "title") == "dos" and test_attr("#rep", "lang") == "es", "atributo repetido")
+    assert(test_value("#campo") == "hola", "value de input va al campo")
+    assert(test_attr("#dato", "value") == "v", "value de data es atributo")
+}
+
+test "class key text children y extras" {
+    montar()
+    assert(test_attr("#clase", "class") == "uno dos", "class")
+    assert(test_text("#texto") == "solo", "text vacia children")
+    assert(test_text("#hijos") == "despues", "children vacia text")
+    assert(test_attr("#datos", "data-evento") == "clic", "dataset")
+    assert(test_attr("#aria", "aria-expanded") == "true", "aria")
+    assert(test_attr("#rol", "role") == "tab", "role")
+    assert(test_attr("#css", "--avance") == "40%", "css_var")
+    assert(test_attr("#attr", "nombre") == "valor", "attr")
+    assert(test_attr("#eti", "for") == "campo", "for")
+    assert(test_attr("#lnk", "as") == "style", "as")
+    assert(test_text("#custom") == "custom", "custom")
+    assert(test_text("#mapa") == "UnoDos", "html.text como valor")
+}
+
+test "eventos" {
+    montar()
+    test_click("#clic")
+    test_type("#campo", "x")
+    test_click("#marca")
+    test_key("#tecla", "Enter")
+    test_click("#enviar")
+}
+
+test "fusion: bool dinamico y varios eventos" {
+    montar()
+    assert(test_count("#dyn-si[hidden]") == 1, "bool dinamico verdadero")
+    assert(test_count("#dyn-no[hidden]") == 0, "bool dinamico falso")
+    test_click("#varios")
+}
+
+test "fusion: orden de los efectos" {
+    montar()
+    assert(test_attr("#orden-fx", "data-orden") == "tl", "title se calcula antes que lang")
+}

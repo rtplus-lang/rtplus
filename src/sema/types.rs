@@ -227,7 +227,7 @@ impl StringPool {
     }
 
     /// Texto guardado en `ptr` por `intern`.
-    pub(super) fn read(&self, ptr: u32) -> String {
+    pub(crate) fn read(&self, ptr: u32) -> String {
         let Some(at) = ptr.checked_sub(self.base_offset).map(|n| n as usize) else {
             return String::new();
         };

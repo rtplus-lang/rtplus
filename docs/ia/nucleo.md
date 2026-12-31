@@ -122,7 +122,7 @@ fn primeros(n: int) -> [int] {
 
 ## Módulos
 
-- Pantalla: `app`, `ui`, `kit` (piezas con estilo; tema en `[css] theme` de rt.toml), `form`, `combo`, `table`, `router`, `shell`, `i18n`, `canvas`, `webgl`.
+- Pantalla: `app`, `ui`, `tag`, `html` (con alias), `kit` (piezas con estilo; tema en `[css] theme` de rt.toml), `form`, `combo`, `table`, `router`, `shell`, `i18n`, `canvas`, `webgl`.
 - Datos: `list`, `map`, `text`, `json`, `format` (fechas y dinero), `decimal`, `math`, `time`, `date` (sumar y contar días), `csv`.
 - Fuera de la app: `api` (servidor), `auth` (sesión), `storage` (navegador), `file`, `ws`, `task` (cálculo largo sin parar la pantalla), `gpu` (WebGPU), `report` (fallos).
 - Casos especiales: `part` (piezas con estado propio), `ref`, `dom`, `http`. Para lo normal usa `app` y `api`.

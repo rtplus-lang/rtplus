@@ -139,6 +139,7 @@ Las funciones `list_*` están en `std/list` y siempre devuelven otra lista. La f
 | Cambiar un texto | `el.textContent = t` | Cambia el modelo; `view` lo dibuja |
 | Estado | `useState`, `useReducer` | El modelo y `update` |
 | Clic | `onClick={() => borrar(7)}` | `ui_btn("", "Borrar", \|\| send(Msg::Borrar(7)))` |
+| Vista en JSX | `<p className="aviso">{texto}</p>` | `tag.p() \|> html.class(_, "aviso") \|> html.text(_, texto)`, con `import "std/tag" as tag` e `import "std/html" as html` |
 | Pedir datos | `fetch(url)` | `api_get(api, ruta, al_acabar)` en `effect`, de [`std/api`](07-aplicaciones-de-gestion.md#stdapi) |
 | Guardar en el navegador | `localStorage.setItem` | `storage_set(clave, valor)`, de `std/storage` |
 | Leer JSON | `JSON.parse(t)` | `json_parse(t)`, y [`json struct`](07-aplicaciones-de-gestion.md#json-desde-un-tipo) para pasarlo a tus tipos |
@@ -155,6 +156,7 @@ Las funciones `list_*` están en `std/list` y siempre devuelven otra lista. La f
 - **Una función anónima no puede cambiar una variable de fuera.** Recibe una copia. Devuelve el valor nuevo o usa `list_fold`.
 - **Un `if` da un valor**, así que no hace falta `? :`.
 - **Los componentes son funciones** que devuelven un `VNode`. Reciben los datos del modelo. No hay clases ni *hooks*: si uno necesita guardar algo que solo le importa a él, como un texto a medias, usa [`std/part`](07-aplicaciones-de-gestion.md#stdpart).
+- **JSX no se escribe dentro del programa.** Un elemento es `tag.p()` y lo que lleva se pone con `html`, siempre con alias: `html.class`, `html.text`, `html.on_click`.
 
 La espera de una respuesta, paso a paso, está en el [ejercicio 9](15-ejercicios.md#9-pedir-datos-al-servidor).
 

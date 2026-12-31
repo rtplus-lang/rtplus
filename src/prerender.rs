@@ -153,7 +153,15 @@ const selectOption = (node, value) => {{
   }}
 }};
 
+const arbolEl = (node) => {{
+  if (!node.tag) return {{ tag: "", attrs: {{}}, text: String(node.rawText ?? node.textContent ?? ""), children: [] }};
+  const attrs = {{ ...node.attrs }};
+  return {{ tag: node.tag, attrs, text: String(node.rawText ?? ""), children: node.children.map(arbolEl) }};
+}};
+const arbolPagina = () => rootEl.children.map(arbolEl);
+
 const renderNode = (node) => {{
+  if (!node.tag) return node.content;
   if (node.tag === "select" && node.value) selectOption(node, node.value);
   const attrs = {{ ...node.attrs }};
   if (node.tag !== "select" && node.value !== undefined && node.value !== "" && !("value" in attrs)) {{
@@ -196,6 +204,7 @@ const mockDoc = {{
     return headEl.children.find((c) => c.attrs["id"] === id) ?? null;
   }},
   createElement(tag) {{ return makeEl(tag); }},
+  createTextNode(t) {{ const n = makeEl(""); n.textContent = t; return n; }},
 }};
 const mockLoc = {{ pathname: {pathname:?}, search: {search:?}, hash: "" }};
 const mockHistory = {{ pushState(_s, _t, url) {{
@@ -220,6 +229,7 @@ if (typeof entry !== "function") {{
   throw new Error("La función de entrada '" + {entry_fn:?} + "' no está exportada");
 }}
 entry();
+process.stderr.write("RTPLUS_ARBOL " + JSON.stringify(arbolPagina()) + "\n");
 const payload = JSON.stringify({{
   html: inner(rootEl),
   title: String(mockDoc.title || ""),
@@ -253,7 +263,22 @@ process.stdout.write(payload, () => process.exit(0));
         ));
     }
 
-    eprint!("{}", String::from_utf8_lossy(&out.stderr));
+    let (stderr, arboles) = crate::html::arbol::partir_stderr(&String::from_utf8_lossy(&out.stderr));
+    eprint!("{stderr}");
+    let mut avisos = Vec::new();
+    for json in &arboles {
+        avisos.extend(crate::html::arbol::avisos_json(json, &opts.route));
+    }
+    if !avisos.is_empty() {
+        eprint!("{}", crate::html::comprobar::texto_avisos(&avisos));
+        if compile_opts.strict {
+            return Err(crate::i18n::tr(
+                "la página dibujada tiene HTML inválido",
+                "the rendered page has invalid HTML",
+            )
+            .to_string());
+        }
+    }
     let raw = String::from_utf8_lossy(&out.stdout);
     let get_str = |key: &str| -> String {
         let pat = format!("\"{}\":\"", key);

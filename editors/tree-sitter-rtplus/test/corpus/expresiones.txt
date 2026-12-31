@@ -220,6 +220,41 @@ fn f() {
           (integer))))))
 
 ==================
+Palabra reservada detrás de un punto
+==================
+
+fn f() {
+    html.for(_, "x")
+    html.as(_, "style")
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (call_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (arguments
+            (wildcard)
+            (string
+              (string_content)))))
+      (expression_statement
+        (call_expression
+          (field_expression
+            (identifier)
+            (field_identifier))
+          (arguments
+            (wildcard)
+            (string
+              (string_content))))))))
+
+==================
 Tubería y función anónima
 ==================
 

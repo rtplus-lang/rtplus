@@ -26,7 +26,9 @@ class El {
   get textContent() { return this.own + this.kids.map((k) => k.textContent).join(""); }
   set textContent(v) { for (const k of [...this.kids]) k.remove(); this.own = v; }
   set innerHTML(v) { this.textContent = v; }
-  text() { return squash([this.own, ...this.kids.map((k) => k.text())].join(" ")); }
+  // Dos elementos seguidos se separan; un texto sin etiqueta va pegado, como en el navegador.
+  text() { return squash(this.raw()); }
+  raw() { return this.kids.reduce((s, k, i) => s + (k.localName && (this.kids[i - 1]?.localName ?? "x") ? " " : "") + k.raw(), this.own); }
   all() { return this.kids.flatMap((k) => [k, ...k.all()]); }
   contains(e) { for (; e; e = e.parentNode) if (e === this) return true; return false; }
   closest(test) { for (let e = this; e; e = e.parentNode) if (test(e)) return e; return null; }
@@ -97,6 +99,7 @@ const document = {
   documentElement: new El("html"),
   body: new El("body"), activeElement: null, title: "",
   createElement: (t) => new El(t),
+  createTextNode: (t) => { const e = new El(""); e.own = t; return e; },
   getElementById: (id) => document.body.all().find((e) => e.id === id) ?? null,
   // La página trae ya el elemento raíz que pida la aplicación.
   querySelector(sel) {
@@ -262,4 +265,15 @@ const page = {
   test_focused() { settle(); const e = document.activeElement; return writeStr(e.id ? "#" + e.id : nameOf(e)); },
   test_go(p) { settle(); go(readStr(p), true); settle(); },
   test_path: () => writeStr(location.pathname + location.search + location.hash),
+};
+const arbolEl = (e) => {
+  if (!e.localName) return { tag: "", attrs: {}, text: e.own || "", children: [] };
+  const attrs = {};
+  for (const [k, v] of e.attrs) attrs[k] = v;
+  return { tag: e.localName, attrs, text: e.own || "", children: e.kids.map(arbolEl) };
+};
+const arbolPagina = () => {
+  const kids = document.body.kids;
+  if (kids.length === 1 && kids[0].localName === "div") return kids[0].kids.map(arbolEl);
+  return kids.map(arbolEl);
 };
