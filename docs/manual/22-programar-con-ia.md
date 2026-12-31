@@ -2,7 +2,7 @@
 
 > **En pocas palabras.** Dale a la IA lo que muestra `rtplus guide`, pide una cosa cada vez, ejecuta `rtplus test` y pruébalo tú antes de seguir.
 
-Una IA como Claude, ChatGPT o Gemini puede escribir RT+ por ti. Este capítulo explica cómo pedírselo, cómo saber si lo que te da funciona y qué hay que revisar siempre, aunque no leas código.
+Una IA como ChatGPT o Gemini puede escribir RT+ por ti. Este capítulo explica cómo pedírselo, cómo saber si lo que te da funciona y qué hay que revisar siempre, aunque no leas código.
 
 Antes, haz [Empezar desde cero](21-empezar-desde-cero.md): necesitas `rtplus` instalado y saber abrir la terminal.
 
@@ -42,13 +42,13 @@ rtplus guide form
 | | En un chat | En tu carpeta |
 |---|---|---|
 | Qué es | Copias y pegas entre la web de la IA y tu editor | Un asistente que lee y cambia tus archivos |
-| Ejemplos | La web de Claude, ChatGPT o Gemini | Claude Code, Cursor, Copilot |
+| Ejemplos | La web de ChatGPT o Gemini | Cursor, Copilot |
 | Quién compila | Tú | El asistente, si se lo permites |
 | Para empezar | Lo más sencillo | Más cómodo si vas a hacer varias cosas |
 
 **En un chat**, adjunta `guia-rtplus.txt` al empezar cada conversación.
 
-**En tu carpeta**, escribe las reglas una vez en un archivo que el asistente lee solo. Muchos usan `AGENTS.md`; Claude Code usa `CLAUDE.md`. Créalo junto a `rt.toml` con este texto:
+**En tu carpeta**, escribe las reglas una vez en un archivo que el asistente lee solo, como `AGENTS.md`. Créalo junto a `rt.toml` con este texto:
 
 ```text
 Este proyecto está escrito en RT+, un lenguaje que probablemente no conoces.
