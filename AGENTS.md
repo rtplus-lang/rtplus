@@ -203,7 +203,7 @@ Diferencias que siguen abiertas:
 22. **Eventos de `std/ui`**: van en `VNode.events` y en el DOM en `__rtEv`, que el recolector también marca. Quitar o mover un nodo se hace dentro de `still` (`js_bridge.rs`) porque el navegador dispara `blur` en ese momento, a mitad de un dibujo.
 23. **`rtplus test`** carga el puente generado y sustituye lo de `TEST_RUNNER` (`project.rs`). Un import `rt` nuevo que sea asíncrono necesita ahí su versión simulada; el resto funciona solo.
 24. **Imports `rt` que llaman a un callback o devuelven `str`**: hay que añadirlos a las dos listas de `analyze`, en `runtime_wasm.rs` y en `wasm_gc.rs`.
-25. **Imports `rt` sin usar**: en `wasm`, `opt.rs` quita todos los que el programa no usa. Si uno activaba algo más que su llamada, como el recolector o los avisos de error, guárdalo en `UnusedBridge`. En `wasm-gc` solo quita los de `is_optional_import`.
+25. **Imports `rt` sin usar**: tanto en `wasm` como en `wasm-gc`, `opt.rs` quita todos los que el programa no usa. Si uno activaba algo más que su llamada, como el recolector o los avisos de error, guárdalo en `UnusedBridge`.
 26. **Foco**: lo que mueva el foco (`dom_focus`, `showModal`) va en `env.queueMicrotask ?? queueMicrotask`, para que ocurra tras el dibujo y `rtplus test` pueda ejecutarlo.
 27. **`effect` de `std/app`** solo ve el modelo nuevo: no puede saber si `sending` ya era `true`. Por eso `form_view` corta el segundo envío.
 28. **Archivos**: `FILES_BRIDGE` guarda los `File` en `files` y solo entra si el programa usa un import `file_*` que lo necesite. `evValue` los convierte en texto.

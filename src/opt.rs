@@ -68,6 +68,21 @@ pub fn optimize_module_with_level(
                     folded_exprs += prop;
                     changed = true;
                 }
+                let hoist = hoist_loop_lens_in_func(f);
+                if hoist > 0 {
+                    folded_exprs += hoist;
+                    changed = true;
+                }
+                let bce = eliminate_bounds_checks_in_func(f);
+                if bce > 0 {
+                    folded_exprs += bce;
+                    changed = true;
+                }
+                let cse = local_cse_block(&mut f.body);
+                if cse > 0 {
+                    folded_exprs += cse;
+                    changed = true;
+                }
             }
             if changed {
                 for f in &mut module.funcs {
@@ -2002,10 +2017,750 @@ fn propagate_constants_in_func(f: &mut TypedFunc) -> usize {
             collect_reads_stmt(s, &mut seen_reads);
         }
     }
-    if consts.is_empty() {
-        return 0;
+    let mut replaced = 0usize;
+    if !consts.is_empty() {
+        replaced += replace_block(&mut f.body, &consts);
     }
-    replace_block(&mut f.body, &consts)
+    // Propagación léxica dentro de bloques anidados (`if`, `else`, `match`, `block`).
+    fn scoped_block(
+        b: &mut TypedBlock,
+        sets: &HashMap<u32, usize>,
+        params_len: u32,
+        outer: &HashMap<u32, TypedExprKind>,
+        seen_reads: &mut HashSet<u32>,
+    ) -> usize {
+        let mut env = outer.clone();
+        let mut count = 0usize;
+        let mut kept = Vec::with_capacity(b.stmts.len());
+        for mut s in std::mem::take(&mut b.stmts) {
+            match &mut s {
+                TypedStmt::LocalSet { idx, value, .. } => {
+                    count += replace_expr(value, &env);
+                    let single = *idx >= params_len
+                        && sets.get(idx).copied() == Some(1)
+                        && !seen_reads.contains(idx)
+                        && !env.contains_key(idx);
+                    if single {
+                        match &value.kind {
+                            TypedExprKind::I32Const(_)
+                            | TypedExprKind::I64Const(_)
+                            | TypedExprKind::F64Const(_) => {
+                                env.insert(*idx, value.kind.clone());
+                                count += 1;
+                                continue;
+                            }
+                            TypedExprKind::LocalGet(src)
+                                if *src != *idx && *src < params_len && sets.get(src).copied().unwrap_or(0) == 0 =>
+                            {
+                                env.insert(*idx, TypedExprKind::LocalGet(*src));
+                                count += 1;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    collect_reads_expr(value, seen_reads);
+                }
+                TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => {
+                    count += scoped_expr(value, sets, params_len, &env, seen_reads);
+                }
+                TypedStmt::While { cond, body, .. } => {
+                    count += replace_expr(cond, &env);
+                    let mut loop_env = env.clone();
+                    let mut loop_sets = HashMap::new();
+                    count_sets_block(body, &mut loop_sets);
+                    for k in loop_sets.keys() {
+                        loop_env.remove(k);
+                    }
+                    count += scoped_block(body, sets, params_len, &loop_env, seen_reads);
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+            kept.push(s);
+        }
+        b.stmts = kept;
+        if let Some(t) = &mut b.tail {
+            count += scoped_expr(t, sets, params_len, &env, seen_reads);
+        }
+        count
+    }
+    fn scoped_expr(
+        e: &mut TypedExpr,
+        sets: &HashMap<u32, usize>,
+        params_len: u32,
+        env: &HashMap<u32, TypedExprKind>,
+        seen_reads: &mut HashSet<u32>,
+    ) -> usize {
+        match &mut e.kind {
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                let mut count = replace_expr(cond, env);
+                collect_reads_expr(cond, seen_reads);
+                count += scoped_block(then_branch, sets, params_len, env, seen_reads);
+                if let Some(eb) = else_branch {
+                    count += scoped_expr(eb, sets, params_len, env, seen_reads);
+                }
+                count
+            }
+            TypedExprKind::Block(b) => scoped_block(b, sets, params_len, env, seen_reads),
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                let mut count = replace_expr(scrutinee, env);
+                collect_reads_expr(scrutinee, seen_reads);
+                for arm in arms {
+                    let mut arm_env = env.clone();
+                    for (bidx, _, _, _) in &arm.bindings {
+                        arm_env.remove(bidx);
+                    }
+                    count += scoped_expr(&mut arm.body, sets, params_len, &arm_env, seen_reads);
+                }
+                count
+            }
+            _ => {
+                let count = replace_expr(e, env);
+                collect_reads_expr(e, seen_reads);
+                count
+            }
+        }
+    }
+    let mut scoped_reads = HashSet::new();
+    replaced += scoped_block(&mut f.body, &sets, params_len, &HashMap::new(), &mut scoped_reads);
+    replaced
+}
+
+/// Saca `len(xs)` fuera de un `while` cuando el cuerpo no modifica `xs` ni llama a funciones.
+fn hoist_loop_lens_in_func(f: &mut TypedFunc) -> usize {
+    fn collect_lens_expr(e: &TypedExpr, out: &mut Vec<(u32, Type)>) {
+        match &e.kind {
+            TypedExprKind::IntrinsicCall { intrinsic: Intrinsic::ListLen, args }
+                if args.len() == 1 =>
+            {
+                if let TypedExprKind::LocalGet(idx) = args[0].kind
+                    && !out.iter().any(|(x, _)| *x == idx)
+                {
+                    out.push((idx, args[0].ty.clone()));
+                }
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. } => collect_lens_expr(x, out),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                collect_lens_expr(lhs, out);
+                collect_lens_expr(rhs, out);
+            }
+            _ => {}
+        }
+    }
+    fn block_keeps_list_len(b: &TypedBlock, list_idx: u32) -> bool {
+        for s in &b.stmts {
+            match s {
+                TypedStmt::LocalSet { idx, value, .. } => {
+                    if *idx == list_idx || !expr_keeps_list_len(value, list_idx) {
+                        return false;
+                    }
+                }
+                TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => {
+                    if !expr_keeps_list_len(value, list_idx) {
+                        return false;
+                    }
+                }
+                TypedStmt::While { cond, body, .. } => {
+                    if !expr_keeps_list_len(cond, list_idx) || !block_keeps_list_len(body, list_idx) {
+                        return false;
+                    }
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+        }
+        b.tail.as_ref().is_none_or(|t| expr_keeps_list_len(t, list_idx))
+    }
+    fn expr_keeps_list_len(e: &TypedExpr, list_idx: u32) -> bool {
+        match &e.kind {
+            TypedExprKind::Call { .. } | TypedExprKind::CallIndirect { .. } => false,
+            TypedExprKind::IntrinsicCall { intrinsic, args } => {
+                if matches!(
+                    intrinsic,
+                    Intrinsic::ListPush | Intrinsic::ListPop | Intrinsic::ListRemoveAt | Intrinsic::ListClear
+                ) {
+                    return false;
+                }
+                args.iter().all(|a| expr_keeps_list_len(a, list_idx))
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => expr_keeps_list_len(x, list_idx),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                expr_keeps_list_len(lhs, list_idx) && expr_keeps_list_len(rhs, list_idx)
+            }
+            TypedExprKind::ListNew { elems, .. } => elems.iter().all(|a| expr_keeps_list_len(a, list_idx)),
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter().all(|(_, _, x)| expr_keeps_list_len(x, list_idx))
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                expr_keeps_list_len(scrutinee, list_idx)
+                    && arms.iter().all(|a| {
+                        !a.bindings.iter().any(|(bidx, _, _, _)| *bidx == list_idx)
+                            && expr_keeps_list_len(&a.body, list_idx)
+                    })
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                expr_keeps_list_len(cond, list_idx)
+                    && block_keeps_list_len(then_branch, list_idx)
+                    && else_branch.as_ref().is_none_or(|eb| expr_keeps_list_len(eb, list_idx))
+            }
+            TypedExprKind::Block(b) => block_keeps_list_len(b, list_idx),
+            _ => true,
+        }
+    }
+    fn replace_len_block(b: &mut TypedBlock, list_idx: u32, len_local: u32) -> usize {
+        let mut count = 0;
+        for s in &mut b.stmts {
+            match s {
+                TypedStmt::LocalSet { value, .. }
+                | TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => count += replace_len_expr(value, list_idx, len_local),
+                TypedStmt::While { cond, body, .. } => {
+                    count += replace_len_expr(cond, list_idx, len_local);
+                    count += replace_len_block(body, list_idx, len_local);
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+        }
+        if let Some(t) = &mut b.tail {
+            count += replace_len_expr(t, list_idx, len_local);
+        }
+        count
+    }
+    fn replace_len_expr(e: &mut TypedExpr, list_idx: u32, len_local: u32) -> usize {
+        if let TypedExprKind::IntrinsicCall { intrinsic: Intrinsic::ListLen, args } = &e.kind
+            && args.len() == 1
+            && matches!(args[0].kind, TypedExprKind::LocalGet(idx) if idx == list_idx)
+        {
+            e.kind = TypedExprKind::LocalGet(len_local);
+            return 1;
+        }
+        let mut count = 0;
+        match &mut e.kind {
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => count += replace_len_expr(x, list_idx, len_local),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                count += replace_len_expr(lhs, list_idx, len_local);
+                count += replace_len_expr(rhs, list_idx, len_local);
+            }
+            TypedExprKind::Call { args, .. }
+            | TypedExprKind::IntrinsicCall { args, .. }
+            | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter_mut().for_each(|a| count += replace_len_expr(a, list_idx, len_local));
+            }
+            TypedExprKind::CallIndirect { callee, args, .. } => {
+                count += replace_len_expr(callee, list_idx, len_local);
+                args.iter_mut().for_each(|a| count += replace_len_expr(a, list_idx, len_local));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter_mut().for_each(|(_, _, x)| count += replace_len_expr(x, list_idx, len_local));
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                count += replace_len_expr(scrutinee, list_idx, len_local);
+                arms.iter_mut().for_each(|a| count += replace_len_expr(&mut a.body, list_idx, len_local));
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                count += replace_len_expr(cond, list_idx, len_local);
+                count += replace_len_block(then_branch, list_idx, len_local);
+                if let Some(eb) = else_branch {
+                    count += replace_len_expr(eb, list_idx, len_local);
+                }
+            }
+            TypedExprKind::Block(b) => count += replace_len_block(b, list_idx, len_local),
+            _ => {}
+        }
+        count
+    }
+
+    let params_len = f.params.len() as u32;
+    let mut count = 0usize;
+    let mut out = Vec::with_capacity(f.body.stmts.len());
+    for mut s in std::mem::take(&mut f.body.stmts) {
+        if let TypedStmt::While { cond, body, span } = &mut s {
+            let mut candidates = Vec::new();
+            collect_lens_expr(cond, &mut candidates);
+            for (list_idx, list_ty) in candidates {
+                if block_keeps_list_len(body, list_idx) {
+                    let len_local = params_len + f.locals.len() as u32;
+                    f.locals.push(Type::I32);
+                    f.local_names.push(format!("__rt_len_{list_idx}"));
+                    out.push(TypedStmt::LocalSet {
+                        idx: len_local,
+                        value: TypedExpr {
+                            kind: TypedExprKind::IntrinsicCall {
+                                intrinsic: Intrinsic::ListLen,
+                                args: vec![TypedExpr {
+                                    kind: TypedExprKind::LocalGet(list_idx),
+                                    ty: list_ty,
+                                    span: *span,
+                                }],
+                            },
+                            ty: Type::I32,
+                            span: *span,
+                        },
+                        span: *span,
+                    });
+                    count += replace_len_expr(cond, list_idx, len_local);
+                    count += replace_len_block(body, list_idx, len_local);
+                }
+            }
+        }
+        out.push(s);
+    }
+    f.body.stmts = out;
+    count
+}
+
+/// Marca `xs[i]` como `checked: false` dentro de un `while i < len(xs)` cuando `i >= 0`,
+/// `xs` no muta y `i` solo avanza de forma positiva tras leer `xs[i]`.
+fn eliminate_bounds_checks_in_func(f: &mut TypedFunc) -> usize {
+    fn is_pos_step_on(s: &TypedStmt, idx: u32) -> bool {
+        matches!(
+            s,
+            TypedStmt::LocalSet {
+                idx: target,
+                value: TypedExpr {
+                    kind: TypedExprKind::Binary {
+                        op: BinaryOp::Add,
+                        lhs,
+                        rhs,
+                        operand_ty: Type::I32,
+                    },
+                    ..
+                },
+                ..
+            } if *target == idx
+                && matches!(lhs.kind, TypedExprKind::LocalGet(l) if l == idx)
+                && matches!(rhs.kind, TypedExprKind::I32Const(k) if k > 0)
+        )
+    }
+    fn expr_is_safe_bce(e: &TypedExpr, list_idx: u32, idx: u32) -> bool {
+        match &e.kind {
+            TypedExprKind::Call { .. } | TypedExprKind::CallIndirect { .. } => false,
+            TypedExprKind::IntrinsicCall { intrinsic, args } => {
+                !matches!(
+                    intrinsic,
+                    Intrinsic::ListPush | Intrinsic::ListPop | Intrinsic::ListRemoveAt | Intrinsic::ListClear
+                ) && args.iter().all(|a| expr_is_safe_bce(a, list_idx, idx))
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => expr_is_safe_bce(x, list_idx, idx),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                expr_is_safe_bce(lhs, list_idx, idx) && expr_is_safe_bce(rhs, list_idx, idx)
+            }
+            TypedExprKind::ListNew { elems, .. } => elems.iter().all(|a| expr_is_safe_bce(a, list_idx, idx)),
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter().all(|(_, _, x)| expr_is_safe_bce(x, list_idx, idx))
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                expr_is_safe_bce(scrutinee, list_idx, idx)
+                    && arms.iter().all(|a| {
+                        !a.bindings.iter().any(|(b, _, _, _)| *b == list_idx || *b == idx)
+                            && expr_is_safe_bce(&a.body, list_idx, idx)
+                    })
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                expr_is_safe_bce(cond, list_idx, idx)
+                    && block_has_no_writes(then_branch, list_idx, idx)
+                    && else_branch.as_ref().is_none_or(|eb| expr_is_safe_bce(eb, list_idx, idx))
+            }
+            TypedExprKind::Block(b) => block_has_no_writes(b, list_idx, idx),
+            _ => true,
+        }
+    }
+    fn block_has_no_writes(b: &TypedBlock, list_idx: u32, idx: u32) -> bool {
+        b.stmts.iter().all(|s| match s {
+            TypedStmt::LocalSet { idx: target, value, .. } => {
+                *target != list_idx && *target != idx && expr_is_safe_bce(value, list_idx, idx)
+            }
+            TypedStmt::GlobalSet { value, .. }
+            | TypedStmt::Expr(value)
+            | TypedStmt::Return(Some(value), _) => expr_is_safe_bce(value, list_idx, idx),
+            TypedStmt::While { cond, body, .. } => {
+                expr_is_safe_bce(cond, list_idx, idx) && block_has_no_writes(body, list_idx, idx)
+            }
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => true,
+        }) && b.tail.as_ref().is_none_or(|t| expr_is_safe_bce(t, list_idx, idx))
+    }
+    fn mark_expr(e: &mut TypedExpr, list_idx: u32, idx: u32) -> usize {
+        let mut count = 0;
+        match &mut e.kind {
+            TypedExprKind::ListGet { target, index, checked, .. } => {
+                count += mark_expr(target, list_idx, idx);
+                count += mark_expr(index, list_idx, idx);
+                if *checked
+                    && matches!(target.kind, TypedExprKind::LocalGet(l) if l == list_idx)
+                    && matches!(index.kind, TypedExprKind::LocalGet(i) if i == idx)
+                {
+                    *checked = false;
+                    count += 1;
+                }
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => count += mark_expr(x, list_idx, idx),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. } => {
+                count += mark_expr(lhs, list_idx, idx);
+                count += mark_expr(rhs, list_idx, idx);
+            }
+            TypedExprKind::IntrinsicCall { args, .. } | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter_mut().for_each(|a| count += mark_expr(a, list_idx, idx));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter_mut().for_each(|(_, _, x)| count += mark_expr(x, list_idx, idx));
+            }
+            TypedExprKind::Match { scrutinee, arms, .. } => {
+                count += mark_expr(scrutinee, list_idx, idx);
+                arms.iter_mut().for_each(|a| count += mark_expr(&mut a.body, list_idx, idx));
+            }
+            TypedExprKind::If { cond, then_branch, else_branch } => {
+                count += mark_expr(cond, list_idx, idx);
+                count += mark_block(then_branch, list_idx, idx);
+                if let Some(eb) = else_branch {
+                    count += mark_expr(eb, list_idx, idx);
+                }
+            }
+            TypedExprKind::Block(b) => count += mark_block(b, list_idx, idx),
+            _ => {}
+        }
+        count
+    }
+    fn mark_block(b: &mut TypedBlock, list_idx: u32, idx: u32) -> usize {
+        let mut count = 0;
+        for s in &mut b.stmts {
+            match s {
+                TypedStmt::LocalSet { value, .. }
+                | TypedStmt::GlobalSet { value, .. }
+                | TypedStmt::Expr(value)
+                | TypedStmt::Return(Some(value), _) => count += mark_expr(value, list_idx, idx),
+                TypedStmt::While { cond, body, .. } => {
+                    count += mark_expr(cond, list_idx, idx);
+                    count += mark_block(body, list_idx, idx);
+                }
+                TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
+            }
+        }
+        if let Some(t) = &mut b.tail {
+            count += mark_expr(t, list_idx, idx);
+        }
+        count
+    }
+
+    let mut non_neg: HashSet<u32> = HashSet::new();
+    let mut len_of: HashMap<u32, u32> = HashMap::new();
+    let mut count = 0usize;
+    for s in &mut f.body.stmts {
+        match s {
+            TypedStmt::LocalSet { idx, value, .. } => {
+                if matches!(value.kind, TypedExprKind::I32Const(v) if v >= 0) {
+                    non_neg.insert(*idx);
+                } else {
+                    non_neg.remove(idx);
+                }
+                if let TypedExprKind::IntrinsicCall { intrinsic: Intrinsic::ListLen, args } = &value.kind
+                    && args.len() == 1
+                    && let TypedExprKind::LocalGet(list_idx) = args[0].kind
+                {
+                    len_of.insert(*idx, list_idx);
+                } else {
+                    len_of.remove(idx);
+                }
+                len_of.retain(|_, list| *list != *idx);
+            }
+            TypedStmt::While { cond, body, .. } => {
+                if let TypedExprKind::Binary { op: BinaryOp::Lt, lhs, rhs, operand_ty: Type::I32 } = &cond.kind
+                    && let TypedExprKind::LocalGet(idx) = lhs.kind
+                    && non_neg.contains(&idx)
+                {
+                    let bound_list = match &rhs.kind {
+                        TypedExprKind::IntrinsicCall { intrinsic: Intrinsic::ListLen, args }
+                            if args.len() == 1 =>
+                        {
+                            if let TypedExprKind::LocalGet(l) = args[0].kind { Some(l) } else { None }
+                        }
+                        TypedExprKind::LocalGet(len_loc) => len_of.get(len_loc).copied(),
+                        _ => None,
+                    };
+                    if let Some(list_idx) = bound_list {
+                        // Verificar que `body` solo incremente `idx` al final y no toque `list_idx`.
+                        let step_pos = body.stmts.iter().position(|bs| is_pos_step_on(bs, idx));
+                        let ok = match step_pos {
+                            Some(pos) => {
+                                let before_ok = body.stmts[..pos].iter().all(|bs| match bs {
+                                    TypedStmt::LocalSet { idx: t, value, .. } => {
+                                        *t != list_idx && *t != idx && expr_is_safe_bce(value, list_idx, idx)
+                                    }
+                                    TypedStmt::GlobalSet { value, .. }
+                                    | TypedStmt::Expr(value)
+                                    | TypedStmt::Return(Some(value), _) => expr_is_safe_bce(value, list_idx, idx),
+                                    TypedStmt::While { cond, body, .. } => {
+                                        expr_is_safe_bce(cond, list_idx, idx)
+                                            && block_has_no_writes(body, list_idx, idx)
+                                    }
+                                    TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => true,
+                                });
+                                let after_ok = body.stmts[pos + 1..].iter().all(|bs| match bs {
+                                    TypedStmt::LocalSet { idx: t, value, .. } => {
+                                        *t != list_idx && *t != idx && expr_is_safe_bce(value, list_idx, idx)
+                                    }
+                                    TypedStmt::GlobalSet { value, .. }
+                                    | TypedStmt::Expr(value)
+                                    | TypedStmt::Return(Some(value), _) => expr_is_safe_bce(value, list_idx, idx),
+                                    _ => true,
+                                }) && body.tail.as_ref().is_none_or(|t| expr_is_safe_bce(t, list_idx, idx));
+                                before_ok && after_ok
+                            }
+                            None => false,
+                        };
+                        if ok && let Some(pos) = step_pos {
+                            for bs in &mut body.stmts[..pos] {
+                                match bs {
+                                    TypedStmt::LocalSet { value, .. }
+                                    | TypedStmt::GlobalSet { value, .. }
+                                    | TypedStmt::Expr(value)
+                                    | TypedStmt::Return(Some(value), _) => count += mark_expr(value, list_idx, idx),
+                                    TypedStmt::While { cond, body, .. } => {
+                                        count += mark_expr(cond, list_idx, idx);
+                                        count += mark_block(body, list_idx, idx);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+                non_neg.clear();
+                len_of.clear();
+            }
+            TypedStmt::GlobalSet { .. } | TypedStmt::Expr(_) | TypedStmt::Return(..) => {}
+            TypedStmt::Break(_) | TypedStmt::Continue(_) => {
+                non_neg.clear();
+                len_of.clear();
+            }
+        }
+    }
+    count
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum CseAtom {
+    Local(u32),
+    I32(i32),
+    I64(i64),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum CseKey {
+    Binary(u8, CseAtom, CseAtom, u8),
+    FieldGet(u32, u32, u32),
+    ListLen(u32),
+}
+
+impl CseKey {
+    fn from_expr(e: &TypedExpr) -> Option<Self> {
+        let atom = |x: &TypedExpr| match x.kind {
+            TypedExprKind::LocalGet(i) => Some(CseAtom::Local(i)),
+            TypedExprKind::I32Const(v) => Some(CseAtom::I32(v)),
+            TypedExprKind::I64Const(v) => Some(CseAtom::I64(v)),
+            _ => None,
+        };
+        match &e.kind {
+            TypedExprKind::Binary { op, lhs, rhs, operand_ty }
+                if !matches!(op, BinaryOp::Div | BinaryOp::Mod) =>
+            {
+                let ty_tag = match operand_ty {
+                    Type::I32 => 1,
+                    Type::I64 => 2,
+                    Type::Bool => 3,
+                    _ => return None,
+                };
+                let op_tag = match op {
+                    BinaryOp::Add => 1,
+                    BinaryOp::Sub => 2,
+                    BinaryOp::Mul => 3,
+                    BinaryOp::BitAnd => 4,
+                    BinaryOp::BitOr => 5,
+                    BinaryOp::BitXor => 6,
+                    BinaryOp::Shl => 7,
+                    BinaryOp::Shr => 8,
+                    BinaryOp::Eq => 9,
+                    BinaryOp::NotEq => 10,
+                    BinaryOp::Lt => 11,
+                    BinaryOp::LtEq => 12,
+                    BinaryOp::Gt => 13,
+                    BinaryOp::GtEq => 14,
+                    _ => return None,
+                };
+                Some(CseKey::Binary(op_tag, atom(lhs)?, atom(rhs)?, ty_tag))
+            }
+            TypedExprKind::FieldGet { target, struct_id, field_idx, .. } => {
+                if let TypedExprKind::LocalGet(loc) = target.kind {
+                    Some(CseKey::FieldGet(loc, *struct_id, *field_idx))
+                } else {
+                    None
+                }
+            }
+            TypedExprKind::IntrinsicCall { intrinsic: Intrinsic::ListLen, args }
+                if args.len() == 1 =>
+            {
+                if let TypedExprKind::LocalGet(loc) = args[0].kind {
+                    Some(CseKey::ListLen(loc))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn uses_local(&self, loc: u32) -> bool {
+        match self {
+            CseKey::Binary(_, a, b, _) => {
+                matches!(a, CseAtom::Local(x) if *x == loc) || matches!(b, CseAtom::Local(x) if *x == loc)
+            }
+            CseKey::FieldGet(x, _, _) | CseKey::ListLen(x) => *x == loc,
+        }
+    }
+}
+
+/// CSE local sin crear variables nuevas: reutiliza una local ya existente cuando la misma
+/// expresión pura se repite dentro del mismo bloque lineal.
+fn local_cse_block(b: &mut TypedBlock) -> usize {
+    fn has_effect(e: &TypedExpr) -> bool {
+        match &e.kind {
+            TypedExprKind::Call { .. }
+            | TypedExprKind::CallIndirect { .. }
+            | TypedExprKind::Panic { .. } => true,
+            TypedExprKind::IntrinsicCall { intrinsic, args } => {
+                matches!(
+                    intrinsic,
+                    Intrinsic::ListPush | Intrinsic::ListPop | Intrinsic::ListRemoveAt | Intrinsic::ListClear
+                        | Intrinsic::ListSetAt
+                ) || args.iter().any(has_effect)
+            }
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => has_effect(x),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => has_effect(lhs) || has_effect(rhs),
+            TypedExprKind::ListNew { elems, .. } => elems.iter().any(has_effect),
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => fields.iter().any(|(_, _, x)| has_effect(x)),
+            TypedExprKind::If { .. } | TypedExprKind::Block(_) | TypedExprKind::Match { .. } => true,
+            _ => false,
+        }
+    }
+    fn replace_cse(e: &mut TypedExpr, cache: &HashMap<CseKey, u32>) -> usize {
+        if let Some(key) = CseKey::from_expr(e)
+            && let Some(&loc) = cache.get(&key)
+        {
+            e.kind = TypedExprKind::LocalGet(loc);
+            return 1;
+        }
+        let mut count = 0;
+        match &mut e.kind {
+            TypedExprKind::Unary { expr: x, .. }
+            | TypedExprKind::Cast { expr: x, .. }
+            | TypedExprKind::FieldGet { target: x, .. }
+            | TypedExprKind::Assert { cond: x, .. } => count += replace_cse(x, cache),
+            TypedExprKind::Binary { lhs, rhs, .. }
+            | TypedExprKind::StrConcat { lhs, rhs }
+            | TypedExprKind::StrEq { lhs, rhs, .. }
+            | TypedExprKind::ListGet { target: lhs, index: rhs, .. } => {
+                count += replace_cse(lhs, cache);
+                count += replace_cse(rhs, cache);
+            }
+            TypedExprKind::Call { args, .. }
+            | TypedExprKind::IntrinsicCall { args, .. }
+            | TypedExprKind::ListNew { elems: args, .. } => {
+                args.iter_mut().for_each(|a| count += replace_cse(a, cache));
+            }
+            TypedExprKind::StructNew { fields, .. }
+            | TypedExprKind::TagNew { fields, .. }
+            | TypedExprKind::ClosureNew { captures: fields, .. } => {
+                fields.iter_mut().for_each(|(_, _, x)| count += replace_cse(x, cache));
+            }
+            _ => {}
+        }
+        count
+    }
+
+    let mut cache: HashMap<CseKey, u32> = HashMap::new();
+    let mut count = 0;
+    for s in &mut b.stmts {
+        match s {
+            TypedStmt::LocalSet { idx, value, .. } => {
+                count += replace_cse(value, &cache);
+                let effect = has_effect(value);
+                if effect {
+                    cache.clear();
+                } else {
+                    cache.retain(|k, &mut v| v != *idx && !k.uses_local(*idx));
+                    if let Some(key) = CseKey::from_expr(value)
+                        && !key.uses_local(*idx)
+                    {
+                        cache.insert(key, *idx);
+                    }
+                }
+            }
+            TypedStmt::GlobalSet { value, .. }
+            | TypedStmt::Expr(value)
+            | TypedStmt::Return(Some(value), _) => {
+                count += replace_cse(value, &cache);
+                if has_effect(value) || matches!(s, TypedStmt::GlobalSet { .. }) {
+                    cache.clear();
+                }
+            }
+            TypedStmt::While { body, .. } => {
+                cache.clear();
+                count += local_cse_block(body);
+            }
+            TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {
+                cache.clear();
+            }
+        }
+    }
+    if let Some(t) = &mut b.tail {
+        count += replace_cse(t, &cache);
+    }
+    count
 }
 
 fn devirtualize_module(module: &mut TypedModule) -> usize {
@@ -2201,5 +2956,75 @@ export fn struct_field_fold(x: int) -> int {
 
         let get_fn = module.funcs.iter().find(|f| f.name == "list_const_get").unwrap();
         assert!(matches!(get_fn.body.tail.as_ref().unwrap().kind, TypedExprKind::I32Const(20)));
+    }
+
+    #[test]
+    fn hoists_loop_len_when_list_is_not_mutated() {
+        let src = r#"
+export fn sum_list(xs: [int]) -> int {
+    let mut i = 0
+    let mut total = 0
+    while i < len(xs) {
+        total = total + xs[i]
+        i = i + 1
+    }
+    total
+}
+"#;
+        let mut module = crate::check_source("hoist.rt", src).expect("check_source");
+        optimize_module(&mut module, true, |_| false);
+        let f = module.funcs.iter().find(|f| f.name == "sum_list").unwrap();
+        assert!(f.local_names.iter().any(|n| n.starts_with("__rt_len_")));
+        let has_while_len = f.body.stmts.iter().any(|s| match s {
+            TypedStmt::While { cond, .. } => matches!(
+                &cond.kind,
+                TypedExprKind::Binary { rhs, .. }
+                    if matches!(rhs.kind, TypedExprKind::IntrinsicCall { intrinsic: Intrinsic::ListLen, .. })
+            ),
+            _ => false,
+        });
+        assert!(!has_while_len, "len(xs) debe haberse sacado fuera del while");
+    }
+
+    #[test]
+    fn eliminates_bounds_check_in_safe_loop_and_runs_local_cse() {
+        let src = r#"
+export fn sum_safe(xs: [int]) -> int {
+    let mut i = 0
+    let mut total = 0
+    while i < len(xs) {
+        total = total + xs[i]
+        i = i + 1
+    }
+    total
+}
+
+export fn cse_pair(a: int, b: int) -> int {
+    let x = a + b
+    let y = a + b
+    x * y
+}
+"#;
+        let mut module = crate::check_source("bce_cse.rt", src).expect("check_source");
+        optimize_module(&mut module, true, |_| false);
+
+        let sum_fn = module.funcs.iter().find(|f| f.name == "sum_safe").unwrap();
+        let mut found_unchecked = false;
+        for s in &sum_fn.body.stmts {
+            if let TypedStmt::While { body, .. } = s {
+                for bs in &body.stmts {
+                    if let TypedStmt::LocalSet {
+                        value: TypedExpr { kind: TypedExprKind::Binary { rhs, .. }, .. },
+                        ..
+                    } = bs
+                        && let TypedExprKind::ListGet { checked, .. } = rhs.kind
+                    {
+                        assert!(!checked, "xs[i] dentro de while i < len(xs) debe ir sin bounds check");
+                        found_unchecked = true;
+                    }
+                }
+            }
+        }
+        assert!(found_unchecked, "no se encontró xs[i] en sum_safe");
     }
 }

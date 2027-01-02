@@ -2620,9 +2620,7 @@ console.log(JSON.stringify([...out, error]));
                 dir.join(&name), dir.join(&wasm_name)
             );
             // Los imports que `std/dom` declara y nadie usa no llegan al programa.
-            if target == Target::Wasm {
-                assert!(!out.wat_text.contains("dom_create"));
-            }
+            assert!(!out.wat_text.contains("dom_create"));
             (run_node(&script), out.wat_text.matches("\n  (func").count(), out.wasm_bytes.len())
         };
         let (debug, all, debug_bytes) = run(false);
@@ -2828,6 +2826,10 @@ fn e2e_wasm_gc_examples_and_dom_without_closures_validate() {
         r#"module no_closures
 import "std/dom"
 
+export fn make() -> int {
+    dom_create("div")
+}
+
 export fn paint(h: int) {
     cmd_begin()
     cmd_set_text(h, "hola")
@@ -2880,7 +2882,7 @@ const el = {{ textContent: "", attrs: {{}}, setAttribute(k, v) {{ this.attrs[k] 
 let instance = null;
 const imports = createRtImports(() => instance, {{ document: {{ createElement: () => el }} }});
 ({{ instance }} = await WebAssembly.instantiate(fs.readFileSync({wasm:?}), imports));
-const h = imports.rt.dom_create(0);
+const h = instance.exports.make();
 instance.exports.paint(h);
 assert.equal(el.textContent, "hola");
 assert.equal(el.attrs["data-n"], "7");

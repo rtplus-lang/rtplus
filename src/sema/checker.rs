@@ -1667,6 +1667,7 @@ impl Checker<'_> {
                 target: Box::new(local_get(local, ty)),
                 index: Box::new(local_get(i, &Type::I32)),
                 elem_ty: elem.clone(),
+                checked: true,
             },
             ty: elem.clone(),
             span,

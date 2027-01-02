@@ -57,9 +57,8 @@ struct GcNeeds {
 }
 
 /// Imports `rt` que `wasm-gc` permite podar cuando no se llaman.
-pub fn is_optional_import(field: &str) -> bool {
-    ["test_", "text_", "fmt_", "page_", "file_", "task_", "gpu_"].iter().any(|p| field.starts_with(p))
-        || matches!(field, "app_try" | "router_replace" | "http_start" | "http_abort" | "dom_focus")
+pub fn is_optional_import(_field: &str) -> bool {
+    true
 }
 
 /// Comprueba restricciones específicas del backend `wasm-gc`.
@@ -2534,39 +2533,48 @@ impl<'a> GcEmitter<'a> {
                 target,
                 index,
                 elem_ty,
+                checked,
             } => {
                 let arr_tidx = self.reg.list_arr_map[elem_ty];
                 let box_tidx = self.reg.list_box_map[elem_ty];
-                let box_local = self.alloc_scratch(Type::List(Box::new(elem_ty.clone())));
-                let idx_local = self.alloc_scratch(Type::I32);
-                self.emit_expr(target);
-                self.code.push(0x21);
-                write_u32(self.code, box_local);
-                self.emit_expr(index);
-                self.code.push(0x21);
-                write_u32(self.code, idx_local);
+                if *checked {
+                    let box_local = self.alloc_scratch(Type::List(Box::new(elem_ty.clone())));
+                    let idx_local = self.alloc_scratch(Type::I32);
+                    self.emit_expr(target);
+                    self.code.push(0x21);
+                    write_u32(self.code, box_local);
+                    self.emit_expr(index);
+                    self.code.push(0x21);
+                    write_u32(self.code, idx_local);
 
-                // if (idx as u32) >= (box.len as u32) { trap }
-                self.code.push(0x20);
-                write_u32(self.code, idx_local);
-                self.code.push(0x20);
-                write_u32(self.code, box_local);
-                self.code.extend_from_slice(&[0xFB, 0x02]);
-                write_u32(self.code, box_tidx);
-                write_u32(self.code, 0);
-                self.code.extend_from_slice(&[0x4F, 0x04, 0x40]); // i32.ge_u, if
-                self.control_stack.push(GcFrame::Other);
-                self.emit_trap(INDEX_MSG, expr.span);
-                self.code.push(0x0B);
-                self.control_stack.pop();
+                    // if (idx as u32) >= (box.len as u32) { trap }
+                    self.code.push(0x20);
+                    write_u32(self.code, idx_local);
+                    self.code.push(0x20);
+                    write_u32(self.code, box_local);
+                    self.code.extend_from_slice(&[0xFB, 0x02]);
+                    write_u32(self.code, box_tidx);
+                    write_u32(self.code, 0);
+                    self.code.extend_from_slice(&[0x4F, 0x04, 0x40]); // i32.ge_u, if
+                    self.control_stack.push(GcFrame::Other);
+                    self.emit_trap(INDEX_MSG, expr.span);
+                    self.code.push(0x0B);
+                    self.control_stack.pop();
 
-                self.code.push(0x20);
-                write_u32(self.code, box_local);
-                self.code.extend_from_slice(&[0xFB, 0x02]);
-                write_u32(self.code, box_tidx);
-                write_u32(self.code, 1);
-                self.code.push(0x20);
-                write_u32(self.code, idx_local);
+                    self.code.push(0x20);
+                    write_u32(self.code, box_local);
+                    self.code.extend_from_slice(&[0xFB, 0x02]);
+                    write_u32(self.code, box_tidx);
+                    write_u32(self.code, 1);
+                    self.code.push(0x20);
+                    write_u32(self.code, idx_local);
+                } else {
+                    self.emit_expr(target);
+                    self.code.extend_from_slice(&[0xFB, 0x02]);
+                    write_u32(self.code, box_tidx);
+                    write_u32(self.code, 1);
+                    self.emit_expr(index);
+                }
                 self.code.extend_from_slice(&[0xFB, 0x0B]); // array.get
                 write_u32(self.code, arr_tidx);
             }

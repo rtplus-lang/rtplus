@@ -529,6 +529,7 @@ pub enum TypedExprKind {
         target: Box<TypedExpr>,
         index: Box<TypedExpr>,
         elem_ty: Type,
+        checked: bool,
     },
     Match {
         scrutinee: Box<TypedExpr>,

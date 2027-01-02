@@ -533,10 +533,121 @@ fn simplify(f: &mut Func) {
         let before = f.code.len();
         remove_dead_writes(&mut f.code, locals);
         peephole(&mut f.code);
+        invert_eqz_if(&mut f.code);
+        remove_unused_blocks(&mut f.code);
         if f.code.len() == before {
             return;
         }
     }
+}
+
+/// Convierte `i32.eqz; if <ty> A else B end` en `if <ty> B else A end` (ahorra 1 byte y 1 op).
+fn invert_eqz_if(code: &mut Vec<Instr>) {
+    let mut i = 0;
+    while i + 1 < code.len() {
+        let is_eqz = matches!(&code[i].op, Op::Raw(b) if b.as_slice() == [0x45]);
+        let is_if = matches!(&code[i + 1].op, Op::If(_));
+        if is_eqz && is_if {
+            let mut depth = 0u32;
+            let mut else_pos = None;
+            let mut end_pos = None;
+            for (j, instr) in code.iter().enumerate().skip(i + 2) {
+                match instr.op {
+                    Op::Block(_) | Op::Loop(_) | Op::If(_) => depth += 1,
+                    Op::Else if depth == 0 && else_pos.is_none() => else_pos = Some(j),
+                    Op::End if depth == 0 => {
+                        end_pos = Some(j);
+                        break;
+                    }
+                    Op::End => depth -= 1,
+                    _ => {}
+                }
+            }
+            if let (Some(e), Some(end)) = (else_pos, end_pos) {
+                let then_part: Vec<Instr> = code[i + 2..e].to_vec();
+                let else_part: Vec<Instr> = code[e + 1..end].to_vec();
+                let if_instr = code[i + 1].clone();
+                let else_instr = code[e].clone();
+                let end_instr = code[end].clone();
+                let mut replacement = Vec::with_capacity(end - i);
+                replacement.push(if_instr);
+                replacement.extend(else_part);
+                replacement.push(else_instr);
+                replacement.extend(then_part);
+                replacement.push(end_instr);
+                code.splice(i..=end, replacement);
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Quita `block ... end` a los que ningún salto apunta, ajustando las profundidades de los saltos
+/// que atraviesan un bloque eliminado.
+fn remove_unused_blocks(code: &mut Vec<Instr>) {
+    let mut open: Vec<(usize, bool, bool)> = Vec::new(); // (start_idx, is_block, targeted)
+    let mut drop_at = vec![false; code.len()];
+    for (i, instr) in code.iter().enumerate() {
+        match &instr.op {
+            Op::Block(_) => open.push((i, true, false)),
+            Op::Loop(_) | Op::If(_) => open.push((i, false, false)),
+            Op::Br(d) | Op::BrIf(d) => {
+                if let Some(pos) = open.len().checked_sub(*d as usize + 1) {
+                    open[pos].2 = true;
+                }
+            }
+            Op::BrTable(targets, default) => {
+                for &d in targets.iter().chain(std::iter::once(default)) {
+                    if let Some(pos) = open.len().checked_sub(d as usize + 1) {
+                        open[pos].2 = true;
+                    }
+                }
+            }
+            Op::End => {
+                if let Some((start, is_block, targeted)) = open.pop()
+                    && is_block && !targeted
+                {
+                    drop_at[start] = true;
+                    drop_at[i] = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !drop_at.iter().any(|&d| d) {
+        return;
+    }
+    let mut frames: Vec<bool> = Vec::new(); // true si el marco abierto será eliminado
+    let mut out = Vec::with_capacity(code.len());
+    for (i, mut instr) in code.drain(..).enumerate() {
+        let drop_this = drop_at[i];
+        match &mut instr.op {
+            Op::Block(_) | Op::Loop(_) | Op::If(_) => frames.push(drop_this),
+            Op::Br(d) | Op::BrIf(d) => {
+                if let Some(pos) = frames.len().checked_sub(*d as usize + 1) {
+                    let removed = frames[pos + 1..].iter().filter(|&&r| r).count() as u32;
+                    *d -= removed;
+                }
+            }
+            Op::BrTable(targets, default) => {
+                for d in targets.iter_mut().chain(std::iter::once(default)) {
+                    if let Some(pos) = frames.len().checked_sub(*d as usize + 1) {
+                        let removed = frames[pos + 1..].iter().filter(|&&r| r).count() as u32;
+                        *d -= removed;
+                    }
+                }
+            }
+            Op::End => {
+                frames.pop();
+            }
+            _ => {}
+        }
+        if !drop_this {
+            out.push(instr);
+        }
+    }
+    *code = out;
 }
 
 /// Quita lo que sigue a un salto sin condición, hasta el final de su bloque.
@@ -610,13 +721,16 @@ fn peephole(code: &mut Vec<Instr>) {
                     prev.op = Op::Raw(vec![0x45]);
                 }
             }
-            // Identidades aritméticas: `+ 0`, `- 0`, `* 1`.
+            // Identidades aritméticas y bit a bit: `+ 0`, `- 0`, `* 1`, `| 0`, `^ 0`, `& -1`.
             (Some(Op::Const(0)), Op::Raw(bytes))
-                if bytes.as_slice() == [0x6A] || bytes.as_slice() == [0x6B] =>
+                if matches!(bytes.as_slice(), [0x6A] | [0x6B] | [0x72] | [0x73]) =>
             {
                 out.pop();
             }
             (Some(Op::Const(1)), Op::Raw(bytes)) if bytes.as_slice() == [0x6C] => {
+                out.pop();
+            }
+            (Some(Op::Const(-1)), Op::Raw(bytes)) if bytes.as_slice() == [0x71] => {
                 out.pop();
             }
             // Guardar una variable en sí misma: aparece al compartir sitio.

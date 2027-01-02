@@ -2005,6 +2005,7 @@ impl<'a> FuncEmitter<'a> {
                 target,
                 index,
                 elem_ty,
+                checked,
             } => {
                 let list_loc = self.alloc_scratch(Type::I32);
                 let idx_loc = self.alloc_scratch(Type::I32);
@@ -2015,7 +2016,9 @@ impl<'a> FuncEmitter<'a> {
                 self.code.push(0x21);
                 write_u32(self.code, idx_loc);
 
-                self.emit_bounds_check(list_loc, idx_loc, expr.span);
+                if *checked {
+                    self.emit_bounds_check(list_loc, idx_loc, expr.span);
+                }
 
                 let elem_shift = if elem_ty.is_64bit() { 3i32 } else { 2i32 };
                 // addr = data_ptr + (idx << elem_shift)
