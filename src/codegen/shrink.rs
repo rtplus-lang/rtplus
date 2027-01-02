@@ -12,11 +12,13 @@ use std::collections::HashMap;
 
 use crate::codegen::leb128::{write_i32, write_u32};
 
+type ValType = Vec<u8>;
+
 /// Una función: su firma, sus locales sin los parámetros y sus instrucciones.
 struct Func {
     ty: u32,
-    params: Vec<u8>,
-    locals: Vec<u8>,
+    params: Vec<ValType>,
+    locals: Vec<ValType>,
     code: Vec<Instr>,
 }
 
@@ -36,7 +38,8 @@ enum Op {
     End,
     Br(u32),
     BrIf(u32),
-    /// `return`, `unreachable` y `return_call_indirect`: lo que sigue no se ejecuta.
+    BrTable(Vec<u32>, u32),
+    /// `return`, `unreachable`, `return_call_indirect` y `return_call_ref`: lo que sigue no se ejecuta.
     Stop(Vec<u8>),
     Drop,
     /// Cualquier otra, tal cual.
@@ -59,13 +62,32 @@ pub struct Shrunk {
     pub moved: Vec<(usize, Vec<(u32, u32)>)>,
 }
 
-/// `types` son las firmas (parámetros y resultado), `funcs` la firma y el cuerpo de cada función,
-/// y `roots` las que se llaman desde fuera o por la tabla. Los números de `roots` y de las
-/// llamadas cuentan antes los `imports`.
-pub fn shrink(types: &[(Vec<u8>, Vec<u8>)], funcs: &[(u32, Vec<u8>)], imports: u32, roots: &[u32]) -> Option<Shrunk> {
+/// Lugares del código fuente en un cuerpo que `shrink` cambió: `at` es su posición. Lo que quitó
+/// pasa a la instrucción siguiente.
+pub fn moved_places<T>(mut marks: Vec<T>, moved: &[(u32, u32)], at: impl Fn(&mut T) -> &mut u32) -> Vec<T> {
+    marks.retain_mut(|m| {
+        let at = at(m);
+        let next = moved.partition_point(|(was, _)| was < at);
+        moved.get(next).map(|(_, now)| *at = *now).is_some()
+    });
+    marks
+}
+
+/// `types` son las firmas (parámetros y resultado) a partir de `type_base`, `funcs` la firma y el
+/// cuerpo de cada función, y `roots` las que se llaman desde fuera o por la tabla. Los números de
+/// `roots` y de las llamadas cuentan antes los `imports`.
+pub fn shrink(
+    types: &[(Vec<u8>, Vec<u8>)],
+    type_base: u32,
+    funcs: &[(u32, Vec<u8>)],
+    imports: u32,
+    roots: &[u32],
+) -> Option<Shrunk> {
     let mut decoded = Vec::with_capacity(funcs.len());
     for (ty, body) in funcs {
-        let mut f = decode(*ty, types[*ty as usize].0.clone(), body)?;
+        let sig_idx = ty.checked_sub(type_base)? as usize;
+        let params = parse_val_types(&types.get(sig_idx)?.0)?;
+        let mut f = decode(*ty, params, body)?;
         simplify(&mut f);
         share_locals(&mut f);
         simplify(&mut f);
@@ -184,12 +206,30 @@ impl Reader<'_> {
     }
 }
 
-fn decode(ty: u32, params: Vec<u8>, body: &[u8]) -> Option<Func> {
+fn read_val_type(r: &mut Reader) -> Option<ValType> {
+    let from = r.pos;
+    let first = r.byte()?;
+    if first == 0x63 || first == 0x64 {
+        r.skip_leb()?;
+    }
+    r.bytes.get(from..r.pos).map(|s| s.to_vec())
+}
+
+fn parse_val_types(bytes: &[u8]) -> Option<Vec<ValType>> {
+    let mut r = Reader { bytes, pos: 0 };
+    let mut out = Vec::new();
+    while r.pos < bytes.len() {
+        out.push(read_val_type(&mut r)?);
+    }
+    Some(out)
+}
+
+fn decode(ty: u32, params: Vec<ValType>, body: &[u8]) -> Option<Func> {
     let mut r = Reader { bytes: body, pos: 0 };
     let mut locals = Vec::new();
     for _ in 0..r.u32()? {
         let count = r.u32()? as usize;
-        let ty = r.byte()?;
+        let ty = read_val_type(&mut r)?;
         locals.resize(locals.len() + count, ty);
     }
     let mut code = Vec::new();
@@ -199,7 +239,10 @@ fn decode(ty: u32, params: Vec<u8>, body: &[u8]) -> Option<Func> {
         let op = match op {
             0x02..=0x04 => {
                 let from = r.pos;
-                r.skip_leb()?;
+                let first = r.byte()?;
+                if first == 0x63 || first == 0x64 || first & 0x80 != 0 {
+                    r.skip_leb()?;
+                }
                 let ty = body[from..r.pos].to_vec();
                 match op {
                     0x02 => Op::Block(ty),
@@ -211,6 +254,15 @@ fn decode(ty: u32, params: Vec<u8>, body: &[u8]) -> Option<Func> {
             0x0B => Op::End,
             0x0C => Op::Br(r.u32()?),
             0x0D => Op::BrIf(r.u32()?),
+            0x0E => {
+                let count = r.u32()? as usize;
+                let mut targets = Vec::with_capacity(count);
+                for _ in 0..count {
+                    targets.push(r.u32()?);
+                }
+                let default = r.u32()?;
+                Op::BrTable(targets, default)
+            }
             0x10 | 0x12 => Op::Call(r.u32()?, op == 0x12),
             0x1A => Op::Drop,
             0x20 => Op::Get(r.u32()?),
@@ -219,14 +271,23 @@ fn decode(ty: u32, params: Vec<u8>, body: &[u8]) -> Option<Func> {
             0x41 => Op::Const(r.leb(true)? as i32),
             _ => {
                 match op {
-                    0x00 | 0x01 | 0x0F | 0x1B | 0x45..=0xC4 => {}
-                    0x23 | 0x24 | 0x42 | 0x3F | 0x40 => r.skip_leb()?,
+                    0x00 | 0x01 | 0x0F | 0x1B | 0x45..=0xC4 | 0xD1 | 0xD3 | 0xD4 => {}
+                    0x14 | 0x15 | 0x23..=0x26 | 0x42 | 0x3F | 0x40 | 0xD0 => r.skip_leb()?,
                     0x11 | 0x13 | 0x28..=0x3E => {
                         r.skip_leb()?;
                         r.skip_leb()?;
                     }
                     0x43 => r.pos += 4,
                     0x44 => r.pos += 8,
+                    0xFB => match r.u32()? {
+                        0x0F => {}
+                        0x00 | 0x01 | 0x06 | 0x07 | 0x0B..=0x0E | 0x10 | 0x14..=0x17 => r.skip_leb()?,
+                        0x02..=0x05 | 0x08 | 0x11 => {
+                            r.skip_leb()?;
+                            r.skip_leb()?;
+                        }
+                        _ => return None,
+                    },
                     0xFC => match r.u32()? {
                         0x0A => r.pos += 2,
                         0x0B => r.pos += 1,
@@ -251,7 +312,7 @@ fn decode(ty: u32, params: Vec<u8>, body: &[u8]) -> Option<Func> {
                     _ => return None,
                 }
                 let bytes = body.get(at..r.pos)?.to_vec();
-                if matches!(op, 0x00 | 0x0F | 0x13) { Op::Stop(bytes) } else { Op::Raw(bytes) }
+                if matches!(op, 0x00 | 0x0F | 0x13 | 0x15) { Op::Stop(bytes) } else { Op::Raw(bytes) }
             }
         };
         code.push(Instr { op, at: at as u32 });
@@ -261,8 +322,8 @@ fn decode(ty: u32, params: Vec<u8>, body: &[u8]) -> Option<Func> {
 
 /// Cuerpo de la función y a dónde fue cada posición del original.
 fn encode(f: &Func) -> (Vec<u8>, Vec<(u32, u32)>) {
-    let mut groups: Vec<(u32, u8)> = Vec::new();
-    for &ty in &f.locals {
+    let mut groups: Vec<(u32, &ValType)> = Vec::new();
+    for ty in &f.locals {
         match groups.last_mut() {
             Some((count, last)) if *last == ty => *count += 1,
             _ => groups.push((1, ty)),
@@ -272,7 +333,7 @@ fn encode(f: &Func) -> (Vec<u8>, Vec<(u32, u32)>) {
     write_u32(&mut out, groups.len() as u32);
     for (count, ty) in groups {
         write_u32(&mut out, count);
-        out.push(ty);
+        out.extend_from_slice(ty);
     }
     let mut moved = Vec::with_capacity(f.code.len());
     for i in &f.code {
@@ -284,6 +345,15 @@ fn encode(f: &Func) -> (Vec<u8>, Vec<(u32, u32)>) {
             Op::Call(x, tail) => (if *tail { 0x12 } else { 0x10 }, Some(*x)),
             Op::Br(x) => (0x0C, Some(*x)),
             Op::BrIf(x) => (0x0D, Some(*x)),
+            Op::BrTable(targets, default) => {
+                out.push(0x0E);
+                write_u32(&mut out, targets.len() as u32);
+                for &t in targets {
+                    write_u32(&mut out, t);
+                }
+                write_u32(&mut out, *default);
+                continue;
+            }
             Op::Else => (0x05, None),
             Op::End => (0x0B, None),
             Op::Drop => (0x1A, None),
@@ -351,13 +421,16 @@ impl Set {
 fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -> Option<Set> {
     // A dónde lleva cada salto (el `loop` o el `end`), y el `end` de cada `if` y `else`.
     let mut goes = vec![0usize; code.len()];
+    let mut table_goes: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut open: Vec<usize> = Vec::new();
     let mut waiting: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut table_waiting: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
     for (i, instr) in code.iter().enumerate() {
         match &instr.op {
             Op::Block(_) | Op::Loop(_) | Op::If(_) => {
                 open.push(i);
                 waiting.push(if matches!(instr.op, Op::If(_)) { vec![i] } else { Vec::new() });
+                table_waiting.push(Vec::new());
             }
             Op::Else => waiting.last_mut()?.push(i),
             Op::Br(d) | Op::BrIf(d) => {
@@ -367,9 +440,23 @@ fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -
                     _ => waiting.get_mut(depth)?.push(i),
                 }
             }
+            Op::BrTable(targets, default) => {
+                let mut dests = vec![0usize; targets.len() + 1];
+                for (slot, &d) in targets.iter().chain(std::iter::once(default)).enumerate() {
+                    let depth = open.len().checked_sub(d as usize)?;
+                    match depth.checked_sub(1).and_then(|k| open.get(k).copied()) {
+                        Some(start) if matches!(code[start].op, Op::Loop(_)) => dests[slot] = start,
+                        _ => table_waiting.get_mut(depth)?.push((i, slot)),
+                    }
+                }
+                table_goes.insert(i, dests);
+            }
             Op::End => {
                 for w in waiting.pop()? {
                     goes[w] = i;
+                }
+                for (w, slot) in table_waiting.pop()? {
+                    table_goes.get_mut(&w)?[slot] = i;
                 }
                 open.pop();
             }
@@ -416,6 +503,14 @@ fn liveness(code: &[Instr], locals: usize, mut visit: impl FnMut(usize, &Set)) -
                 }
                 Op::Br(_) => live = at.get(&goes[i]).unwrap_or(&none).clone(),
                 Op::BrIf(_) => live.join(at.get(&goes[i]).unwrap_or(&none)),
+                Op::BrTable(..) => {
+                    live = none.clone();
+                    if let Some(dests) = table_goes.get(&i) {
+                        for &dest in dests {
+                            live.join(at.get(&dest).unwrap_or(&none));
+                        }
+                    }
+                }
                 Op::Stop(_) | Op::Call(_, true) => live = none.clone(),
                 _ => {}
             }
@@ -458,7 +553,7 @@ fn remove_unreachable(code: &mut Vec<Instr>) {
             // El `end` o `else` que termina lo inalcanzable se queda.
             return skipping.is_none();
         }
-        if matches!(i.op, Op::Br(_) | Op::Stop(_) | Op::Call(_, true)) {
+        if matches!(i.op, Op::Br(_) | Op::BrTable(..) | Op::Stop(_) | Op::Call(_, true)) {
             skipping = Some(0u32);
         }
         true
@@ -530,7 +625,7 @@ fn peephole(code: &mut Vec<Instr>) {
 /// leer.
 fn share_locals(f: &mut Func) {
     let params = f.params.len();
-    let types: Vec<u8> = f.params.iter().chain(&f.locals).copied().collect();
+    let types: Vec<ValType> = f.params.iter().chain(&f.locals).cloned().collect();
     let n = types.len();
     // La tabla de conflictos crece con el cuadrado.
     if f.locals.is_empty() || n > 8000 {
@@ -575,7 +670,7 @@ fn share_locals(f: &mut Func) {
     }
 
     struct Slot {
-        ty: u8,
+        ty: ValType,
         members: Set,
         uses: u32,
     }
@@ -584,7 +679,7 @@ fn share_locals(f: &mut Func) {
     let new_slot = |x: usize, slots: &mut Vec<Slot>| {
         let mut members = Set::new(n);
         members.add(x as u32);
-        slots.push(Slot { ty: types[x], members, uses: uses[x] });
+        slots.push(Slot { ty: types[x].clone(), members, uses: uses[x] });
         slots.len() - 1
     };
     for x in 0..params {
@@ -612,12 +707,12 @@ fn share_locals(f: &mut Func) {
     }
 
     // Los del mismo tipo van seguidos, porque así se declaran juntos; antes, los más usados.
-    let mut total: HashMap<u8, u32> = HashMap::new();
+    let mut total: HashMap<&ValType, u32> = HashMap::new();
     for s in &slots[params..] {
-        *total.entry(s.ty).or_default() += s.uses;
+        *total.entry(&s.ty).or_default() += s.uses;
     }
     let mut sorted: Vec<usize> = (params..slots.len()).collect();
-    sorted.sort_by_key(|&s| (std::cmp::Reverse((total[&slots[s].ty], slots[s].ty)), std::cmp::Reverse(slots[s].uses)));
+    sorted.sort_by_key(|&s| (std::cmp::Reverse((total[&slots[s].ty], &slots[s].ty)), std::cmp::Reverse(slots[s].uses)));
     let mut number: Vec<u32> = (0..slots.len() as u32).collect();
     for (k, &s) in sorted.iter().enumerate() {
         number[s] = (params + k) as u32;
@@ -625,7 +720,7 @@ fn share_locals(f: &mut Func) {
     if f.code.iter().any(|i| matches!(i.op, Op::Get(x) | Op::Set(x) | Op::Tee(x) if slot_of.get(x as usize).and_then(|s| *s).is_none())) {
         return;
     }
-    f.locals = sorted.iter().map(|&s| slots[s].ty).collect();
+    f.locals = sorted.iter().map(|&s| slots[s].ty.clone()).collect();
     for i in &mut f.code {
         if let Op::Get(x) | Op::Set(x) | Op::Tee(x) = &mut i.op
             && let Some(Some(slot)) = slot_of.get(*x as usize) {
@@ -646,5 +741,108 @@ mod tests {
             Instr { op: Op::End, at: 0 },
         ];
         assert!(liveness(&bad, 1, |_, _| {}).is_none());
+    }
+
+    #[test]
+    fn decode_and_encode_gc_ref_types_and_blocktype() {
+        // 1 local group: 2 x (ref null 5)
+        // block (result (ref null 5))
+        //   local.get 0
+        //   ref.is_null
+        //   drop
+        //   local.get 1
+        // end
+        // end
+        let body = [
+            0x01, 0x02, 0x63, 0x05,
+            0x02, 0x63, 0x05,
+            0x20, 0x00,
+            0xD1,
+            0x1A,
+            0x20, 0x01,
+            0x0B,
+            0x0B,
+        ];
+        let params = parse_val_types(&[0x63, 0x05]).unwrap();
+        let f = decode(10, params.clone(), &body).unwrap();
+        assert_eq!(f.params, vec![vec![0x63, 0x05]]);
+        assert_eq!(f.locals, vec![vec![0x63, 0x05], vec![0x63, 0x05]]);
+        assert_eq!(f.code[0].op, Op::Block(vec![0x63, 0x05]));
+        let (encoded, _) = encode(&f);
+        assert_eq!(encoded, body);
+    }
+
+    #[test]
+    fn br_table_liveness_and_unreachable() {
+        // block
+        //   block
+        //     local.get 0
+        //     br_table 0 1
+        //     local.get 1   ;; inalcanzable
+        //     drop
+        //   end
+        //   local.get 2     ;; alcanzado por target 0
+        //   drop
+        // end
+        // local.get 3       ;; alcanzado por default 1
+        // drop
+        // end
+        let mut f = Func {
+            ty: 0,
+            params: vec![vec![0x7F], vec![0x7F], vec![0x7F], vec![0x7F]],
+            locals: vec![],
+            code: vec![
+                Instr { op: Op::Block(vec![0x40]), at: 0 },
+                Instr { op: Op::Block(vec![0x40]), at: 1 },
+                Instr { op: Op::Get(0), at: 2 },
+                Instr { op: Op::BrTable(vec![0], 1), at: 3 },
+                Instr { op: Op::Get(1), at: 4 },
+                Instr { op: Op::Drop, at: 5 },
+                Instr { op: Op::End, at: 6 },
+                Instr { op: Op::Get(2), at: 7 },
+                Instr { op: Op::Drop, at: 8 },
+                Instr { op: Op::End, at: 9 },
+                Instr { op: Op::Get(3), at: 10 },
+                Instr { op: Op::Drop, at: 11 },
+                Instr { op: Op::End, at: 12 },
+            ],
+        };
+        let unwritten = liveness(&f.code, 4, |_, _| {}).unwrap();
+        assert!(unwritten.has(0));
+        assert!(unwritten.has(2));
+        assert!(unwritten.has(3));
+        remove_unreachable(&mut f.code);
+        assert!(!f.code.iter().any(|i| i.op == Op::Get(1)));
+    }
+
+    #[test]
+    fn share_locals_merges_same_ref_type_only() {
+        // local 0: ref null 3 (used early)
+        // local 1: ref null 3 (used after local 0 dies -> should share)
+        // local 2: ref null 4 (different type -> must NOT share)
+        let mut f = Func {
+            ty: 0,
+            params: vec![],
+            locals: vec![vec![0x63, 0x03], vec![0x63, 0x03], vec![0x63, 0x04]],
+            code: vec![
+                Instr { op: Op::Raw(vec![0xD0, 0x03]), at: 0 },
+                Instr { op: Op::Set(0), at: 1 },
+                Instr { op: Op::Get(0), at: 2 },
+                Instr { op: Op::Drop, at: 3 },
+                Instr { op: Op::Raw(vec![0xD0, 0x03]), at: 4 },
+                Instr { op: Op::Set(1), at: 5 },
+                Instr { op: Op::Get(1), at: 6 },
+                Instr { op: Op::Drop, at: 7 },
+                Instr { op: Op::Raw(vec![0xD0, 0x04]), at: 8 },
+                Instr { op: Op::Set(2), at: 9 },
+                Instr { op: Op::Get(2), at: 10 },
+                Instr { op: Op::Drop, at: 11 },
+                Instr { op: Op::End, at: 12 },
+            ],
+        };
+        share_locals(&mut f);
+        assert_eq!(f.locals.len(), 2);
+        assert!(f.locals.contains(&vec![0x63, 0x03]));
+        assert!(f.locals.contains(&vec![0x63, 0x04]));
     }
 }

@@ -2607,26 +2607,32 @@ let error = "";
 try { e.uno(2000000000); } catch (err) { error = "se detuvo"; }
 console.log(JSON.stringify([...out, error]));
 "#;
-    let run = |release: bool| -> (String, usize) {
-        let options = CompileOptions { release, target: Target::Wasm, ..CompileOptions::default() };
-        let out = rtplus::compile_source_with_options("reducir.rt", src, &options).unwrap();
-        let name = format!("r{release}.mjs");
-        fs::write(dir.join(&name), &out.js_bridge).unwrap();
-        fs::write(dir.join("a.wasm"), &out.wasm_bytes).unwrap();
-        let script = format!(
-            "import fs from 'node:fs'; import {{ loadRtModule }} from {:?};\nconst m = await loadRtModule(fs.readFileSync({:?}));{calls}",
-            dir.join(&name), dir.join("a.wasm")
-        );
-        // Los imports que `std/dom` declara y nadie usa no llegan al programa.
-        assert!(!out.wat_text.contains("dom_create"));
-        (run_node(&script), out.wat_text.matches("\n  (func").count())
-    };
-    let (debug, all) = run(false);
-    let (release, kept) = run(true);
-    assert!(debug.contains("se detuvo"), "{debug}");
-    assert_eq!(debug, release);
-    // `dos` y `tres` son iguales.
-    assert!(kept < all, "{kept} de {all}");
+    for target in [Target::Wasm, Target::WasmGc] {
+        let run = |release: bool| -> (String, usize, usize) {
+            let options = CompileOptions { release, target, ..CompileOptions::default() };
+            let out = rtplus::compile_source_with_options("reducir.rt", src, &options).unwrap();
+            let name = format!("r{release}_{target:?}.mjs");
+            let wasm_name = format!("a_{target:?}.wasm");
+            fs::write(dir.join(&name), &out.js_bridge).unwrap();
+            fs::write(dir.join(&wasm_name), &out.wasm_bytes).unwrap();
+            let script = format!(
+                "import fs from 'node:fs'; import {{ loadRtModule }} from {:?};\nconst m = await loadRtModule(fs.readFileSync({:?}));{calls}",
+                dir.join(&name), dir.join(&wasm_name)
+            );
+            // Los imports que `std/dom` declara y nadie usa no llegan al programa.
+            if target == Target::Wasm {
+                assert!(!out.wat_text.contains("dom_create"));
+            }
+            (run_node(&script), out.wat_text.matches("\n  (func").count(), out.wasm_bytes.len())
+        };
+        let (debug, all, debug_bytes) = run(false);
+        let (release, kept, release_bytes) = run(true);
+        assert!(debug.contains("se detuvo"), "{target:?}: {debug}");
+        assert_eq!(debug, release, "{target:?}");
+        // `dos` y `tres` son iguales.
+        assert!(kept < all, "{target:?}: {kept} de {all}");
+        assert!(release_bytes < debug_bytes, "{target:?}: {release_bytes} de {debug_bytes}");
+    }
 }
 
 /// Lo que `build` deja en la carpeta de salida no revela el código, salvo con `--debug`.

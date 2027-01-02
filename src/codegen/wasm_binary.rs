@@ -755,12 +755,12 @@ pub fn emit_with_options(
             .map(|idx| remap_func_idx(idx, orig_imp_count, import_shift))
             .chain(extra_exports.iter().map(|(_, idx)| *idx))
             .collect();
-        let small = shrink::shrink(&type_table, &bodies, total_imports, &roots);
+        let small = shrink::shrink(&type_table, 0, &bodies, total_imports, &roots);
         debug_assert!(small.is_some(), "shrink.rs no conoce una instrucción de este programa");
         if let Some(small) = small {
             let mark = |(was, moved): &(usize, Vec<(u32, u32)>)| {
                 let (entries, places) = std::mem::take(&mut marks[*was]);
-                (moved_places(entries, moved, |e| &mut e.wasm_offset), moved_places(places, moved, |p| &mut p.0))
+                (shrink::moved_places(entries, moved, |e| &mut e.wasm_offset), shrink::moved_places(places, moved, |p| &mut p.0))
             };
             marks = small.moved.iter().map(mark).collect();
             kept = Some(small.moved.iter().map(|(was, _)| *was).collect());
@@ -1014,17 +1014,6 @@ pub fn emit_with_options(
     WasmOutput { bytes: out, source_map: sm_entries, calls, too_many_locals, sites, kept }
 }
 
-/// Lugares del código fuente en un cuerpo que `shrink` cambió: `at` es su posición. Lo que quitó
-/// pasa a la instrucción siguiente.
-fn moved_places<T>(mut marks: Vec<T>, moved: &[(u32, u32)], at: impl Fn(&mut T) -> &mut u32) -> Vec<T> {
-    marks.retain_mut(|m| {
-        let at = at(m);
-        let next = moved.partition_point(|(was, _)| was < at);
-        moved.get(next).map(|(_, now)| *at = *now).is_some()
-    });
-    marks
-}
-
 fn emit_name_section(
     out: &mut Vec<u8>,
     module: &TypedModule,
@@ -1093,7 +1082,7 @@ fn emit_name_section(
     write_section(out, 0, &payload);
 }
 
-fn u32_leb_len(mut v: u32) -> usize {
+pub(crate) fn u32_leb_len(mut v: u32) -> usize {
     let mut len = 1;
     while v >= 0x80 {
         v >>= 7;
