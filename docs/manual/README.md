@@ -47,4 +47,4 @@ RT+ es multiparadigma, con preferencia por la programación funcional: los datos
 - [Especificación del lenguaje](../spec.md): sintaxis, tipos y ABI.
 - [Ejemplos](../../examples/): aplicaciones completas del repositorio.
 
-Los ejemplos de este manual se compilaron y ejecutaron con `rtplus` 0.2.1, Node.js 24 y Google Chrome.
+Los ejemplos de este manual se compilaron y ejecutaron con `rtplus` 0.3.0, Node.js 24 y Google Chrome.

@@ -17,7 +17,44 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validar coherencia entre tag y Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag_ver="${GITHUB_REF_NAME#v}"
+          cargo_ver="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+          if [ "$tag_ver" != "$cargo_ver" ]; then
+            echo "error: el tag v${tag_ver} no coincide con Cargo.toml (${cargo_ver})" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Instalar Rust 1.97.1
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+
+      - name: Pruebas del compilador
+        run: cargo test --locked
+
+      - name: Pruebas de los ejemplos
+        run: cargo run --locked -- test examples/
+
   build:
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +109,9 @@ jobs:
           mkdir -p dist-release
           cp "target/${{ matrix.target }}/release/rtplus" dist-release/rtplus
           chmod 0755 dist-release/rtplus
+          if [ "$(uname -m)" = "x86_64" ] && [[ "${{ matrix.target }}" == x86_64-* ]] || [ "$(uname -m)" = "arm64" ] && [[ "${{ matrix.target }}" == aarch64-* ]]; then
+            dist-release/rtplus --version
+          fi
           tar -C dist-release -czf "rtplus-${{ steps.meta.outputs.version }}-${{ matrix.target }}.tar.gz" rtplus
 
       - name: Empaquetar artefacto (Windows)
@@ -79,6 +119,8 @@ jobs:
         shell: pwsh
         run: |
           $pkg = "rtplus-${{ steps.meta.outputs.version }}-${{ matrix.target }}.zip"
+          & "target\${{ matrix.target }}\release\rtplus.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path "target\${{ matrix.target }}\release\rtplus.exe" -DestinationPath $pkg -Force
 
       - name: Subir artefacto del job
