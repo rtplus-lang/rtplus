@@ -2,7 +2,7 @@
 
 > **En pocas palabras.** Aquí vienes cuando algo falla. Busca tu mensaje de error, lee la causa y copia el arreglo. La segunda parte dice lo que RT+ todavía no puede hacer. Si acabas de empezar, mira antes [Errores comunes](14-errores-comunes.md).
 
-La primera parte ayuda con errores habituales. La segunda reúne límites de la versión 0.2.0 que conviene conocer antes de empezar un proyecto.
+La primera parte ayuda con errores habituales. La segunda reúne límites de la versión 0.2.1 que conviene conocer antes de empezar un proyecto.
 
 ## Errores al compilar
 

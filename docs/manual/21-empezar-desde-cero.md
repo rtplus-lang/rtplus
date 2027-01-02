@@ -91,7 +91,7 @@ Tarda unos minutos y muestra muchas líneas. Es normal. Comprueba:
 rtplus --version
 ```
 
-Si sale `rtplus 0.2.0`, ya está.
+Si sale `rtplus 0.2.1`, ya está.
 
 > **¿Dice «command not found» o «no se reconoce»?** Cierra la terminal, ábrela y prueba otra vez. Es la causa más frecuente.
 
