@@ -610,6 +610,15 @@ fn peephole(code: &mut Vec<Instr>) {
                     prev.op = Op::Raw(vec![0x45]);
                 }
             }
+            // Identidades aritméticas: `+ 0`, `- 0`, `* 1`.
+            (Some(Op::Const(0)), Op::Raw(bytes))
+                if bytes.as_slice() == [0x6A] || bytes.as_slice() == [0x6B] =>
+            {
+                out.pop();
+            }
+            (Some(Op::Const(1)), Op::Raw(bytes)) if bytes.as_slice() == [0x6C] => {
+                out.pop();
+            }
             // Guardar una variable en sí misma: aparece al compartir sitio.
             (Some(Op::Get(a)), Op::Set(b)) if a == b => {
                 out.pop();
@@ -844,5 +853,23 @@ mod tests {
         assert_eq!(f.locals.len(), 2);
         assert!(f.locals.contains(&vec![0x63, 0x03]));
         assert!(f.locals.contains(&vec![0x63, 0x04]));
+    }
+
+    #[test]
+    fn peephole_drops_arith_identities() {
+        let mut code = vec![
+            Instr { op: Op::Get(0), at: 0 },
+            Instr { op: Op::Const(0), at: 1 },
+            Instr { op: Op::Raw(vec![0x6A]), at: 2 }, // i32.add
+            Instr { op: Op::Const(0), at: 3 },
+            Instr { op: Op::Raw(vec![0x6B]), at: 4 }, // i32.sub
+            Instr { op: Op::Const(1), at: 5 },
+            Instr { op: Op::Raw(vec![0x6C]), at: 6 }, // i32.mul
+            Instr { op: Op::End, at: 7 },
+        ];
+        peephole(&mut code);
+        assert_eq!(code.len(), 2);
+        assert_eq!(code[0].op, Op::Get(0));
+        assert_eq!(code[1].op, Op::End);
     }
 }

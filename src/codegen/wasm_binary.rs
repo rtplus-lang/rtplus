@@ -2017,8 +2017,8 @@ impl<'a> FuncEmitter<'a> {
 
                 self.emit_bounds_check(list_loc, idx_loc, expr.span);
 
-                let elem_bytes = if elem_ty.is_64bit() { 8i32 } else { 4i32 };
-                // addr = data_ptr + idx * elem_bytes
+                let elem_shift = if elem_ty.is_64bit() { 3i32 } else { 2i32 };
+                // addr = data_ptr + (idx << elem_shift)
                 self.code.push(0x20);
                 write_u32(self.code, list_loc);
                 self.code.push(0x28);
@@ -2027,8 +2027,8 @@ impl<'a> FuncEmitter<'a> {
                 self.code.push(0x20);
                 write_u32(self.code, idx_loc);
                 self.code.push(0x41);
-                write_i32(self.code, elem_bytes);
-                self.code.push(0x6C);
+                write_i32(self.code, elem_shift);
+                self.code.push(0x74);
                 self.code.push(0x6A);
                 self.emit_load_at(0, elem_ty);
             }
@@ -2641,8 +2641,8 @@ impl<'a> FuncEmitter<'a> {
                 self.code.push(0x21);
                 write_u32(self.code, val_loc);
                 self.emit_bounds_check(list_loc, idx_loc, span);
-                let elem_bytes = if elem_ty.is_64bit() { 8i32 } else { 4i32 };
-                // addr = data_ptr + idx * elem_bytes
+                let elem_shift = if elem_ty.is_64bit() { 3i32 } else { 2i32 };
+                // addr = data_ptr + (idx << elem_shift)
                 self.code.push(0x20);
                 write_u32(self.code, list_loc);
                 self.code.push(0x28);
@@ -2651,8 +2651,8 @@ impl<'a> FuncEmitter<'a> {
                 self.code.push(0x20);
                 write_u32(self.code, idx_loc);
                 self.code.push(0x41);
-                write_i32(self.code, elem_bytes);
-                self.code.push(0x6C);
+                write_i32(self.code, elem_shift);
+                self.code.push(0x74);
                 self.code.push(0x6A);
                 self.code.push(0x20);
                 write_u32(self.code, val_loc);

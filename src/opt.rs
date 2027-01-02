@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::ast::{BinaryOp, UnaryOp};
 use crate::sema::{
-    ExportKind, TypedBlock, TypedExpr, TypedExprKind, TypedFunc, TypedModule, TypedStmt, Type,
+    ExportKind, Intrinsic, TypedBlock, TypedExpr, TypedExprKind, TypedFunc, TypedModule, TypedStmt, Type,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -39,12 +39,11 @@ pub fn optimize_module_with_level(
 ) -> OptimizeStats {
     let funcs_before = module.funcs.len();
     let mut folded_exprs = 0usize;
+    let strength_reduce = matches!(level, OptLevel::Speed | OptLevel::Extreme);
 
     for f in &mut module.funcs {
         folded_exprs += fold_block(&mut f.body);
-        if level != OptLevel::Standard {
-            folded_exprs += simplify_algebraic_block(&mut f.body);
-        }
+        folded_exprs += simplify_algebraic_block(&mut f.body, strength_reduce);
     }
 
     let mut inlined_calls = 0usize;
@@ -57,29 +56,23 @@ pub fn optimize_module_with_level(
         };
         for _ in 0..passes {
             let mut changed = false;
-            if level != OptLevel::Standard {
-                changed |= devirtualize_module(module) > 0;
-            }
+            changed |= devirtualize_module(module) > 0;
             let inl = inline_small_funcs(module, level);
             if inl > 0 {
                 inlined_calls += inl;
                 changed = true;
             }
-            if level != OptLevel::Standard {
-                for f in &mut module.funcs {
-                    let prop = propagate_constants_in_func(f);
-                    if prop > 0 {
-                        folded_exprs += prop;
-                        changed = true;
-                    }
+            for f in &mut module.funcs {
+                let prop = propagate_constants_in_func(f);
+                if prop > 0 {
+                    folded_exprs += prop;
+                    changed = true;
                 }
             }
             if changed {
                 for f in &mut module.funcs {
                     folded_exprs += fold_block(&mut f.body);
-                    if level != OptLevel::Standard {
-                        folded_exprs += simplify_algebraic_block(&mut f.body);
-                    }
+                    folded_exprs += simplify_algebraic_block(&mut f.body, strength_reduce);
                 }
             } else {
                 break;
@@ -272,9 +265,22 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
             count += fold_expr(rhs);
         }
         TypedExprKind::Cast { expr: inner, .. } => count += fold_expr(inner),
-        TypedExprKind::Call { args, .. } | TypedExprKind::IntrinsicCall { args, .. } => {
+        TypedExprKind::Call { args, .. } => {
             for a in args {
                 count += fold_expr(a);
+            }
+        }
+        TypedExprKind::IntrinsicCall { intrinsic, args } => {
+            for a in &mut *args {
+                count += fold_expr(a);
+            }
+            if *intrinsic == Intrinsic::ListLen
+                && args.len() == 1
+                && let TypedExprKind::ListNew { elems, .. } = &args[0].kind
+                && elems.iter().all(is_pure_expr)
+            {
+                expr.kind = TypedExprKind::I32Const(elems.len() as i32);
+                count += 1;
             }
         }
         TypedExprKind::CallIndirect { callee, args, .. } => {
@@ -288,7 +294,17 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
                 count += fold_expr(e);
             }
         }
-        TypedExprKind::FieldGet { target, .. } => count += fold_expr(target),
+        TypedExprKind::FieldGet { target, offset, .. } => {
+            count += fold_expr(target);
+            if let TypedExprKind::StructNew { fields, .. } = &mut target.kind
+                && let Some(pos) = fields.iter().position(|(off, _, _)| off == offset)
+                && fields.iter().enumerate().all(|(i, (_, _, e))| i == pos || is_pure_expr(e))
+            {
+                let picked = fields.swap_remove(pos).2;
+                *expr = picked;
+                count += 1;
+            }
+        }
         TypedExprKind::ListNew { elems, .. } => {
             for e in elems {
                 count += fold_expr(e);
@@ -297,6 +313,18 @@ fn fold_expr(expr: &mut TypedExpr) -> usize {
         TypedExprKind::ListGet { target, index, .. } => {
             count += fold_expr(target);
             count += fold_expr(index);
+            if let (TypedExprKind::ListNew { elems, .. }, TypedExprKind::I32Const(idx)) =
+                (&mut target.kind, &index.kind)
+                && *idx >= 0
+                && (*idx as usize) < elems.len()
+            {
+                let pos = *idx as usize;
+                if elems.iter().enumerate().all(|(i, e)| i == pos || is_pure_expr(e)) {
+                    let picked = elems.swap_remove(pos);
+                    *expr = picked;
+                    count += 1;
+                }
+            }
         }
         TypedExprKind::Match {
             scrutinee, arms, ..
@@ -1527,32 +1555,45 @@ pub(crate) fn is_pure_expr(e: &TypedExpr) -> bool {
     }
 }
 
-fn simplify_algebraic_block(block: &mut TypedBlock) -> usize {
+fn simplify_algebraic_block(block: &mut TypedBlock, strength_reduce: bool) -> usize {
     let mut count = 0;
     for s in &mut block.stmts {
         match s {
             TypedStmt::LocalSet { value, .. }
             | TypedStmt::GlobalSet { value, .. }
             | TypedStmt::Expr(value)
-            | TypedStmt::Return(Some(value), _) => count += simplify_algebraic_expr(value),
+            | TypedStmt::Return(Some(value), _) => count += simplify_algebraic_expr(value, strength_reduce),
             TypedStmt::While { cond, body, .. } => {
-                count += simplify_algebraic_expr(cond);
-                count += simplify_algebraic_block(body);
+                count += simplify_algebraic_expr(cond, strength_reduce);
+                count += simplify_algebraic_block(body, strength_reduce);
             }
             TypedStmt::Break(_) | TypedStmt::Continue(_) | TypedStmt::Return(None, _) => {}
         }
     }
     if let Some(t) = &mut block.tail {
-        count += simplify_algebraic_expr(t);
+        count += simplify_algebraic_expr(t, strength_reduce);
     }
     count
 }
 
-fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
+fn same_pure_expr(a: &TypedExpr, b: &TypedExpr) -> bool {
+    if !is_pure_expr(a) || !is_pure_expr(b) {
+        return false;
+    }
+    match (&a.kind, &b.kind) {
+        (TypedExprKind::LocalGet(x), TypedExprKind::LocalGet(y)) => x == y,
+        (TypedExprKind::GlobalGet(x), TypedExprKind::GlobalGet(y)) => x == y,
+        (TypedExprKind::I32Const(x), TypedExprKind::I32Const(y)) => x == y,
+        (TypedExprKind::I64Const(x), TypedExprKind::I64Const(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn simplify_algebraic_expr(expr: &mut TypedExpr, strength_reduce: bool) -> usize {
     let mut count = 0;
     match &mut expr.kind {
         TypedExprKind::Unary { op, expr: inner } => {
-            count += simplify_algebraic_expr(inner);
+            count += simplify_algebraic_expr(inner, strength_reduce);
             if *op == UnaryOp::Not && expr.ty == Type::Bool
                 && let TypedExprKind::Unary { op: UnaryOp::Not, expr: orig } = &mut inner.kind
                     && orig.ty == Type::Bool {
@@ -1562,21 +1603,55 @@ fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
                     }
         }
         TypedExprKind::Binary { op, lhs, rhs, operand_ty } => {
-            count += simplify_algebraic_expr(lhs);
-            count += simplify_algebraic_expr(rhs);
+            count += simplify_algebraic_expr(lhs, strength_reduce);
+            count += simplify_algebraic_expr(rhs, strength_reduce);
+            if *operand_ty == Type::I32 || *operand_ty == Type::Bool {
+                if same_pure_expr(lhs, rhs) {
+                    let rep = match op {
+                        BinaryOp::Sub | BinaryOp::BitXor if *operand_ty == Type::I32 => Some(0),
+                        BinaryOp::Eq => Some(1),
+                        BinaryOp::NotEq => Some(0),
+                        _ => None,
+                    };
+                    if let Some(v) = rep {
+                        expr.kind = TypedExprKind::I32Const(v);
+                        return count + 1;
+                    }
+                }
+            } else if *operand_ty == Type::I64 && same_pure_expr(lhs, rhs) {
+                match op {
+                    BinaryOp::Sub | BinaryOp::BitXor => {
+                        expr.kind = TypedExprKind::I64Const(0);
+                        return count + 1;
+                    }
+                    BinaryOp::Eq => {
+                        expr.kind = TypedExprKind::I32Const(1);
+                        return count + 1;
+                    }
+                    BinaryOp::NotEq => {
+                        expr.kind = TypedExprKind::I32Const(0);
+                        return count + 1;
+                    }
+                    _ => {}
+                }
+            }
             if *operand_ty == Type::I32 {
                 let replacement = match (*op, &lhs.kind, &rhs.kind) {
                     (BinaryOp::Add, _, TypedExprKind::I32Const(0))
                     | (BinaryOp::Sub, _, TypedExprKind::I32Const(0))
                     | (BinaryOp::Mul, _, TypedExprKind::I32Const(1))
                     | (BinaryOp::Div, _, TypedExprKind::I32Const(1))
+                    | (BinaryOp::BitOr, _, TypedExprKind::I32Const(0))
+                    | (BinaryOp::BitXor, _, TypedExprKind::I32Const(0))
                     | (BinaryOp::Shl, _, TypedExprKind::I32Const(0)) => Some(lhs.as_ref().clone()),
                     (BinaryOp::Add, TypedExprKind::I32Const(0), _)
-                    | (BinaryOp::Mul, TypedExprKind::I32Const(1), _) => Some(rhs.as_ref().clone()),
-                    (BinaryOp::Mul, _, TypedExprKind::I32Const(0)) if is_pure_expr(lhs) => {
+                    | (BinaryOp::Mul, TypedExprKind::I32Const(1), _)
+                    | (BinaryOp::BitOr, TypedExprKind::I32Const(0), _)
+                    | (BinaryOp::BitXor, TypedExprKind::I32Const(0), _) => Some(rhs.as_ref().clone()),
+                    (BinaryOp::Mul | BinaryOp::BitAnd, _, TypedExprKind::I32Const(0)) if is_pure_expr(lhs) => {
                         Some(TypedExpr { kind: TypedExprKind::I32Const(0), ty: expr.ty.clone(), span: expr.span })
                     }
-                    (BinaryOp::Mul, TypedExprKind::I32Const(0), _) if is_pure_expr(rhs) => {
+                    (BinaryOp::Mul | BinaryOp::BitAnd, TypedExprKind::I32Const(0), _) if is_pure_expr(rhs) => {
                         Some(TypedExpr { kind: TypedExprKind::I32Const(0), ty: expr.ty.clone(), span: expr.span })
                     }
                     _ => None,
@@ -1585,22 +1660,37 @@ fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
                     *expr = rep;
                     return count + 1;
                 }
-                if *op == BinaryOp::Mul
-                    && let TypedExprKind::I32Const(k) = rhs.kind
+                if strength_reduce && *op == BinaryOp::Mul {
+                    if let TypedExprKind::I32Const(k) = rhs.kind
                         && k > 1 && (k as u32).is_power_of_two() {
                             *op = BinaryOp::Shl;
                             rhs.kind = TypedExprKind::I32Const(k.trailing_zeros() as i32);
                             count += 1;
-                        }
+                        } else if let TypedExprKind::I32Const(k) = lhs.kind
+                            && k > 1 && (k as u32).is_power_of_two() {
+                                *op = BinaryOp::Shl;
+                                let shift = k.trailing_zeros() as i32;
+                                std::mem::swap(lhs, rhs);
+                                rhs.kind = TypedExprKind::I32Const(shift);
+                                count += 1;
+                            }
+                }
             } else if *operand_ty == Type::I64 {
                 let replacement = match (*op, &lhs.kind, &rhs.kind) {
                     (BinaryOp::Add, _, TypedExprKind::I64Const(0))
                     | (BinaryOp::Sub, _, TypedExprKind::I64Const(0))
                     | (BinaryOp::Mul, _, TypedExprKind::I64Const(1))
-                    | (BinaryOp::Div, _, TypedExprKind::I64Const(1)) => Some(lhs.as_ref().clone()),
+                    | (BinaryOp::Div, _, TypedExprKind::I64Const(1))
+                    | (BinaryOp::BitOr, _, TypedExprKind::I64Const(0))
+                    | (BinaryOp::BitXor, _, TypedExprKind::I64Const(0)) => Some(lhs.as_ref().clone()),
                     (BinaryOp::Add, TypedExprKind::I64Const(0), _)
-                    | (BinaryOp::Mul, TypedExprKind::I64Const(1), _) => Some(rhs.as_ref().clone()),
-                    (BinaryOp::Mul, _, TypedExprKind::I64Const(0)) if is_pure_expr(lhs) => {
+                    | (BinaryOp::Mul, TypedExprKind::I64Const(1), _)
+                    | (BinaryOp::BitOr, TypedExprKind::I64Const(0), _)
+                    | (BinaryOp::BitXor, TypedExprKind::I64Const(0), _) => Some(rhs.as_ref().clone()),
+                    (BinaryOp::Mul | BinaryOp::BitAnd, _, TypedExprKind::I64Const(0)) if is_pure_expr(lhs) => {
+                        Some(TypedExpr { kind: TypedExprKind::I64Const(0), ty: expr.ty.clone(), span: expr.span })
+                    }
+                    (BinaryOp::Mul | BinaryOp::BitAnd, TypedExprKind::I64Const(0), _) if is_pure_expr(rhs) => {
                         Some(TypedExpr { kind: TypedExprKind::I64Const(0), ty: expr.ty.clone(), span: expr.span })
                     }
                     _ => None,
@@ -1609,35 +1699,43 @@ fn simplify_algebraic_expr(expr: &mut TypedExpr) -> usize {
                     *expr = rep;
                     return count + 1;
                 }
-                if *op == BinaryOp::Mul
-                    && let TypedExprKind::I64Const(k) = rhs.kind
+                if strength_reduce && *op == BinaryOp::Mul {
+                    if let TypedExprKind::I64Const(k) = rhs.kind
                         && k > 1 && (k as u64).is_power_of_two() {
                             *op = BinaryOp::Shl;
                             rhs.kind = TypedExprKind::I64Const(k.trailing_zeros() as i64);
                             count += 1;
-                        }
+                        } else if let TypedExprKind::I64Const(k) = lhs.kind
+                            && k > 1 && (k as u64).is_power_of_two() {
+                                *op = BinaryOp::Shl;
+                                let shift = k.trailing_zeros() as i64;
+                                std::mem::swap(lhs, rhs);
+                                rhs.kind = TypedExprKind::I64Const(shift);
+                                count += 1;
+                            }
+                }
             }
         }
         TypedExprKind::Call { args, .. }
         | TypedExprKind::IntrinsicCall { args, .. }
         | TypedExprKind::ListNew { elems: args, .. } => {
-            args.iter_mut().for_each(|a| count += simplify_algebraic_expr(a));
+            args.iter_mut().for_each(|a| count += simplify_algebraic_expr(a, strength_reduce));
         }
         TypedExprKind::CallIndirect { callee, args, .. } => {
-            count += simplify_algebraic_expr(callee);
-            args.iter_mut().for_each(|a| count += simplify_algebraic_expr(a));
+            count += simplify_algebraic_expr(callee, strength_reduce);
+            args.iter_mut().for_each(|a| count += simplify_algebraic_expr(a, strength_reduce));
         }
         TypedExprKind::If { cond, then_branch, else_branch } => {
-            count += simplify_algebraic_expr(cond);
-            count += simplify_algebraic_block(then_branch);
+            count += simplify_algebraic_expr(cond, strength_reduce);
+            count += simplify_algebraic_block(then_branch, strength_reduce);
             if let Some(eb) = else_branch {
-                count += simplify_algebraic_expr(eb);
+                count += simplify_algebraic_expr(eb, strength_reduce);
             }
         }
-        TypedExprKind::Block(b) => count += simplify_algebraic_block(b),
+        TypedExprKind::Block(b) => count += simplify_algebraic_block(b, strength_reduce),
         TypedExprKind::Match { scrutinee, arms, .. } => {
-            count += simplify_algebraic_expr(scrutinee);
-            arms.iter_mut().for_each(|a| count += simplify_algebraic_expr(&mut a.body));
+            count += simplify_algebraic_expr(scrutinee, strength_reduce);
+            arms.iter_mut().for_each(|a| count += simplify_algebraic_expr(&mut a.body, strength_reduce));
         }
         _ => {}
     }
@@ -1875,16 +1973,31 @@ fn propagate_constants_in_func(f: &mut TypedFunc) -> usize {
             _ => {}
         }
     }
+    let mut initialized_once: HashSet<u32> = HashSet::new();
     for s in &f.body.stmts {
         if let TypedStmt::LocalSet { idx, value, .. } = s {
             collect_reads_expr(value, &mut seen_reads);
-            if *idx >= params_len && sets.get(idx).copied() == Some(1) && !seen_reads.contains(idx)
-                && matches!(
-                    value.kind,
-                    TypedExprKind::I32Const(_) | TypedExprKind::I64Const(_) | TypedExprKind::F64Const(_)
-                ) {
-                    consts.insert(*idx, value.kind.clone());
+            let single_write = *idx >= params_len && sets.get(idx).copied() == Some(1) && !seen_reads.contains(idx);
+            if single_write {
+                match &value.kind {
+                    TypedExprKind::I32Const(_) | TypedExprKind::I64Const(_) | TypedExprKind::F64Const(_) => {
+                        consts.insert(*idx, value.kind.clone());
+                    }
+                    TypedExprKind::LocalGet(src) => {
+                        let src_immutable = (*src < params_len && sets.get(src).copied().unwrap_or(0) == 0)
+                            || initialized_once.contains(src);
+                        if src_immutable && *src != *idx {
+                            let resolved = consts
+                                .get(src)
+                                .cloned()
+                                .unwrap_or(TypedExprKind::LocalGet(*src));
+                            consts.insert(*idx, resolved);
+                        }
+                    }
+                    _ => {}
                 }
+                initialized_once.insert(*idx);
+            }
         } else {
             collect_reads_stmt(s, &mut seen_reads);
         }
@@ -2042,5 +2155,51 @@ mod tests {
         let entry = module.funcs.iter().find(|f| f.name == "f0").expect("f0");
         assert!(block_node_count(&entry.body) <= 4_500);
         assert!(entry.locals.len() < 40_000);
+    }
+
+    #[test]
+    fn standard_opt_propagates_copies_and_folds_algebra_and_lists() {
+        let src = r#"
+import "std/list"
+struct Par { a: int, b: int }
+
+export fn copy_prop(x: int) -> int {
+    let b = x
+    let c = b
+    c - c
+}
+
+export fn same_float_eq(f: float) -> bool {
+    f == f
+}
+
+export fn list_const_len() -> int {
+    len([10, 20, 30])
+}
+
+export fn list_const_get() -> int {
+    [10, 20, 30][1]
+}
+
+export fn struct_field_fold(x: int) -> int {
+    let p = Par { a: x, b: 99 }
+    p.a
+}
+"#;
+        let mut module = crate::check_source("opt_std.rt", src).expect("check_source");
+        optimize_module(&mut module, true, |_| false);
+
+        let copy_fn = module.funcs.iter().find(|f| f.name == "copy_prop").unwrap();
+        assert!(matches!(copy_fn.body.tail.as_ref().unwrap().kind, TypedExprKind::I32Const(0)));
+
+        // NaN == NaN es false en IEEE 754: no debe plegarse a true.
+        let float_fn = module.funcs.iter().find(|f| f.name == "same_float_eq").unwrap();
+        assert!(matches!(float_fn.body.tail.as_ref().unwrap().kind, TypedExprKind::Binary { .. }));
+
+        let len_fn = module.funcs.iter().find(|f| f.name == "list_const_len").unwrap();
+        assert!(matches!(len_fn.body.tail.as_ref().unwrap().kind, TypedExprKind::I32Const(3)));
+
+        let get_fn = module.funcs.iter().find(|f| f.name == "list_const_get").unwrap();
+        assert!(matches!(get_fn.body.tail.as_ref().unwrap().kind, TypedExprKind::I32Const(20)));
     }
 }

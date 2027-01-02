@@ -2520,30 +2520,15 @@ impl<'a> GcEmitter<'a> {
             TypedExprKind::ListNew { elem_ty, elems } => {
                 let arr_tidx = self.reg.list_arr_map[elem_ty];
                 let box_tidx = self.reg.list_box_map[elem_ty];
-                let box_local = self.alloc_scratch(Type::List(Box::new(elem_ty.clone())));
-
-                // Crear caja: struct.new box(len, ref.null arr)
                 self.code.push(0x41);
                 write_i32(self.code, elems.len() as i32);
-                self.code.push(0xD0);
-                write_i32(self.code, arr_tidx as i32);
-                self.reg.struct_new(self.code, box_tidx);
-                self.code.push(0x22);
-                write_u32(self.code, box_local);
-
-                // Construir array y asignarlo al campo 1 de box
                 for el in elems {
                     self.emit_expr(el);
                 }
                 self.code.extend_from_slice(&[0xFB, 0x08]); // array.new_fixed
                 write_u32(self.code, arr_tidx);
                 write_u32(self.code, elems.len() as u32);
-                self.code.extend_from_slice(&[0xFB, 0x05]); // struct.set box 1
-                write_u32(self.code, box_tidx);
-                write_u32(self.code, 1);
-
-                self.code.push(0x20);
-                write_u32(self.code, box_local);
+                self.reg.struct_new(self.code, box_tidx);
             }
             TypedExprKind::ListGet {
                 target,
@@ -2561,10 +2546,7 @@ impl<'a> GcEmitter<'a> {
                 self.code.push(0x21);
                 write_u32(self.code, idx_local);
 
-                // if idx < 0 || idx >= box.len { trap }
-                self.code.push(0x20);
-                write_u32(self.code, idx_local);
-                self.code.extend_from_slice(&[0x41, 0x00, 0x48]); // < 0
+                // if (idx as u32) >= (box.len as u32) { trap }
                 self.code.push(0x20);
                 write_u32(self.code, idx_local);
                 self.code.push(0x20);
@@ -2572,7 +2554,7 @@ impl<'a> GcEmitter<'a> {
                 self.code.extend_from_slice(&[0xFB, 0x02]);
                 write_u32(self.code, box_tidx);
                 write_u32(self.code, 0);
-                self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]); // >= len, or, if
+                self.code.extend_from_slice(&[0x4F, 0x04, 0x40]); // i32.ge_u, if
                 self.control_stack.push(GcFrame::Other);
                 self.emit_trap(INDEX_MSG, expr.span);
                 self.code.push(0x0B);
@@ -3078,15 +3060,12 @@ impl<'a> GcEmitter<'a> {
                     write_u32(self.code, val_local);
                     self.code.push(0x20);
                     write_u32(self.code, idx_local);
-                    self.code.extend_from_slice(&[0x41, 0x00, 0x48]);
-                    self.code.push(0x20);
-                    write_u32(self.code, idx_local);
                     self.code.push(0x20);
                     write_u32(self.code, box_local);
                     self.code.extend_from_slice(&[0xFB, 0x02]);
                     write_u32(self.code, box_tidx);
                     write_u32(self.code, 0);
-                    self.code.extend_from_slice(&[0x4E, 0x72, 0x04, 0x40]);
+                    self.code.extend_from_slice(&[0x4F, 0x04, 0x40]);
                     self.control_stack.push(GcFrame::Other);
                     self.emit_trap(INDEX_MSG, span);
                     self.code.push(0x0B);
