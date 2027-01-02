@@ -2,7 +2,7 @@
 
 > **En pocas palabras.** Trata de qué navegadores pueden abrir tu aplicación y por qué. Con uno actualizado, funciona. Puedes saltarte este capítulo: no hace falta para programar.
 
-Qué características de WebAssembly hay en los archivos que genera `rtplus build` y qué navegador necesita cada modo. Revisado el 2026-12-26 con `rtplus` 0.1.0.
+Qué características de WebAssembly hay en los archivos que genera `rtplus build` y qué navegador necesita cada modo. Revisado el 2026-12-26 con `rtplus` 0.2.0.
 
 ## Respuesta corta
 

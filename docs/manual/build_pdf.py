@@ -103,7 +103,7 @@ for _part_code, _part_title, _chapters in BOOK_PARTS:
 
 
 def git_info() -> tuple[str, str]:
-    version = "0.1.0"
+    version = "0.2.0"
     cargo_toml = REPO_ROOT / "Cargo.toml"
     if cargo_toml.exists():
         m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml.read_text("utf-8"), re.M)
